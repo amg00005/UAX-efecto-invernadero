@@ -26,7 +26,9 @@ Código propio en **Python y Bash, sin ROS**.
 ```
 .
 ├── AGENTS.md / CLAUDE.md            # instrucciones del proyecto para Codex y Claude Code
-├── .claude/agents/                  # agentes del proyecto (Claude Code)
+├── .claude/agents/                  # 19 agentes: propios + selección de ECC
+├── .claude/skills/                  # 31 skills: ECC, robótica, superpowers, Anthropic
+├── docs/AGENTES_Y_SKILLS.md         # catálogo: qué agente/skill usar en cada capa
 ├── .codex/                          # agentes del proyecto y configuración (Codex)
 ├── DISENO_PREVIO.md                 # diseño inicial
 ├── IDEAS_RAG.md                     # ideas para el motor RAG
