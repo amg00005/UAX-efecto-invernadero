@@ -162,7 +162,7 @@ Ejemplo de primera petición a Claude:
 ├── README.md                        # este archivo
 ├── AGENTS.md / CLAUDE.md            # reglas del proyecto para Claude Code y Codex
 ├── .claude/agents/                  # 19 agentes: propios + selección de ECC
-├── .claude/skills/                  # 31 skills: ECC, robótica, superpowers, Anthropic
+├── .claude/skills/                  # 35 skills: ECC, robótica, superpowers, Anthropic, Trail of Bits
 ├── .codex/                          # agentes del proyecto para Codex
 ├── DISENO_PREVIO.md                 # diseño inicial
 ├── IDEAS_RAG.md                     # ideas para el asistente RAG

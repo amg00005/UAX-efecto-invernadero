@@ -28,7 +28,10 @@ autoriza movimiento**; eso solo lo hace la evidencia física de cada puerta
 | `commit-reviewer`, `pr-test-analyzer` | ECC | Commits y cobertura de pruebas en PRs |
 | `build-error-resolver` | ECC | Cuando falle la instalación o las pruebas |
 
-## Skills (31)
+## Skills (35)
+
+Todas están en `.claude/skills/`, una subcarpeta por skill. Claude Code solo las detecta en ese
+nivel, así que no se agrupan por origen: el origen está en la columna «Origen» de estas tablas.
 
 ### Desde ya (D0–D2)
 
@@ -45,12 +48,16 @@ autoriza movimiento**; eso solo lo hace la evidencia física de cada puerta
 | `systematic-debugging` | [obra/superpowers](https://github.com/obra/superpowers) | Causa raíz antes de proponer arreglos |
 | `verification-before-completion` | obra/superpowers | Evidencia antes de dar algo por terminado |
 | `skill-creator` | [anthropics/skills](https://github.com/anthropics/skills) | Crear nuestras skills propias (ver lagunas) |
+| `source-driven-development` | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) | Basar cada decisión en la documentación oficial (SunFounder, Raspberry Pi) y citarla, no en la memoria del modelo |
 
 ### Por capa, cuando se abra su puerta
 
 | Capa / puerta | Skills |
 |---------------|--------|
 | Código Python (todas) | `python-patterns`, `python-testing`, `tdd-workflow`, `error-handling`, `verification-loop` |
+| Arranque del proyecto Python (D3) | `modern-python` ([Trail of Bits](https://github.com/trailofbits/skills)): `uv`, `ruff`, `pyproject.toml`. **En la Pi**, `picamera2` se instala con `apt` y el entorno virtual debe crearse con `--system-site-packages` |
+| Pruebas exhaustivas | `property-based-testing` (Trail of Bits): cientos de casos automáticos con Hypothesis; ideal para el lector de etiquetas `PL-\d{3}` y el formato de los expedientes |
+| Red, SSH y app web (D2–D3) | `robotics-security` (robotics-agent-skills): robot conectado a la red, secretos, accesos. Ignorad lo específico de ROS |
 | Hardware en banco (D5) | `robotics-testing` (mocks de hardware, pruebas de banco) |
 | Visión (D4) | `robot-perception` (calibración, ArUco/AprilTag; 1.600 líneas, usad solo RGB), `regex-vs-llm-structured-text` (validar `PL-\d{3}`), `content-hash-cache-pattern` (hash por foto) |
 | API y datos (D3) | `fastapi-patterns`, `api-design` |
@@ -90,12 +97,15 @@ copiad de nuevo las carpetas desde ECC y registradlo en un ADR.
 | Plugin completo de superpowers | Añade hook de arranque y flujo obligatorio que compite con ECC; solo copiamos 2 skills |
 | `brainstorming` (superpowers) | Levanta un servidor Node local |
 | `writing-plans` (superpowers), `blueprint` (ECC) | Duplican al agente `planner` |
-| addyosmani/agent-skills | Útil pero duplica ECC y trae hooks propios |
+| addyosmani/agent-skills (resto) | Duplica ECC y trae hooks propios; solo copiamos `source-driven-development` |
+| Plugins completos de Trail of Bits | `modern-python` instala hooks que interceptan `pip`/`python`; solo copiamos las carpetas de las skills |
 | Skills de ECC de publicación/pagos (`x-api`, `social-publisher`, `crosspost`, `agent-payment-x402`) y con claves (`deep-research`, `exa-search`) | Actúan fuera o piden claves innecesarias |
 | `database-reviewer` (ECC) | Específico de PostgreSQL |
 | Agregadores de skills (claudskills.com, skills.sh…) | Procedencia dudosa; reempaquetan contenido ajeno |
 
 ## Licencias
 
-ECC y superpowers: MIT. robotics-agent-skills: Apache-2.0. anthropics/skills: Apache-2.0 (en cada
-carpeta). Copias de las licencias en [`.claude/licencias/`](../.claude/licencias/).
+ECC, superpowers y addyosmani/agent-skills: MIT. robotics-agent-skills: Apache-2.0.
+anthropics/skills: Apache-2.0 (en cada carpeta). Trail of Bits: **CC-BY-SA-4.0** (si modificáis
+`modern-python` o `property-based-testing` y las compartís, debe ser con la misma licencia y citando
+a Trail of Bits). Copias de las licencias en [`.claude/licencias/`](../.claude/licencias/).

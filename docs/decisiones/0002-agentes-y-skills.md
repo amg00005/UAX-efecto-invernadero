@@ -33,6 +33,12 @@ Una herramienta por función cuando hay solapes. Soup queda descartada.
 | [arpitg1304/robotics-agent-skills](https://github.com/arpitg1304/robotics-agent-skills) | `f9bc546` | 2026-08-11 |
 | [obra/superpowers](https://github.com/obra/superpowers) | `2ce8aa1` | 2026-10-21 |
 | [anthropics/skills](https://github.com/anthropics/skills) | `dbd4588` | 2026-10-09 |
+| [trailofbits/skills](https://github.com/trailofbits/skills) | `1e0cb77` | 2026-10-22 |
+| [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) | `aeac41d` | 2026-10-13 |
+
+**Ampliación (22-10-2026, 23:15):** se añaden `modern-python` y `property-based-testing` (Trail of
+Bits), `source-driven-development` (addyosmani) y `robotics-security` (robotics-agent-skills).
+Total: 35 skills. De Trail of Bits se copian solo las carpetas de skills, sin sus hooks.
 
 ## Supuestos
 
