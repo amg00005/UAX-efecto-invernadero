@@ -1,0 +1,4 @@
+# Límite del equipo: tres hilos de agente abiertos a la vez (clave documentada: agents.max_threads).
+# Los subagentes están activos por defecto; Codex solo los lanza cuando se le pide.
+[agents]
+max_threads = 3

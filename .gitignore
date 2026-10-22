@@ -1,0 +1,32 @@
+# Imágenes de disco y copias de la microSD (pesan GB: van a un disco externo, no al repo)
+*.img
+*.img.xz
+*.iso
+*.zip
+
+# Secretos y configuración local
+.env
+.env.*
+*.pem
+id_rsa*
+id_ed25519*
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+
+# Datos generados por el robot (fotos de rondas, bases de datos locales)
+datos/
+capturas/
+*.sqlite
+*.db
+
+# Sistema
+.DS_Store
+Thumbs.db
+desktop.ini
