@@ -155,6 +155,32 @@ Ejemplo de primera petición a Claude:
 
 ---
 
+## Agentes y skills de Claude que tenemos
+
+Vienen dentro del repo (`.claude/`) y Claude los usa al abrirlo en esta carpeta. Las **skills** se
+activan solas según la tarea; a los **agentes** se les llama por su nombre («usa `python-reviewer`…»).
+
+**Agentes (19)**
+- **Del proyecto:** `picarx-integration`, `plant-vision`, `greenhouse-rag` y `greenhouse-app-data`,
+  uno por capa, y `robotica-*` (arquitectura, hardware, operación y seguridad).
+- **De ECC:** `planner` (planificar), `tdd-guide` (tests primero), `python-reviewer` y
+  `code-reviewer` (revisar código), `security-reviewer`, `rag-pipeline-reviewer` (citas del RAG) y otros.
+
+**Skills (35)**
+
+| Para… | Skills |
+|-------|--------|
+| Planificar y decidir | `architecture-decision-records`, `context-and-decisions`, `intent-driven-development`, `change-impact`, `source-driven-development`, `search-first` |
+| Programar en Python y probar | `modern-python`, `python-patterns`, `tdd-workflow`, `python-testing`, `property-based-testing`, `error-handling`, `hexagonal-architecture` |
+| Robótica y seguridad | `robotics-design-patterns`, `robotics-software-principles`, `robotics-testing`, `robot-perception`, `robotics-security`, `safety-guard` |
+| Datos, app web y RAG | `fastapi-patterns`, `api-design`, `eval-harness`, `regex-vs-llm-structured-text`, `content-hash-cache-pattern`, `webapp-testing` |
+| Revisar y depurar | `verification-loop`, `verification-before-completion`, `systematic-debugging`, `security-review`, `security-scan` |
+| Git y documentación | `git-workflow`, `conventional-commit-review`, `living-docs-governance`, `docs-governance`, `skill-creator` |
+
+Detalle de cada una y en qué paso usarla: [`docs/AGENTES_Y_SKILLS.md`](docs/AGENTES_Y_SKILLS.md).
+
+---
+
 ## Mapa del repositorio
 
 ```
