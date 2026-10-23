@@ -1,8 +1,8 @@
 # Efecto Invernadero 🌱🤖
 
-Proyecto de robótica de la UAX (curso 2026/27): un **coche robot que inspecciona las plantas de un
-invernadero**, les hace fotos y guarda su historial, y una **aplicación web con IA** para consultar
-ese historial.
+Proyecto de robótica de la UAX (curso 2026/27): un **robot móvil de inspección para un
+invernadero** que combina datos ambientales, fotografías e historial de cada planta, y una
+**aplicación web con IA trazable** para detectar riesgos y explicar qué evidencia los respalda.
 
 > **Estado actual (22-10-2026): fase D0 — diseño e inventario.** El robot aún no está montado ni
 > tiene sistema operativo; no hay movimiento autorizado. Siguiente paso: [Paso 1](#paso-1--grabar-la-microsd-d2).
@@ -14,19 +14,27 @@ ese historial.
 En un invernadero hay varias plantas, cada una con una etiqueta (por ejemplo `PL-003`). Hoy, saber
 cómo ha evolucionado una planta exige ir, mirarla y apuntarlo a mano. Nuestro robot lo automatiza:
 
-1. **Recorre** una ruta corta marcada en el suelo y **se para** delante de cada planta.
-2. **Lee la etiqueta** con la cámara para saber qué planta es. Si no puede leerla, no adivina: la
-   visita queda como *pendiente de revisión*.
-3. **Hace fotos comparables** (mismo encuadre y luz) y las guarda en el **expediente** de esa planta,
-   junto con la fecha, los riegos, las podas y las observaciones.
-4. Una **app web local** (en el navegador, dentro de la red del invernadero) muestra una vista
-   general, la ficha de cada planta, su cronología y un comparador de fotos.
-5. Un asistente **RAG** responde preguntas como *«¿Qué ha cambiado en PL-003 desde la semana
-   pasada?»* combinando el historial con documentos de cultivo. **Siempre cita de dónde sale cada
-   dato** y, si faltan datos, lo dice en lugar de inventar. No emite diagnósticos automáticos.
+1. **Recorre** una ruta corta marcada, con estaciones conocidas, y se detiene ante cada planta.
+   Detecta un obstáculo como evento de seguridad: para, lo registra y avisa; no ejecuta esquiva libre
+   ni continúa sin una política validada.
+2. **Identifica cada ejemplar** por etiqueta o marcador y lo contrasta con la estación. La visión
+   puede proponer la especie con una confianza, pero una clasificación visual no sustituye una
+   identidad estable. Si hay contradicción, la visita queda *pendiente de revisión*.
+3. **Mide y registra** temperatura, humedad relativa y luz de la zona cuando los sensores reales se
+   hayan seleccionado, instalado y calibrado. Una medida ambiental no se presenta como medida de una
+   maceta; la humedad de sustrato requiere un sensor o medida de esa maceta concreta.
+4. **Hace fotos comparables** y las guarda en el expediente de la planta, junto con fecha, estación,
+   calidad, cuidados registrados, mediciones e incidencias.
+5. Una **app web local** muestra el estado y el histórico por planta, alertas de riesgo explicables,
+   comparador de fotos y la salud de los sensores y del robot.
+6. Un asistente **RAG** responde preguntas como *«¿Qué ha cambiado en PL-003 y qué evidencias son
+   compatibles con ese cambio?»* combinando el historial con contexto curado de su especie. Cita las
+   fuentes y los datos usados; si falta evidencia, es antigua o se contradice, se abstiene en vez de
+   inventar una causa o un diagnóstico.
 
-**Lo que NO hace (V1):** navegar libremente por espacios desconocidos, regar ni tocar las plantas,
-ni moverse sin una persona supervisando.
+**Lo que NO hace (V1):** navegar libremente por espacios desconocidos, garantizar la detección de
+todas las plagas u obstáculos, deducir la humedad de sustrato desde una foto, regar o tocar las
+plantas, ni moverse sin una persona supervisando.
 
 ### Hardware
 
@@ -38,15 +46,16 @@ ni moverse sin una persona supervisando.
 | Sistema | **Raspberry Pi OS 64-bit** con escritorio (Debian Trixie), grabado con **Rufus** |
 | Software | Código propio en **Python y Bash, sin ROS** |
 
-### Arquitectura en 5 capas
+### Arquitectura en 6 capas
 
 | Capa | Qué hace | Tecnología prevista |
 |------|----------|---------------------|
-| 1. Control y navegación | Mover el coche por la ruta y pararlo ante cada planta | `robot-hat`, `picar-x` (SunFounder) detrás de un adaptador propio |
-| 2. Visión | Leer la etiqueta y tomar las fotos | Cámara del kit + OpenCV |
-| 3. Datos | Guardar expedientes, visitas y fotos de cada planta | API local (FastAPI) + base de datos local |
-| 4. App web | Vista general, fichas, cronología, comparador | Servida desde Python al navegador |
-| 5. RAG | Responder preguntas con citas sobre el historial | Recuperación de documentos + modelo de lenguaje |
+| 1. Control y navegación | Seguir una ruta validada, detectar fallos/obstáculos y parar de forma segura | `robot-hat`, `picar-x` (SunFounder) detrás de un adaptador propio |
+| 2. Percepción y sensores | Leer marcador, capturar imágenes y registrar ambiente de zona | Cámara + sensores a seleccionar y calibrar |
+| 3. Datos | Guardar expedientes, visitas, mediciones y fotos de cada planta | API local (FastAPI) + base de datos local |
+| 4. Reglas de riesgo | Señalar umbrales o tendencias configurados con evidencia | Reglas Python, datos con unidad, calidad y fecha |
+| 5. App web | Vista general, fichas, alertas, cronología y comparador | Servida desde Python al navegador |
+| 6. RAG | Responder preguntas con citas sobre el historial y especie confirmada | Recuperación de documentos + modelo de lenguaje |
 
 El RAG y la app **nunca** dan órdenes a los motores: solo un proceso controla la tracción.
 
@@ -62,6 +71,8 @@ cada paso: anotarlo en [`docs/sesiones/`](docs/sesiones/) y, si se ha decidido a
 ### Paso 0 — Misión e inventario (D0–D1)
 
 - [ ] Definir el espacio: plano, número de plantas (4–6), estaciones de parada, luz y suelo.
+- [ ] Definir qué variables se medirán (temperatura, humedad relativa, luz y posibles medidas de
+  maceta), su ámbito, unidad, frecuencia y el riesgo que cada una ayuda a detectar.
 - [ ] Definir quién supervisa, criterios de éxito y lo que queda fuera de la V1.
 - [ ] Abrir el kit e inventariar cada pieza; fotografiar la **versión de la Robot HAT** (V4 o V5).
 - [ ] Revisar la etiqueta del **cargador USB-C** (la Pi 5 necesita 5 V / 5 A, 27 W).
@@ -104,27 +115,32 @@ Guía completa: [`docs/Guia_Paso_01_Rufus_PiCarX.md`](docs/Guia_Paso_01_Rufus_Pi
 Antes de que el robot se mueva, construimos la parte de software con fotos hechas a mano:
 
 - [ ] Fichas de 4–6 plantas y fotos manuales de cada una.
-- [ ] Base de datos y API local con el expediente por planta.
-- [ ] App web: vista general, ficha, cronología, comparador.
+- [ ] Base de datos y API local con expediente, mediciones de zona o maceta y calidad del dato.
+- [ ] App web: vista general, ficha, cronología, comparador y alertas que indiquen su evidencia.
 - [ ] RAG con citas, más una batería de preguntas de prueba que incluya casos en los que debe
-  responder «no hay datos».
+  responder «no hay datos» o «no se puede atribuir esta causa».
 
 ### Paso 4 — Cámara y etiquetas (D4)
 
 - [ ] Instalar las librerías de SunFounder y conectar la Robot HAT y la cámara.
 - [ ] Leer etiquetas con la cámara **con el coche quieto y los motores desactivados**.
-- [ ] Fotos repetibles; probar también con etiquetas ilegibles o ausentes.
+- [ ] Fotos repetibles; probar también con etiquetas ilegibles, ausentes o contradictorias.
+- [ ] Evaluar la clasificación de especies solo contra las especies conocidas del invernadero, con
+  confianza, negativos y revisión humana; nunca como única prueba de identidad.
 
 ### Paso 5 — Pruebas de banco (D5)
 
 - [ ] Calibrar servos y motores con las **ruedas en el aire**.
 - [ ] Velocidad limitada, parada física probada y *timeout* que no dependa de Python.
 - [ ] Ensayar fallos: batería baja, cámara desconectada, programa colgado.
+- [ ] Ensayar detección de obstáculo, parada, registro del evento y recuperación únicamente si se
+  ha validado físicamente.
 - [ ] Revisión de seguridad con el agente `robotica-safety-review` antes de habilitar movimiento.
 
 ### Paso 6 — Rondas supervisadas (D6)
 
-- [ ] Recorrido lento en un espacio protegido, siempre con una persona presente.
+- [ ] Recorrido lento y autónomo solo dentro de la ruta validada, en un espacio protegido y con una
+  persona presente.
 - [ ] Registrar cada ronda, fallos y cómo se recuperó.
 
 ---
@@ -204,6 +220,8 @@ Detalle de cada una y en qué paso usarla: [`docs/AGENTES_Y_SKILLS.md`](docs/AGE
 │   ├── Guia_Paso_01_Rufus_PiCarX.md # grabación de la microSD paso a paso
 │   ├── decisiones/                  # ADR: una decisión por archivo
 │   ├── sesiones/                    # resumen y evidencias de cada sesión
+│   │   └── PLANTILLA_SESION.md      # plantilla obligatoria para sesiones/publicaciones
+│   ├── ordenes/                     # protocolo para sesiones y publicaciones a GitHub
 │   └── referencias/                 # guía PDF del curso 26/27
 └── herramientas/agentes_ecc/        # agentes globales de robótica + instalador
 ```
@@ -212,6 +230,7 @@ Detalle de cada una y en qué paso usarla: [`docs/AGENTES_Y_SKILLS.md`](docs/AGE
 
 - **Nunca** subir contraseñas, claves SSH, tokens ni números de serie.
 - Cada decisión importante → un ADR en [`docs/decisiones/`](docs/decisiones/).
-- Cada sesión de trabajo → un resumen en [`docs/sesiones/`](docs/sesiones/).
+- Cada sesión de trabajo → un registro en [`docs/sesiones/`](docs/sesiones/), usando [`PLANTILLA_SESION.md`](docs/sesiones/PLANTILLA_SESION.md).
+- **Cada publicación a GitHub debe incluir su registro de sesión en la misma rama/PR.** Anotar qué se hizo, retos encontrados y cómo se resolvieron, comprobaciones, archivos publicados y el método/nombre con que se publicó (rama, título del commit y del PR, y enlace o identificador cuando exista). Si se desconoce el SHA antes del push, no inventarlo: completarlo después, cuando GitHub lo asigne. Procedimiento: [`docs/ordenes/README.md`](docs/ordenes/README.md).
 - Las copias de la microSD **no** van al repo (pesan GB): a un disco externo.
 - Una rama por tarea y *pull request* a `main`. Commits con prefijo `feat:`, `fix:`, `docs:`, `test:` o `chore:`.
