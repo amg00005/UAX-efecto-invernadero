@@ -14,6 +14,7 @@ El equipo eligió Rufus para grabar Raspberry Pi OS de 64 bits con escritorio. E
 - Trabajar por puertas: misión → inventario/arquitectura → SD/primer arranque y copia → cámara inmóvil → app/datos/RAG con fotos manuales → banco con ruedas elevadas y parada probada → movimiento lento supervisado.
 - Ningún script de ejemplo del fabricante constituye por sí mismo política de seguridad; ante fallo o incertidumbre, tracción inhibida.
 - Registrar decisiones relevantes en `docs/decisiones/` con supuestos, fuentes, pruebas y reversión. Registrar cada sesión y respaldar datos fuera de la SD.
+- Antes de publicar cambios en GitHub, crear o actualizar una entrada en `docs/sesiones/` e incluirla en la misma rama/PR. La entrada explica qué se hizo, retos y solución, comprobaciones, archivos incluidos y cómo se publicó (rama, método, título de commit/PR e identificador/enlace cuando exista). No inventar el SHA/URL antes de que GitHub lo asigne; completarlo al conocerlo. Seguir `docs/ordenes/README.md` y la plantilla de sesión.
 
 ## Orquestación
 

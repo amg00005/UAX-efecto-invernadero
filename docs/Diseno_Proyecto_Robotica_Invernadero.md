@@ -6,7 +6,7 @@
 
 ## 1. Qué vamos a construir
 
-Un **invernadero de pequeña escala con 4–6 plantas identificadas** y estaciones de observación fijas. Un operador inicia una ronda; el PiCar-X recorre una ruta marcada y acotada, se detiene ante cada estación y toma fotografías. Cada visita se vincula a la **planta concreta** (`PL-001`), nunca solo a su especie. La app conserva fichas, imágenes originales, cuidados introducidos por personas, mediciones reales, incidencias y respuestas con fuentes. El RAG utiliza esa memoria y documentos de cultivo seleccionados para responder preguntas sobre una planta.
+Un **invernadero de pequeña escala con 4–6 plantas identificadas** y estaciones de observación fijas. Un operador inicia una ronda; el PiCar-X recorre una ruta marcada y acotada, se detiene ante cada estación, toma fotografías y registra las medidas ambientales de zona que hayan sido instaladas y validadas. Cada visita se vincula a la **planta concreta** (`PL-001`), nunca solo a su especie. La app conserva fichas, imágenes originales, cuidados introducidos por personas, mediciones reales, incidencias, alertas explicables y respuestas con fuentes. El RAG utiliza esa memoria y documentos de cultivo seleccionados para responder preguntas sobre una planta y formular solo hipótesis sustentadas por evidencia.
 
 La primera demostración útil es: «¿Qué cambió en PL-003 desde la última visita?». El sistema enseña dos fotos fechadas, indica si son comparables, recupera el último riego **registrado** y reconoce si faltan medidas de sustrato. Puede proponer una revisión humana; no afirma que una planta no fue regada por falta de registro ni diagnostica una causa solo por color de hoja.
 
@@ -15,12 +15,13 @@ La primera demostración útil es: «¿Qué cambió en PL-003 desde la última v
 | Incluido | Delimitación |
 |---|---|
 | Identidad | Etiqueta QR o marcador con `plant_id` estable, validado contra estación y ficha. Si falla, visita sin asignar. |
-| Movimiento | Ruta señalizada entre unas pocas estaciones; operador presente; parada antes de capturar. Primeras pruebas sin movimiento y luego supervisadas. |
+| Movimiento | Ruta señalizada entre unas pocas estaciones; operador presente; parada antes de capturar y ante obstáculo o sensor inválido. La recuperación o maniobra alternativa exige prueba física previa. |
+| Especie | Clasificación visual limitada a especies conocidas, con confianza y revisión humana. El `plant_id` se confirma por marcador y estación; la especie no lo sustituye. |
 | Imágenes | Original, fecha, estación, posición de cámara, calidad y enlace a la ronda; una segunda captura si la primera es deficiente, dentro de un límite. |
 | Comparación | Dos visitas de la misma planta y punto de vista; descripción como observación revisable, sin promesa de diagnóstico. |
 | App | Inventario, ficha por planta, rondas, comparador de fotos, cuidados, mediciones, alertas, preguntas RAG y salud del robot. |
 | RAG | Recuperación filtrada por planta, tiempo y tipo de fuente; respuesta con referencias navegables y abstención cuando falta evidencia. |
-| Datos ambientales | En V1, registros manuales y, solo si se instala y valida, sensor de **zona**. La humedad de sustrato exige sensor o medida manual de la maceta concreta. |
+| Datos ambientales | Temperatura, humedad relativa y luz de **zona** si se instalan, calibran y validan; se guardan con unidad, calidad, sensor y hora. La humedad de sustrato exige sensor o medida manual de la maceta concreta. |
 
 **Fuera de V1:** navegación libre y SLAM, reconocimiento universal de especies, detección garantizada de todas las plagas, humedad de sustrato deducida de la foto, riego/poda automáticos, circulación con público, conducción por órdenes del chat, teleoperación por Internet, vídeo continuo y app móvil nativa. Audio y altavoz del kit tampoco son necesarios para la misión inicial.
 
