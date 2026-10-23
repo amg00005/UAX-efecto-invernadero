@@ -25,21 +25,23 @@ operativa, esquemas visuales y norma obligatoria de registro de sesiones.
 | Se podía confundir el contenido anunciado del kit con piezas montadas, software instalado o hardware validado. | Se contrastaron inventario, fotos y perfiles ECC de arquitectura, hardware, operaciones, seguridad, app/datos, RAG, visión e integración PiCar-X. | Se marcaron capacidades como anunciadas, propuestas, pendientes o bloqueadas; no se afirman instalación ni movimiento. |
 | La arquitectura pedía diagramas de procesos, ciclos y scripts concretos sin empezar el código. | Se revisaron las puertas D0–D6 y los nombres de herramientas documentados. | Se añadieron contratos y flujos conceptuales; los `.py` y `.sh` se indican como propuestos/no existentes. |
 | Había trabajo acumulado sin un registro único para acompañar su publicación. | Se inspeccionó el estado local y los documentos de sesiones existentes. | Se crea esta sesión para el paquete completo y cada publicación futura deberá incluir su propia entrada. |
-| La conexión directa al remoto no está disponible en este entorno. La app GitHub conectada no devuelve este repo privado. | `git ls-remote origin` falló por conexión a `github.com:443`; el conector respondió 404 para el repositorio privado. | No se afirma que se haya subido. Se intentará el canal Git autorizado; si sigue bloqueado, se informará sin recurrir a un push directo no verificable. |
+| La conexión directa al remoto no estaba disponible con permisos normales y la app GitHub conectada no devolvió este repo privado. | `git ls-remote origin` falló por conexión a `github.com:443`; el conector respondió 404. | Con el permiso elevado aprobado se creó y publicó una rama Git; el PR a `main` queda pendiente de confirmación en la interfaz. |
 
 ## Verificación y evidencia
 
 - Se validó el XML de las 12 láminas SVG.
 - Se comprobaron enlaces locales del índice de esquemas y documentos añadidos.
 - `git diff --check` no informó errores en los archivos de texto comprobados.
-- Se observó que el nombre de rama local inicial era `main` y que `origin/main` apuntaba al mismo commit base (`da4639b`). No se hicieron commits ni push durante esa inspección.
+- Base comprobada en el repositorio local: `origin/main` y `main` apuntaban al commit `da4639b` antes de abrir la rama de tarea.
+- Rama `docs/diseno-y-registro-de-sesiones` publicada en `origin` mediante `git push --set-upstream`; no se modificó `main`.
+- Commit publicado del paquete: `25b3f19defee1644ff1b97c6d35e321fb77d155b`.
 - Revisión de secretos pendiente de repetir sobre el conjunto exacto que se vaya a subir justo antes del commit.
 
 ## Pendientes y límites
 
 - No ejecutar movimiento, instalar software, grabar SD ni cablear hardware desde esta sesión.
-- Esta publicación requiere rama de tarea y PR a `main`, de acuerdo con las normas del repositorio.
-- El SHA del commit, número/enlace del PR y fecha efectiva de publicación se completarán solo cuando GitHub los asigne y la subida se confirme.
+- El PR a `main` requiere confirmación antes de enviarse desde la interfaz de GitHub.
+- Una vez creado, añadir su número y enlace a la identificación del PR; no mezclar ni publicar directamente en `main`.
 
 ## Archivos incluidos en la publicación
 
@@ -50,10 +52,13 @@ operativa, esquemas visuales y norma obligatoria de registro de sesiones.
 
 ## Identificación de publicación a GitHub
 
-- Estado: **Pendiente — no publicado**
-- Rama de trabajo prevista: `docs/diseno-y-registro-de-sesiones`
+- Estado: **Rama publicada; PR pendiente de confirmación**
+- Rama de trabajo: `docs/diseno-y-registro-de-sesiones`
 - Rama destino: `main`
-- Método: pull request (pendiente de conexión al remoto)
-- Título previsto de commit: `docs: add robot design diagrams and session records`
+- Método: `git push --set-upstream origin docs/diseno-y-registro-de-sesiones`; no hubo push directo a `main`.
+- Título de commit publicado: `docs: add robot design diagrams and session records`
+- SHA publicado: `25b3f19defee1644ff1b97c6d35e321fb77d155b`
 - Título previsto del PR: `docs: add robot architecture and publication records`
-- Número/URL del PR y SHA: pendientes; no se inventan.
+- PR nº / URL: pendientes hasta la confirmación y creación. GitHub ofreció el formulario:
+  https://github.com/amg00005/UAX-efecto-invernadero/pull/new/docs/diseno-y-registro-de-sesiones
+- Fecha de publicación de la rama: 2026-10-23.
