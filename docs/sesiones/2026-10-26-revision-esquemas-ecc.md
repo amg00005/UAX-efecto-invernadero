@@ -56,12 +56,12 @@ movimiento y mejorar los diagramas visuales usando solo hardware anunciado o ver
 
 ## Identificación de publicación a GitHub
 
-- Estado: Pendiente — no publicado
+- Estado: Publicado en PR abierto (pendiente de revisión/merge)
 - Rama de trabajo: `docs/revision-esquemas-ecc`
 - Rama destino: `main`
 - Método: pull request
 - Título del commit: `docs(esquemas): mejora diagramas y puertas ECC`
 - Título del PR: `docs(esquemas): mejora diagramas y puertas ECC`
-- PR nº / URL: Pendiente — no publicado
-- Commit SHA o URL del commit (rellenar cuando GitHub lo asigne): Pendiente — no publicado
-- Fecha de publicación: Pendiente — no publicado
+- PR nº / URL: [#2](https://github.com/amg00005/UAX-efecto-invernadero/pull/2)
+- Commit SHA o URL del commit (rellenar cuando GitHub lo asigne): `b000eb308eaceaa901b57ebb678657fc68d5961c`
+- Fecha de publicación: 2026-10-26
