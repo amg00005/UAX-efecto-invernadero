@@ -4,19 +4,21 @@
 
 ## Matriz de instrumentación
 
-| Variable/función | Disponible según hoja/foto | Qué mide y dónde | Recomendación |
+| Variable/función | Estado de evidencia | Qué mide y dónde | Recomendación / bloqueo de interfaz |
 |---|---|---|---|
-| Seguimiento de línea/suelo | Módulo de grises de 3 canales anunciado | Contraste bajo el coche; no es odometría ni detector de desnivel validado | Usar como guiado en pista con contraste; ensayar suelo real |
-| Obstáculo frontal | Ultrasonido anunciado | Distancia frontal solo dentro de cobertura/rango que se midan | Mantener como ayuda; considerar ToF frontal/laterales o bumpers tras analizar puntos ciegos |
-| Imagen | Cámara pan/tilt anunciada; modelo/cable no confirmados | Apariencia/identidad/estado visible | Confirmar módulo/cable CSI de Pi5, FOV y montaje; marcador por ejemplar |
+| Seguimiento de línea/suelo | Hoja del kit lo anuncia; pieza no inspeccionada | Contraste bajo el coche; no es odometría ni detector de desnivel validado | Usar como guiado solo tras inventario y ensayo; pinout/interfaz dependen de HAT real |
+| Obstáculo frontal | Hoja del kit lo anuncia; pieza no inspeccionada | Distancia frontal solo dentro de cobertura/rango que se midan | Mantener como ayuda; estudiar puntos ciegos. No da seguridad omnidireccional |
+| Imagen | Kit/hoja anuncian cámara pan/tilt; módulo y cable reales no inspeccionados | Apariencia/identidad/estado visible | Identificar módulo, sensor, cable/extremos (CSI 15/22 según piezas), orientación, FOV y montaje; no conectar en vivo |
 | Temperatura + humedad relativa de aire | No aparece sensor dedicado confirmado | Ambiente de zona | Comprar módulo digital combinado I²C de fabricante con ficha (p. ej. SHT31/35 breakout); ubicación protegida de sol, rocío y calor de Pi |
 | Luz | No aparece sensor de luz confirmado | Iluminancia ambiental en punto/orientación | Añadir luxómetro digital si el objetivo es luz ambiental; si se requiere luz fotosintética, sensor PAR/PPFD, pues lux no equivale a PAR |
 | Humedad de sustrato | No aparece sensor confirmado | Una maceta concreta | Opcional por planta prioritaria; sensor capacitivo con interfaz compatible y calibración por sustrato. No reutilizar lectura de zona |
 | Temperatura de hoja/sustrato | No aparece | Superficie o sustrato concreto | No comprar inicialmente salvo pregunta de investigación que lo justifique |
 
-Las recomendaciones de producto son clases de componente, no autorización de cableado. Antes de
-comprar/conectar: revisar datasheet, dirección/bus, rango lógico, consumo, ADC disponible, conectores,
-calibración, protección ambiental y compatibilidad con revisión HAT real.
+Las recomendaciones son opciones, no BOM aprobada ni compra autorizada. No fijar pin/cable ni comprar
+por interfaz asumida. Antes de comprar/conectar: identificar revisión HAT; revisar datasheet, bus,
+dirección, niveles lógicos, consumo, ADC, conector, calibración, protección ambiental y compatibilidad.
+Registrar por candidato estado `IDEA` → `INTERFAZ_VERIFICADA` → `APROBADO_D1` → `COMPRADO` → `VALIDADO`;
+no avanzar estados por inferencia desde la caja o guía.
 
 ## Orden de compra sugerido
 

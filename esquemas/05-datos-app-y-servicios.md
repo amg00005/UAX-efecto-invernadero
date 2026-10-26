@@ -17,14 +17,18 @@
 | `Answer` | consulta, `plant_id`, evidencias, citas, abstención, modelo/versión | Respuesta reproducible, no acciona |
 | `RobotEvent` | estado, sensor, obstáculo/fallo, hora, recuperación | Registro local aun si falla conectividad |
 
-## App propuesta
+## App propuesta (framework pendiente)
+
+No se ha elegido entre UI de página única y separación UI/API, ni entre Streamlit, FastAPI u otra
+opción Python. Resolverlo mediante ADR cuando estén claros usuarios, acceso local/remoto, autenticación,
+escrituras concurrentes, requisitos de privacidad y operación. No implementar dos stacks en paralelo.
 
 1. **Resumen del invernadero:** plantas que requieren revisión, frescura de sensores, última ronda y salud del robot.
 2. **Ficha por planta:** especie y certeza, estación actual, fotos, medidas vinculables, cuidados y eventos.
 3. **Comparador:** fotos originales lado a lado, calidad/comparabilidad y anotaciones revisables.
 4. **Alertas:** regla, variable/valor/unidad/ventana, ámbito, antigüedad, evidencia y acción humana sugerida.
 5. **Consulta RAG:** respuesta, citas navegables, datos ausentes/contradictorios, nivel de certeza y abstención.
-6. **Rondas e incidencias:** inicio autorizado, estado, parada y causa; sin control crudo de PWM/velocidad/GPIO.
+6. **Rondas e incidencias (solo futura fase D5+):** mostrar estado, parada y causa; no iniciar ni controlar movimiento desde D3 ni desde API genérica. Sin PWM/velocidad/GPIO.
 7. **Configuración curada:** plantas, asignaciones y fuentes; cambios auditados.
 
 ## Servicios Python y Bash
@@ -37,5 +41,14 @@ Bash futuro: preflight no actuante, comprobación de sensores/cámara, exportaci
 corpus, arranque de app/RAG, backup y restore test. Scripts verifican entorno, fijan cwd, registran
 resultado y fallan de forma explícita. Nunca aceptar shell desde la app/RAG.
 
-La primera implementación de interfaz no debe decidir ubicación ni modelo generativo a ciegas:
-probar API local simple con pocos usuarios y añadir servicios solo si se necesita separar procesos.
+La decisión de stack y procesos se mantiene abierta hasta definir requisitos; la fase D3 es app/datos
+manuales sin HAT. Añadir servicio separado solo si un ADR y pruebas lo justifican.
+
+## Campos compartidos del contrato lógico (propuesta no implementada)
+
+Todo evento/medida: `schema_version`, `event_id`, `request_id` (si aplica), origen, fecha UTC,
+calidad y procedencia. Una medición añade valor, unidad, `scope` (`zone`/`plant_pot`), `sensor_id`,
+`location_id`, calibración y hora monotónica de adquisición. Imagen: original/hash inmutable, visita,
+estación, cámara, captura, orientación, calidad y versiones de procesamiento. Identidad no resuelta se
+representa como `UNKNOWN`/`REVIEW`; ausente no equivale a negativo. Las correcciones son eventos nuevos
+ligados al original, no reemplazo silencioso.

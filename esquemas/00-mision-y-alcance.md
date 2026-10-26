@@ -48,6 +48,6 @@ movimiento ordenado por RAG/chat; funcionamiento autónomo sin operador; circula
 
 ## Secuencia de desarrollo
 
-Diseño e inventario → sistema base y copia restaurable → datos/app/RAG con datos manuales → sensores
-ambientales estacionarios → cámara inmóvil y visión → navegación con ruedas elevadas → ensayo
-supervisado en recinto protegido.
+Diseño e inventario → sistema base aislado sin HAT → datos/app/RAG con datos manuales y sensores
+estacionarios validados → cámara fija/inmóvil → banco con ruedas elevadas tras cerrar D1 → ensayo
+supervisado en recinto protegido. No hay movimiento autorizado en la fase actual.

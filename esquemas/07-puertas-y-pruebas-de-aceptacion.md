@@ -6,10 +6,10 @@
 |---|---|---|
 | D0 misión | Misión, plantas, preguntas y recinto | Plano acotado, usuario/operador, 4–6 plantas, condiciones y métricas acordados |
 | D1 inventario | Componentes, sensores, energía, térmica y espacio | Fotos/etiquetas, HAT/fw y compatibilidad de cada sensor; circuito/paro entendidos |
-| D2 base | Sistema y recuperación | SD verificada, primer boot sin HAT/motores y copia restaurable |
-| D3 datos/app/RAG | Datos manuales y reglas | Identidad, unidades/ámbito, citas correctas, alertas justificables y abstenciones |
-| D4 percepción | Cámara/QR/especies | Dataset de cada especie real con negativos; imágenes comparables y desconocido explícito |
-| D5 banco | Actuación aislada | Ruedas elevadas, corte físico y timeout probados ante proceso muerto/reset/sensor inválido |
+| D2 base | Sistema y recuperación, sin HAT ni actuadores | SD verificada, primer boot aislado y copia restaurable |
+| D3 datos/app/RAG | Datos manuales y reglas, sin acceso a HAT | Identidad, unidades/ámbito, citas correctas, alertas justificables y abstenciones |
+| D4 percepción | Cámara fija/inmóvil con tracción físicamente inhibida o desconectada | Dataset de cada especie real con negativos; imágenes comparables y desconocido explícito |
+| D5 banco | Actuación aislada, solo después de aprobar D1 | Ruedas elevadas, corte independiente y realimentación/criterio de parada probados ante proceso muerto/reset/sensor inválido |
 | D6 ruta | Ronda acotada | Recinto protegido, operador presente, segmentos cortos, obstáculos representativos y recuperación registrada |
 
 ## Pruebas de decisión
@@ -43,3 +43,18 @@
 
 **Decisión de seguridad actual: BLOQUEA movimiento** hasta completar D5 y ensayos D6. Los agentes
 ECC usados en esta ronda fueron consultivos y de solo lectura; su trabajo no valida hardware.
+
+## Requisitos de evidencia para D5/D6
+
+- Distinguir `STOP_REQUESTED` (orden), `ACTUATION_INHIBITED` (salida inhibida con evidencia) y
+  `IMMOBILITY_VERIFIED` (solo con realimentación independiente demostrada); si no existe método,
+  reportar `UNKNOWN`. Ningún acuse de software prueba que las ruedas dejaron de moverse.
+- Inyectar congelación/muerte de proceso, pérdida de latido, reinicio, sensor congelado y desconexión;
+  medir el movimiento residual y el corte real. Determinar tiempos/umbrales a partir de esos ensayos,
+  no fijarlos por intuición. El paro físico no debe esperar telemetría.
+- Incluir pérdida de red/IPC, cámara, almacenamiento lleno/lento y base bloqueada. La app/RAG no
+  participan en la parada; reconectar no reanuda una orden ni ronda antigua.
+- Probar intrusión humana, objetos frontales/laterales/bajos, pérdida de línea y bordes/agua/mangueras
+  representativos; dibujar exclusiones/puntos ciegos y no circular en zonas sin cobertura/protección.
+- Registrar SoC, HAT/reguladores, batería y motores como dominios térmicos separados. Umbrales y
+  tiempo de ensayo se fijan solo con manuales de la revisión real y aprobación D1.

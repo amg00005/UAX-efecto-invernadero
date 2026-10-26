@@ -11,10 +11,12 @@ la HAT, el regulador, la batería o los motores estén dentro de sus límites.
 
 Hasta completar D1 se aplican estas reglas:
 
-1. No se conecta una batería, fuente ni cargador cuya etiqueta, polaridad,
-   conector, revisión y esquema de alimentación no estén identificados. Nunca se
-   alimenta simultáneamente por USB-C y por la HAT sin un esquema de la revisión
-   concreta que lo autorice.
+1. No se conecta batería, fuente ni cargador sin etiqueta, polaridad, conector,
+   revisión y esquema identificados. Se distingue (a) alimentar la Pi por su USB-C
+   mientras otra ruta alimenta HAT/header, de (b) usar/cargar la HAT por su propio
+   USB-C. No hacer (a) sin esquema explícito de la revisión real; (b) solo según el
+   manual exacto del SKU. La documentación general de PiCar-X y las revisiones de
+   Robot HAT no se mezclan para elegir tensión ni pack.
 2. La Pi 5 se ensaya inicialmente sin motores ni servos habilitados, sobre una
    superficie no inflamable, seca, ventilada y visible para el operador. No se
    cubren las rejillas, el disipador ni el ventilador; tampoco se coloca junto a
@@ -34,12 +36,14 @@ Hasta completar D1 se aplican estas reglas:
 
 ## Hechos de partida
 
-- Raspberry Pi especifica la Pi 5 para 0–70 °C de temperatura de operación y
-  alimentación de 5 V/5 A por USB-C con Power Delivery. Una fuente de 3 A limita
-  el presupuesto USB; no debe tratarse como equivalente a una fuente de 5 A.
-- El firmware reduce rendimiento al acercarse a la zona de limitación térmica;
-  llegar a ese mecanismo confirma que el diseño térmico debe corregirse, no que
-  la prueba sea aceptable.
+- La cifra 0–70 °C de la ficha de Pi 5 es temperatura ambiente de operación; no es
+  el umbral térmico del SoC ni un límite para HAT/batería/motores. Raspberry Pi
+  documenta limitación progresiva del SoC en torno a 80–85 °C y protección a
+  85 °C. No usar esos umbrales como objetivo normal ni extrapolarlos a otros
+  componentes. El diseño debe mantener margen sin throttling durante la carga real.
+- La recomendación genérica de alimentación de Pi 5 no verifica la fuente que
+  tenemos ni resuelve la topología de la HAT. El presupuesto USB disponible depende
+  del suministro/configuración; se comprobará para el conjunto y modo real.
 - La revisión de Robot HAT, la fuente, el pack de batería y la solución de
   refrigeración del equipo todavía no están identificadas. Por ello no se fijan
   valores propios de tensión, corriente, temperatura, velocidad o tiempo de
@@ -78,6 +82,6 @@ físico por un botón de la interfaz, un script ni una orden de un modelo.
 ## Fuentes
 
 - Raspberry Pi, [especificación de Raspberry Pi 5](https://pip-assets.raspberrypi.com/categories/892-raspberry-pi-5/documents/RP-008348-DS-4-raspberry-pi-5-product-brief.pdf): temperatura de operación y alimentación.
-- Raspberry Pi, [hardware: refrigeración, monitorización y alimentación](https://www.raspberrypi.com/documentation/hardware/displays/raspberry-pi-5.html): ventilador, presupuesto USB y lectura de temperatura.
-- Raspberry Pi, [configuración: límite térmico](https://www.raspberrypi.com/documentation/computers/config_txt.html): comportamiento de limitación térmica.
-- SunFounder, [Robot HAT del PiCar-X](https://docs.sunfounder.com/projects/picar-x-v20/en/latest/hardware/cpn_robot_hat.html): contraste pendiente con la revisión física instalada.
+- Raspberry Pi, [hardware: refrigeración, monitorización y alimentación](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html): ventilador, presupuesto USB y gestión térmica.
+- Raspberry Pi, [configuración: límite térmico](https://www.raspberrypi.com/documentation/computers/config_txt.html): configuración/monitorización; contrastar comportamiento SoC con ficha de Pi 5.
+- SunFounder, [Robot HAT del PiCar-X](https://docs.sunfounder.com/projects/picar-x-v20/en/latest/hardware/cpn_robot_hat.html), [Robot HAT V4](https://docs.sunfounder.com/projects/robot-hat-v4/en/stable/hardware_introduction.html) y [Robot HAT V5](https://docs.sunfounder.com/projects/robot-hat-v4/en/latest/robot_hat_v5/features.html): la información de tensión varía por producto/revisión. Ninguno se asigna al equipo hasta identificar la placa física y confirmar su SKU/manual.

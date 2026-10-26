@@ -32,6 +32,14 @@ resuelve. Cada entidad conserva procedencia/hora UTC; lecturas también instante
 unidad, ámbito (`zone` o `plant_pot`), calidad, sensor/ubicación/calibración; eventos humanos y
 automáticos se diferencian. La asignación estación-planta es temporal, no una verdad permanente.
 
+Contrato lógico común aún no implementado: cada evento/medida lleva `schema_version`, `event_id`,
+`request_id` cuando procede, `observed_at_utc`, origen (`human`/`device`/`derived`), calidad
+(`VALID`/`STALE`/`INVALID`/`UNKNOWN`/`REVIEW`), ámbito y procedencia. Medidas añaden `value`, `unit`,
+`sensor_id`, `location_id`, calibración y tiempo monotónico de adquisición. Datos ausentes son
+ausentes, no cero/negativo. `plant_id` y `species_id` son distintos y pueden quedar sin resolver.
+Las imágenes originales son inmutables; correcciones/anotaciones son eventos nuevos ligados al hash
+del original. Un cambio futuro del esquema requiere migración/versionado explícitos.
+
 `repository.py` es un contrato único en la app monoproceso; si se escinde otro proceso más adelante,
 un API/cola local será el único escritor de SQLite con transacciones, claves de idempotencia,
 migraciones y manejo explícito de `DB locked`/disco lleno. No permitir que varios procesos abran
@@ -50,8 +58,9 @@ copias escritoras de la DB ni que app/RAG borren datos sin evento auditable.
    tracción inhibida/desconectada → captura manual → validar calidad e identidad explícita
    (`plant_id`, `species_id` y `station_id` son distintos) → guardar original y metadatos → revisión.
    No se presupone cámara montada ni captura automática desde una estación.
-   **Futuro D6:** una parada validada de robotd más confirmación de inmovilidad y planta permitirá
-   encolar un job; guardar foto nunca autoriza el siguiente segmento.
+   **Futuro D6:** `STOP_REQUESTED` no equivale a parada física. Solo una fuente de evidencia
+   independiente validada permite declarar `IMMOBILITY_VERIFIED`; si no existe, estado `UNKNOWN`.
+   Capturar/guardar foto nunca autoriza el siguiente segmento.
 4. **RAG:** petición humana con `plant_id` explícito → filtrar datos por ejemplar, vigencia y
    procedencia → recuperar eventos, fotos comparables, medidas con ámbito `zone`/`plant_pot` y corpus
    botánico versionado → validar que cada cita resuelve a evidencia recuperada y vigente → presentar
@@ -92,11 +101,12 @@ revisión. No asumir `systemd`, venv, servicios, rutas o paquetes presentes ante
 
 ## Puertas de construcción
 
-- **D2:** OS, primer arranque aislado, mediciones base y respaldo verificado.
+- **D2:** OS, primer arranque aislado sin HAT ni actuadores, mediciones base y respaldo verificado.
 - **D3:** app/datos/reglas/RAG con datos manuales; sin motores ni acceso HAT.
-- **D4:** cámara fija e inspección de imágenes; sin motores.
-- **D5:** HAT identificada, prueba en banco con ruedas elevadas; corte físico y timeout independientes
-  probados ante bloqueo, muerte, reset y pérdida de sensor. Un latido de software no basta.
+- **D4:** cámara fija e inspección manual de imágenes, tracción físicamente inhibida/desconectada.
+- **D5:** HAT identificada y D1 cerrado, prueba en banco con ruedas elevadas; corte físico y timeout
+  independientes probados ante bloqueo, muerte, reset y pérdida de sensor. Medir movimiento residual;
+  software no puede confirmar su propia parada. Un latido de software no basta.
 - **D6:** recorrido corto supervisado tras medir cobertura, holguras y distancia de parada.
 
 ### Criterios observables antes de aceptar la implementación

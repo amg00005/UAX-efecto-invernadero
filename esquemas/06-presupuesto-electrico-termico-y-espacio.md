@@ -3,7 +3,7 @@
 **Sin cifras de diseño todavía:** no se han leído etiquetas de fuente/batería ni la revisión física de
 la HAT. Los valores de una caja o de otra revisión no certifican este conjunto.
 
-## Árbol de consumidores a documentar
+## Mapa funcional (no es un esquema eléctrico)
 
 ```text
 Fuente de banco / batería (modelo, química y protección: pendiente)
@@ -19,9 +19,27 @@ Fuente de banco / batería (modelo, química y protección: pendiente)
     └── ultrasonido / módulo de grises
 ```
 
-Este dibujo indica funciones, no cableado eléctrico ni fuentes en paralelo. No conectar Pi por USB-C
-y HAT a la vez hasta tener documentación explícita de la revisión. Diferenciar corriente lógica,
-picos de motor, batería y conversión 5 V; medir en puntos definidos tras identificar la placa.
+Este dibujo indica funciones, no cableado eléctrico ni fuentes en paralelo. Hay dos casos distintos
+que no deben confundirse: alimentar la Pi por su USB-C mientras otra ruta alimenta la HAT/header, y
+usar/cargar la HAT por su propio puerto USB-C. No conectar la Pi por USB-C y HAT/header a la vez sin
+esquema explícito de la revisión identificada. El puerto USB-C de la HAT solo se usa según el manual
+exacto de esa placa. La documentación de PiCar-X y de revisiones Robot HAT no es uniforme en
+tensiones: **no seleccionar batería, cargador ni cableado hasta identificar SKU/revisión y confirmar
+el manual aplicable**. Diferenciar corriente lógica, picos de motor, batería y conversión; medir
+después de identificar la placa.
+
+## Dominios térmicos independientes
+
+| Zona | Evidencia/telemetría prevista | Límite actual |
+|---|---|---|
+| SoC Raspberry Pi | Temperatura y estado de limitación que exponga el sistema | No representa temperatura de HAT, batería o motores. |
+| Robot HAT/reguladores | Identificación e inspección; medición externa solo con método definido | No hay lectura confirmada ni límite de la revisión real. |
+| Batería/cables | Etiqueta, protección, inspección y medida externa aprobada | Química, límites y ubicación pendientes. |
+| Motores/servos | Carga y temperatura externa en ensayo D5 | No inferir de la lectura del SoC. |
+
+La protección/limitación térmica del SoC no es un objetivo de operación ni un umbral seguro para
+otros componentes. El paro de actuación debe ocurrir por mecanismo validado antes de depender de
+registro o notificación.
 
 ## Verificación térmica
 
@@ -43,6 +61,8 @@ picos de motor, batería y conversión 5 V; medir en puntos definidos tras ident
 
 ## Lista de evidencia D1
 
-Fotos legibles de la serigrafía HAT por ambas caras, etiquetas de fuente/cargador y pack, conectores,
-cámara y cable, Pi y refrigeración; inventario pieza a pieza; identificación del firmware; esquema de
-alimentación/corte; datos del recinto. Mantener serie/credenciales fuera del repositorio.
+Fotos legibles de ambas caras/serigrafía HAT, etiqueta de pack y cargador (sin publicar números de
+serie), conectores, módulo de cámara y ambos extremos del cable, revisión Pi y refrigeración; inventario
+pieza a pieza; identificación del firmware mediante procedimiento oficial; esquema de alimentación/
+corte; datos del recinto. Mantener serie/credenciales fuera del repositorio. No conectar/desconectar
+cámara con el sistema energizado.

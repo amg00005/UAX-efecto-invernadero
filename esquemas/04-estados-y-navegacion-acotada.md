@@ -12,18 +12,26 @@ stateDiagram-v2
   PRECHECK --> FALLO_ENCLAVADO: cualquier precondición falla
   LISTO --> TRAMO: rearme explícito + segmento conocido
   TRAMO --> PARADA_ESTACION: estación confirmada
-  PARADA_ESTACION --> LISTO: foto/datos guardados; continuar permitido
+  PARADA_ESTACION --> ESPERA_OPERADOR: captura finalizada o fallida
+  ESPERA_OPERADOR --> TRAMO: nueva autorización humana + request_id + ruta/segmento vigente + TTL monotónico
+  ESPERA_OPERADOR --> INHIBIDO: cancelar ronda
   TRAMO --> FALLO_ENCLAVADO: obstáculo, línea perdida, dato crítico inválido
   TRAMO --> FALLO_ENCLAVADO: timeout, proceso, energía o térmica anómalos
   PARADA_ESTACION --> FALLO_ENCLAVADO: cámara necesaria no disponible
-  FALLO_ENCLAVADO --> PRECHECK: inspección humana + rearme manual
+  FALLO_ENCLAVADO --> PRECHECK: causa inspeccionada + rearme manual explícito
   FALLO_ENCLAVADO --> PARO_FISICO: corte físico accionado
-  PARO_FISICO --> PRECHECK: causa corregida + rearme físico/manual
+  PARO_FISICO --> INHIBIDO: causa corregida + rearme físico/manual + nuevo precheck
 ```
+
+La captura nunca rearma ni libera el siguiente tramo. `STOP_REQUESTED` solo significa que el
+software pidió parar; `ACTUATION_INHIBITED` requiere evidencia del mecanismo de inhibición; la
+inmovilidad física se informa como `IMMOBILITY_VERIFIED` únicamente si existe realimentación
+independiente validada. Sin ese medio, el estado es `UNKNOWN`, no “parada confirmada”. El umbral/TTL
+y el método de realimentación quedan pendientes de identificación y ensayo D5.
 
 ## Respuesta inicial ante obstáculo
 
-1. Desenergizar/parar la actuación por el mecanismo validado; enclavar motivo y hora.
+1. Activar el mecanismo de parada/corte validado y enclavar motivo y hora; no esperar a red, cámara o logs.
 2. Registrar evento localmente; si hay red, avisar a la app. La red no participa en la parada.
 3. No retroceder, girar alrededor ni reanudar con una orden antigua de forma automática.
 4. El operador inspecciona; puede cancelar la ronda o rearmar una ruta revisada.

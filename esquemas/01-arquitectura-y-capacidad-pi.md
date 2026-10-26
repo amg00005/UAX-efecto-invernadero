@@ -11,8 +11,8 @@ flowchart LR
     CAM[Cámara] --> VIS[Captura y visión Python]
     ING --> DOM[Modelo de eventos y reglas de riesgo]
     VIS --> DOM
-    CTRL[Control determinista Python] --> HAT[Adaptador Robot HAT]
-    SAFE[Corte físico / timeout hardware] -. independiente de Python .-> HAT
+    CTRL[FUTURO D5+ · control determinista Python] --> HAT[Adaptador Robot HAT]
+    SAFE[Requisito por diseñar · corte/timeout independiente] -. no representa circuito real .-> HAT
     DOM --> DB[(SQLite + índice textual)]
     DOM --> IMG[(Fotos originales y derivados)]
     DB --> RET[Recuperación por planta y fechas]
@@ -32,7 +32,7 @@ flowchart LR
 |---|---|---|
 | Lectura periódica de unos pocos sensores | Adecuada | Frecuencia baja; driver y bus dependen de sensores/revisión real |
 | Captura de fotografías y marcador/QR | Adecuada por etapas | Validar cámara/cable; captura en parada |
-| App local, API Python, SQLite y reglas | Adecuada | Limitar escritura, tamaño de imágenes y acceso de red |
+| App Python, SQLite y reglas | Adecuada para prototipo por etapas | Framework/proceso UI/API pendiente de ADR; limitar escritura, imágenes y acceso de red |
 | Comparación visual clásica / clasificación pequeña | Posible | Dataset acotado; medir latencia, RAM y temperatura sostenida |
 | Detección continua de objetos/vídeo | No baseline | Exigiría medir aceleración, fps, calor, energía y cobertura; el kit no promete ello |
 | Entrenamiento de visión profunda | Fuera de la Pi como flujo normal | Preparar/entrenar en PC; ejecutar modelo cuantizado solo tras benchmark |
@@ -55,7 +55,7 @@ Todo código propio en Python y Bash:
 - `risk`: reglas explícitas por cultivo y datos vigentes.
 - `data`: SQLite, originales, hashes, exportación y retención.
 - `rag`: recuperación, citas, comparación de evidencias y generador desacoplado.
-- `app`: pantallas y solicitudes de ronda; sin PWM/GPIO/shell.
+- `app`: D3 pantallas y datos; una futura solicitud de ronda queda bloqueada hasta D5/D6. Sin PWM/GPIO/shell.
 - `ops`: registro, preflight, salud, copia y restauración.
 
 Los `.sh` serán lanzadores reproducibles (por ejemplo `00_preflight.sh`, `01_sensors_check.sh`,

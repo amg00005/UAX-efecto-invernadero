@@ -40,7 +40,7 @@ plantas, ni moverse sin una persona supervisando.
 
 | Pieza | Detalle |
 |-------|---------|
-| Robot | Kit SunFounder **PiCar-X** (chasis, Robot HAT, 2 motores, 3 servos, cámara, ultrasonidos, sensores de suelo) |
+| Robot | Caja/hoja SunFounder **PiCar-X** anuncia chasis, Robot HAT, 2 motores, 3 servos, cámara, ultrasonidos y sensores de suelo; contenido/revisión no inventariados aún |
 | Ordenador | **Raspberry Pi 5, 16 GB** |
 | Almacenamiento | microSD Kingston **64 GB** |
 | Sistema | **Raspberry Pi OS 64-bit** con escritorio (Debian Trixie), grabado con **Rufus** |
@@ -52,9 +52,9 @@ plantas, ni moverse sin una persona supervisando.
 |------|----------|---------------------|
 | 1. Control y navegación | Seguir una ruta validada, detectar fallos/obstáculos y parar de forma segura | `robot-hat`, `picar-x` (SunFounder) detrás de un adaptador propio |
 | 2. Percepción y sensores | Leer marcador, capturar imágenes y registrar ambiente de zona | Cámara + sensores a seleccionar y calibrar |
-| 3. Datos | Guardar expedientes, visitas, mediciones y fotos de cada planta | API local (FastAPI) + base de datos local |
+| 3. Datos | Guardar expedientes, visitas, mediciones y fotos de cada planta | Python + base local; elección UI/API pendiente de ADR y requisitos |
 | 4. Reglas de riesgo | Señalar umbrales o tendencias configurados con evidencia | Reglas Python, datos con unidad, calidad y fecha |
-| 5. App web | Vista general, fichas, alertas, cronología y comparador | Servida desde Python al navegador |
+| 5. App web | Vista general, fichas, alertas, cronología y comparador | Servida desde Python al navegador; framework pendiente |
 | 6. RAG | Responder preguntas con citas sobre el historial y especie confirmada | Recuperación de documentos + modelo de lenguaje |
 
 El RAG y la app **nunca** dan órdenes a los motores: solo un proceso controla la tracción.
@@ -75,7 +75,7 @@ cada paso: anotarlo en [`docs/sesiones/`](docs/sesiones/) y, si se ha decidido a
   maceta), su ámbito, unidad, frecuencia y el riesgo que cada una ayuda a detectar.
 - [ ] Definir quién supervisa, criterios de éxito y lo que queda fuera de la V1.
 - [ ] Abrir el kit e inventariar cada pieza; fotografiar la **versión de la Robot HAT** (V4 o V5).
-- [ ] Revisar la etiqueta del **cargador USB-C** (la Pi 5 necesita 5 V / 5 A, 27 W).
+- [ ] Revisar la etiqueta del cargador y contrastarla con el manual oficial aplicable a la Pi y con la ruta real. La recomendación genérica de Pi 5 no identifica la fuente del equipo ni autoriza alimentación conjunta con HAT.
 - [ ] Comprobar batería, cable de cámara (22 pines para Pi 5) y refrigeración (*Active Cooler*).
 - [ ] Decidir cómo se corta la potencia de los motores en caso de fallo.
 
@@ -101,7 +101,7 @@ Guía completa: [`docs/Guia_Paso_01_Rufus_PiCarX.md`](docs/Guia_Paso_01_Rufus_Pi
 
 ### Paso 2 — Primer arranque y acceso remoto (D2)
 
-- [ ] Insertar la microSD en la Pi 5 (contactos hacia la placa). **Sin Robot HAT ni motores.**
+- [ ] Insertar la microSD en la Pi 5 (contactos hacia la placa). **Sin Robot HAT ni actuadores.**
 - [ ] Conectar monitor (micro-HDMI), teclado, ratón y, al final, la fuente USB-C.
 - [ ] En el asistente: idioma y región España/Madrid, teclado español, Wi-Fi, **usuario y contraseña
   propios** (no existe el usuario `pi` por defecto) y nombre del equipo.
@@ -122,7 +122,7 @@ Antes de que el robot se mueva, construimos la parte de software con fotos hecha
 
 ### Paso 4 — Cámara y etiquetas (D4)
 
-- [ ] Instalar las librerías de SunFounder y conectar la Robot HAT y la cámara.
+- [ ] Identificar módulo/cable de cámara y probar captura fija con tracción físicamente inhibida/desconectada; no conectar/desconectar CSI energizado. No conectar HAT como parte automática de D4.
 - [ ] Leer etiquetas con la cámara **con el coche quieto y los motores desactivados**.
 - [ ] Fotos repetibles; probar también con etiquetas ilegibles, ausentes o contradictorias.
 - [ ] Evaluar la clasificación de especies solo contra las especies conocidas del invernadero, con

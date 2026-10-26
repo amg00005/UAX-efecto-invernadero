@@ -4,24 +4,30 @@
 sequenceDiagram
   participant O as Operador
   participant A as App Python
-  participant M as Misión/control
+  participant M as Misión/control futuro D5+
   participant S as Sensores
   participant V as Cámara/visión
   participant D as Datos SQLite + originales
   participant R as Recuperación/RAG
-  O->>A: Solicita ronda autorizada
-  A->>M: ID de ruta (sin PWM)
-  M->>M: Preflight local y tramo validado
-  M->>S: Captura ambiental y de navegación
-  S-->>M: Valor + unidad + frescura + estado
-  alt sensor crítico u obstáculo inválido
-    M-->>A: Parada enclavada y motivo
-  else estación alcanzada y detenido
-    M->>V: Capturar imagen
-    V->>V: Calidad + marcador + sugerencia de especie
-    V->>D: Original, hash, metadatos y observaciones
-    S->>D: Medidas con ámbito zona/maceta
-    D-->>A: Visita y evidencia
+  Note over O,D: Fase actual D0/D1: diseño e inventario; no movimiento autorizado
+  O->>A: D3 registra datos/fotos manuales
+  A->>D: Ficha, medida con ámbito o imagen manual
+  D-->>A: Validación de campos/procedencia
+  Note over O,V: D4 futuro: operador captura con cámara fija e inmóvil; tracción inhibida/desconectada
+  O->>V: Identifica plant_id y estación; captura manual
+  V->>V: Calidad + marcador + sugerencia de especie
+  V->>D: Original, hash, metadatos y observaciones
+  Note over A,M: Solicitud de ronda solo se diseña para D5+; no se implementa en D3/D4
+  opt Futuro D5/D6 tras aprobación y ensayo físico
+    O->>A: Nueva autorización explícita por segmento
+    A->>M: request_id + route_version + TTL
+    M->>S: Lecturas con vigencia/estado
+    alt fallo/obstáculo/sensor crítico inválido
+      M-->>A: STOP_REQUESTED; inmovilidad UNKNOWN salvo feedback independiente validado
+    else estación alcanzada
+      M->>V: Solo tras estado de parada definido por evidencia validada
+      V->>D: Captura vinculada a visita
+    end
   end
   O->>A: Pregunta por plant_id
   A->>R: Consulta acotada

@@ -13,5 +13,5 @@
 <rect x="1090" y="465" width="360" height="135" class="b ok"/><text x="1120" y="505" class="h">SÍ · HIPÓTESIS</text><text x="1120" y="540" class="t">Explicar evidencia, alternativa</text><text x="1120" y="570" class="t">e incertidumbre, con citas</text>
 <rect x="1090" y="675" width="360" height="115" class="b prop"/><text x="1120" y="720" class="h">NO · ABSTENERSE</text><text x="1120" y="755" class="t">Pedir otra foto o medición</text>
 <path d="M600 555H610" class="ln"/><path d="M990 555H1080" class="ln"/><path d="M795 655V730H1080" class="ln"/>
-<rect x="190" y="745" width="790" height="100" rx="16" fill="#fff" stroke="#c9d5d4" stroke-width="2"/><text x="220" y="785" class="h">LÍMITE DE CONTROL</text><text x="220" y="820" class="t">Python app/API → datos y avisos. Ninguna ruta desde la app/RAG a PWM, GPIO ni shell.</text>
+<rect x="190" y="745" width="790" height="100" rx="16" fill="#fff" stroke="#c9d5d4" stroke-width="2"/><text x="220" y="785" class="h">LÍMITE DE CONTROL · D3 SIN HAT</text><text x="220" y="820" class="t">Framework UI/API aún por decidir. App → datos/avisos; sin ruta a PWM, GPIO ni shell.</text>
 <text x="65" y="930" class="s">Todo el flujo es diseño propuesto. La cámara y el sistema operativo aún deben inspeccionarse; sin código aprobado.</text></svg>

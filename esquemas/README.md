@@ -21,6 +21,7 @@ visuales explícitos para evidencia, propuestas y bloqueos.
 | [10 · Ciclos Python](lamina-10-ciclos-python.svg) | Bucles de sensores/cámara y bucle de control futuro con respuesta a fallos. |
 | [11 · Bash y puertas](lamina-11-ciclo-bash-y-puertas.svg) | Scripts futuros, tareas operativas y fases en las que pueden habilitarse. |
 | [12 · Secuencia de visita](lamina-12-secuencia-visita.svg) | Petición de ronda, parada, fotografía, datos y consulta con límites. |
+| [13 · Parada y evidencia](lamina-13-parada-y-evidencia.svg) | Separa la orden software, la inhibición física, la evidencia de inmovilidad y el rearme humano. |
 
 Los SVG son esquemas vectoriales dibujados con formas y texto —no imágenes generadas— para que
 flechas, decisiones y rótulos sean precisos y se puedan corregir al inspeccionar el hardware.
@@ -51,7 +52,14 @@ comandos disponibles. El único `.sh` actual pertenece al instalador de ECC, no 
 - **Pendiente:** requiere especie/espacio/componentes reales, ficha técnica o ensayo.
 - **Bloqueado:** no debe implementarse o habilitarse hasta satisfacer la puerta indicada.
 
-## Estado de los agentes ECC
+## Revisión ECC de esta actualización
+
+Se consultaron `robotica-architecture`, `robotica-hardware` y `robotica-safety-review` en modo de
+auditoría. Sus hallazgos se integraron en las láminas 04, 06, 08, 12 y 13 y en los documentos 02,
+04, 06, 07 y 08. No validan físicamente hardware, no eligen una revisión de HAT y no autorizan
+conexiones ni movimiento.
+
+## Estado de los agentes ECC anteriores
 
 Para ampliar el diseño de software se consultaron los perfiles ECC `robotica-architecture`,
 `robotica-ops`, `robotica-safety-review`, `robotica-hardware`, `greenhouse-app-data`, `greenhouse-rag`,
