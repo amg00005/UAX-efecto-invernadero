@@ -2,7 +2,7 @@
 
 **Estado:** guía de referencia para D0–D1.
 **Regla de seguridad:** no hay comandos de movimiento autorizados. La Robot HAT,
-la batería, los servos y los motores permanecen desconectados hasta cerrar D5.
+la batería, los servos y los motores permanecen desconectados hasta abrir D5 (banco, ruedas elevadas).
 
 ## 1. Encargos para Codex
 

@@ -1,6 +1,7 @@
 # Proyecto de robótica: inspector móvil de plantas con app y RAG
 
-**Estado:** arquitectura propuesta para revisión, 22 de octubre de 2026. **No es una propuesta de TFG ni código para ejecutar en el coche.**  
+**Estado:** antecedente de arquitectura, 22 de octubre de 2026; no normativo. Para estado actual y puertas prevalece [`CONTEXTO_Y_PUERTAS.md`](CONTEXTO_Y_PUERTAS.md). **No es código para ejecutar en el coche.**
+**Superado en parte (27-10-2026):** nombres de módulos, scripts y estados → [`esquemas/08`](../esquemas/08-procesos-python-bash.md) y [ADR 0006](decisiones/0006-estados-de-parada-y-secuencia-de-ensayos.md) (p. ej. `robot/control.py` e `INHIBIDO/LISTO/MOVIENDO…` dejarían de usarse si se acepta la propuesta ADR 0006); stack de la app → [ADR 0007](decisiones/0007-stack-de-la-app.md), propuesta (el `streamlit run` del lanzador de abajo era ilustrativo); RAG como módulo de la app, no proceso aparte; el preflight no accede al bus de la HAT. También quedan superados SQLite como «elección V1» (ahora propuesta ADR 0005), el sistema operativo como pregunta abierta (decidido en ADR 0001), el venv dado por hecho, `rag.server` como proceso aparte, la cámara dentro de `hardware/`, las consultas de varias plantas y la clasificación de especie sin validar.
 **Regla de implementación:** nuestro código será Python y scripts Bash (`.sh`); sin ROS, Node, aplicación nativa ni lógica propia en JavaScript. La app se servirá desde Python y se abrirá en el navegador. Las bibliotecas y el sistema operativo son dependencias, no lenguajes en los que escribiremos el proyecto.  
 **Equipo observado:** caja PiCar-X, Raspberry Pi 5 de 16 GB y microSD de 64 GB. Cámara, sensor ultrasónico, módulo de grises y Robot HAT figuran en el kit/guía; **hay que inventariar las piezas reales**. Revisión de HAT, batería, fuente, cable de cámara, refrigeración y entorno de cultivo aún sin confirmar.
 
@@ -35,7 +36,7 @@ La primera demostración útil es: «¿Qué cambió en PL-003 desde la última v
 | Captura | Adaptador Python para Picamera2, sujeto a prueba del modelo/cable reales | Fotos con metadatos y control de calidad. No presupone que la cámara de la caja funcione ya. |
 | Ruta | Marcada sobre suelo interior, estaciones numeradas, localización discreta por marcador; sin mapa métrico | Reduce el problema a visitas repetibles. El sensor frontal no certifica que el camino completo esté libre. |
 | Base y fotos | SQLite para fichas, eventos y referencias; originales como archivos con hash, copias fuera de la SD | El índice de búsqueda será reconstruible; no guardaremos únicamente resúmenes de imágenes. |
-| App | Streamlit escrito en Python, en red local; las operaciones de escritura pasan por servicios Python | Pantallas rápidas sin frontend propio en JS. No usar la app como lazo de control ni como paro. |
+| App | UI/servicio en Python, alternativa concreta pendiente de ADR y requisitos de acceso | No inferir que Streamlit/FastAPI estén elegidos. No usar la app como lazo de control ni como paro. |
 | RAG | Recuperación híbrida inicial: filtros SQL por `plant_id`/fecha + búsqueda textual SQLite FTS5; generación tras recuperar evidencias | El corpus pequeño no exige una base vectorial al inicio. Añadir embeddings solo si la evaluación demuestra mejora. |
 | Modelo generativo | Interfaz Python `Generator`; motor concreto por elegir tras medir calidad, memoria, calor, latencia, conectividad y coste | Se puede colocar en otro ordenador local sin cambiar el contrato. **La V1 con RAG no está completa sin elegir y verificar este motor.** |
 | Arranque | Scripts Bash manuales por rol; no arrancar la tracción automáticamente al encender | Primero ensayos de bloqueo y parada. Una automatización posterior se decidirá con evidencia. |
@@ -126,8 +127,8 @@ invernadero-robot/
 | `rag/retrieval.py` | Pregunta y `plant_id` | Evidencias ordenadas con ID/versiones | Filtro de identidad antes de similitud; impide mezclar ejemplares de la misma especie. |
 | `rag/generator.py` | Pregunta y evidencias | Texto o abstención | Motor desacoplado; sin permisos de actuación. |
 | `rag/answers.py` | Borrador y evidencias | Respuesta con IDs comprobables | Rechaza citas inexistentes o fuentes de otra planta. No equivale a verificar verdad agronómica. |
-| `app/ui.py` | Acciones de usuario | Pantallas y solicitudes | Streamlit; no escribe en HAT ni ejecuta shell arbitrario. |
-| `app/api.py` | Peticiones validadas | Operaciones de datos y solicitud de ronda | Opcional si separar app y servicio en procesos; ningún endpoint público de movimiento crudo. |
+| `app/ui.py` | Acciones de usuario | Pantallas de datos | UI Python; framework pendiente de ADR. No escribe en HAT ni ejecuta shell arbitrario. |
+| `app/api.py` | Peticiones validadas | Operaciones de datos | Servicio/API opcional; autorización de ronda es futuro D5+ y no endpoint D3. Ningún endpoint público de movimiento crudo. |
 
 **Scripts Bash previstos:** cada uno fijará el directorio, cargará configuración no secreta, comprobará argumentos y activará el entorno Python. No usará `sudo` de manera indiscriminada, ni instalará dependencias o moverá el robot durante `preflight`.
 
@@ -204,10 +205,10 @@ Los límites de velocidad, distancia, timeout, voltaje y temperatura quedan **si
 |---|---|---|
 | D0: misión | Esta ficha revisada; plano de 4–6 plantas, estaciones, condiciones de luz y operador | Elegir etiquetas y puntos de foto. |
 | D1: inventario | Serigrafía HAT, batería/fuente, conectores, cámara/cable, refrigeración, esquema de paro, presupuesto eléctrico | Decidir montaje y conexiones. |
-| D2: sistema base | microSD con Rufus según guía acordada; primer arranque, cámara y HAT en banco; copia de imagen SD fuera de ella | Programar captura inmóvil. |
-| D3: datos/app/RAG | Fichas, eventos y fotos manuales; app en Python; corpus curado; respuestas con citas y abstención | Probar misión sin robot en movimiento. |
-| D4: percepción | Fotos repetidas, marcador, encuadre/calidad y comparación con resultados revisados | Captura física por estación. |
-| D5: seguridad de tracción | Alimentación, freno, paro físico, fallo de Python, línea, cámara y obstáculos probados con ruedas elevadas y en recinto | Rondas lentas supervisadas. |
+| D2: sistema base | microSD con Rufus; primer arranque aislado sin HAT/actuadores y copia restaurable | Preparar entorno sin hardware de actuación. |
+| D3: datos/app/RAG | Fichas, eventos y fotos manuales; app en Python; corpus curado; respuestas con citas y abstención; sin HAT | Probar misión sin robot en movimiento. |
+| D4: percepción | Cámara fija identificada, tracción físicamente inhibida/desconectada; fotos repetidas, marcador, calidad y revisión | Captura manual/inmóvil, no ronda automática. |
+| D5: seguridad de tracción | Solo con D1 cerrado; corte independiente, timeout, movimiento residual y fallos probados con ruedas elevadas | Aún no habilita por sí solo rondas reales; exige D6. |
 | D6: integración | Visitas automáticas en ruta acotada, resultados, copias/restauración y registro de sesiones | Demostración completa. |
 
 **Criterios medibles a fijar en D0–D2:** porcentaje de etiquetas correctas, proporción de fotos comparables, tasa de visitas completas, respuesta a obstáculos/fallos dentro de una distancia derivada del ensayo, citas que abren la evidencia correcta, abstenciones cuando falta contexto, tiempo de consulta, temperatura y autonomía medidas. Preparar también casos intencionadamente difíciles: dos plantas de la misma especie, cambio de macetas, riego no registrado, foto con sombras y sensor de zona desactualizado.

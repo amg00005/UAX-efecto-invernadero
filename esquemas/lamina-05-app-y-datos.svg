@@ -1,17 +1,121 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
-<title id="title">App y datos del robot de invernadero</title><desc id="desc">Flujo de evidencia desde observación manual o futura captura hasta expediente, historial y conclusiones con fuentes.</desc>
-<defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#546879"/></marker><style>text{font-family:Arial,sans-serif;fill:#142b3a}.title{font-size:32px;font-weight:700}.sub{font-size:16px;fill:#526879}.h{font-size:20px;font-weight:bold}.t{font-size:16px}.s{font-size:13px}.b{rx:15;stroke-width:2}.prop{fill:#fff2d5;stroke:#d19a2a}.pend{fill:#f0edf8;stroke:#7962a5}.soft{fill:#edf4f8;stroke:#577c96}.ok{fill:#e7f4ed;stroke:#32865b}.ln{stroke:#546879;stroke-width:3;fill:none;marker-end:url(#a)}</style></defs>
-<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="125" fill="#e7efe9"/><text x="60" y="60" class="title">APP, EXPEDIENTE E HISTÓRICO</text><text x="60" y="94" class="sub">La app conserva evidencia y presenta hipótesis trazables; no diagnostica ni gobierna motores</text>
-<g><rect x="65" y="210" width="290" height="145" class="b prop"/><text x="90" y="250" class="h">ENTRADA</text><text x="90" y="285" class="t">Foto manual primero</text><text x="90" y="318" class="t">Sensores cuando se validen</text>
-<rect x="440" y="210" width="310" height="145" class="b soft"/><text x="465" y="250" class="h">OBSERVACIÓN</text><text x="465" y="285" class="t">Ejemplar / zona / fecha</text><text x="465" y="318" class="t">Origen, calidad y operador</text>
-<rect x="835" y="210" width="300" height="145" class="b ok"/><text x="860" y="250" class="h">EXPEDIENTE</text><text x="860" y="285" class="t">Original + metadatos</text><text x="860" y="318" class="t">SQLite local · copia externa</text>
-<rect x="1220" y="210" width="310" height="145" class="b pend"/><text x="1245" y="250" class="h">CONSULTA</text><text x="1245" y="285" class="t">Historial y comparaciones</text><text x="1245" y="318" class="t">Sin rellenar datos ausentes</text>
-<path d="M355 280H430" class="ln"/><path d="M750 280H825" class="ln"/><path d="M1135 280H1210" class="ln"/></g>
-<rect x="190" y="455" width="410" height="200" class="b soft"/><text x="220" y="495" class="h">REGLAS Y CONTEXTO DE ESPECIE</text><text x="220" y="535" class="t">Fuente identificada + fecha/versión</text><text x="220" y="570" class="t">Rangos dependen de especie y etapa</text><text x="220" y="605" class="t">Dato de zona ≠ dato de maceta</text>
-<path d="M1370 355V420H800V530H620" class="ln"/>
-<path d="M795 455L990 555L795 655L600 555Z" fill="#f5e9ed" stroke="#a36b7c" stroke-width="2"/><text x="710" y="545" class="h">¿EVIDENCIA</text><text x="710" y="575" class="h">SUFICIENTE?</text>
-<rect x="1090" y="465" width="360" height="135" class="b ok"/><text x="1120" y="505" class="h">SÍ · HIPÓTESIS</text><text x="1120" y="540" class="t">Explicar evidencia, alternativa</text><text x="1120" y="570" class="t">e incertidumbre, con citas</text>
-<rect x="1090" y="675" width="360" height="115" class="b prop"/><text x="1120" y="720" class="h">NO · ABSTENERSE</text><text x="1120" y="755" class="t">Pedir otra foto o medición</text>
-<path d="M600 555H610" class="ln"/><path d="M990 555H1080" class="ln"/><path d="M795 655V730H1080" class="ln"/>
-<rect x="190" y="745" width="790" height="100" rx="16" fill="#fff" stroke="#c9d5d4" stroke-width="2"/><text x="220" y="785" class="h">LÍMITE DE CONTROL</text><text x="220" y="820" class="t">Python app/API → datos y avisos. Ninguna ruta desde la app/RAG a PWM, GPIO ni shell.</text>
-<text x="65" y="930" class="s">Todo el flujo es diseño propuesto. La cámara y el sistema operativo aún deben inspeccionarse; sin código aprobado.</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc" xml:lang="es" font-family="Arial,Helvetica,sans-serif">
+<title id="title">Lámina 05 · App, expediente e histórico</title><desc id="desc">Entradas de datos D3/D4 hacia un repositorio único, modelo lógico propuesto y pantallas de la app; acceso local por defecto y sin ruta a la actuación.</desc>
+<defs><marker id="m-flow" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-flow" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-fail" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#b8402f"/></marker><marker id="s-fail" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#b8402f"/></marker><marker id="m-future" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#6f58a0"/></marker><marker id="s-future" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#6f58a0"/></marker><marker id="m-human" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-human" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-power" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#c26a12"/></marker><marker id="s-power" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#c26a12"/></marker></defs>
+<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="112" fill="#e7efe9"/>
+<text x="50" y="54" font-size="30" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="header">APP, EXPEDIENTE E HISTÓRICO</text>
+<text x="50" y="88" font-size="16" fill="#4a5e6c" text-anchor="start" data-n="header">Un repositorio con un solo escritor; las pantallas leen y cada edición es un evento nuevo con autor</text>
+<rect x="1170" y="30" width="380" height="54" rx="10" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1360" y="53" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">FASE ACTUAL: D0–D1 (diseño)</text>
+<text x="1360" y="74" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">Movimiento BLOQUEADO</text>
+<rect x="50" y="170" width="290" height="440" rx="16" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="70" y="198" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">ENTRADAS</text>
+<rect x="390" y="320" width="690" height="500" rx="16" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="410" y="348" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">MODELO LÓGICO (resumen; tabla completa en 05)</text>
+<rect x="1130" y="170" width="420" height="700" rx="16" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="1150" y="198" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">PANTALLAS (app web)</text>
+<path id="a0" d="M340 225 L390 225" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a1" d="M1080 205 L1130 205" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a2" d="M1130 255 L1080 255" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<rect x="70" y="215" width="250" height="85" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="86" y="248" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="i1">Datos manuales</text>
+<text x="86" y="273" font-size="15" fill="#142b3a" text-anchor="start" data-n="i1">fichas y cuidados (D3)</text>
+<rect x="70" y="310" width="250" height="85" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="86" y="343" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="i2">Fotos manuales</text>
+<text x="86" y="368" font-size="15" fill="#142b3a" text-anchor="start" data-n="i2">originales + hash (D3)</text>
+<rect x="70" y="405" width="250" height="85" rx="12" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="86" y="438" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="i3">Sensores ambientales</text>
+<text x="86" y="463" font-size="15" fill="#142b3a" text-anchor="start" data-n="i3">cuando se validen</text>
+<rect x="70" y="500" width="250" height="90" rx="12" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/>
+<text x="86" y="533" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="i4">Captura D4</text>
+<text x="86" y="558" font-size="15" fill="#142b3a" text-anchor="start" data-n="i4">cámara fija (futuro)</text>
+<rect x="390" y="170" width="690" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="406" y="203" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="repo">Repositorio único · un solo escritor</text>
+<text x="406" y="228" font-size="15" fill="#142b3a" text-anchor="start" data-n="repo">SQLite (WAL, synchronous=FULL) + originales inmutables con hash</text>
+<text x="406" y="249" font-size="15" fill="#142b3a" text-anchor="start" data-n="repo">copia fuera de la SD con prueba de restauración (ADR 0005)</text>
+<rect x="410" y="370" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="426" y="402" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c0">Plant</text>
+<text x="426" y="426" font-size="14" fill="#142b3a" text-anchor="start" data-n="c0">plant_id · species_id</text>
+<rect x="630" y="370" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="646" y="402" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c1">StationAssignment</text>
+<text x="646" y="426" font-size="14" fill="#142b3a" text-anchor="start" data-n="c1">vigencia desde/hasta</text>
+<rect x="850" y="370" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="866" y="402" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c2">Station / Zone</text>
+<text x="866" y="426" font-size="14" fill="#142b3a" text-anchor="start" data-n="c2">posición y zona</text>
+<rect x="410" y="455" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="426" y="487" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c3">Sensor / Calibration</text>
+<text x="426" y="511" font-size="14" fill="#142b3a" text-anchor="start" data-n="c3">método y vigencia</text>
+<rect x="630" y="455" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="646" y="487" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c4">Measurement</text>
+<text x="646" y="511" font-size="14" fill="#142b3a" text-anchor="start" data-n="c4">valor · unidad · scope</text>
+<rect x="850" y="455" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="866" y="487" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c5">Image</text>
+<text x="866" y="511" font-size="14" fill="#142b3a" text-anchor="start" data-n="c5">hash + ajustes captura</text>
+<rect x="410" y="540" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="426" y="572" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c6">Visit</text>
+<text x="426" y="596" font-size="14" fill="#142b3a" text-anchor="start" data-n="c6">estado · plant_id nulo</text>
+<rect x="630" y="540" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="646" y="572" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c7">CareEvent</text>
+<text x="646" y="596" font-size="14" fill="#142b3a" text-anchor="start" data-n="c7">origin · autor</text>
+<rect x="850" y="540" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="866" y="572" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c8">Observation</text>
+<text x="866" y="596" font-size="14" fill="#142b3a" text-anchor="start" data-n="c8">≠ hipótesis</text>
+<rect x="410" y="625" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="426" y="657" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c9">Alert</text>
+<text x="426" y="681" font-size="14" fill="#142b3a" text-anchor="start" data-n="c9">kind · estado · ACK</text>
+<rect x="630" y="625" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="646" y="657" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c10">SourceDocument</text>
+<text x="646" y="681" font-size="14" fill="#142b3a" text-anchor="start" data-n="c10">chunk · hash · versión</text>
+<rect x="850" y="625" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="866" y="657" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c11">Answer</text>
+<text x="866" y="681" font-size="14" fill="#142b3a" text-anchor="start" data-n="c11">citas · motivo</text>
+<rect x="410" y="710" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="426" y="742" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c12">Operator</text>
+<text x="426" y="766" font-size="14" fill="#142b3a" text-anchor="start" data-n="c12">rol · autor</text>
+<rect x="630" y="710" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="646" y="742" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c13">Correction</text>
+<text x="646" y="766" font-size="14" fill="#142b3a" text-anchor="start" data-n="c13">supersedes_event_id</text>
+<rect x="850" y="710" width="210" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="866" y="742" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c14">RobotEvent</text>
+<text x="866" y="766" font-size="14" fill="#142b3a" text-anchor="start" data-n="c14">D5+ · motivo enclavado</text>
+<rect x="1150" y="210" width="380" height="66" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1166" y="243" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="p0">Resumen</text>
+<text x="1166" y="268" font-size="15" fill="#142b3a" text-anchor="start" data-n="p0">frescura, alertas, última ronda</text>
+<rect x="1150" y="282" width="380" height="66" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1166" y="315" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="p1">Ficha + cronología</text>
+<text x="1166" y="340" font-size="15" fill="#142b3a" text-anchor="start" data-n="p1">por ejemplar, con fuentes</text>
+<rect x="1150" y="354" width="380" height="66" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1166" y="387" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="p2">Comparador de fotos</text>
+<text x="1166" y="412" font-size="15" fill="#142b3a" text-anchor="start" data-n="p2">solo pares comparables</text>
+<rect x="1150" y="426" width="380" height="66" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1166" y="459" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="p3">Alertas</text>
+<text x="1166" y="484" font-size="15" fill="#142b3a" text-anchor="start" data-n="p3">OPEN → ACKNOWLEDGED → CLOSED / EXPIRED</text>
+<rect x="1150" y="498" width="380" height="66" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1166" y="531" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="p4">Cola REVIEW</text>
+<text x="1166" y="556" font-size="15" fill="#142b3a" text-anchor="start" data-n="p4">visitas y fotos sin atribuir</text>
+<rect x="1150" y="570" width="380" height="66" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1166" y="603" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="p5">Consulta RAG</text>
+<text x="1166" y="628" font-size="15" fill="#142b3a" text-anchor="start" data-n="p5">citas o abstención con motivo</text>
+<rect x="1150" y="642" width="380" height="66" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1166" y="675" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="p6">Fuentes / corpus</text>
+<text x="1166" y="700" font-size="15" fill="#142b3a" text-anchor="start" data-n="p6">versión y responsable</text>
+<rect x="1150" y="714" width="380" height="66" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1166" y="747" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="p7">Configuración</text>
+<text x="1166" y="772" font-size="15" fill="#142b3a" text-anchor="start" data-n="p7">cambios auditados</text>
+<rect x="1150" y="786" width="380" height="66" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1166" y="819" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="p8">Rondas (D5+)</text>
+<text x="1166" y="844" font-size="15" fill="#142b3a" text-anchor="start" data-n="p8">bloqueado; sin PWM ni GPIO</text>
+<rect x="50" y="640" width="290" height="255" rx="12" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="66" y="673" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="rules">Reglas de datos</text>
+<text x="66" y="698" font-size="15" fill="#142b3a" text-anchor="start" data-n="rules">ausente ≠ cero o negativo</text>
+<text x="66" y="719" font-size="15" fill="#142b3a" text-anchor="start" data-n="rules">zona ≠ maceta</text>
+<text x="66" y="740" font-size="15" fill="#142b3a" text-anchor="start" data-n="rules">originales inmutables</text>
+<text x="66" y="761" font-size="15" fill="#142b3a" text-anchor="start" data-n="rules">corrección = evento nuevo</text>
+<text x="66" y="782" font-size="15" fill="#142b3a" text-anchor="start" data-n="rules">editar en la app = evento</text>
+<text x="66" y="803" font-size="15" fill="#142b3a" text-anchor="start" data-n="rules">con autor y motivo</text>
+<text x="66" y="824" font-size="15" fill="#142b3a" text-anchor="start" data-n="rules">sin borrado silencioso</text>
+<rect x="390" y="835" width="690" height="65" rx="12" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="406" y="868" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="acc">Acceso</text>
+<text x="406" y="893" font-size="15" fill="#142b3a" text-anchor="start" data-n="acc">localhost por defecto; LAN solo con login y roles · sin ruta a PWM, GPIO ni shell</text>
+<text x="50" y="935" font-size="15" font-weight="bold" fill="#142b3a" data-n="legend">Leyenda</text><rect x="130" y="922" width="26" height="17" rx="4" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/><text x="166" y="935" font-size="14" fill="#142b3a" data-n="legend">Propuesta de diseño</text><rect x="330.98" y="922" width="26" height="17" rx="4" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/><text x="366.98" y="935" font-size="14" fill="#142b3a" data-n="legend">Software propuesto (no existe aún)</text><rect x="643.26" y="922" width="26" height="17" rx="4" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="4 3"/><text x="679.26" y="935" font-size="14" fill="#142b3a" data-n="legend">Pendiente: inspección, fuente o ensayo</text><rect x="985.22" y="922" width="26" height="17" rx="4" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/><text x="1021.22" y="935" font-size="14" fill="#142b3a" data-n="legend">Parada, fallo o bloqueado</text><rect x="1230.72" y="922" width="26" height="17" rx="4" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/><text x="1266.72" y="935" font-size="14" fill="#142b3a" data-n="legend">Nota o regla</text><path d="M130 956L156 956" stroke="#3d5566" stroke-width="3" fill="none" marker-end="url(#m-flow)"/><text x="166" y="961" font-size="14" fill="#142b3a" data-n="legend">Flujo de datos o secuencia</text><path d="M382.92 956L408.92 956" stroke="#3d5566" stroke-width="3" fill="none" stroke-dasharray="3 5" marker-end="url(#m-human)"/><text x="418.92" y="961" font-size="14" fill="#142b3a" data-n="legend">Acción humana explícita</text>
+<text x="50" y="984" font-size="14" fill="#4a5e6c" text-anchor="start" data-n="footer">Lámina 05 · documento canónico: esquemas/05-datos-app-y-servicios.md · diagrama conceptual: no valida hardware ni autoriza conexión o movimiento.</text>
+</svg>

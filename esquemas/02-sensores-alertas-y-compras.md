@@ -4,50 +4,70 @@
 
 ## Matriz de instrumentación
 
-| Variable/función | Disponible según hoja/foto | Qué mide y dónde | Recomendación |
+| Variable/función | Estado de evidencia | Qué mide y dónde | Recomendación / bloqueo de interfaz |
 |---|---|---|---|
-| Seguimiento de línea/suelo | Módulo de grises de 3 canales anunciado | Contraste bajo el coche; no es odometría ni detector de desnivel validado | Usar como guiado en pista con contraste; ensayar suelo real |
-| Obstáculo frontal | Ultrasonido anunciado | Distancia frontal solo dentro de cobertura/rango que se midan | Mantener como ayuda; considerar ToF frontal/laterales o bumpers tras analizar puntos ciegos |
-| Imagen | Cámara pan/tilt anunciada; modelo/cable no confirmados | Apariencia/identidad/estado visible | Confirmar módulo/cable CSI de Pi5, FOV y montaje; marcador por ejemplar |
+| Seguimiento de línea/suelo | Hoja del kit lo anuncia; pieza no inspeccionada | Contraste bajo el coche; no es odometría ni detector de desnivel validado | Usar como guiado solo tras inventario y ensayo; pinout/interfaz dependen de HAT real |
+| Obstáculo frontal | Hoja del kit lo anuncia; pieza no inspeccionada | Distancia frontal solo dentro de cobertura/rango que se midan | Mantener como ayuda; estudiar puntos ciegos. No da seguridad omnidireccional |
+| Imagen | Kit/hoja anuncian cámara pan/tilt; módulo y cable reales no inspeccionados | Apariencia/identidad/estado visible | Identificar módulo, sensor, cable/extremos (CSI 15/22 según piezas), orientación, FOV y montaje; no conectar en vivo |
 | Temperatura + humedad relativa de aire | No aparece sensor dedicado confirmado | Ambiente de zona | Comprar módulo digital combinado I²C de fabricante con ficha (p. ej. SHT31/35 breakout); ubicación protegida de sol, rocío y calor de Pi |
 | Luz | No aparece sensor de luz confirmado | Iluminancia ambiental en punto/orientación | Añadir luxómetro digital si el objetivo es luz ambiental; si se requiere luz fotosintética, sensor PAR/PPFD, pues lux no equivale a PAR |
 | Humedad de sustrato | No aparece sensor confirmado | Una maceta concreta | Opcional por planta prioritaria; sensor capacitivo con interfaz compatible y calibración por sustrato. No reutilizar lectura de zona |
 | Temperatura de hoja/sustrato | No aparece | Superficie o sustrato concreto | No comprar inicialmente salvo pregunta de investigación que lo justifique |
 
-Las recomendaciones de producto son clases de componente, no autorización de cableado. Antes de
-comprar/conectar: revisar datasheet, dirección/bus, rango lógico, consumo, ADC disponible, conectores,
-calibración, protección ambiental y compatibilidad con revisión HAT real.
+Las recomendaciones son opciones, no BOM aprobada ni compra autorizada. No fijar pin/cable ni comprar
+por interfaz asumida. Antes de comprar/conectar: identificar revisión HAT; revisar datasheet, bus,
+dirección, niveles lógicos, consumo, ADC, conector, calibración, protección ambiental y compatibilidad.
+Registrar por candidato estado `IDEA` → `INTERFAZ_VERIFICADA` → `APROBADO_D1` → `COMPRADO` → `VALIDADO`;
+no avanzar estados por inferencia desde la caja o guía.
 
-## Orden de compra sugerido
+El SHT31/35 es un **ejemplo** de candidato, no una elección: su bus (I²C), niveles lógicos y
+compatibilidad dependen de la HAT real. Para un invernadero el candidato necesita además protección
+frente a condensación y radiación (filtro o escudo), una referencia de calibración y un plan de deriva
+con humedad alta.
 
-1. **Paquete mínimo ambiental:** sensor combinado temperatura/humedad relativa + sensor de luz,
-   ambos documentados para zona. Elegir modelos tras identificar bus y sitio de montaje.
-2. **Para atribuir riego:** sensor capacitivo de sustrato de laboratorio/aficionado compatible,
-   solo si se acuerda medir una o más macetas y se puede calibrar. Para varias plantas se requiere
-   uno por punto medido o un método manual registrado.
-3. **Para cubrir obstáculos:** sensor ToF con campo de visión apropiado y/o bumper físico,
-   únicamente después de dibujar las dimensiones y analizar altura/ancho de obstáculos y laterales.
-4. **Para sistema sostenido:** solución de refrigeración compatible con HAT y estructura, fuente
-   USB-C conforme a Pi 5 en modo escritorio/banco y corte físico adecuado para la actuación. Verificar
-   potencia antes de seleccionar; no asumir que la salida HAT alimenta todo.
-5. **Para datos:** medio externo para copia restaurable; no llenar la SD con imágenes ni respaldos.
+**Decisión pendiente (Q15):** ¿el sensor ambiental va en una estación fija o en el robot? Montado en el
+robot da lecturas puntuales que cambian con la ruta y se calientan con la Pi y la batería; no forma una
+serie de zona. La propuesta de diseño es **estación fija por zona**, salvo que D0 justifique otra cosa.
+
+## Compras clasificadas (nada autorizado; la auditoría del 27-10-2026 las clasifica)
+
+| Elemento | Clase | Incertidumbre que resuelve / bloqueo |
+|---|---|---|
+| Corte físico de la actuación (pulsador que desenergiza) | Imprescindible para seguridad | Parada independiente de Python; topología según HAT real (Q1, Q8) |
+| Caducidad externa de la actuación | Imprescindible para seguridad | Python muerto o congelado (Q9); diseño tras Q1 |
+| Fusible o protección de línea de batería | Imprescindible para seguridad | Cortocircuito del pack; valor según pack y HAT (Q3) |
+| Cargador externo adecuado al pack (química y celdas por confirmar, Q3) o procedimiento supervisado | Imprescindible para seguridad | ADR-D1-001 prohíbe cargar en el chasis sin supervisión (Q3) |
+| Bolsa o contenedor para la batería (Li-ion según la ficha del kit; confirmar con la etiqueta, Q3) | Imprescindible para seguridad | Carga y almacenaje |
+| Medidor de tensión/corriente USB y DC; termómetro externo | Imprescindible para los ensayos D1/D5 | Picos de corriente y dominios térmicos que no son el SoC |
+| Refrigeración activa compatible con la HAT | Imprescindible antes de carga sostenida | Throttling del SoC (Q6) |
+| Fuente USB-C de 5 V/5 A para la Pi (recomendación oficial de Raspberry Pi), si la actual no lo acredita | Imprescindible para D2 | Subtensión y límite USB (Q4) |
+| Sensor T/HR de zona con escudo + sensor de lux | Necesario para la misión | Ambiente de zona (Q15) |
+| Medio externo y segunda microSD | Necesario para la misión | Copia restaurable fuera de la SD |
+| ToF o bumper | Necesario para D6 si el ensayo muestra huecos de cobertura | Obstáculos bajos y laterales |
+| Sensor PAR/PPFD, sensor de sustrato, encoders | Mejora opcional | Pregunta agronómica, riego por maceta, odometría |
+| Temperatura de hoja o sustrato; audio | No justificado en V1 | — |
+| Cable de cámara de 22 a 15 pines | Solo si la inspección del cable falla (Q5) | Compatibilidad con Pi 5 |
 
 ## Flujo de medida y alerta
 
 ```mermaid
 flowchart LR
-  S[Sensor con ID y ubicación] --> R[Leer valor + unidad + hora]
-  R --> Q{Dato válido, fresco y calibrado?}
-  Q -- No --> U[Marcar desconocido / sensor en fallo]
-  Q -- Sí --> C[Guardar ámbito: zona o maceta]
-  C --> RULE[Regla versionada para cultivo/contexto]
-  RULE --> E{Condición de riesgo demostrada?}
-  E -- Sí --> A[Alerta revisable con valor, ventana, regla y fuente]
-  E -- No --> N[Estado normal o sin evidencia suficiente]
+  S[Sensor con ID, ubicación y calibración] --> R[Leer con timeout · supervisor fuera del hilo]
+  R --> G[Guardar SIEMPRE con calidad: VALID / STALE / INVALID / UNKNOWN · ámbito zone o plant_pot]
+  G --> Q{VALID y vigente?}
+  Q -- No --> U[UNKNOWN · «sin dato fiable» + alerta de sistema]
+  Q -- Sí --> RULE[Regla versionada · de zona o de ejemplar]
+  RULE --> I[INSUFICIENTE · ventana sin datos suficientes]
+  RULE --> N[NORMAL · solo con dato VALID y regla evaluada]
+  RULE --> A[ALERTA OPEN · valor, regla, ventana y fuente]
   U --> APP[App + historial]
-  A --> APP
+  I --> APP
   N --> APP
+  A --> APP
 ```
 
-Si la medición es vieja, inválida o de ubicación incierta, la app debe mostrar «sin dato fiable» y no
-convertirlo en normalidad.
+Si la medición es vieja, inválida o de ubicación incierta, la app muestra «sin dato fiable» y no la
+convierte en normalidad. La frescura se **recalcula al mostrar**: un sensor que deja de enviar no genera
+lecturas, así que su último valor pasa a `STALE` por edad y se abre una alerta de sistema. Edad máxima,
+ventana e histéresis: PENDIENTES de ficha y medida. Ciclo de alertas en
+[ADR 0005](../docs/decisiones/0005-datos-persistencia-acceso-y-retencion.md).

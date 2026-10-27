@@ -1,6 +1,6 @@
 # Fase 0 — definición del coche antes del código
 
-**Estado: borrador para decidir.** Este documento no aprueba compras, cableado, comandos sobre el robot ni desarrollo funcional. Primero se completa y revisa la misión. Las opciones técnicas del informe son hipótesis hasta conocer el objetivo y el hardware.
+**Estado: borrador para decidir (antecedente; el diseño vigente está en `esquemas/` y `docs/decisiones/`).** Este documento no aprueba compras, cableado, comandos sobre el robot ni desarrollo funcional. Primero se completa y revisa la misión. Las opciones técnicas del informe son hipótesis hasta conocer el objetivo y el hardware.
 
 ## 1. Ficha de misión
 

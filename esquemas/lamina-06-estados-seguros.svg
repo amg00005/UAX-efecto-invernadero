@@ -1,15 +1,84 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
-<title id="title">Estados seguros y fallos</title><desc id="desc">Máquina de estados propuesta donde inicio y fallos mantienen la tracción inhibida y la recuperación exige una persona.</desc>
-<defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#546879"/></marker><style>text{font-family:Arial,sans-serif;fill:#142b3a}.title{font-size:32px;font-weight:700}.sub{font-size:16px;fill:#526879}.h{font-size:20px;font-weight:bold}.t{font-size:16px}.s{font-size:13px}.b{rx:16;stroke-width:2}.safe{fill:#e7f4ed;stroke:#32865b}.warn{fill:#fff2d5;stroke:#d19a2a}.stop{fill:#f9e3df;stroke:#c34b3d}.soft{fill:#edf4f8;stroke:#577c96}.ln{stroke:#546879;stroke-width:3;fill:none;marker-end:url(#a)}</style></defs>
-<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="125" fill="#e7efe9"/><text x="60" y="60" class="title">ESTADOS SEGUROS · FALLAR HACIA PARADA</text><text x="60" y="94" class="sub">Tracción inhibida por defecto · parada lógica no sustituye corte eléctrico independiente</text>
-<rect x="80" y="220" width="285" height="135" class="b soft"/><text x="110" y="265" class="h">ARRANQUE</text><text x="110" y="302" class="t">Motores deshabilitados</text><text x="110" y="330" class="t">Autocomprobación</text>
-<path d="M365 287H435" class="ln"/><path d="M600 210L760 287L600 365L440 287Z" fill="#f5e9ed" stroke="#a36b7c" stroke-width="2"/><text x="515" y="280" class="h">¿TODOS LOS</text><text x="515" y="310" class="h">PERMISIVOS?</text>
-<rect x="835" y="220" width="310" height="135" class="b safe"/><text x="865" y="265" class="h">ESPERA SEGURA</text><text x="865" y="302" class="t">Zona despejada, operador presente</text><text x="865" y="330" class="t">Habilitación explícita</text>
-<path d="M760 287H825" class="ln"/><text x="780" y="265" class="s">Sí</text>
-<rect x="1210" y="220" width="300" height="135" class="b warn"/><text x="1240" y="265" class="h">MOVIMIENTO</text><text x="1240" y="302" class="t">Solo puerta futura</text><text x="1240" y="330" class="t">Velocidad limitada y observada</text><path d="M1145 287H1200" class="ln"/>
-<rect x="440" y="470" width="390" height="170" class="b stop"/><text x="470" y="515" class="h">PARADA BLOQUEADA</text><text x="470" y="552" class="t">Obstáculo / dato inválido / latido perdido</text><text x="470" y="590" class="t">Detener · enclavar · registrar · avisar</text><text x="470" y="620" class="s">Sin auto-reversa ni reintentos</text>
-<path d="M600 365V430" class="ln"/><text x="615" y="410" class="s">No / desconocido</text>
-<path d="M990 355V420H830V520" class="ln"/><text x="1005" y="395" class="s">cualquier fallo</text>
-<rect x="940" y="500" width="340" height="135" class="b soft"/><text x="970" y="545" class="h">REARME HUMANO</text><text x="970" y="582" class="t">Inspeccionar causa y zona</text><text x="970" y="610" class="t">Requiere nueva habilitación</text><path d="M830 555H930" class="ln"/>
-<rect x="130" y="735" width="1370" height="125" rx="18" fill="#fff" stroke="#c34b3d" stroke-width="3"/><text x="170" y="785" class="h">PUERTA DE SEGURIDAD FÍSICA PENDIENTE</text><text x="170" y="825" class="t">Supervisión de proceso no garantiza que el HAT corte motores al colgar Python o reiniciarse. Verificar watchdog/corte y parada física en banco, ruedas elevadas, antes de cualquier movimiento.</text>
-<text x="80" y="930" class="s">Especificación conceptual; no certifica seguridad funcional ni valida hardware real.</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc" xml:lang="es" font-family="Arial,Helvetica,sans-serif">
+<title id="title">Lámina 06 · Estados seguros · fallar hacia parada</title><desc id="desc">Máquina de estados propuesta: INHIBITED, PRECHECK, READY, SEGMENT, STATION_HOLD y AWAIT_OPERATOR; cualquier fallo lleva a LATCHED_STOP y el corte físico se alcanza desde cualquier estado; distinción de los cuatro hechos de parada.</desc>
+<defs><marker id="m-flow" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-flow" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-fail" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#b8402f"/></marker><marker id="s-fail" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#b8402f"/></marker><marker id="m-future" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#6f58a0"/></marker><marker id="s-future" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#6f58a0"/></marker><marker id="m-human" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-human" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-power" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#c26a12"/></marker><marker id="s-power" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#c26a12"/></marker></defs>
+<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="112" fill="#e7efe9"/>
+<text x="50" y="54" font-size="30" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="header">ESTADOS SEGUROS · FALLAR HACIA PARADA</text>
+<text x="50" y="88" font-size="16" fill="#4a5e6c" text-anchor="start" data-n="header">Vocabulario canónico de 04/08; tracción inhibida por defecto; parada lógica ≠ corte eléctrico independiente</text>
+<rect x="1170" y="30" width="380" height="54" rx="10" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1360" y="53" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">FASE ACTUAL: D0–D1 (diseño)</text>
+<text x="1360" y="74" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">Movimiento BLOQUEADO</text>
+<rect x="40" y="195" width="1520" height="345" rx="16" fill="#fff8f6" stroke="#b8402f" stroke-width="2" stroke-dasharray="10 7"/>
+<text x="60" y="526" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="start" data-n="group">Desde CUALQUIER estado de este marco ↓</text>
+<rect x="60" y="710" width="1485" height="185" rx="16" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="80" y="738" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">PARADA: CUATRO HECHOS DISTINTOS</text>
+<path id="a0" d="M270 265 L315 265" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<path id="a1" d="M525 265 L570 265" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a2" d="M780 265 L825 265" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<path id="a3" d="M1035 265 L1080 265" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a4" d="M1290 265 L1335 265" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a5" d="M1440 210 L1440 175 L420 175 L420 210" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<path id="a6" d="M1500 210 L1500 145 L165 145 L165 210" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<path id="a7" d="M420 320 L420 400" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a8" d="M675 320 L675 400" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a9" d="M930 320 L930 400" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a10" d="M1185 320 L1185 400" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a11" d="M1440 320 L1440 360 L1235 360 L1235 400" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a12" d="M315 455 L165 455 L165 320" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<path id="a13" d="M1400 540 L1400 580" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a14" d="M60 630 L22 630 L22 265 L60 265" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<rect x="60" y="210" width="210" height="110" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="76" y="243" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="INHIBITED">INHIBITED</text>
+<text x="76" y="268" font-size="15" fill="#142b3a" text-anchor="start" data-n="INHIBITED">arranque y reinicio;</text>
+<text x="76" y="289" font-size="15" fill="#142b3a" text-anchor="start" data-n="INHIBITED">tracción inhibida</text>
+<rect x="315" y="210" width="210" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="331" y="243" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="PRECHECK">PRECHECK</text>
+<text x="331" y="268" font-size="15" fill="#142b3a" text-anchor="start" data-n="PRECHECK">operador inicia;</text>
+<text x="331" y="289" font-size="15" fill="#142b3a" text-anchor="start" data-n="PRECHECK">comprobación local</text>
+<rect x="570" y="210" width="210" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="586" y="243" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="READY">READY</text>
+<text x="586" y="268" font-size="15" fill="#142b3a" text-anchor="start" data-n="READY">todo verificado;</text>
+<text x="586" y="289" font-size="15" fill="#142b3a" text-anchor="start" data-n="READY">espera autorización</text>
+<rect x="825" y="210" width="210" height="110" rx="12" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/>
+<text x="841" y="243" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="SEGMENT">SEGMENT</text>
+<text x="841" y="268" font-size="15" fill="#142b3a" text-anchor="start" data-n="SEGMENT">autorización de</text>
+<text x="841" y="289" font-size="15" fill="#142b3a" text-anchor="start" data-n="SEGMENT">tramo, TTL (D5+)</text>
+<rect x="1080" y="210" width="210" height="110" rx="12" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/>
+<text x="1096" y="243" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="STATION_HOLD">STATION_HOLD</text>
+<text x="1096" y="268" font-size="15" fill="#142b3a" text-anchor="start" data-n="STATION_HOLD">marca de estación;</text>
+<text x="1096" y="289" font-size="15" fill="#142b3a" text-anchor="start" data-n="STATION_HOLD">parada pedida</text>
+<rect x="1335" y="210" width="210" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1351" y="243" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="AWAIT_OPERATOR">AWAIT_OPERATOR</text>
+<text x="1351" y="268" font-size="15" fill="#142b3a" text-anchor="start" data-n="AWAIT_OPERATOR">captura hecha</text>
+<text x="1351" y="289" font-size="15" fill="#142b3a" text-anchor="start" data-n="AWAIT_OPERATOR">o fallida</text>
+<rect x="315" y="400" width="950" height="110" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="331" y="433" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="LATCHED">LATCHED_STOP · entra desde cualquier estado activo</text>
+<text x="331" y="458" font-size="15" fill="#142b3a" text-anchor="start" data-n="LATCHED">por fallo, obstáculo, dato crítico inválido o timeout</text>
+<text x="331" y="479" font-size="15" fill="#142b3a" text-anchor="start" data-n="LATCHED">STOP_REQUESTED ≠ parada física · sin retroceso ni</text>
+<text x="331" y="500" font-size="15" fill="#142b3a" text-anchor="start" data-n="LATCHED">reanudación automática</text>
+<rect x="60" y="580" width="1485" height="110" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="76" y="613" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="PHY">PHYSICAL_STOP · corte físico o caducidad externa, sin Python ni red</text>
+<text x="76" y="638" font-size="15" fill="#142b3a" text-anchor="start" data-n="PHY">hardware, no software · causa: ESTOP_PRESSED o EXTERNAL_TIMEOUT · inhibe la actuación; la inmovilidad sigue UNKNOWN sin realimentación (Q10)</text>
+<text x="76" y="659" font-size="15" fill="#142b3a" text-anchor="start" data-n="PHY">topología pendiente (Q8, Q9) · salida: causa corregida + rearme físico → INHIBITED → PRECHECK</text>
+<rect x="80" y="760" width="350" height="115" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="96" y="793" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="eSTOP_REQUESTED">STOP_REQUESTED</text>
+<text x="96" y="818" font-size="15" fill="#142b3a" text-anchor="start" data-n="eSTOP_REQUESTED">orden emitida;</text>
+<text x="96" y="839" font-size="15" fill="#142b3a" text-anchor="start" data-n="eSTOP_REQUESTED">no prueba que pare</text>
+<rect x="445" y="760" width="350" height="115" rx="12" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="461" y="793" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="eACTUATION_INHIBITED">ACTUATION_INHIBITED</text>
+<text x="461" y="818" font-size="15" fill="#142b3a" text-anchor="start" data-n="eACTUATION_INHIBITED">salida inhibida con</text>
+<text x="461" y="839" font-size="15" fill="#142b3a" text-anchor="start" data-n="eACTUATION_INHIBITED">evidencia del mecanismo</text>
+<rect x="810" y="760" width="350" height="115" rx="12" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="826" y="793" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="eIMMOBILITY_VERIFIED">IMMOBILITY_VERIFIED</text>
+<text x="826" y="818" font-size="15" fill="#142b3a" text-anchor="start" data-n="eIMMOBILITY_VERIFIED">solo con realimentación</text>
+<text x="826" y="839" font-size="15" fill="#142b3a" text-anchor="start" data-n="eIMMOBILITY_VERIFIED">independiente validada</text>
+<rect x="1175" y="760" width="350" height="115" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1191" y="793" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="eUNKNOWN">UNKNOWN</text>
+<text x="1191" y="818" font-size="15" fill="#142b3a" text-anchor="start" data-n="eUNKNOWN">valor por defecto si</text>
+<text x="1191" y="839" font-size="15" fill="#142b3a" text-anchor="start" data-n="eUNKNOWN">no hay realimentación</text>
+<text x="930" y="180" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a5">nueva autorización humana por tramo → precheck</text>
+<text x="830" y="150" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a6">cancelar ronda</text>
+<text x="240" y="382" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a12">causa revisada</text>
+<text x="240" y="400" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a12">+ rearme manual</text>
+<text x="50" y="935" font-size="15" font-weight="bold" fill="#142b3a" data-n="legend">Leyenda</text><rect x="130" y="922" width="26" height="17" rx="4" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/><text x="166" y="935" font-size="14" fill="#142b3a" data-n="legend">Propuesta de diseño</text><rect x="330.98" y="922" width="26" height="17" rx="4" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/><text x="366.98" y="935" font-size="14" fill="#142b3a" data-n="legend">Software propuesto (no existe aún)</text><rect x="643.26" y="922" width="26" height="17" rx="4" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="4 3"/><text x="679.26" y="935" font-size="14" fill="#142b3a" data-n="legend">Pendiente: inspección, fuente o ensayo</text><rect x="985.22" y="922" width="26" height="17" rx="4" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/><text x="1021.22" y="935" font-size="14" fill="#142b3a" data-n="legend">Parada, fallo o bloqueado</text><path d="M1230.72 930L1256.72 930" stroke="#3d5566" stroke-width="3" fill="none" marker-end="url(#m-flow)"/><text x="1266.72" y="935" font-size="14" fill="#142b3a" data-n="legend">Flujo de datos o secuencia</text><path d="M130 956L156 956" stroke="#b8402f" stroke-width="3" fill="none" marker-end="url(#m-fail)"/><text x="166" y="961" font-size="14" fill="#142b3a" data-n="legend">Fallo → parada o estado seguro</text><path d="M412.6 956L438.6 956" stroke="#3d5566" stroke-width="3" fill="none" stroke-dasharray="3 5" marker-end="url(#m-human)"/><text x="448.6" y="961" font-size="14" fill="#142b3a" data-n="legend">Acción humana explícita</text>
+<text x="50" y="984" font-size="14" fill="#4a5e6c" text-anchor="start" data-n="footer">Lámina 06 · documento canónico: esquemas/04-estados-y-navegacion-acotada.md · diagrama conceptual: no valida hardware ni autoriza conexión o movimiento.</text>
+</svg>

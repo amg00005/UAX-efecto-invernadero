@@ -1,9 +1,72 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
-<title id="title">Ciclo Bash y puertas del proyecto</title><desc id="desc">Herramientas Bash futuras, no existentes, para preflight, cámara, app, respaldo y prueba; el lanzador de robot queda bloqueado.</desc>
-<defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#526879"/></marker><style>text{font-family:Arial,sans-serif;fill:#142b3a}.title{font-size:31px;font-weight:bold}.sub{font-size:15px;fill:#526879}.h{font-size:18px;font-weight:bold}.t{font-size:14px}.s{font-size:12px}.b{rx:13;stroke-width:2}.planned{fill:#fff2d5;stroke:#d19a2a}.soft{fill:#edf4f8;stroke:#577c96}.ok{fill:#e7f4ed;stroke:#32865b}.block{fill:#f9e3df;stroke:#c34b3d}.ln{stroke:#526879;stroke-width:2.5;fill:none;marker-end:url(#a)}</style></defs>
-<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="125" fill="#e7efe9"/><text x="55" y="58" class="title">BASH · OPERACIÓN PROPUESTA Y PUERTAS</text><text x="55" y="92" class="sub">Los nombres existen solo en documentación; hoy no son archivos ejecutables · OS / systemd / venv por inspeccionar</text>
-<text x="55" y="170" class="h">D2 · PREFLIGHT · Y DESPUÉS OPCIONES DE D4</text><rect x="55" y="190" width="270" height="100" class="b planned"/><text x="80" y="230" class="h">00_preflight.sh</text><text x="80" y="260" class="t">lectura / sin actuadores</text><path d="M325 240H355" class="ln"/><rect x="365" y="190" width="300" height="100" class="b soft"/><text x="390" y="230" class="h">Informe y salida</text><text x="390" y="260" class="t">OS · espacio · config · SoC</text><path d="M665 240H695" class="ln"/><rect x="705" y="190" width="325" height="100" class="b planned"/><text x="730" y="230" class="h">01_camera_check.sh</text><text x="730" y="260" class="t">opcional D4; cámara identificada</text><path d="M1030 240H1060" class="ln"/><rect x="1070" y="190" width="430" height="100" class="b planned"/><text x="1095" y="230" class="h">02_capture_station.sh</text><text x="1095" y="260" class="t">D4 · solo cámara validada; inmóvil</text>
-<text x="55" y="365" class="h">D3 · DATOS / APP (sin HAT ni motores)</text><rect x="55" y="385" width="300" height="110" class="b planned"/><text x="80" y="425" class="h">03_run_data_service.sh</text><text x="80" y="460" class="t">dato/manual + SQLite</text><path d="M355 440H385" class="ln"/><rect x="395" y="385" width="260" height="110" class="b planned"/><text x="420" y="425" class="h">04_run_app.sh</text><text x="420" y="460" class="t">UI/API acotada</text><path d="M655 440H685" class="ln"/><rect x="695" y="385" width="260" height="110" class="b planned"/><text x="720" y="425" class="h">05_run_rag.sh</text><text x="720" y="460" class="t">consulta bajo demanda</text><path d="M955 440H985" class="ln"/><rect x="995" y="385" width="505" height="110" class="b planned"/><text x="1020" y="425" class="h">07_backup.sh → 08_restore_test.sh</text><text x="1020" y="460" class="t">hash/manifiesto → restaurar en otro destino</text>
-<rect x="55" y="570" width="1445" height="175" rx="18" class="b block"/><text x="90" y="615" class="h">D5/D6 · MOVIMIENTO Y STOP SHELL (BLOQUEADOS)</text><rect x="90" y="645" width="390" height="70" class="b block"/><text x="115" y="688" class="h">06_run_robot.sh · NO CREAR/NO LANZAR</text><rect x="520" y="645" width="360" height="70" class="b soft"/><text x="545" y="688" class="h">stop_robot.sh · no es E-stop físico</text><text x="935" y="675" class="t">Solo tras corte + timeout independientes probados,</text><text x="935" y="705" class="t">revisión ECC y rueda elevada D5 / supervisión D6.</text>
-<rect x="55" y="800" width="1445" height="105" rx="16" fill="#fff" stroke="#c9d5d4" stroke-width="2"/><text x="90" y="842" class="h">POLÍTICA DE OPERACIÓN</text><text x="90" y="875" class="t">No autocurl | no sudo/installadores opacos | backup antes de cambio | idempotencia y rollback | SIGTERM deja INHIBITED | reinicio no reanuda.</text>
-<text x="55" y="955" class="s">Nombres alineados con docs/COMANDOS_DEL_PROYECTO.md. V1 puede usar una sola app Python; separación de servicios se decide con evidencia. Bash no certifica estado físico.</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc" xml:lang="es" font-family="Arial,Helvetica,sans-serif">
+<title id="title">Lámina 11 · Bash · operación propuesta por puerta</title><desc id="desc">Scripts Bash propuestos agrupados por la puerta que los habilita (D2, D3, D4) y los de D5/D6 bloqueados; política de operación con SIGTERM como mejor esfuerzo y corte externo como garantía.</desc>
+<defs><marker id="m-flow" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-flow" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-fail" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#b8402f"/></marker><marker id="s-fail" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#b8402f"/></marker><marker id="m-future" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#6f58a0"/></marker><marker id="s-future" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#6f58a0"/></marker><marker id="m-human" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-human" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-power" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#c26a12"/></marker><marker id="s-power" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#c26a12"/></marker></defs>
+<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="112" fill="#e7efe9"/>
+<text x="50" y="54" font-size="30" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="header">BASH · OPERACIÓN PROPUESTA POR PUERTA</text>
+<text x="50" y="88" font-size="16" fill="#4a5e6c" text-anchor="start" data-n="header">Ninguno de estos scripts existe aún; se crean cuando se abre su puerta · SO, systemd y venv por inspeccionar</text>
+<rect x="1170" y="30" width="380" height="54" rx="10" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1360" y="53" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">FASE ACTUAL: D0–D1 (diseño)</text>
+<text x="1360" y="74" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">Movimiento BLOQUEADO</text>
+<rect x="50" y="150" width="360" height="570" rx="16" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="70" y="178" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">D2 · BASE</text>
+<text x="70" y="200" font-size="15" fill="#4a5e6c" text-anchor="start" data-n="group">sistema y recuperación</text>
+<rect x="430" y="150" width="360" height="570" rx="16" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="450" y="178" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">D3 · DATOS Y APP</text>
+<text x="450" y="200" font-size="15" fill="#4a5e6c" text-anchor="start" data-n="group">sin HAT ni motores</text>
+<rect x="810" y="150" width="360" height="570" rx="16" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="830" y="178" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">D4 · CÁMARA FIJA</text>
+<text x="830" y="200" font-size="15" fill="#4a5e6c" text-anchor="start" data-n="group">tracción desconectada</text>
+<rect x="1190" y="150" width="360" height="570" rx="16" fill="#fff8f6" stroke="#b8402f" stroke-width="2" stroke-dasharray="10 7"/>
+<text x="1210" y="178" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">D5/D6 · BLOQUEADOS</text>
+<text x="1210" y="200" font-size="15" fill="#4a5e6c" text-anchor="start" data-n="group">no crear ni lanzar</text>
+<path id="a0" d="M210 490 L210 545" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<rect x="70" y="225" width="320" height="125" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="86" y="258" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="b00">00_preflight.sh</text>
+<text x="86" y="283" font-size="15" fill="#142b3a" text-anchor="start" data-n="b00">solo lectura: SO, espacio,</text>
+<text x="86" y="304" font-size="15" fill="#142b3a" text-anchor="start" data-n="b00">config, temperatura SoC;</text>
+<text x="86" y="325" font-size="15" fill="#142b3a" text-anchor="start" data-n="b00">no importa el SDK</text>
+<rect x="70" y="385" width="320" height="105" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="86" y="418" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="b01">07_backup.sh</text>
+<text x="86" y="443" font-size="15" fill="#142b3a" text-anchor="start" data-n="b01">copia con manifiesto y</text>
+<text x="86" y="464" font-size="15" fill="#142b3a" text-anchor="start" data-n="b01">hash, fuera de la SD</text>
+<rect x="70" y="545" width="320" height="105" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="86" y="578" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="b02">08_restore_test.sh</text>
+<text x="86" y="603" font-size="15" fill="#142b3a" text-anchor="start" data-n="b02">restaura en otro destino</text>
+<text x="86" y="624" font-size="15" fill="#142b3a" text-anchor="start" data-n="b02">y verifica hashes</text>
+<rect x="450" y="225" width="320" height="105" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="466" y="258" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="b10">04_run_app.sh</text>
+<text x="466" y="283" font-size="15" fill="#142b3a" text-anchor="start" data-n="b10">arranca la app única</text>
+<text x="466" y="304" font-size="15" fill="#142b3a" text-anchor="start" data-n="b10">(datos + RAG como módulo)</text>
+<rect x="450" y="385" width="320" height="105" rx="12" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="466" y="418" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="b11">03_run_data_service.sh</text>
+<text x="466" y="443" font-size="15" fill="#142b3a" text-anchor="start" data-n="b11">histórico: solo si un ADR</text>
+<text x="466" y="464" font-size="15" fill="#142b3a" text-anchor="start" data-n="b11">separa servicios</text>
+<rect x="450" y="545" width="320" height="105" rx="12" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="466" y="578" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="b12">05_run_rag.sh</text>
+<text x="466" y="603" font-size="15" fill="#142b3a" text-anchor="start" data-n="b12">histórico: el RAG es un</text>
+<text x="466" y="624" font-size="15" fill="#142b3a" text-anchor="start" data-n="b12">módulo de la app</text>
+<rect x="830" y="225" width="320" height="105" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="846" y="258" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="b20">01_camera_check.sh</text>
+<text x="846" y="283" font-size="15" fill="#142b3a" text-anchor="start" data-n="b20">cámara identificada;</text>
+<text x="846" y="304" font-size="15" fill="#142b3a" text-anchor="start" data-n="b20">conectar sin tensión</text>
+<rect x="830" y="385" width="320" height="105" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="846" y="418" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="b21">02_capture_station.sh</text>
+<text x="846" y="443" font-size="15" fill="#142b3a" text-anchor="start" data-n="b21">captura manual, cámara</text>
+<text x="846" y="464" font-size="15" fill="#142b3a" text-anchor="start" data-n="b21">fija, sin HAT</text>
+<rect x="1210" y="225" width="320" height="105" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1226" y="258" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="b30">06_run_robot.sh</text>
+<text x="1226" y="283" font-size="15" fill="#142b3a" text-anchor="start" data-n="b30">NO CREAR NI LANZAR</text>
+<text x="1226" y="304" font-size="15" fill="#142b3a" text-anchor="start" data-n="b30">hasta D5/D6 + revisión</text>
+<rect x="1210" y="385" width="320" height="105" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1226" y="418" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="b31">stop_robot.sh</text>
+<text x="1226" y="443" font-size="15" fill="#142b3a" text-anchor="start" data-n="b31">no es un E-stop físico;</text>
+<text x="1226" y="464" font-size="15" fill="#142b3a" text-anchor="start" data-n="b31">no sustituye al corte</text>
+<rect x="50" y="745" width="1500" height="150" rx="12" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="66" y="778" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="pol">POLÍTICA DE OPERACIÓN</text>
+<text x="66" y="803" font-size="15" fill="#142b3a" text-anchor="start" data-n="pol">Sin curl | sh · instaladores del fabricante revisados con commit fijado y diff de /boot/firmware · copia antes de cada cambio</text>
+<text x="66" y="824" font-size="15" fill="#142b3a" text-anchor="start" data-n="pol">Scripts idempotentes, con cwd fijo, registro y fallo explícito · usuario sin sudo por defecto · audio (i2samp.sh) fuera de V1</text>
+<text x="66" y="845" font-size="15" fill="#142b3a" text-anchor="start" data-n="pol">SIGTERM → STOP_REQUESTED (mejor esfuerzo); la garantía es el corte externo · un reinicio nunca reanuda una ronda</text>
+<text x="66" y="866" font-size="15" fill="#142b3a" text-anchor="start" data-n="pol">Nombres alineados con docs/COMANDOS_DEL_PROYECTO.md · Bash no certifica ningún estado físico</text>
+<text x="50" y="935" font-size="15" font-weight="bold" fill="#142b3a" data-n="legend">Leyenda</text><rect x="130" y="922" width="26" height="17" rx="4" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/><text x="166" y="935" font-size="14" fill="#142b3a" data-n="legend">Software propuesto (no existe aún)</text><rect x="442.28" y="922" width="26" height="17" rx="4" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/><text x="478.28" y="935" font-size="14" fill="#142b3a" data-n="legend">Parada, fallo o bloqueado</text><rect x="687.78" y="922" width="26" height="17" rx="4" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/><text x="723.78" y="935" font-size="14" fill="#142b3a" data-n="legend">Nota o regla</text><path d="M836.8199999999999 930L862.8199999999999 930" stroke="#3d5566" stroke-width="3" fill="none" marker-end="url(#m-flow)"/><text x="872.8199999999999" y="935" font-size="14" fill="#142b3a" data-n="legend">Flujo de datos o secuencia</text>
+<text x="50" y="984" font-size="14" fill="#4a5e6c" text-anchor="start" data-n="footer">Lámina 11 · documento canónico: esquemas/08-procesos-python-bash.md · diagrama conceptual: no valida hardware ni autoriza conexión o movimiento.</text>
+</svg>

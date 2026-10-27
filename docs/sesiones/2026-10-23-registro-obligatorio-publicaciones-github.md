@@ -38,7 +38,7 @@ GitHub incluyan su registro con el método e identificación de publicación.
 
 ## Identificación de publicación a GitHub
 
-- Estado: **Pendiente — no publicado**
+- Estado: **Pendiente — no publicado** *(nota 27-10-2026: se publicó después dentro del PR #1, ya fusionado en `main`)*
 - Rama de trabajo observada: `main` (no se creó ni cambió la rama).
 - Rama destino: pendiente de decidir por el responsable del repositorio.
 - Método: pendiente; no se hizo push.

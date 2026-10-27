@@ -1,5 +1,9 @@
 # Misiones PiCar-X con RAG como función central
 
+> **Documento histórico de ideas (22-10-2026), anterior a la misión del invernadero.** Sus ejemplos
+> (caja azul, estaciones genéricas) no son requisitos. En particular, el RAG **no** propone visitas ni
+> pasa nada al planificador: solo puede pedir una comprobación humana (ver `esquemas/03` y `08`).
+
 **Decisión de alcance: RAG obligatorio.** Fecha: 22 de octubre de 2026. Fase de diseño; no implica elegir modelo, proveedor, sistema operativo ni programar el coche. El corpus se define como parte de la misión y toda respuesta relevante debe citar observación/documento, lugar y fecha. La conducción y el paro no dependen de una respuesta generativa.
 
 ## Ideas de producto y consulta

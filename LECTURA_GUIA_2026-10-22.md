@@ -1,6 +1,6 @@
 # Lectura de la guía didáctica PiCar-X entregada el 22-10-2026
 
-Fuente del usuario: `GuiaProyecto_Curso2627.pdf`, 50 páginas, título «Tu robot PiCar-X con Raspberry Pi 5». Es un manual **independiente de SunFounder** sobre montaje, sensores, Robot HAT V4 y ejemplos. No contiene criterios administrativos, rúbrica ni plazos del TFG. Conservar el PDF original para consultar páginas y figuras; esta ficha es una lectura crítica, no una instrucción de encendido.
+Fuente del usuario: `GuiaProyecto_Curso2627.pdf`, 50 páginas, título «Tu robot PiCar-X con Raspberry Pi 5». Es un manual **independiente de SunFounder** sobre montaje, sensores, Robot HAT V4 y ejemplos. No contiene criterios administrativos, rúbrica ni plazos del TFG. Conservar el PDF original para consultar páginas y figuras; esta ficha es una lectura crítica, no una instrucción de encendido. *Nota 27-10-2026: el sistema operativo ya está decidido en `docs/decisiones/0001` (Rufus + Raspberry Pi OS); las opciones que se comentan aquí son históricas.*
 
 ## Qué nos aporta para decidir el proyecto
 

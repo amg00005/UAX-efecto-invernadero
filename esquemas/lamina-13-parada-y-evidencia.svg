@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc" xml:lang="es" font-family="Arial,Helvetica,sans-serif">
+<title id="title">Lámina 13 · Parada segura · orden no es evidencia</title><desc id="desc">Dos caminos de parada (orden de software y corte físico con caducidad externa) que convergen en la pregunta de inmovilidad: solo una realimentación independiente validada permite IMMOBILITY_VERIFIED; si no, UNKNOWN.</desc>
+<defs><marker id="m-flow" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-flow" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-fail" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#b8402f"/></marker><marker id="s-fail" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#b8402f"/></marker><marker id="m-future" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#6f58a0"/></marker><marker id="s-future" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#6f58a0"/></marker><marker id="m-human" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-human" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-power" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#c26a12"/></marker><marker id="s-power" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#c26a12"/></marker></defs>
+<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="112" fill="#e7efe9"/>
+<text x="50" y="54" font-size="30" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="header">PARADA SEGURA · ORDEN NO ES EVIDENCIA</text>
+<text x="50" y="88" font-size="16" fill="#4a5e6c" text-anchor="start" data-n="header">Mecanismo, topología, realimentación y tiempos pendientes de identificación y ensayo D5</text>
+<rect x="1170" y="30" width="380" height="54" rx="10" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1360" y="53" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">FASE ACTUAL: D0–D1 (diseño)</text>
+<text x="1360" y="74" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">Movimiento BLOQUEADO</text>
+<rect x="50" y="580" width="1010" height="200" rx="16" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="70" y="608" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">ENSAYOS D5 QUE FALTAN · con ruedas elevadas</text>
+<path id="a0" d="M340 230 L410 230" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a1" d="M340 385 L410 385" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a2" d="M710 385 L745 385 L745 315 L780 315" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a3" d="M1060 285 L1110 285" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a4" d="M1330 285 L1365 285" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a5" d="M1220 365 L1220 410" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a6" d="M1460 335 L1460 410" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<path id="a7" d="M1330 457 L1365 457" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<rect x="50" y="170" width="290" height="270" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="66" y="203" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="trg">Disparadores</text>
+<text x="66" y="228" font-size="15" fill="#142b3a" text-anchor="start" data-n="trg">obstáculo · línea perdida</text>
+<text x="66" y="249" font-size="15" fill="#142b3a" text-anchor="start" data-n="trg">borde dudoso · tope de tramo</text>
+<text x="66" y="270" font-size="15" fill="#142b3a" text-anchor="start" data-n="trg">timeout · proceso congelado</text>
+<text x="66" y="291" font-size="15" fill="#142b3a" text-anchor="start" data-n="trg">reinicio · dato crítico inválido</text>
+<text x="66" y="312" font-size="15" fill="#142b3a" text-anchor="start" data-n="trg">energía o temperatura anómala</text>
+<text x="66" y="333" font-size="15" fill="#142b3a" text-anchor="start" data-n="trg">E-stop pulsado por persona</text>
+<rect x="410" y="180" width="300" height="100" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="426" y="213" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="sw">Software pide STOP</text>
+<text x="426" y="238" font-size="15" fill="#142b3a" text-anchor="start" data-n="sw">STOP_REQUESTED · enclavar</text>
+<text x="426" y="259" font-size="15" fill="#142b3a" text-anchor="start" data-n="sw">por sí sola no es evidencia</text>
+<rect x="410" y="330" width="300" height="110" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="426" y="363" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="ph">PHYSICAL_STOP</text>
+<text x="426" y="388" font-size="15" fill="#142b3a" text-anchor="start" data-n="ph">ESTOP_PRESSED o</text>
+<text x="426" y="409" font-size="15" fill="#142b3a" text-anchor="start" data-n="ph">EXTERNAL_TIMEOUT · sin Python</text>
+<rect x="780" y="215" width="280" height="140" rx="12" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="796" y="248" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="act">ACTUATION_INHIBITED</text>
+<text x="796" y="273" font-size="15" fill="#142b3a" text-anchor="start" data-n="act">solo con evidencia</text>
+<text x="796" y="294" font-size="15" fill="#142b3a" text-anchor="start" data-n="act">del mecanismo (Q8)</text>
+<polygon points="1220,205 1330,285 1220,365 1110,285" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1220" y="272" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="middle" data-n="dia">¿Realimentación</text>
+<text x="1220" y="292" font-size="15" fill="#142b3a" text-anchor="middle" data-n="dia">independiente</text>
+<text x="1220" y="312" font-size="15" fill="#142b3a" text-anchor="middle" data-n="dia">validada? (Q10)</text>
+<rect x="1365" y="235" width="190" height="100" rx="12" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/>
+<text x="1381" y="265" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="imm">IMMOBILITY_VERIFIED</text>
+<text x="1381" y="290" font-size="15" fill="#142b3a" text-anchor="start" data-n="imm">solo por método</text>
+<text x="1381" y="311" font-size="15" fill="#142b3a" text-anchor="start" data-n="imm">D5 probado</text>
+<rect x="1110" y="410" width="220" height="95" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1126" y="443" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="unk">UNKNOWN</text>
+<text x="1126" y="468" font-size="15" fill="#142b3a" text-anchor="start" data-n="unk">no se deduce de PWM=0</text>
+<text x="1126" y="489" font-size="15" fill="#142b3a" text-anchor="start" data-n="unk">ni de un acuse</text>
+<rect x="1365" y="410" width="190" height="135" rx="12" fill="#ffffff" stroke="#3d5566" stroke-width="2"/>
+<text x="1381" y="443" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="rea">Rearme humano</text>
+<text x="1381" y="467" font-size="14" fill="#142b3a" text-anchor="start" data-n="rea">causa corregida →</text>
+<text x="1381" y="487" font-size="14" fill="#142b3a" text-anchor="start" data-n="rea">INHIBITED →</text>
+<text x="1381" y="507" font-size="14" fill="#142b3a" text-anchor="start" data-n="rea">PRECHECK; orden nueva</text>
+<rect x="1090" y="580" width="460" height="200" rx="12" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="1106" y="613" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="nc">Fuera del camino de parada</text>
+<text x="1106" y="638" font-size="15" fill="#142b3a" text-anchor="start" data-n="nc">red · app · cámara · RAG</text>
+<text x="1106" y="659" font-size="15" fill="#142b3a" text-anchor="start" data-n="nc">SQLite lenta o llena · logs</text>
+<text x="1106" y="680" font-size="15" fill="#142b3a" text-anchor="start" data-n="nc">reconectar no reanuda nada</text>
+<rect x="50" y="805" width="1500" height="90" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="66" y="838" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="bt">Sin realimentación independiente, la inmovilidad es UNKNOWN</text>
+<text x="66" y="863" font-size="15" fill="#142b3a" text-anchor="start" data-n="bt">Ninguna lámina, simulación o acuse de software valida la parada física; solo el ensayo D5 con el equipo real.</text>
+<text x="1348" y="275" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a4">Sí</text>
+<text x="1242" y="393" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a5">No</text>
+<text x="75" y="645" font-size="15" fill="#142b3a" text-anchor="start" data-n="free">1. Inyectar proceso muerto o congelado, pérdida de latido, reinicio y sensores congelados.</text>
+<text x="75" y="679" font-size="15" fill="#142b3a" text-anchor="start" data-n="free">2. Medir tiempo hasta el corte y movimiento residual; el paro no espera a telemetría ni logs.</text>
+<text x="75" y="713" font-size="15" fill="#142b3a" text-anchor="start" data-n="free">3. Comprobar arranque y reinicio en INHIBITED; rearmar exige inspección y orden nueva.</text>
+<text x="75" y="747" font-size="15" fill="#142b3a" text-anchor="start" data-n="free">4. Observar qué hace la HAT al morir Python y al crear el objeto del SDK (Q7).</text>
+<text x="50" y="935" font-size="15" font-weight="bold" fill="#142b3a" data-n="legend">Leyenda</text><rect x="130" y="922" width="26" height="17" rx="4" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/><text x="166" y="935" font-size="14" fill="#142b3a" data-n="legend">Propuesta de diseño</text><rect x="330.98" y="922" width="26" height="17" rx="4" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/><text x="366.98" y="935" font-size="14" fill="#142b3a" data-n="legend">Software propuesto (no existe aún)</text><rect x="643.26" y="922" width="26" height="17" rx="4" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="4 3"/><text x="679.26" y="935" font-size="14" fill="#142b3a" data-n="legend">Pendiente: inspección, fuente o ensayo</text><rect x="985.22" y="922" width="26" height="17" rx="4" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/><text x="1021.22" y="935" font-size="14" fill="#142b3a" data-n="legend">Parada, fallo o bloqueado</text><rect x="1230.72" y="922" width="26" height="17" rx="4" fill="#ffffff" stroke="#3d5566" stroke-width="2"/><text x="1266.72" y="935" font-size="14" fill="#142b3a" data-n="legend">Persona / acción humana</text><rect x="130" y="948" width="26" height="17" rx="4" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/><text x="166" y="961" font-size="14" fill="#142b3a" data-n="legend">Nota o regla</text><path d="M279.04 956L305.04 956" stroke="#3d5566" stroke-width="3" fill="none" marker-end="url(#m-flow)"/><text x="315.04" y="961" font-size="14" fill="#142b3a" data-n="legend">Flujo de datos o secuencia</text><path d="M531.96 956L557.96 956" stroke="#b8402f" stroke-width="3" fill="none" marker-end="url(#m-fail)"/><text x="567.96" y="961" font-size="14" fill="#142b3a" data-n="legend">Fallo → parada o estado seguro</text><path d="M814.5600000000001 956L840.5600000000001 956" stroke="#3d5566" stroke-width="3" fill="none" stroke-dasharray="3 5" marker-end="url(#m-human)"/><text x="850.5600000000001" y="961" font-size="14" fill="#142b3a" data-n="legend">Acción humana explícita</text>
+<text x="50" y="984" font-size="14" fill="#4a5e6c" text-anchor="start" data-n="footer">Lámina 13 · documento canónico: esquemas/04-estados-y-navegacion-acotada.md · diagrama conceptual: no valida hardware ni autoriza conexión o movimiento.</text>
+</svg>

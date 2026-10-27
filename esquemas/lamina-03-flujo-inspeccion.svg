@@ -1,19 +1,100 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
-<title id="title">Flujo de inspección visual y explicación con RAG</title><desc id="desc">Lámina de visita que compara imágenes, verifica identidad y produce conclusiones basadas en evidencias.</desc>
-<defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#546879"/></marker><style>text{font-family:Arial,sans-serif;fill:#142b3a}.title{font-size:32px;font-weight:700}.sub{font-size:16px;fill:#526879}.h{font-size:19px;font-weight:700}.t{font-size:15px}.small{font-size:13px}.box{rx:15;stroke-width:2}.core{fill:#edf4f8;stroke:#577c96}.plant{fill:#e7f4ed;stroke:#32865b}.decision{fill:#fff2d5;stroke:#d19a2a}.stop{fill:#fae8e3;stroke:#c45d49}.line{stroke:#546879;stroke-width:3;fill:none;marker-end:url(#arr)}</style></defs>
-<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="125" fill="#e7efe9"/><text x="55" y="58" class="title">DE LA VISITA A UNA CONCLUSIÓN TRAZABLE</text><text x="55" y="94" class="sub">La visión describe evidencia; el RAG relaciona evidencia e historial; la app presenta límites y fuentes.</text>
-<g transform="translate(60 210)"><rect class="box core" width="240" height="125"/><text x="20" y="42" class="h">Ruta validada</text><text x="20" y="78" class="t">vehículo detenido en</text><text x="20" y="103" class="t">estación de planta</text></g>
-<g transform="translate(365 210)"><rect class="box core" width="240" height="125"/><text x="20" y="42" class="h">Captura</text><text x="20" y="78" class="t">original + fecha +</text><text x="20" y="103" class="t">estación + calidad</text></g>
-<g transform="translate(670 210)"><rect class="box decision" width="240" height="125"/><text x="20" y="42" class="h">Identidad</text><text x="20" y="78" class="t">QR/marcador + estación</text><text x="20" y="103" class="t">¿concuerdan?</text></g>
-<g transform="translate(975 210)"><rect class="box plant" width="240" height="125"/><text x="20" y="42" class="h">Expediente</text><text x="20" y="78" class="t">plant_id confirmado</text><text x="20" y="103" class="t">fotos comparables</text></g>
-<g transform="translate(1280 210)"><rect class="box decision" width="260" height="125"/><text x="20" y="42" class="h">Especie visual</text><text x="20" y="78" class="t">clase conocida + confianza</text><text x="20" y="103" class="t">o «desconocida»</text></g>
-<path d="M300 272H355M605 272H660M910 272H965M1215 272H1270" class="line"/>
-<path d="M790 335V410H560" class="line"/><g transform="translate(310 420)"><rect class="box stop" width="390" height="105"/><text x="22" y="43" class="h">Identidad dudosa → no atribuir</text><text x="22" y="77" class="t">foto sin planta + revisión humana</text></g>
-<g transform="translate(95 635)"><rect class="box core" width="320" height="155"/><text x="22" y="42" class="h">Observación visual</text><text x="22" y="78" class="t">«hojas inclinadas en foto»</text><text x="22" y="111" class="t">modelo/versión + confianza</text><text x="22" y="139" class="small">No es diagnóstico</text></g>
-<g transform="translate(455 635)"><rect class="box core" width="320" height="155"/><text x="22" y="42" class="h">Historial medido</text><text x="22" y="78" class="t">ambiente de zona / maceta</text><text x="22" y="111" class="t">cuidados registrados / frescura</text><text x="22" y="139" class="small">dato ausente ≠ evento negado</text></g>
-<g transform="translate(815 635)"><rect class="box plant" width="320" height="155"/><text x="22" y="42" class="h">Contexto de especie</text><text x="22" y="78" class="t">fuentes curadas/versionadas</text><text x="22" y="111" class="t">solo si especie confirmada</text><text x="22" y="139" class="small">citas navegables</text></g>
-<g transform="translate(1175 635)"><rect class="box decision" width="365" height="155"/><text x="22" y="42" class="h">App / respuesta RAG</text><text x="22" y="78" class="t">observación + evidencia + hipótesis</text><text x="22" y="111" class="t">qué falta para concluir</text><text x="22" y="139" class="small">abstenerse si no alcanza</text></g>
-<path d="M1130 335V560H255V625M1090 335V575H615V625M1090 335V590H975V625M1230 712H1165" class="line"/>
-<rect x="60" y="850" width="1480" height="80" rx="15" fill="#f7e9e5" stroke="#c45d49" stroke-width="2"/><text x="84" y="883" class="h">REGLA DE SALIDA</text><text x="310" y="883" class="t">La app no presenta correlación como causa. Si no hay medida de maceta o fotos comparables, explica esa limitación y no inventa.</text>
-<text x="55" y="970" class="small">Lámina 03 · Revisión ECC: plant-vision + greenhouse-rag + greenhouse-app-data · Sin diagnóstico médico automatizado.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc" xml:lang="es" font-family="Arial,Helvetica,sans-serif">
+<title id="title">Lámina 03 · De la visita a una conclusión trazable</title><desc id="desc">Flujo de inspección: captura, control de calidad con repetición, resolución de identidad con revisión humana, evidencia filtrada por plant_id y respuesta con citas o abstención motivada.</desc>
+<defs><marker id="m-flow" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-flow" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-fail" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#b8402f"/></marker><marker id="s-fail" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#b8402f"/></marker><marker id="m-future" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#6f58a0"/></marker><marker id="s-future" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#6f58a0"/></marker><marker id="m-human" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-human" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-power" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#c26a12"/></marker><marker id="s-power" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#c26a12"/></marker></defs>
+<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="112" fill="#e7efe9"/>
+<text x="50" y="54" font-size="30" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="header">DE LA VISITA A UNA CONCLUSIÓN TRAZABLE</text>
+<text x="50" y="88" font-size="16" fill="#4a5e6c" text-anchor="start" data-n="header">La visión describe evidencia; la identidad exige dos fuentes; la respuesta separa observado, medido e hipótesis</text>
+<rect x="1170" y="30" width="380" height="54" rx="10" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1360" y="53" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">FASE ACTUAL: D0–D1 (diseño)</text>
+<text x="1360" y="74" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">Movimiento BLOQUEADO</text>
+<rect x="370" y="560" width="800" height="170" rx="16" fill="#ffffff" stroke="#4f7590" stroke-width="2"/>
+<text x="390" y="588" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">EVIDENCIA RECUPERADA · filtro SQL por plant_id antes de puntuar</text>
+<path id="a0" d="M310 222 L340 222 L340 250 L370 250" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a1" d="M310 347 L340 347 L340 295 L370 295" fill="none" stroke="#6f58a0" stroke-width="3" stroke-dasharray="10 7" stroke-linejoin="round" marker-end="url(#m-future)"/>
+<path id="a2" d="M590 270 L640 270" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a3" d="M735 345 L735 400" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a4" d="M610 455 L480 455 L480 325" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<path id="a5" d="M830 270 L890 270" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a6" d="M1120 270 L1180 270" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a7" d="M1005 350 L1005 400" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a8" d="M1120 455 L1180 455" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<path id="a9" d="M1310 400 L1310 325" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<path id="a10" d="M1440 270 L1490 270 L1490 535 L780 535 L780 560" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a11" d="M1170 650 L1230 650" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a12" d="M310 480 L345 480 L345 620 L370 620" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<rect x="50" y="170" width="260" height="105" rx="12" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/>
+<text x="66" y="203" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="d4">Entrada D4 (futura)</text>
+<text x="66" y="228" font-size="15" fill="#142b3a" text-anchor="start" data-n="d4">operador + cámara fija;</text>
+<text x="66" y="249" font-size="15" fill="#142b3a" text-anchor="start" data-n="d4">tracción desconectada</text>
+<rect x="50" y="295" width="260" height="105" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="66" y="328" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="d6">Entrada D6 (bloqueada)</text>
+<text x="66" y="353" font-size="15" fill="#142b3a" text-anchor="start" data-n="d6">en estación, actuación</text>
+<text x="66" y="374" font-size="15" fill="#142b3a" text-anchor="start" data-n="d6">inhibida y evidenciada</text>
+<rect x="370" y="215" width="220" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="386" y="248" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="cap">Captura</text>
+<text x="386" y="273" font-size="15" fill="#142b3a" text-anchor="start" data-n="cap">original + hash</text>
+<text x="386" y="294" font-size="15" fill="#142b3a" text-anchor="start" data-n="cap">hora · estación</text>
+<polygon points="735,195 830,270 735,345 640,270" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="735" y="266" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="middle" data-n="q">¿Calidad</text>
+<text x="735" y="286" font-size="15" fill="#142b3a" text-anchor="middle" data-n="q">suficiente?</text>
+<rect x="610" y="400" width="250" height="110" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="626" y="433" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="inv">Toma no válida</text>
+<text x="626" y="458" font-size="15" fill="#142b3a" text-anchor="start" data-n="inv">original guardado como</text>
+<text x="626" y="479" font-size="15" fill="#142b3a" text-anchor="start" data-n="inv">INVALID; no se atribuye</text>
+<polygon points="1005,190 1120,270 1005,350 890,270" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1005" y="256" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="middle" data-n="id">¿Estación vigente</text>
+<text x="1005" y="276" font-size="15" fill="#142b3a" text-anchor="middle" data-n="id">y marcador</text>
+<text x="1005" y="296" font-size="15" fill="#142b3a" text-anchor="middle" data-n="id">coinciden?</text>
+<rect x="1180" y="215" width="260" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1196" y="248" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="exp">Expediente</text>
+<text x="1196" y="273" font-size="15" fill="#142b3a" text-anchor="start" data-n="exp">plant_id confirmado</text>
+<text x="1196" y="294" font-size="15" fill="#142b3a" text-anchor="start" data-n="exp">+ fuente de identidad</text>
+<rect x="890" y="400" width="230" height="110" rx="12" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="906" y="433" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="rev">REVIEW / UNKNOWN</text>
+<text x="906" y="458" font-size="15" fill="#142b3a" text-anchor="start" data-n="rev">falta uno, discrepan o</text>
+<text x="906" y="479" font-size="15" fill="#142b3a" text-anchor="start" data-n="rev">hay varios marcadores</text>
+<rect x="1180" y="400" width="260" height="110" rx="12" fill="#ffffff" stroke="#3d5566" stroke-width="2"/>
+<text x="1196" y="433" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="hum">Revisión humana</text>
+<text x="1196" y="458" font-size="15" fill="#142b3a" text-anchor="start" data-n="hum">asigna (evento con autor</text>
+<text x="1196" y="479" font-size="15" fill="#142b3a" text-anchor="start" data-n="hum">ligado al hash) o descarta</text>
+<rect x="385" y="605" width="250" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="401" y="638" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="ctx">Contexto de especie</text>
+<text x="401" y="663" font-size="15" fill="#142b3a" text-anchor="start" data-n="ctx">corpus curado, versionado;</text>
+<text x="401" y="684" font-size="15" fill="#142b3a" text-anchor="start" data-n="ctx">solo especie confirmada</text>
+<rect x="650" y="605" width="250" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="666" y="638" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="obs">Observación visual</text>
+<text x="666" y="663" font-size="15" fill="#142b3a" text-anchor="start" data-n="obs">descripción, no</text>
+<text x="666" y="684" font-size="15" fill="#142b3a" text-anchor="start" data-n="obs">diagnóstico; modelo + ver.</text>
+<rect x="915" y="605" width="245" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="931" y="638" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="his">Historial medido</text>
+<text x="931" y="663" font-size="15" fill="#142b3a" text-anchor="start" data-n="his">zona o maceta · frescura</text>
+<text x="931" y="684" font-size="15" fill="#142b3a" text-anchor="start" data-n="his">ausente ≠ negado</text>
+<rect x="1230" y="575" width="320" height="150" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1246" y="608" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="ans">Respuesta (app)</text>
+<text x="1246" y="633" font-size="15" fill="#142b3a" text-anchor="start" data-n="ans">observado · medido ·</text>
+<text x="1246" y="654" font-size="15" fill="#142b3a" text-anchor="start" data-n="ans">hipótesis compatibles ·</text>
+<text x="1246" y="675" font-size="15" fill="#142b3a" text-anchor="start" data-n="ans">qué falta · citas, o</text>
+<text x="1246" y="696" font-size="15" fill="#142b3a" text-anchor="start" data-n="ans">abstención con motivo</text>
+<rect x="50" y="575" width="260" height="150" rx="12" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="66" y="608" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="sp">Especie sugerida</text>
+<text x="66" y="633" font-size="15" fill="#142b3a" text-anchor="start" data-n="sp">por visión: desactivada</text>
+<text x="66" y="654" font-size="15" fill="#142b3a" text-anchor="start" data-n="sp">hasta validar el dataset</text>
+<text x="66" y="675" font-size="15" fill="#142b3a" text-anchor="start" data-n="sp">D4 con especies reales;</text>
+<text x="66" y="696" font-size="15" fill="#142b3a" text-anchor="start" data-n="sp">no alimenta el expediente</text>
+<rect x="50" y="760" width="1500" height="125" rx="12" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="66" y="793" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="rule">REGLA DE SALIDA</text>
+<text x="66" y="818" font-size="15" fill="#142b3a" text-anchor="start" data-n="rule">Correlación ≠ causa. Sin medida de maceta o sin fotos comparables, la respuesta explica la limitación y no inventa.</text>
+<text x="66" y="839" font-size="15" fill="#142b3a" text-anchor="start" data-n="rule">Motivos de abstención: ABSENT · STALE · CONFLICT · IDENTITY · INCOMPARABLE · SPECIES_UNCONFIRMED · INVALID_CITATION.</text>
+<text x="66" y="860" font-size="15" fill="#142b3a" text-anchor="start" data-n="rule">La sugerencia de la visión nunca fija el plant_id ni la especie del expediente.</text>
+<rect x="50" y="430" width="260" height="100" rx="12" fill="#ffffff" stroke="#3d5566" stroke-width="2"/>
+<text x="66" y="463" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="ask">Pregunta del operador</text>
+<text x="66" y="488" font-size="15" fill="#142b3a" text-anchor="start" data-n="ask">por un plant_id: dispara</text>
+<text x="66" y="509" font-size="15" fill="#142b3a" text-anchor="start" data-n="ask">la consulta</text>
+<text x="756" y="380" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a3">No</text>
+<text x="545" y="480" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a4">repetir toma</text>
+<text x="860" y="260" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a5">Sí</text>
+<text x="1150" y="260" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a6">Sí</text>
+<text x="1026" y="380" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a7">No</text>
+<text x="50" y="935" font-size="15" font-weight="bold" fill="#142b3a" data-n="legend">Leyenda</text><rect x="130" y="922" width="26" height="17" rx="4" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/><text x="166" y="935" font-size="14" fill="#142b3a" data-n="legend">Propuesta de diseño</text><rect x="330.98" y="922" width="26" height="17" rx="4" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/><text x="366.98" y="935" font-size="14" fill="#142b3a" data-n="legend">Software propuesto (no existe aún)</text><rect x="643.26" y="922" width="26" height="17" rx="4" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="4 3"/><text x="679.26" y="935" font-size="14" fill="#142b3a" data-n="legend">Pendiente: inspección, fuente o ensayo</text><rect x="985.22" y="922" width="26" height="17" rx="4" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/><text x="1021.22" y="935" font-size="14" fill="#142b3a" data-n="legend">Parada, fallo o bloqueado</text><rect x="1230.72" y="922" width="26" height="17" rx="4" fill="#ffffff" stroke="#3d5566" stroke-width="2"/><text x="1266.72" y="935" font-size="14" fill="#142b3a" data-n="legend">Persona / acción humana</text><rect x="130" y="948" width="26" height="17" rx="4" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/><text x="166" y="961" font-size="14" fill="#142b3a" data-n="legend">Nota o regla</text><path d="M279.04 956L305.04 956" stroke="#3d5566" stroke-width="3" fill="none" marker-end="url(#m-flow)"/><text x="315.04" y="961" font-size="14" fill="#142b3a" data-n="legend">Flujo de datos o secuencia</text><path d="M531.96 956L557.96 956" stroke="#b8402f" stroke-width="3" fill="none" marker-end="url(#m-fail)"/><text x="567.96" y="961" font-size="14" fill="#142b3a" data-n="legend">Fallo → parada o estado seguro</text><path d="M814.5600000000001 956L840.5600000000001 956" stroke="#6f58a0" stroke-width="3" fill="none" stroke-dasharray="6 4" marker-end="url(#m-future)"/><text x="850.5600000000001" y="961" font-size="14" fill="#142b3a" data-n="legend">Futuro D5+ · bloqueado hoy</text><path d="M1067.48 956L1093.48 956" stroke="#3d5566" stroke-width="3" fill="none" stroke-dasharray="3 5" marker-end="url(#m-human)"/><text x="1103.48" y="961" font-size="14" fill="#142b3a" data-n="legend">Acción humana explícita</text>
+<text x="50" y="984" font-size="14" fill="#4a5e6c" text-anchor="start" data-n="footer">Lámina 03 · documento canónico: esquemas/03-flujo-de-visita-vision-y-rag.md · diagrama conceptual: no valida hardware ni autoriza conexión o movimiento.</text>
 </svg>

@@ -4,8 +4,8 @@
 
 ## Misión propuesta
 
-Diseñar un robot de inspección para un invernadero pequeño que recorra una ruta conocida, tome
-mediciones ambientales y fotografías en estaciones de plantas identificadas, y envíe a una app local
+Diseñar un robot de inspección para un invernadero pequeño que recorra una ruta conocida, registre
+mediciones ambientales (con sensor fijo de zona o embarcado: decisión pendiente, Q15) y fotografías en estaciones de plantas identificadas, y envíe a una app local
 alertas y explicaciones basadas en datos e historial. El sistema distingue medidas de zona y medidas
 de maceta, observa cambios visuales y contrasta hipótesis de cuidado con contexto curado de la especie.
 La ronda puede avanzar con autonomía solo dentro de una ruta validada, con supervisión humana y
@@ -30,7 +30,7 @@ ancho de pasillo, separación a macetas, bordes y zonas de parada.
 ## Dentro del objetivo
 
 - Fichas con `plant_id` persistente; etiqueta visual contrastada con estación y asignación vigente.
-- Medidas ambientales con unidad, hora, calidad, ubicación y ámbito (`zona` o `maceta`).
+- Medidas ambientales con unidad, hora, calidad, ubicación y ámbito (`zone` o `plant_pot`).
 - Cámara en paradas, originales conservados, control de comparabilidad y especie como sugerencia con
   confianza cuando se haya validado contra las especies reales.
 - Reglas transparentes para alertas y una app local con historial y evidencias.
@@ -48,6 +48,6 @@ movimiento ordenado por RAG/chat; funcionamiento autónomo sin operador; circula
 
 ## Secuencia de desarrollo
 
-Diseño e inventario → sistema base y copia restaurable → datos/app/RAG con datos manuales → sensores
-ambientales estacionarios → cámara inmóvil y visión → navegación con ruedas elevadas → ensayo
-supervisado en recinto protegido.
+Diseño e inventario → sistema base aislado sin HAT → datos/app/RAG con datos manuales y sensores
+estacionarios validados → cámara fija/inmóvil → banco con ruedas elevadas tras cerrar D1 → ensayo
+supervisado en recinto protegido. No hay movimiento autorizado en la fase actual.

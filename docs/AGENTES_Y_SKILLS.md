@@ -21,9 +21,9 @@ autoriza movimiento**; eso solo lo hace la evidencia física de cada puerta
 | `security-reviewer` | ECC | Antes de cada PR |
 | `silent-failure-hunter` | ECC | Errores tragados en silencio: crítico en código de hardware (I²C, cámara) |
 | `type-design-analyzer` | ECC | Separar dominio y hardware con tipos claros |
-| `fastapi-reviewer` | ECC | Capa 3 (API) |
-| `rag-pipeline-reviewer` | ECC | Capa 5: citas, abstención, métricas |
-| `a11y-architect` | ECC | Capa 4: accesibilidad de la app |
+| `fastapi-reviewer` | ECC | Capas 3 y 5 (datos y app; FastAPI es propuesta, ADR 0007) |
+| `rag-pipeline-reviewer` | ECC | Capa 6: citas, abstención, métricas |
+| `a11y-architect` | ECC | Capa 5: accesibilidad de la app |
 | `doc-updater` | ECC | Mantener docs al día tras cada cambio |
 | `commit-reviewer`, `pr-test-analyzer` | ECC | Commits y cobertura de pruebas en PRs |
 | `build-error-resolver` | ECC | Cuando falle la instalación o las pruebas |
@@ -75,6 +75,10 @@ Algunos nombres coinciden con tu instalación manual de ECC en `~/.claude/`. Son
 copiad de nuevo las carpetas desde ECC y registradlo en un ADR.
 
 ## Lagunas: skills propias que conviene escribir (con `skill-creator`)
+
+> Las tecnologías citadas aquí (Trixie, `i2cdetect`, Alembic, sqlite-vec, LanceDB, HTMX…) son **candidatas**,
+> no decisiones. Las decisiones están en `docs/decisiones/` (ADR 0004–0007, en propuesta). Según ADR 0004,
+> la HAT no se sondea por el bus fuera de `robotd`.
 
 1. **picamera2 en Pi 5 / Trixie**: `apt install python3-picamera2`, venv con
    `--system-site-packages`, exposición y balance de blancos fijos para fotos comparables.
