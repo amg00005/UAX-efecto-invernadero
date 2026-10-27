@@ -164,19 +164,19 @@ que el punto «Paro físico» de D1 queda abierto hasta decidir ADR 0006. Se añ
 
 No se tocaron `CLAUDE.md` ni `AGENTS.md` (instrucciones del proyecto).
 
-### Iteraci?n cruzada Claude Code y Codex
+### Iteración cruzada Claude Code y Codex
 
-La auditor?a de Claude Code se desarroll? en rondas con siete agentes especializados y, despu?s,
-tres revisores independientes (seguridad, arquitectura e integraci?n PiCar-X), con un m?ximo de tres
-agentes simult?neos. Sus hallazgos se contrastaron con los archivos del repositorio y las fuentes citadas;
+La auditoría de Claude Code se desarrolló en rondas con siete agentes especializados y, después,
+tres revisores independientes (seguridad, arquitectura e integración PiCar-X), con un máximo de tres
+agentes simultáneos. Sus hallazgos se contrastaron con los archivos del repositorio y las fuentes citadas;
 se aplicaron las correcciones sostenidas y se mantuvieron como bloqueos las cuestiones que requieren
-decisi?n del equipo o comprobaci?n f?sica.
+decisión del equipo o comprobación física.
 
-Codex revis? las correcciones en iteraciones posteriores con agentes ECC de solo lectura: auditor?a de
-alcance de Q1?Q21 y registro de sesi?n, revisi?n de formato Markdown, y una segunda pasada tras corregir
-Q8 para dejar expl?cito que el punto ?Paro f?sico? de D1 sigue abierto hasta aceptar o rechazar la ADR 0006.
-Las comprobaciones finales no encontraron m?s defectos demostrables en esos alcances. Esta revisi?n
-cruzada no sustituye las decisiones pendientes ni las pruebas f?sicas.
+Codex revisó las correcciones en iteraciones posteriores con agentes ECC de solo lectura: auditoría de
+alcance de Q1–Q21 y registro de sesión, revisión de formato Markdown, y una segunda pasada tras corregir
+Q8 para dejar explícito que el punto «Paro físico» de D1 sigue abierto hasta aceptar o rechazar la ADR 0006.
+Las comprobaciones finales no encontraron más defectos demostrables en esos alcances. Esta revisión
+cruzada no sustituye las decisiones pendientes ni las pruebas físicas.
 
 ## Estado y pendientes
 
@@ -198,15 +198,17 @@ cruzada no sustituye las decisiones pendientes ni las pruebas f?sicas.
 - esta entrada y la evidencia de auditoría
 - **Excluido:** el script generador de láminas (herramienta temporal fuera del repo), los PNG de renderizado, código de producto, secretos y datos de la SD.
 
-## Identificaci?n de publicaci?n a GitHub
+## Identificación de publicación a GitHub
 
 - Estado: Publicado y fusionado en main
-- Rama de trabajo: `docs/revision-esquemas-ecc` (rama del PR #2, abierto)
+- Rama de trabajo: `docs/revision-esquemas-ecc` (rama del PR #2, ya fusionado)
 - Rama destino: `main`
-- M?todo: actualizar el PR existente mediante commit y push a su rama
-- T?tulo del commit: `docs(robot): consolida revisi?n de dise?o ECC`
-- T?tulo del PR: `docs(robot): consolida auditor?a de dise?o y seguridad ECC`
-- PR n.? / URL: [#2](https://github.com/amg00005/UAX-efecto-invernadero/pull/2)
-- Commit SHA o URL del commit: `7b9aceaea8b989dc6820bb24fa3b185ccda59cd7`
-- Fecha de publicaci?n: 2026-10-27
+- Método: commit y actualización de la rama del PR mediante la API de GitHub; el entorno bloqueó la escritura de `.git/index.lock` local
+- Título del commit de contenido: `docs(robot): consolida revisión de diseño ECC`
+- Título del commit de registro: `docs(sesiones): registra publicación de auditoría ECC`
+- Título del PR: `docs(robot): consolida auditoría de diseño y seguridad ECC`
+- PR n.º / URL: [#2](https://github.com/amg00005/UAX-efecto-invernadero/pull/2)
+- Commit SHA de contenido: `7b9aceaea8b989dc6820bb24fa3b185ccda59cd7`
 - Merge commit en main: `ecda4088a6e78114fc05889e7466bb71c86b1204`
+- Commit final de actualización del registro en main: `fb2cc4331533ce4a7edec92f0c6b33dca7c4cbfc`
+- Fecha de publicación: 2026-10-27
