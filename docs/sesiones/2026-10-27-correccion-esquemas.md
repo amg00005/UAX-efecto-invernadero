@@ -200,7 +200,7 @@ cruzada no sustituye las decisiones pendientes ni las pruebas f?sicas.
 
 ## Identificaci?n de publicaci?n a GitHub
 
-- Estado: Publicado en PR abierto (pendiente de revisi?n y merge)
+- Estado: Publicado y fusionado en main
 - Rama de trabajo: `docs/revision-esquemas-ecc` (rama del PR #2, abierto)
 - Rama destino: `main`
 - M?todo: actualizar el PR existente mediante commit y push a su rama
@@ -209,3 +209,4 @@ cruzada no sustituye las decisiones pendientes ni las pruebas f?sicas.
 - PR n.? / URL: [#2](https://github.com/amg00005/UAX-efecto-invernadero/pull/2)
 - Commit SHA o URL del commit: `7b9aceaea8b989dc6820bb24fa3b185ccda59cd7`
 - Fecha de publicaci?n: 2026-10-27
+- Merge commit en main: `ecda4088a6e78114fc05889e7466bb71c86b1204`
