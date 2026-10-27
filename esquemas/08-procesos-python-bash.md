@@ -11,10 +11,11 @@ paquetes tampoco se han verificado como instalados.
 |---|---|---|
 | `app/api.py` | UI/API local, plantas, datos manuales y estado. En D3 es consulta/edición de datos, sin solicitud de ronda | Sin SDK de fabricante, GPIO, PWM ni shell; petición acotada solo como contrato futuro D5+ |
 | `data/repository.py`, `data/image_store.py` | SQLite y originales con metadatos/hash; repositorio único en el proceso MVP | Falla explícita ante disco lleno/corrupción; no bloquea una parada |
-| `sensing/collector.py` | Lectura periódica de sensores ya seleccionados | Unidad, ámbito, hora, calidad, caducidad y calibración; sin dato válido → `UNKNOWN` |
-| `perception/capture_job.py` | Foto fija al confirmar robot detenido; calidad e identidad | Worker acotado; error/identidad dudosa → desconocido, no mueve el robot |
-| `risk/rules.py`, `rag/retrieval.py`, `rag/answer.py` | Reglas versionadas, búsqueda por ejemplar, evidencia/citas y abstención | Sin acceso al proceso de actuación ni a shell |
-| futuro `robotd` + `mission/runner.py` | Único dueño del HAT; ruta versionada y máquina de estados | **Bloqueado hasta D5/D6**; solo recibe intenciones de alto nivel con caducidad |
+| `sensing/collector.py` | Lectura periódica de los sensores **ambientales** ya seleccionados (no los del chasis, que pertenecen al HAT) | Unidad, ámbito, hora, calidad, caducidad y calibración; sin dato válido → `UNKNOWN`; un supervisor fuera del hilo detecta lecturas colgadas |
+| `perception/capture_job.py` | D4: foto fija con Picamera2 (no `vilib`), calidad e identidad; en D6 solo con `ACTUATION_INHIBITED` evidenciado e `IMMOBILITY_VERIFIED` (con inmovilidad `UNKNOWN` no hay D6) | Worker acotado; error o identidad dudosa → `UNKNOWN`/`REVIEW`; no mueve el robot ni los servos pan/tilt |
+| `risk/rules.py`, `rag/retrieval.py`, `rag/answer.py` | Reglas versionadas, búsqueda por ejemplar (filtro SQL previo), evidencia/citas y abstención | Sin acceso al proceso de actuación ni a shell; sin herramientas |
+| futuro `robotd`: `safety/state_machine.py` + `mission/runner.py` | Único dueño del HAT; máquina de estados de 04 (propuesta ADR 0006); `mission` solo emite intenciones al supervisor | **Bloqueado hasta D5/D6**; otro usuario de sistema; solo recibe intenciones de alto nivel con caducidad |
+| futuro `hardware/hat_adapter.py` | Único importador del SDK de SunFounder | No crea `Picarx()` ni llama a `reset_mcu()` al arrancar, no usa `fileDB`, no tiene marcha atrás, falla si la HAT es ambigua ([ADR 0004](../docs/decisiones/0004-procesos-permisos-y-adaptador-hat.md)) |
 | `ops/health.py` | Salud de proceso, espacio, temperatura SoC y frescura | Telemetría de software no equivale a corte físico, temperatura HAT ni seguridad eléctrica |
 
 V1 de datos puede ser un proceso Python único con SQLite. Separar servicios solo si mediciones de
@@ -23,8 +24,15 @@ carga o aislamiento lo justifican. Si en el futuro se separa `robotd`, el contra
 idempotente siempre disponible y con prioridad. `robotd` rechaza duplicados, rutas no permitidas,
 órdenes antiguas y cualquier orden de antes de un reboot. Si la API está accesible por LAN, diseñar
 autenticación explícita; la red local no equivale a confianza. El estado informa `request_id`, causa
-enclavada, frescura de sensores y estado de parada confirmada (no solo “stop enviado”). Sin PWM,
+enclavada, frescura de sensores y los hechos de parada por separado (`STOP_REQUESTED`, `ACTUATION_INHIBITED`,
+`IMMOBILITY_VERIFIED` o inmovilidad `UNKNOWN`) más la causa de `PHYSICAL_STOP`; nunca «parada confirmada». Sin PWM,
 GPIO, comandos arbitrarios ni reanudación automática. `robotd` es el único importador del SDK.
+
+**Aislamiento (propuesta ADR 0004, pendiente de aceptar):** la app corre con un usuario sin grupos de bus/GPIO ni `sudo`; `robotd`, con
+otro usuario que sí los tiene, toma un lock exclusivo y no se reinicia solo durante una misión. Un lock
+entre procesos no impide que otro proceso abra el bus: por eso el aislamiento es por usuario y grupos.
+**Atención:** instanciar el SDK actúa (`Picarx()` reinicia el MCU y fija los ángulos de los tres servos,
+verificado en `picar-x` 2.1.x), así que «arrancar inhibido» exige no crear ese objeto al arrancar.
 
 Identificadores separados: `plant_id` (ejemplar), `species_id` (especie propuesta/confirmada) y
 `station_id` (posición asignada en un periodo). `plant_id` puede ser nulo si la identidad no se
@@ -39,6 +47,11 @@ Contrato lógico común aún no implementado: cada evento/medida lleva `schema_v
 ausentes, no cero/negativo. `plant_id` y `species_id` son distintos y pueden quedar sin resolver.
 Las imágenes originales son inmutables; correcciones/anotaciones son eventos nuevos ligados al hash
 del original. Un cambio futuro del esquema requiere migración/versionado explícitos.
+
+Persistencia (propuesta [ADR 0005](../docs/decisiones/0005-datos-persistencia-acceso-y-retencion.md), pendiente de aceptar): SQLite en
+WAL con `synchronous=FULL`; foto → `fsync` → *commit*; `integrity_check` y conciliación de huérfanos al
+arrancar; cada evento añade `boot_id` y `time_sync_state` porque la hora UTC tras arrancar sin red no es
+fiable.
 
 `repository.py` es un contrato único en la app monoproceso; si se escinde otro proceso más adelante,
 un API/cola local será el único escritor de SQLite con transacciones, claves de idempotencia,
@@ -66,6 +79,7 @@ copias escritoras de la DB ni que app/RAG borren datos sin evento auditable.
    botánico versionado → validar que cada cita resuelve a evidencia recuperada y vigente → presentar
    síntoma observado separado de hipótesis o abstenerse ante falta, conflicto o vejez de evidencia.
    Es bajo demanda, no bucle continuo. No diagnostica causalidad ni emite instrucciones de actuación.
+   En V1 no admite consultas de varias plantas a la vez ni propone visitas.
 5. **Futuro control:** único `robotd`, bucle acotado de control + verificación de vigencia, estado y
    sensores críticos → comando de segmento → evento/parada. Un dato crítico perdido, obsoleto,
    inválido, excepción o timeout enclava `LATCHED_STOP`. No retroceso automático. Movimiento
@@ -84,7 +98,10 @@ La lista detallada y sus nombres existentes en la guía están en `docs/COMANDOS
 Agrupación propuesta (no existe todavía):
 
 - `00_preflight.sh`: solo lectura; informa OS/espacio/config/archivos/temperatura SoC, sin importar
-  SDK ni abrir actuadores.
+  SDK ni abrir actuadores. La revisión de la HAT sale de una configuración aprobada tras inspeccionar
+  la serigrafía (Q1). Si `/proc/device-tree/hat` existe y no coincide con esa configuración, el sistema
+  queda en `INHIBITED`; si no existe (es probable: la EEPROM de identificación no está demostrada), se usa
+  la configuración aprobada. Nunca se sondea el bus I²C para identificarla.
 - `01_camera_check.sh`, luego `02_capture_station.sh`: D4; captura manual/inmóvil tras validar cámara,
   con tracción inhibida.
 - `03_run_data_service.sh`, `04_run_app.sh`, `05_run_rag.sh`: nombres históricos de la guía para
@@ -93,7 +110,11 @@ Agrupación propuesta (no existe todavía):
 - `07_backup.sh`, `08_restore_test.sh`: copia con manifiesto/hash; restauración en destino de prueba
   distinto de la SD viva.
 - `06_run_robot.sh` y `stop_robot.sh`: **no ejecutar/crear hasta D5/D6 y revisión de seguridad**.
-  Parada shell no sustituye corte eléctrico independiente.
+  Parada shell no sustituye corte eléctrico independiente. Un manejador de `SIGTERM` solo produce
+  `STOP_REQUESTED` como mejor esfuerzo: no cubre `SIGKILL`, congelación ni pérdida de alimentación.
+
+Los nombres canónicos de scripts son estos (y los de `docs/COMANDOS_DEL_PROYECTO.md`); la lista
+ilustrativa anterior de [01](01-arquitectura-y-capacidad-pi.md) se ha alineado con ellos.
 
 Instalación/actualización es tarea aparte: revisar fuente, versión y efectos, respaldo, ejecutar de
 forma reproducible y documentar rollback. Sin `curl | sh`, `sudo` o instalador del fabricante sin

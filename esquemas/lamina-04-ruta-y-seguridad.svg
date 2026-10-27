@@ -1,23 +1,83 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
-<title id="title">Ruta guiada y respuesta ante obstáculos</title><desc id="desc">Diseño de navegación del PiCar-X mediante ruta marcada, línea y ultrasonido con parada enclavada ante incertidumbre.</desc>
-<defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#546879"/></marker><style>text{font-family:Arial,sans-serif;fill:#142b3a}.title{font-size:32px;font-weight:700}.sub{font-size:16px;fill:#526879}.h{font-size:20px;font-weight:700}.t{font-size:15px}.small{font-size:13px}.box{rx:15;stroke-width:2}.obs{fill:#e7f4ed;stroke:#32865b}.logic{fill:#edf4f8;stroke:#577c96}.cond{fill:#fff2d5;stroke:#d19a2a}.stop{fill:#fae8e3;stroke:#c45d49}.line{stroke:#546879;stroke-width:3;fill:none;marker-end:url(#arr)}</style></defs>
-<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="125" fill="#e7efe9"/><text x="55" y="58" class="title">RUTA GUIADA · AUTONOMÍA ACOTADA</text><text x="55" y="94" class="sub">La autonomía nace de una pista y estaciones conocidas. El sensor frontal no garantiza evasión universal.</text>
-<rect x="55" y="165" width="770" height="530" rx="20" fill="#fff" stroke="#c9d5d4" stroke-width="2"/><text x="85" y="207" class="h">VISTA DE MISIÓN (ILUSTRATIVA, SIN ESCALA)</text>
-<path d="M155 340H650V580H155Z" fill="none" stroke="#9cb6a4" stroke-width="28" stroke-linejoin="round"/><path d="M155 340H650V580H155Z" fill="none" stroke="#f7f8f5" stroke-width="3" stroke-dasharray="12 13"/>
-<circle cx="155" cy="340" r="22" fill="#32865b"/><text x="130" y="300" class="t">inicio</text><circle cx="650" cy="340" r="22" fill="#32865b"/><text x="625" y="300" class="t">PL-001</text><circle cx="650" cy="580" r="22" fill="#32865b"/><text x="625" y="625" class="t">PL-002</text>
-<path d="M230 340H570" stroke="#546879" stroke-width="5" marker-end="url(#arr)"/><path d="M650 410V520" stroke="#546879" stroke-width="5" marker-end="url(#arr)"/>
-<rect x="390" y="317" width="90" height="46" rx="16" fill="#577c96"/><text x="410" y="346" fill="white" style="font:14px Arial">PiCar-X</text><path d="M480 340L535 327M480 340L535 353" stroke="#d19a2a" stroke-width="4"/>
-<rect x="95" y="635" width="29" height="18" rx="4" fill="#e7f4ed" stroke="#32865b"/><text x="136" y="651" class="small">ruta con marca de contraste</text><rect x="360" y="635" width="29" height="18" rx="4" fill="#fff2d5" stroke="#d19a2a"/><text x="401" y="651" class="small">campo frontal del ultrasonido, aproximado</text>
-<text x="90" y="680" class="small">No medidos: ancho, giro, frenado, zona ciega, personas, bordes, agua/mangueras ni obstáculos bajos.</text>
-<text x="900" y="175" class="h">DECISIÓN DE CONTROL</text>
-<g transform="translate(900 210)"><rect class="box logic" width="300" height="100"/><text x="22" y="40" class="h">Avance por segmento</text><text x="22" y="72" class="t">línea + orden vigente</text></g>
-<g transform="translate(1270 210)"><rect class="box cond" width="275" height="100"/><text x="22" y="40" class="h">¿Sensor válido?</text><text x="22" y="72" class="t">¿camino despejado?</text></g>
-<path d="M1200 260H1260" class="line"/>
-<g transform="translate(900 390)"><rect class="box stop" width="300" height="110"/><text x="22" y="43" class="h">PARADA ENCLAVADA</text><text x="22" y="78" class="t">actuación deshabilitada</text></g>
-<g transform="translate(1270 390)"><rect class="box logic" width="275" height="110"/><text x="22" y="43" class="h">Llegó a estación</text><text x="22" y="78" class="t">parar y capturar</text></g>
-<path d="M1405 310V380" class="line"/><text x="1415" y="350" class="small">SÍ</text><path d="M1335 310V345H1050V380" class="line"/><text x="1080" y="340" class="small">NO / obstáculo / pérdida de línea</text>
-<g transform="translate(900 570)"><rect class="box logic" width="300" height="105"/><text x="22" y="42" class="h">Registrar + avisar</text><text x="22" y="77" class="t">rearme humano tras revisión</text></g><path d="M1050 500V560" class="line"/>
-<g transform="translate(1270 570)"><rect class="box cond" width="275" height="105"/><text x="22" y="42" class="h">Nueva autorización</text><text x="22" y="77" class="t">humana + segmento/TTL nuevos</text></g><path d="M1405 500V560" class="line"/>
-<rect x="55" y="755" width="1490" height="150" rx="18" fill="#fae8e3" stroke="#c45d49" stroke-width="2"/><text x="82" y="800" class="h">ANTES DE CUALQUIER MOVIMIENTO</text><text x="82" y="840" class="t">Revisión HAT/fuente/batería · corte físico y timeout no dependientes de Python · ruedas elevadas · cobertura y frenado medidos.</text><text x="82" y="875" class="t">El kit actual no demuestra evitar todo obstáculo ni salir de atascos. ToF/laterales/bumpers son alternativas a estudiar, no compra cerrada.</text>
-<text x="55" y="965" class="small">Lámina 04 · Revisión ECC: robotica-safety-review + robotica-hardware · BLOQUEADO hasta ensayos D5/D6.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc" xml:lang="es" font-family="Arial,Helvetica,sans-serif">
+<title id="title">Lámina 04 · Ruta guiada · parar ante la duda</title><desc id="desc">Vista ilustrativa sin escala de una ruta con estaciones en tramos rectos y bucle de decisión del tramo: lecturas válidas, obstáculo o tope, marca de estación; cualquier duda lleva a LATCHED_STOP e inspección humana.</desc>
+<defs><marker id="m-flow" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-flow" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-fail" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#b8402f"/></marker><marker id="s-fail" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#b8402f"/></marker><marker id="m-future" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#6f58a0"/></marker><marker id="s-future" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#6f58a0"/></marker><marker id="m-human" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-human" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-power" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#c26a12"/></marker><marker id="s-power" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#c26a12"/></marker></defs>
+<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="112" fill="#e7efe9"/>
+<text x="50" y="54" font-size="30" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="header">RUTA GUIADA · PARAR ANTE LA DUDA</text>
+<text x="50" y="88" font-size="16" fill="#4a5e6c" text-anchor="start" data-n="header">Pista y estaciones conocidas; ante obstáculo, dato dudoso o tope del tramo se enclava la parada; nunca se esquiva</text>
+<rect x="1170" y="30" width="380" height="54" rx="10" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1360" y="53" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">FASE ACTUAL: D0–D1 (diseño)</text>
+<text x="1360" y="74" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">Movimiento BLOQUEADO</text>
+<rect x="50" y="140" width="650" height="755" rx="16" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="70" y="168" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">VISTA DE MISIÓN · ILUSTRATIVA, SIN ESCALA</text>
+<path d="M140 790 L140 340 Q140 260 220 260 L540 260 Q620 260 620 340 L620 560" fill="none" stroke="#2b3a44" stroke-width="10" stroke-linecap="round"/>
+<path d="M140 790 L140 340 Q140 260 220 260 L540 260 Q620 260 620 340 L620 560" fill="none" stroke="#f7f8f5" stroke-width="3" stroke-dasharray="10 10"/>
+<polygon points="140,742 108,642 172,642" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="6 4"/>
+<rect x="122" y="742" width="36" height="58" rx="6" fill="#4f7590" stroke="#2b3a44" stroke-width="2"/>
+<rect x="400" y="590" width="240" height="140" fill="#fbe4e0" stroke="#b8402f" stroke-width="2" stroke-dasharray="8 6"/>
+<rect x="131" y="461" width="18" height="18" fill="#fff3d6" stroke="#b8860b" stroke-width="3"/>
+<rect x="371" y="251" width="18" height="18" fill="#fff3d6" stroke="#b8860b" stroke-width="3"/>
+<rect x="611" y="461" width="18" height="18" fill="#fff3d6" stroke="#b8860b" stroke-width="3"/>
+<path id="a0" d="M930 270 L930 305" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a1" d="M1050 370 L1170 370" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a2" d="M930 435 L930 475" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a3" d="M1070 550 L1120 550 L1120 420 L1170 420" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<path id="a4" d="M930 625 L930 665" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a5" d="M930 775 L930 810" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a6" d="M820 720 L740 720 L740 215 L760 215" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a7" d="M1360 440 L1360 500" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a8" d="M1360 610 L1360 665" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<rect x="760" y="160" width="340" height="110" rx="12" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/>
+<text x="776" y="193" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="seg">SEGMENT · tramo autorizado</text>
+<text x="776" y="218" font-size="15" fill="#142b3a" text-anchor="start" data-n="seg">request_id + ruta vN + TTL</text>
+<text x="776" y="239" font-size="15" fill="#142b3a" text-anchor="start" data-n="seg">velocidad: PENDIENTE (ensayo)</text>
+<polygon points="930,305 1050,370 930,435 810,370" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="930" y="366" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="middle" data-n="d1">¿Lecturas críticas</text>
+<text x="930" y="386" font-size="15" fill="#142b3a" text-anchor="middle" data-n="d1">VALID y vigentes?</text>
+<polygon points="930,475 1070,550 930,625 790,550" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="930" y="536" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="middle" data-n="d2">¿Obstáculo, línea</text>
+<text x="930" y="556" font-size="15" fill="#142b3a" text-anchor="middle" data-n="d2">perdida, borde dudoso</text>
+<text x="930" y="576" font-size="15" fill="#142b3a" text-anchor="middle" data-n="d2">o tope del tramo?</text>
+<polygon points="930,665 1040,720 930,775 820,720" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="930" y="716" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="middle" data-n="d3">¿Marca de</text>
+<text x="930" y="736" font-size="15" fill="#142b3a" text-anchor="middle" data-n="d3">estación?</text>
+<rect x="760" y="810" width="340" height="90" rx="12" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/>
+<text x="776" y="843" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="st">STATION_HOLD</text>
+<text x="776" y="868" font-size="15" fill="#142b3a" text-anchor="start" data-n="st">capturar solo con actuación</text>
+<text x="776" y="889" font-size="15" fill="#142b3a" text-anchor="start" data-n="st">inhibida y evidenciada</text>
+<rect x="1170" y="300" width="380" height="140" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1186" y="333" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="ls">LATCHED_STOP</text>
+<text x="1186" y="358" font-size="15" fill="#142b3a" text-anchor="start" data-n="ls">STOP_REQUESTED + enclavar</text>
+<text x="1186" y="379" font-size="15" fill="#142b3a" text-anchor="start" data-n="ls">motivo y hora · inmovilidad</text>
+<text x="1186" y="400" font-size="15" fill="#142b3a" text-anchor="start" data-n="ls">UNKNOWN sin realimentación</text>
+<rect x="1170" y="500" width="380" height="110" rx="12" fill="#ffffff" stroke="#3d5566" stroke-width="2"/>
+<text x="1186" y="533" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="hu">Inspección humana</text>
+<text x="1186" y="558" font-size="15" fill="#142b3a" text-anchor="start" data-n="hu">registrar y avisar (mejor esfuerzo)</text>
+<text x="1186" y="579" font-size="15" fill="#142b3a" text-anchor="start" data-n="hu">sin retroceso ni reintento</text>
+<rect x="1170" y="665" width="380" height="90" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1186" y="698" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="inh">INHIBITED</text>
+<text x="1186" y="723" font-size="15" fill="#142b3a" text-anchor="start" data-n="inh">nuevo precheck + autorización</text>
+<rect x="1170" y="795" width="380" height="100" rx="12" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/>
+<text x="1186" y="828" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="nt">Fuera de este bucle</text>
+<text x="1186" y="853" font-size="15" fill="#142b3a" text-anchor="start" data-n="nt">corte físico y caducidad externa</text>
+<text x="1186" y="874" font-size="15" fill="#142b3a" text-anchor="start" data-n="nt">actúan desde cualquier estado (Q8/Q9)</text>
+<text x="160" y="476" font-size="15" fill="#142b3a" text-anchor="start" data-n="ill">PL-001 (estación en recta)</text>
+<text x="380" y="296" font-size="15" fill="#142b3a" text-anchor="middle" data-n="ill">PL-002</text>
+<text x="600" y="476" font-size="15" fill="#142b3a" text-anchor="end" data-n="ill">PL-003</text>
+<text x="185" y="700" font-size="15" fill="#142b3a" text-anchor="start" data-n="ill">cono del ultrasonido:</text>
+<text x="185" y="722" font-size="15" fill="#142b3a" text-anchor="start" data-n="ill">supuesto, sin medir</text>
+<text x="185" y="790" font-size="15" fill="#142b3a" text-anchor="start" data-n="ill">PiCar-X (inicio)</text>
+<text x="415" y="620" font-size="15" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="ill">Zona excluida:</text>
+<text x="415" y="644" font-size="15" fill="#142b3a" text-anchor="start" data-n="ill">agua, mangueras,</text>
+<text x="415" y="666" font-size="15" fill="#142b3a" text-anchor="start" data-n="ill">bordes (por medir)</text>
+<text x="220" y="230" font-size="15" fill="#142b3a" text-anchor="start" data-n="ill">línea marcada; curvas suaves</text>
+<text x="75" y="846" font-size="15" fill="#142b3a" text-anchor="start" data-n="ill">No medidos: ancho, giro, frenado (seco; mojado bloqueado), zona ciega,</text>
+<text x="75" y="870" font-size="15" fill="#142b3a" text-anchor="start" data-n="ill">bordes, agua y obstáculos bajos o laterales. Sin encoders.</text>
+<text x="1110" y="360" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a1">No</text>
+<text x="951" y="461" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a2">Sí</text>
+<text x="1096" y="540" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a3">Sí</text>
+<text x="953" y="651" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a4">No</text>
+<text x="951" y="797" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a5">Sí</text>
+<text x="779" y="744" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a6">No: sigue</text>
+<text x="50" y="935" font-size="15" font-weight="bold" fill="#142b3a" data-n="legend">Leyenda</text><rect x="130" y="922" width="26" height="17" rx="4" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/><text x="166" y="935" font-size="14" fill="#142b3a" data-n="legend">Propuesta de diseño</text><rect x="330.98" y="922" width="26" height="17" rx="4" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/><text x="366.98" y="935" font-size="14" fill="#142b3a" data-n="legend">Software propuesto (no existe aún)</text><rect x="643.26" y="922" width="26" height="17" rx="4" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/><text x="679.26" y="935" font-size="14" fill="#142b3a" data-n="legend">Parada, fallo o bloqueado</text><rect x="888.76" y="922" width="26" height="17" rx="4" fill="#ffffff" stroke="#3d5566" stroke-width="2"/><text x="924.76" y="935" font-size="14" fill="#142b3a" data-n="legend">Persona / acción humana</text><rect x="1119.42" y="922" width="26" height="17" rx="4" fill="#ffffff" stroke="#9aa8b2" stroke-width="2"/><text x="1155.42" y="935" font-size="14" fill="#142b3a" data-n="legend">Nota o regla</text><path d="M1268.46 930L1294.46 930" stroke="#3d5566" stroke-width="3" fill="none" marker-end="url(#m-flow)"/><text x="1304.46" y="935" font-size="14" fill="#142b3a" data-n="legend">Flujo de datos o secuencia</text><path d="M130 956L156 956" stroke="#b8402f" stroke-width="3" fill="none" marker-end="url(#m-fail)"/><text x="166" y="961" font-size="14" fill="#142b3a" data-n="legend">Fallo → parada o estado seguro</text><path d="M412.6 956L438.6 956" stroke="#3d5566" stroke-width="3" fill="none" stroke-dasharray="3 5" marker-end="url(#m-human)"/><text x="448.6" y="961" font-size="14" fill="#142b3a" data-n="legend">Acción humana explícita</text>
+<text x="50" y="984" font-size="14" fill="#4a5e6c" text-anchor="start" data-n="footer">Lámina 04 · documento canónico: esquemas/04-estados-y-navegacion-acotada.md · diagrama conceptual: no valida hardware ni autoriza conexión o movimiento.</text>
 </svg>

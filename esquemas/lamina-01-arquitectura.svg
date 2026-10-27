@@ -1,22 +1,97 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
-<title id="title">Arquitectura del robot de inspección del invernadero</title><desc id="desc">Lámina visual que separa kit anunciado, propuestas, software previsto y capacidades condicionadas por pruebas.</desc>
-<defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#546879"/></marker><style>
-text{font-family:Arial,sans-serif;fill:#142b3a}.title{font-size:32px;font-weight:700}.sub{font-size:16px;fill:#526879}.h{font-size:20px;font-weight:700}.t{font-size:16px}.small{font-size:13px}.box{rx:16;stroke-width:2}.obs{fill:#e7f4ed;stroke:#32865b}.prop{fill:#fff2d5;stroke:#d19a2a}.pend{fill:#f0edf8;stroke:#7962a5}.soft{fill:#edf4f8;stroke:#577c96}.line{stroke:#546879;stroke-width:3;fill:none;marker-end:url(#arr)}
-</style></defs>
-<rect width="1600" height="1000" fill="#f7f8f5"/><rect x="0" y="0" width="1600" height="128" fill="#e7efe9"/><text x="60" y="60" class="title">ROBOT DE INSPECCIÓN · ARQUITECTURA OBJETIVO</text><text x="60" y="95" class="sub">PiCar-X + Raspberry Pi 5 · diseño antes de código · estado físico y software aún por verificar</text>
-<g transform="translate(60 155)"><rect class="box obs" width="330" height="220"/><text x="24" y="38" class="h">KIT ANUNCIADO</text><text x="24" y="75" class="t">• PiCar-X: 2 motores, 3 servos</text><text x="24" y="106" class="t">• Cámara pan/tilt</text><text x="24" y="137" class="t">• Ultrasonido frontal</text><text x="24" y="168" class="t">• Módulo gris / seguimiento de línea</text><text x="24" y="201" class="small">Anunciado ≠ montado o probado</text></g>
-<g transform="translate(440 155)"><rect class="box pend" width="330" height="220"/><text x="24" y="38" class="h">COMPUTACIÓN</text><text x="24" y="75" class="t">Raspberry Pi 5 · 16 GB RAM</text><text x="24" y="106" class="t">microSD · 64 GB</text><text x="24" y="137" class="t">OS / paquetes / refrigeración</text><text x="24" y="168" class="t">→ pendiente de comprobar en la placa</text><text x="24" y="201" class="small">No hay instalación demostrada</text></g>
-<g transform="translate(820 155)"><rect class="box prop" width="330" height="220"/><text x="24" y="38" class="h">SENSORES A AÑADIR</text><text x="24" y="75" class="t">• Temperatura + humedad de zona</text><text x="24" y="106" class="t">• Luz de zona</text><text x="24" y="137" class="t">• Sustrato: opcional por maceta</text><text x="24" y="168" class="t">• Cobertura extra de obstáculos</text><text x="24" y="201" class="small">Selección pendiente de interfaz</text></g>
-<g transform="translate(1200 155)"><rect class="box soft" width="340" height="220"/><text x="24" y="38" class="h">PERSONA</text><text x="24" y="75" class="t">App web local en Python</text><text x="24" y="106" class="t">Fichas · histórico · alertas</text><text x="24" y="137" class="t">RAG con fuentes y abstención</text><text x="24" y="168" class="t">Operador supervisa las rondas</text><text x="24" y="201" class="small">App no controla PWM/GPIO</text></g>
-<path d="M390 265H430" class="line"/><path d="M770 265H810" class="line"/><path d="M1150 265H1190" class="line"/>
-<rect x="60" y="430" width="1480" height="330" rx="22" fill="#fff" stroke="#c9d5d4" stroke-width="2"/><text x="90" y="475" class="h">DENTRO DE LA RASPBERRY · PROPUESTA DE SERVICIOS</text>
-<g transform="translate(95 515)"><rect class="box soft" width="230" height="100"/><text x="22" y="40" class="h">Adquisición</text><text x="22" y="72" class="t">Python · sensores/cámara</text></g>
-<g transform="translate(380 515)"><rect class="box soft" width="230" height="100"/><text x="22" y="40" class="h">Reglas y misión</text><text x="22" y="72" class="t">datos válidos · estados</text></g>
-<g transform="translate(665 515)"><rect class="box soft" width="230" height="100"/><text x="22" y="40" class="h">Almacenamiento</text><text x="22" y="72" class="t">SQLite + originales</text></g>
-<g transform="translate(950 515)"><rect class="box soft" width="230" height="100"/><text x="22" y="40" class="h">App local</text><text x="22" y="72" class="t">Python · navegador</text></g>
-<g transform="translate(1235 515)"><rect class="box prop" width="260" height="100"/><text x="22" y="40" class="h">Generación RAG</text><text x="22" y="72" class="t">medir en Pi o portátil</text></g>
-<path d="M325 565H370M610 565H655M895 565H940M1180 565H1225" class="line"/>
-<text x="95" y="680" class="t">Prioridad: control determinista y captura no bloqueados por visión/LLM. La Pi puede alojar app, DB, sensores y recuperación;</text><text x="95" y="710" class="t">clasificación y generación local quedan CONDICIONALES a pruebas de latencia, memoria y temperatura.</text>
-<g transform="translate(60 810)"><rect width="20" height="20" rx="5" fill="#e7f4ed" stroke="#32865b"/><text x="30" y="16" class="small">Anunciado</text><rect x="160" width="20" height="20" rx="5" fill="#fff2d5" stroke="#d19a2a"/><text x="190" y="16" class="small">Propuesto</text><rect x="330" width="20" height="20" rx="5" fill="#f0edf8" stroke="#7962a5"/><text x="360" y="16" class="small">Pendiente verificar</text><rect x="555" width="20" height="20" rx="5" fill="#edf4f8" stroke="#577c96"/><text x="585" y="16" class="small">Software propuesto</text></g>
-<text x="60" y="930" class="small">Lámina 01 · Revisión de arquitectura ECC: robotica-architecture + robotica-hardware · No es esquema eléctrico ni prueba de instalación.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc" xml:lang="es" font-family="Arial,Helvetica,sans-serif">
+<title id="title">Lámina 01 · Arquitectura objetivo · separación de control</title><desc id="desc">Arquitectura propuesta: sensores y cámara alimentan la app de datos D3 dentro de la Pi; el supervisor robotd, el adaptador del HAT y el corte físico son futuros D5+ y bloqueados. La app no tiene ruta a PWM, GPIO ni shell.</desc>
+<defs><marker id="m-flow" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-flow" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-fail" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#b8402f"/></marker><marker id="s-fail" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#b8402f"/></marker><marker id="m-future" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#6f58a0"/></marker><marker id="s-future" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#6f58a0"/></marker><marker id="m-human" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-human" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-power" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#c26a12"/></marker><marker id="s-power" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#c26a12"/></marker></defs>
+<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="112" fill="#e7efe9"/>
+<text x="50" y="54" font-size="30" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="header">ARQUITECTURA OBJETIVO · SEPARACIÓN DE CONTROL</text>
+<text x="50" y="88" font-size="16" fill="#4a5e6c" text-anchor="start" data-n="header">Componentes propuestos en la Pi 5; la actuación queda en un proceso futuro y aislado, bloqueado hoy</text>
+<rect x="1170" y="30" width="380" height="54" rx="10" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1360" y="53" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">FASE ACTUAL: D0–D1 (diseño)</text>
+<text x="1360" y="74" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">Movimiento BLOQUEADO</text>
+<rect x="340" y="150" width="910" height="750" rx="16" fill="#ffffff" stroke="#2f7d55" stroke-width="2"/>
+<text x="360" y="178" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">RASPBERRY PI 5 · 16 GB</text>
+<text x="360" y="200" font-size="15" fill="#4a5e6c" text-anchor="start" data-n="group">caja vista; placa, SO y refrigeración sin verificar</text>
+<rect x="360" y="215" width="870" height="400" rx="16" fill="#ffffff" stroke="#4f7590" stroke-width="2"/>
+<text x="380" y="243" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">D3 · APP DE DATOS (un proceso Python)</text>
+<text x="380" y="265" font-size="15" fill="#4a5e6c" text-anchor="start" data-n="group">sin ruta a PWM, GPIO ni shell desde app, RAG o red</text>
+<rect x="360" y="645" width="870" height="240" rx="16" fill="#fff8f6" stroke="#b8402f" stroke-width="2" stroke-dasharray="10 7"/>
+<text x="1210" y="673" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="end" data-n="group">FUTURO D5+ · BLOQUEADO HOY</text>
+<text x="1210" y="695" font-size="15" fill="#4a5e6c" text-anchor="end" data-n="group">proceso aparte; solo tras D1 y ensayo D5</text>
+<path id="a0" d="M300 330 L385 330" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a1" d="M300 432 L385 432" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a2" d="M625 330 L945 330" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a3" d="M625 432 L945 432" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a4" d="M985 455 L985 468 L785 468 L785 500" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a5" d="M960 455 L960 488 L645 488 L645 520 L625 520" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a6" d="M665 565 L625 565" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a7" d="M1135 455 L1135 500" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)" marker-start="url(#s-flow)"/>
+<path id="a8" d="M385 535 L300 535" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a9" d="M300 580 L385 580" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<path id="a10" d="M505 595 L505 715" fill="none" stroke="#6f58a0" stroke-width="3" stroke-dasharray="10 7" stroke-linejoin="round" marker-end="url(#m-future)"/>
+<path id="a11" d="M705 790 L745 790" fill="none" stroke="#6f58a0" stroke-width="3" stroke-dasharray="10 7" stroke-linejoin="round" marker-end="url(#m-future)"/>
+<path id="a12" d="M1045 745 L1290 745" fill="none" stroke="#6f58a0" stroke-width="3" stroke-dasharray="10 7" stroke-linejoin="round" marker-end="url(#m-future)"/>
+<path id="a13" d="M1420 795 L1420 770" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<rect x="50" y="270" width="250" height="95" rx="12" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="66" y="303" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="sens">Sensores ambientales</text>
+<text x="66" y="328" font-size="15" fill="#142b3a" text-anchor="start" data-n="sens">T/HR y luz de zona;</text>
+<text x="66" y="349" font-size="15" fill="#142b3a" text-anchor="start" data-n="sens">sin seleccionar ni comprar</text>
+<rect x="50" y="395" width="250" height="95" rx="12" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="66" y="428" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="cam">Cámara del kit</text>
+<text x="66" y="453" font-size="15" fill="#142b3a" text-anchor="start" data-n="cam">módulo y cable por</text>
+<text x="66" y="474" font-size="15" fill="#142b3a" text-anchor="start" data-n="cam">verificar (Q5)</text>
+<rect x="50" y="520" width="250" height="95" rx="12" fill="#ffffff" stroke="#3d5566" stroke-width="2"/>
+<text x="66" y="553" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="op">Operador</text>
+<text x="66" y="578" font-size="15" fill="#142b3a" text-anchor="start" data-n="op">consulta y registra datos;</text>
+<text x="66" y="599" font-size="15" fill="#142b3a" text-anchor="start" data-n="op">supervisa (D5+)</text>
+<rect x="385" y="285" width="240" height="90" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="401" y="318" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="acq">Adquisición (sensing)</text>
+<text x="401" y="343" font-size="15" fill="#142b3a" text-anchor="start" data-n="acq">lectura con timeout</text>
+<text x="401" y="364" font-size="15" fill="#142b3a" text-anchor="start" data-n="acq">y calidad</text>
+<rect x="945" y="500" width="260" height="95" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="961" y="533" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="rules">Reglas (risk)</text>
+<text x="961" y="558" font-size="15" fill="#142b3a" text-anchor="start" data-n="rules">solo con datos VALID;</text>
+<text x="961" y="579" font-size="15" fill="#142b3a" text-anchor="start" data-n="rules">alertas con estado</text>
+<rect x="945" y="285" width="260" height="170" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="961" y="318" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="repo">Repositorio (data)</text>
+<text x="961" y="343" font-size="15" fill="#142b3a" text-anchor="start" data-n="repo">SQLite + fotos originales</text>
+<text x="961" y="364" font-size="15" fill="#142b3a" text-anchor="start" data-n="repo">un solo escritor</text>
+<text x="961" y="385" font-size="15" fill="#142b3a" text-anchor="start" data-n="repo">hash · calidad · ámbito</text>
+<rect x="385" y="395" width="240" height="75" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="401" y="428" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="cap">Captura (perception)</text>
+<text x="401" y="453" font-size="15" fill="#142b3a" text-anchor="start" data-n="cap">Picamera2 · D4 · foto fija</text>
+<rect x="385" y="500" width="240" height="95" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="401" y="533" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="app">App web (app)</text>
+<text x="401" y="558" font-size="15" fill="#142b3a" text-anchor="start" data-n="app">localhost; LAN solo</text>
+<text x="401" y="579" font-size="15" fill="#142b3a" text-anchor="start" data-n="app">con login y roles</text>
+<rect x="665" y="500" width="240" height="95" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="681" y="533" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="rag">Recuperación (rag)</text>
+<text x="681" y="558" font-size="15" fill="#142b3a" text-anchor="start" data-n="rag">filtro por plant_id · citas;</text>
+<text x="681" y="579" font-size="15" fill="#142b3a" text-anchor="start" data-n="rag">texto: Pi o portátil (B5)</text>
+<rect x="1290" y="285" width="260" height="125" rx="12" fill="#e4f2ea" stroke="#2f7d55" stroke-width="2"/>
+<text x="1306" y="318" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="kit">Kit PiCar-X</text>
+<text x="1306" y="343" font-size="15" fill="#142b3a" text-anchor="start" data-n="kit">2 motores TT, 3 servos,</text>
+<text x="1306" y="364" font-size="15" fill="#142b3a" text-anchor="start" data-n="kit">ultrasonido, grises,</text>
+<text x="1306" y="385" font-size="15" fill="#142b3a" text-anchor="start" data-n="kit">cámara pan/tilt</text>
+<rect x="385" y="715" width="320" height="150" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="401" y="748" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="robotd">robotd · supervisor</text>
+<text x="401" y="773" font-size="15" fill="#142b3a" text-anchor="start" data-n="robotd">estados de 04; único dueño</text>
+<text x="401" y="794" font-size="15" fill="#142b3a" text-anchor="start" data-n="robotd">del HAT; arranca en</text>
+<text x="401" y="815" font-size="15" fill="#142b3a" text-anchor="start" data-n="robotd">INHIBITED; no reanuda</text>
+<text x="401" y="836" font-size="15" fill="#142b3a" text-anchor="start" data-n="robotd">tras un reinicio</text>
+<rect x="745" y="715" width="300" height="150" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="761" y="748" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="adp">Adaptador del HAT</text>
+<text x="761" y="773" font-size="15" fill="#142b3a" text-anchor="start" data-n="adp">único importador del SDK;</text>
+<text x="761" y="794" font-size="15" fill="#142b3a" text-anchor="start" data-n="adp">no crea Picarx() al arrancar;</text>
+<text x="761" y="815" font-size="15" fill="#142b3a" text-anchor="start" data-n="adp">falla si la revisión es</text>
+<text x="761" y="836" font-size="15" fill="#142b3a" text-anchor="start" data-n="adp">ambigua (Q1)</text>
+<rect x="1290" y="665" width="260" height="105" rx="12" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="1306" y="698" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="hat">Robot HAT + actuadores</text>
+<text x="1306" y="723" font-size="15" fill="#142b3a" text-anchor="start" data-n="hat">revisión V4/V5 sin</text>
+<text x="1306" y="744" font-size="15" fill="#142b3a" text-anchor="start" data-n="hat">identificar (Q1)</text>
+<rect x="1290" y="795" width="260" height="100" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1306" y="828" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="cut">Corte físico + caducidad</text>
+<text x="1306" y="853" font-size="15" fill="#142b3a" text-anchor="start" data-n="cut">desenergiza la rama de</text>
+<text x="1306" y="874" font-size="15" fill="#142b3a" text-anchor="start" data-n="cut">actuación (Q8/Q9)</text>
+<text x="505" y="636" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a10">intención + request_id + TTL · STOP</text>
+<text x="50" y="935" font-size="15" font-weight="bold" fill="#142b3a" data-n="legend">Leyenda</text><rect x="130" y="922" width="26" height="17" rx="4" fill="#e4f2ea" stroke="#2f7d55" stroke-width="2"/><text x="166" y="935" font-size="14" fill="#142b3a" data-n="legend">Anunciado / visto en foto (sin inspeccionar)</text><rect x="516.48" y="922" width="26" height="17" rx="4" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/><text x="552.48" y="935" font-size="14" fill="#142b3a" data-n="legend">Software propuesto (no existe aún)</text><rect x="828.76" y="922" width="26" height="17" rx="4" fill="#f1edf8" stroke="#6f58a0" stroke-width="2" stroke-dasharray="4 3"/><text x="864.76" y="935" font-size="14" fill="#142b3a" data-n="legend">Pendiente: inspección, fuente o ensayo</text><rect x="1170.72" y="922" width="26" height="17" rx="4" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/><text x="1206.72" y="935" font-size="14" fill="#142b3a" data-n="legend">Parada, fallo o bloqueado</text><rect x="130" y="948" width="26" height="17" rx="4" fill="#ffffff" stroke="#3d5566" stroke-width="2"/><text x="166" y="961" font-size="14" fill="#142b3a" data-n="legend">Persona / acción humana</text><path d="M360.65999999999997 956L386.65999999999997 956" stroke="#3d5566" stroke-width="3" fill="none" marker-end="url(#m-flow)"/><text x="396.65999999999997" y="961" font-size="14" fill="#142b3a" data-n="legend">Flujo de datos o secuencia</text><path d="M613.5799999999999 956L639.5799999999999 956" stroke="#b8402f" stroke-width="3" fill="none" marker-end="url(#m-fail)"/><text x="649.5799999999999" y="961" font-size="14" fill="#142b3a" data-n="legend">Fallo → parada o estado seguro</text><path d="M896.18 956L922.18 956" stroke="#6f58a0" stroke-width="3" fill="none" stroke-dasharray="6 4" marker-end="url(#m-future)"/><text x="932.18" y="961" font-size="14" fill="#142b3a" data-n="legend">Futuro D5+ · bloqueado hoy</text><path d="M1149.1 956L1175.1 956" stroke="#3d5566" stroke-width="3" fill="none" stroke-dasharray="3 5" marker-end="url(#m-human)"/><text x="1185.1" y="961" font-size="14" fill="#142b3a" data-n="legend">Acción humana explícita</text>
+<text x="50" y="984" font-size="14" fill="#4a5e6c" text-anchor="start" data-n="footer">Lámina 01 · documento canónico: esquemas/01-arquitectura-y-capacidad-pi.md · diagrama conceptual: no valida hardware ni autoriza conexión o movimiento.</text>
 </svg>

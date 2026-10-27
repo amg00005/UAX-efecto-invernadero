@@ -51,7 +51,7 @@ operativa, esquemas visuales y norma obligatoria de registro de sesiones.
 
 ## Identificación de publicación a GitHub
 
-- Estado: **Rama publicada; PR #1 abierto para revisión**
+- Estado: **Rama publicada; PR #1 abierto para revisión** *(nota 27-10-2026: PR #1 fusionado en `main`, commit 9d1e002)*
 - Rama de trabajo: `docs/diseno-y-registro-de-sesiones`
 - Rama destino: `main`
 - Método: `git push --set-upstream origin docs/diseno-y-registro-de-sesiones`; no hubo push directo a `main`.

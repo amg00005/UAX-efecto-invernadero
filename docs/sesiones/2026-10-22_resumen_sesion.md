@@ -1,6 +1,8 @@
 # Resumen de Sesión: Preparación y Arquitectura del Proyecto PiCar-X Invernadero
 
 **Fecha:** 22 de octubre de 2026
+
+> *Registro histórico. Sus recomendaciones de instalar el SDK o mover el coche quedan supeditadas a las puertas de `docs/CONTEXTO_Y_PUERTAS.md` (movimiento bloqueado).*
 **Hardware Base:** SunFounder PiCar-X, Raspberry Pi 5 (16 GB), Tarjeta Kingston 64 GB, Fuente USB-C.
 **Objetivo del Proyecto:** Crear un inspector de plantas autónomo que navegue por un invernadero, identifique ejemplares, tome fotografías y permita consultas inteligentes basadas en el historial (mediante RAG) a través de una aplicación web local. Todo programado en Python, sin usar ROS.
 

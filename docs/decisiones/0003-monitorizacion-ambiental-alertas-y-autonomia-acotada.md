@@ -25,7 +25,7 @@ operando sin una respuesta definida.
    cuando no haya evidencia suficiente, reciente o coherente.
 5. La autonomía queda limitada a una ruta validada y con operador. Ante obstáculo, dato de seguridad
    inválido o pérdida de control, la respuesta inicial es parar, registrar y avisar. Reanudar o
-   ejecutar una maniobra alternativa exige ensayo físico y aprobación de D5.
+   ejecutar una maniobra alternativa exige ensayo físico y aprobación de D5/D6.
 
 ## Consecuencias y evidencia pendiente
 

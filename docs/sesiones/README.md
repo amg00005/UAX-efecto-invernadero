@@ -14,3 +14,4 @@ en [docs/ordenes/README.md](../ordenes/README.md).
 | 2026-10-23 | [Registro obligatorio de publicaciones a GitHub](2026-10-23-registro-obligatorio-publicaciones-github.md) | — |
 | 2026-10-23 | [Paquete acumulado de diseño y protocolo de publicación](2026-10-23-paquete-diseno-y-protocolo-publicacion.md) | — |
 | 2026-10-26 | [Revisión de esquemas con agentes ECC](2026-10-26-revision-esquemas-ecc.md) | — |
+| 2026-10-27 | [Auditoría y corrección de esquemas](2026-10-27-correccion-esquemas.md) | [Informe de auditoría](evidencias/2026-10-27-auditoria-esquemas.md) |

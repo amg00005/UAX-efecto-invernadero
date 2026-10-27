@@ -4,8 +4,10 @@ Proyecto de robótica de la UAX (curso 2026/27): un **robot móvil de inspecció
 invernadero** que combina datos ambientales, fotografías e historial de cada planta, y una
 **aplicación web con IA trazable** para detectar riesgos y explicar qué evidencia los respalda.
 
-> **Estado actual (22-10-2026): fase D0 — diseño e inventario.** El robot aún no está montado ni
-> tiene sistema operativo; no hay movimiento autorizado. Siguiente paso: [Paso 1](#paso-1--grabar-la-microsd-d2).
+> **Estado actual (27-10-2026): fase D0–D1 — diseño e inventario.** El robot aún no está montado ni
+> tiene sistema operativo verificado; no hay movimiento autorizado. Siguiente paso: cerrar D0/D1
+> (inventario, fuente y refrigeración). Grabar la microSD ([Paso 1](#paso-1--grabar-la-microsd-d2)) puede
+> adelantarse; el primer arranque (D2) espera a la fuente y la refrigeración identificadas en D1.
 
 ---
 
@@ -43,7 +45,7 @@ plantas, ni moverse sin una persona supervisando.
 | Robot | Caja/hoja SunFounder **PiCar-X** anuncia chasis, Robot HAT, 2 motores, 3 servos, cámara, ultrasonidos y sensores de suelo; contenido/revisión no inventariados aún |
 | Ordenador | **Raspberry Pi 5, 16 GB** |
 | Almacenamiento | microSD Kingston **64 GB** |
-| Sistema | **Raspberry Pi OS 64-bit** con escritorio (Debian Trixie), grabado con **Rufus** |
+| Sistema | **Raspberry Pi OS 64-bit** con escritorio (Debian Trixie), a grabar con **Rufus** (decidido en ADR 0001; aún no verificado instalado) |
 | Software | Código propio en **Python y Bash, sin ROS** |
 
 ### Arquitectura en 6 capas
@@ -74,7 +76,7 @@ cada paso: anotarlo en [`docs/sesiones/`](docs/sesiones/) y, si se ha decidido a
 - [ ] Definir qué variables se medirán (temperatura, humedad relativa, luz y posibles medidas de
   maceta), su ámbito, unidad, frecuencia y el riesgo que cada una ayuda a detectar.
 - [ ] Definir quién supervisa, criterios de éxito y lo que queda fuera de la V1.
-- [ ] Abrir el kit e inventariar cada pieza; fotografiar la **versión de la Robot HAT** (V4 o V5).
+- [ ] Abrir el kit e inventariar cada pieza; fotografiar la **versión de la Robot HAT** (V4x, V44+ o V5: sin suponerla).
 - [ ] Revisar la etiqueta del cargador y contrastarla con el manual oficial aplicable a la Pi y con la ruta real. La recomendación genérica de Pi 5 no identifica la fuente del equipo ni autoriza alimentación conjunta con HAT.
 - [ ] Comprobar batería, cable de cámara (22 pines para Pi 5) y refrigeración (*Active Cooler*).
 - [ ] Decidir cómo se corta la potencia de los motores en caso de fallo.
@@ -102,6 +104,7 @@ Guía completa: [`docs/Guia_Paso_01_Rufus_PiCarX.md`](docs/Guia_Paso_01_Rufus_Pi
 ### Paso 2 — Primer arranque y acceso remoto (D2)
 
 - [ ] Insertar la microSD en la Pi 5 (contactos hacia la placa). **Sin Robot HAT ni actuadores.**
+- [ ] Antes de alimentar: comprobar la etiqueta de la fuente USB-C y la refrigeración instalada (D1).
 - [ ] Conectar monitor (micro-HDMI), teclado, ratón y, al final, la fuente USB-C.
 - [ ] En el asistente: idioma y región España/Madrid, teclado español, Wi-Fi, **usuario y contraseña
   propios** (no existe el usuario `pi` por defecto) y nombre del equipo.
@@ -139,8 +142,10 @@ Antes de que el robot se mueva, construimos la parte de software con fotos hecha
 
 ### Paso 6 — Rondas supervisadas (D6)
 
-- [ ] Recorrido lento y autónomo solo dentro de la ruta validada, en un espacio protegido y con una
-  persona presente.
+- [ ] Recorrido lento y supervisado solo dentro de la ruta validada, en un espacio protegido y con una
+  persona presente; solo con inmovilidad verificable (`UNKNOWN` bloquea D6) y en suelo seco
+  (mojado bloqueado hasta evaluar la protección frente al agua).
+- [ ] Registrar exclusiones y puntos ciegos de la ruta.
 - [ ] Registrar cada ronda, fallos y cómo se recuperó.
 
 ---
@@ -176,7 +181,7 @@ Ejemplo de primera petición a Claude:
 Vienen dentro del repo (`.claude/`) y Claude los usa al abrirlo en esta carpeta. Las **skills** se
 activan solas según la tarea; a los **agentes** se les llama por su nombre («usa `python-reviewer`…»).
 
-**Agentes (19)**
+**Agentes (19 en `.claude/agents/`, más 4 `robotica-*` globales)**
 - **Del proyecto:** `picarx-integration`, `plant-vision`, `greenhouse-rag` y `greenhouse-app-data`,
   uno por capa, y `robotica-*` (arquitectura, hardware, operación y seguridad).
 - **De ECC:** `planner` (planificar), `tdd-guide` (tests primero), `python-reviewer` y
@@ -211,8 +216,11 @@ Detalle de cada una y en qué paso usarla: [`docs/AGENTES_Y_SKILLS.md`](docs/AGE
 ├── INVENTARIO_FOTOS_2026-10-22.md   # inventario provisional del hardware
 ├── LECTURA_GUIA_2026-10-22.md       # lectura de la guía del curso
 ├── PASO_01_MICROSD.md               # resumen del paso de la microSD
+├── esquemas/                        # diseño canónico: documentos 00–08 y láminas SVG 01–13
 ├── docs/
-│   ├── CONTEXTO_Y_PUERTAS.md        # puertas D0–D6 y evidencia de cada una
+│   ├── CONTEXTO_Y_PUERTAS.md        # puertas D0–D6 y evidencia de cada una (canónico)
+│   ├── PREGUNTAS_ABIERTAS.md        # Q1–Q21 pendientes y evidencia que cierra cada una
+│   ├── COMANDOS_DEL_PROYECTO.md     # encargos y comandos por puerta
 │   ├── ORQUESTACION.md              # cómo usar el equipo de agentes
 │   ├── AGENTES_Y_SKILLS.md          # catálogo de agentes y skills por paso
 │   ├── Diseno_Proyecto_Robotica_Invernadero.md

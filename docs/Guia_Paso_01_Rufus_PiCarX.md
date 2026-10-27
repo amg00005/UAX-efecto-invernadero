@@ -2,6 +2,7 @@
 
 **Proyecto:** coche robótico SunFounder PiCar-X, Raspberry Pi 5 de 16 GB, Python sin ROS, visión artificial y RAG.  
 **Versión de esta guía:** 22 de octubre de 2026.  
+**Nota 27-10-2026:** la elección del sistema ya está decidida en [ADR 0001](decisiones/0001-sistema-operativo-y-grabacion.md) (Rufus + Raspberry Pi OS 64-bit con escritorio). Las alternativas que esta guía discute son históricas. La instalación sigue sin verificar.\
 **Estado:** procedimiento preparado; no consta que la tarjeta física se haya grabado ni que la Raspberry Pi se haya encendido.  
 **Decisión del equipo:** utilizar **Rufus en Windows** por recomendación del profesor.
 

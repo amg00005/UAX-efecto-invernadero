@@ -1,6 +1,7 @@
 # ADR-D1-001 — Base de seguridad térmica y de alimentación
 
-**Estado:** adoptada para D0–D1; no autoriza alimentación conjunta ni movimiento.
+**Estado:** aceptada para D0–D1; no autoriza alimentación conjunta ni movimiento. Existe la **propuesta** de trasladar la prueba
+física del paro a D5 ([ADR 0006](0006-estados-de-parada-y-secuencia-de-ensayos.md), 27-10-2026), **pendiente de que el equipo la acepte**; hasta entonces ninguna de las dos lecturas autoriza energizar la actuación.
 **Fecha:** 22 de octubre de 2026
 
 ## Decisión
@@ -31,8 +32,11 @@ Hasta completar D1 se aplican estas reglas:
    investiga antes de reanudar.
 5. El paro físico ha de desenergizar la actuación (motores/servos) de forma
    independiente de Python, de la red y de la app. Su topología, ubicación,
-   responsable de accionarlo y rearme manual se documentan y prueban con las
-   ruedas elevadas antes de cualquier ensayo en suelo.
+   responsable de accionarlo y rearme manual se **documentan en D1** sobre el esquema
+   de la revisión real y se prueban con las ruedas elevadas antes de cualquier ensayo en suelo.
+   Los ensayos de corte en D5 ya figuran en `CONTEXTO_Y_PUERTAS.md`; la ADR 0006 **propone** que esa prueba deje de ser requisito para cerrar D1. Mientras no se acepte o rechace, **D1 no
+   puede cerrarse en el punto «Paro físico»** y no se energiza la actuación. D2 sigue siendo sin
+   HAT ni actuadores.
 
 ## Hechos de partida
 
@@ -58,7 +62,8 @@ Hasta completar D1 se aplican estas reglas:
 | Refrigeración | Foto del disipador/ventilador instalado, holgura comprobada con HAT y cables, y comprobación visual de arranque del ventilador. |
 | Ensayo térmico | Registro de temperatura del SoC, avisos de alimentación y estado de limitación durante una carga representativa, con la duración prevista o superior. Sin limitación, reinicios ni avisos. |
 | Otros puntos calientes | Inspección y, si procede, medición de HAT/reguladores, batería y motores: sin olor, decoloración, hinchazón, cable dañado ni temperatura anómala. |
-| Paro físico | Prueba reproducible con ruedas elevadas: al accionarlo, los actuadores quedan sin energía y requieren rearme manual. El resultado se registra. |
+| Paro físico (diseño) | Topología del corte dibujada sobre el esquema de la revisión identificada (Q1), punto de corte, responsable de accionarlo y procedimiento de rearme manual. Prueba con ruedas elevadas (al accionarlo, los actuadores quedan sin energía y requieren rearme manual; el resultado se registra). **Este punto queda abierto**: no se ejecuta ni se da por cumplido en D1 hasta que el equipo acepte o rechace la propuesta de ADR 0006 de dejar esta prueba solo en D5 (donde ya figura en `CONTEXTO_Y_PUERTAS.md`). |
+| Alimentación por el header | Si la Pi se alimentara desde la HAT, no hay negociación USB-PD: documentar el límite USB resultante y verificarlo en banco con la revisión real (pendiente). |
 
 ## Monitorización y respuesta
 
@@ -71,17 +76,20 @@ Hasta completar D1 se aplican estas reglas:
   fuente cuando sea seguro hacerlo y no reintentar hasta encontrar la causa.
 - La batería se carga sólo con el cargador, química y procedimiento confirmados
   para el pack real, sobre superficie no combustible y bajo supervisión. No se
-  deja cargando dentro del chasis ni sin supervisión.
+  deja cargando dentro del chasis ni sin supervisión. **Bloqueo abierto:** la
+  documentación del kit solo describe la carga a través de la propia HAT; hasta
+  decidir un cargador externo compatible o un procedimiento de carga en el chasis
+  supervisado y fuera de la zona húmeda (Q3), no se carga el pack.
 
 ## Reversión y alcance
 
-Si cualquiera de las evidencias falla, el proyecto vuelve a modo **INHIBIDO**:
+Si cualquiera de las evidencias falla, el proyecto vuelve a modo **INHIBITED** (nombre propuesto en ADR 0006; equivale al antiguo «INHIBIDO»):
 solo datos, cámara inmóvil o análisis fuera del robot. No se sustituye el corte
 físico por un botón de la interfaz, un script ni una orden de un modelo.
 
 ## Fuentes
 
-- Raspberry Pi, [especificación de Raspberry Pi 5](https://pip-assets.raspberrypi.com/categories/892-raspberry-pi-5/documents/RP-008348-DS-4-raspberry-pi-5-product-brief.pdf): temperatura de operación y alimentación.
+- Raspberry Pi, [especificación de Raspberry Pi 5](https://pip-assets.raspberrypi.com/categories/892-raspberry-pi-5/documents/RP-008348-DS-4-raspberry-pi-5-product-brief.pdf): temperatura de operación y alimentación. La auditoría del 27-10-2026 indica que existe una revisión DS-6 posterior; no se ha podido abrir el PDF para confirmarlo, así que la versión vigente queda **por verificar**.
 - Raspberry Pi, [hardware: refrigeración, monitorización y alimentación](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html): ventilador, presupuesto USB y gestión térmica.
 - Raspberry Pi, [configuración: límite térmico](https://www.raspberrypi.com/documentation/computers/config_txt.html): configuración/monitorización; contrastar comportamiento SoC con ficha de Pi 5.
 - SunFounder, [Robot HAT del PiCar-X](https://docs.sunfounder.com/projects/picar-x-v20/en/latest/hardware/cpn_robot_hat.html), [Robot HAT V4](https://docs.sunfounder.com/projects/robot-hat-v4/en/stable/hardware_introduction.html) y [Robot HAT V5](https://docs.sunfounder.com/projects/robot-hat-v4/en/latest/robot_hat_v5/features.html): la información de tensión varía por producto/revisión. Ninguno se asigna al equipo hasta identificar la placa física y confirmar su SKU/manual.

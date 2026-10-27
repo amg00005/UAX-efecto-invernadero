@@ -1,21 +1,96 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
-<title id="title">Secuencia de visita manual y flujo futuro de ronda</title><desc id="desc">Separa captura D4 inmóvil conducida por operador del movimiento futuro D5/D6; muestra recuperación RAG solo a petición humana.</desc>
-<defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#526879"/></marker><style>text{font-family:Arial,sans-serif;fill:#142b3a}.title{font-size:31px;font-weight:bold}.sub{font-size:15px;fill:#526879}.h{font-size:17px;font-weight:bold}.t{font-size:14px}.s{font-size:12px}.b{rx:13;stroke-width:2}.soft{fill:#edf4f8;stroke:#577c96}.prop{fill:#fff2d5;stroke:#d19a2a}.ok{fill:#e7f4ed;stroke:#32865b}.stop{fill:#f9e3df;stroke:#c34b3d}.ln{stroke:#526879;stroke-width:2.5;fill:none;marker-end:url(#a)}.future{stroke:#7962a5;stroke-width:2.5;fill:none;stroke-dasharray:8 6;marker-end:url(#a)}</style></defs>
-<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="125" fill="#e7efe9"/><text x="55" y="58" class="title">DOS FLUJOS DISTINTOS · CAPTURA Y FUTURA RONDA</text><text x="55" y="92" class="sub">D4 es inmóvil y manual. D5/D6 de movimiento están bloqueadas; una foto o consulta nunca inicia ni reanuda la tracción.</text>
-<rect x="55" y="150" width="1490" height="380" rx="20" fill="#fff" stroke="#d19a2a" stroke-width="2"/><text x="85" y="190" class="h">D4 · HOY: INSPECCIÓN INMÓVIL, HUMANA Y SIN HAT/MOTORES</text>
-<rect x="85" y="220" width="245" height="105" class="b soft"/><text x="105" y="258" class="h">Operador elige</text><text x="105" y="287" class="t">etiqueta + plant_id</text><text x="105" y="311" class="t">station_id explícita</text>
-<path d="M330 272H355" class="ln"/><rect x="365" y="220" width="260" height="105" class="b prop"/><text x="385" y="258" class="h">Cámara identificada/fija</text><text x="385" y="287" class="t">módulo/cable por validar</text><text x="385" y="311" class="t">motores físicamente desconectados</text>
-<path d="M625 272H650" class="ln"/><rect x="660" y="220" width="250" height="105" class="b soft"/><text x="680" y="258" class="h">Captura manual</text><text x="680" y="287" class="t">no estación autónoma</text><text x="680" y="311" class="t">preserva original</text>
-<path d="M910 272H935" class="ln"/><rect x="945" y="220" width="260" height="105" class="b prop"/><text x="965" y="258" class="h">Calidad + identidad</text><text x="965" y="287" class="t">plant_id ≠ species_id</text><text x="965" y="311" class="t">duda → UNKNOWN/REVIEW</text>
-<path d="M1205 272H1230" class="ln"/><rect x="1240" y="220" width="270" height="105" class="b ok"/><text x="1260" y="258" class="h">Repository / original</text><text x="1260" y="287" class="t">UTC, operador, hash</text><text x="1260" y="311" class="t">calidad + versión</text>
-<rect x="280" y="380" width="350" height="105" class="b soft"/><text x="305" y="420" class="h">Pregunta humana + plant_id</text><text x="305" y="453" class="t">RAG consulta solo bajo demanda</text><path d="M1375 325V365H455V370" class="ln"/>
-<path d="M630 432H655" class="ln"/><rect x="665" y="380" width="350" height="105" class="b prop"/><text x="690" y="420" class="h">Recuperar evidencia filtrada</text><text x="690" y="453" class="t">medidas/ámbito + eventos + fuentes</text>
-<path d="M1015 432H1040" class="ln"/><rect x="1050" y="380" width="400" height="105" class="b ok"/><text x="1075" y="420" class="h">Validar citas, vigencia y conflicto</text><text x="1075" y="453" class="t">respuesta matizada o abstención</text>
-<rect x="55" y="565" width="1490" height="310" rx="20" fill="#f4f1f8" stroke="#7962a5" stroke-width="2" stroke-dasharray="9 6"/><text x="85" y="605" class="h">FUTURO D5/D6 · SOLO TRAS PUERTAS Y PRUEBAS FÍSICAS · BLOQUEADO HOY</text>
-<rect x="85" y="650" width="260" height="110" class="b soft"/><text x="105" y="690" class="h">Intención humana</text><text x="105" y="720" class="t">route allowlist + request_id</text><text x="105" y="745" class="t">TTL monotónico / autenticación</text>
-<path d="M345 705H370" class="future"/><rect x="380" y="650" width="250" height="110" class="b prop"/><text x="400" y="690" class="h">robotd valida</text><text x="400" y="720" class="t">un solo dueño HAT</text><text x="400" y="745" class="t">D5/D6; humano rearma</text>
-<path d="M630 705H655" class="future"/><rect x="665" y="650" width="250" height="110" class="b prop"/><text x="685" y="690" class="h">Tramo acotado</text><text x="685" y="720" class="t">solo permisos vigentes</text><text x="685" y="745" class="t">sin reintento autónomo</text>
-<path d="M915 705H940" class="future"/><rect x="950" y="650" width="260" height="110" class="b ok"/><text x="970" y="690" class="h">STOP_REQUESTED</text><text x="970" y="720" class="t">solo orden de parar</text><text x="970" y="745" class="t">no prueba inmovilidad</text>
-<path d="M1210 705H1235" class="future"/><rect x="1245" y="650" width="265" height="110" class="b prop"/><text x="1265" y="690" class="h">Captura opcional</text><text x="1265" y="720" class="t">fallo mantiene parada</text><text x="1265" y="745" class="t">no libera tramo siguiente</text>
-<rect x="85" y="795" width="1425" height="55" class="b stop"/><text x="110" y="830" class="t">Solo feedback independiente probado permite IMMOBILITY_VERIFIED; sin él = UNKNOWN. Fallo: corte primero; luego log. Reinicio = INHIBITED; nueva autorización humana por tramo.</text>
-<text x="55" y="930" class="s">Nombres y secuencias son diseño, no software instalado. El RAG no emite comandos de motores, GPIO, shell ni riego.</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc" xml:lang="es" font-family="Arial,Helvetica,sans-serif">
+<title id="title">Lámina 12 · Tres flujos distintos · captura, consulta y ronda</title><desc id="desc">Secuencias: captura manual D4 con control de calidad e identidad de dos fuentes; consulta RAG bajo demanda; ronda futura en la que la captura solo ocurre con inmovilidad evidenciada.</desc>
+<defs><marker id="m-flow" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-flow" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-fail" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#b8402f"/></marker><marker id="s-fail" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#b8402f"/></marker><marker id="m-future" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#6f58a0"/></marker><marker id="s-future" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#6f58a0"/></marker><marker id="m-human" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#3d5566"/></marker><marker id="s-human" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#3d5566"/></marker><marker id="m-power" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#c26a12"/></marker><marker id="s-power" markerWidth="14" markerHeight="14" refX="1" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M14 0L0 7L14 14Z" fill="#c26a12"/></marker></defs>
+<rect width="1600" height="1000" fill="#f7f8f5"/><rect width="1600" height="112" fill="#e7efe9"/>
+<text x="50" y="54" font-size="30" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="header">TRES FLUJOS DISTINTOS · CAPTURA, CONSULTA Y RONDA</text>
+<text x="50" y="88" font-size="16" fill="#4a5e6c" text-anchor="start" data-n="header">La captura D4 es manual e inmóvil; la consulta es independiente; la ronda D5/D6 está bloqueada</text>
+<rect x="1170" y="30" width="380" height="54" rx="10" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1360" y="53" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">FASE ACTUAL: D0–D1 (diseño)</text>
+<text x="1360" y="74" font-size="15" font-weight="bold" fill="#7a2a1f" text-anchor="middle" data-n="badge">Movimiento BLOQUEADO</text>
+<rect x="50" y="150" width="1500" height="255" rx="16" fill="#ffffff" stroke="#b8860b" stroke-width="2"/>
+<text x="70" y="178" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">D4 · CAPTURA MANUAL INMÓVIL · futura (puerta aún no abierta)</text>
+<rect x="50" y="430" width="1500" height="165" rx="16" fill="#ffffff" stroke="#4f7590" stroke-width="2"/>
+<text x="70" y="458" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">CONSULTA RAG · bajo demanda, independiente de la captura</text>
+<rect x="50" y="620" width="1500" height="280" rx="16" fill="#fff8f6" stroke="#b8402f" stroke-width="2" stroke-dasharray="10 7"/>
+<text x="70" y="648" font-size="16" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="group">D5/D6 · RONDA FUTURA · BLOQUEADA HOY</text>
+<path id="a0" d="M325 265 L365 265" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a1" d="M625 265 L665 265" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a2" d="M905 265 L945 265" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a3" d="M1145 265 L1185 265" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a4" d="M1045 335 L1045 370 L785 370 L785 320" fill="none" stroke="#3d5566" stroke-width="3" stroke-dasharray="3 5" stroke-linejoin="round" marker-end="url(#m-human)"/>
+<path id="a5" d="M375 530 L430 530" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a6" d="M750 530 L805 530" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a7" d="M1125 530 L1180 530" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a8" d="M305 735 L340 735" fill="none" stroke="#6f58a0" stroke-width="3" stroke-dasharray="10 7" stroke-linejoin="round" marker-end="url(#m-future)"/>
+<path id="a9" d="M570 735 L605 735" fill="none" stroke="#6f58a0" stroke-width="3" stroke-dasharray="10 7" stroke-linejoin="round" marker-end="url(#m-future)"/>
+<path id="a10" d="M825 735 L860 735" fill="none" stroke="#6f58a0" stroke-width="3" stroke-dasharray="10 7" stroke-linejoin="round" marker-end="url(#m-future)"/>
+<path id="a11" d="M1090 735 L1110 735" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a12" d="M1330 735 L1355 735" fill="none" stroke="#3d5566" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-flow)"/>
+<path id="a13" d="M1220 810 L1220 832" fill="none" stroke="#b8402f" stroke-width="3" stroke-linejoin="round" marker-end="url(#m-fail)"/>
+<rect x="75" y="210" width="250" height="110" rx="12" fill="#ffffff" stroke="#3d5566" stroke-width="2"/>
+<text x="91" y="243" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="o">Operador elige</text>
+<text x="91" y="268" font-size="15" fill="#142b3a" text-anchor="start" data-n="o">etiqueta + plant_id</text>
+<text x="91" y="289" font-size="15" fill="#142b3a" text-anchor="start" data-n="o">+ station_id</text>
+<rect x="365" y="210" width="260" height="110" rx="12" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/>
+<text x="381" y="243" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="c">Cámara fija</text>
+<text x="381" y="268" font-size="15" fill="#142b3a" text-anchor="start" data-n="c">pan/tilt fijado;</text>
+<text x="381" y="289" font-size="15" fill="#142b3a" text-anchor="start" data-n="c">tracción desconectada</text>
+<rect x="665" y="210" width="240" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="681" y="243" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="k">Captura manual</text>
+<text x="681" y="268" font-size="15" fill="#142b3a" text-anchor="start" data-n="k">Picamera2;</text>
+<text x="681" y="289" font-size="15" fill="#142b3a" text-anchor="start" data-n="k">original + hash</text>
+<polygon points="1045,195 1145,265 1045,335 945,265" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1045" y="262" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="middle" data-n="q">¿Calidad</text>
+<text x="1045" y="282" font-size="15" fill="#142b3a" text-anchor="middle" data-n="q">suficiente?</text>
+<rect x="1185" y="210" width="340" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1201" y="243" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="i">Identidad + repositorio</text>
+<text x="1201" y="268" font-size="15" fill="#142b3a" text-anchor="start" data-n="i">dos fuentes (humana + marcador</text>
+<text x="1201" y="289" font-size="15" fill="#142b3a" text-anchor="start" data-n="i">o asignación); si no, REVIEW</text>
+<rect x="75" y="485" width="300" height="90" rx="12" fill="#ffffff" stroke="#3d5566" stroke-width="2"/>
+<text x="91" y="518" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="p">Pregunta + plant_id</text>
+<text x="91" y="543" font-size="15" fill="#142b3a" text-anchor="start" data-n="p">explícito; sin consultas</text>
+<text x="91" y="564" font-size="15" fill="#142b3a" text-anchor="start" data-n="p">de varias plantas en V1</text>
+<rect x="430" y="485" width="320" height="90" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="446" y="518" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="r">Recuperar filtrado</text>
+<text x="446" y="543" font-size="15" fill="#142b3a" text-anchor="start" data-n="r">SQL por plant_id y vigencia</text>
+<rect x="805" y="485" width="320" height="90" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="821" y="518" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="v">Validar citas</text>
+<text x="821" y="543" font-size="15" fill="#142b3a" text-anchor="start" data-n="v">vigencia y conflictos</text>
+<rect x="1180" y="485" width="345" height="90" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1196" y="518" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="a">Respuesta</text>
+<text x="1196" y="543" font-size="15" fill="#142b3a" text-anchor="start" data-n="a">matizada o abstención</text>
+<text x="1196" y="564" font-size="15" fill="#142b3a" text-anchor="start" data-n="a">con motivo</text>
+<rect x="75" y="680" width="230" height="110" rx="12" fill="#ffffff" stroke="#3d5566" stroke-width="2"/>
+<text x="91" y="713" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="h">Intención humana</text>
+<text x="91" y="738" font-size="15" fill="#142b3a" text-anchor="start" data-n="h">ruta permitida +</text>
+<text x="91" y="759" font-size="15" fill="#142b3a" text-anchor="start" data-n="h">request_id + TTL</text>
+<rect x="340" y="680" width="230" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="356" y="713" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="d">robotd valida</text>
+<text x="356" y="738" font-size="15" fill="#142b3a" text-anchor="start" data-n="d">un solo dueño HAT;</text>
+<text x="356" y="759" font-size="15" fill="#142b3a" text-anchor="start" data-n="d">rechaza órdenes viejas</text>
+<rect x="605" y="680" width="220" height="110" rx="12" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/>
+<text x="621" y="713" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="t">Tramo acotado</text>
+<text x="621" y="738" font-size="15" fill="#142b3a" text-anchor="start" data-n="t">sin reintento</text>
+<text x="621" y="759" font-size="15" fill="#142b3a" text-anchor="start" data-n="t">autónomo</text>
+<rect x="860" y="680" width="230" height="110" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="876" y="713" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="x">STOP_REQUESTED</text>
+<text x="876" y="738" font-size="15" fill="#142b3a" text-anchor="start" data-n="x">solo orden de parar;</text>
+<text x="876" y="759" font-size="15" fill="#142b3a" text-anchor="start" data-n="x">no prueba inmovilidad</text>
+<polygon points="1220,660 1330,735 1220,810 1110,735" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1220" y="722" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="middle" data-n="m">¿Actuación</text>
+<text x="1220" y="742" font-size="15" fill="#142b3a" text-anchor="middle" data-n="m">inhibida con</text>
+<text x="1220" y="762" font-size="15" fill="#142b3a" text-anchor="middle" data-n="m">evidencia?</text>
+<rect x="1355" y="680" width="195" height="110" rx="12" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/>
+<text x="1371" y="713" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="f">Captura</text>
+<text x="1371" y="737" font-size="14" fill="#142b3a" text-anchor="start" data-n="f">inmovilidad:</text>
+<text x="1371" y="757" font-size="14" fill="#142b3a" text-anchor="start" data-n="f">VERIFIED o UNKNOWN</text>
+<rect x="1100" y="832" width="240" height="65" rx="12" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/>
+<text x="1116" y="865" font-size="17" font-weight="bold" fill="#142b3a" text-anchor="start" data-n="u">Sin evidencia</text>
+<text x="1116" y="890" font-size="15" fill="#142b3a" text-anchor="start" data-n="u">→ LATCHED_STOP; sin foto</text>
+<text x="1165" y="255" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a3">Sí</text>
+<text x="915" y="375" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a4">No: repetir toma</text>
+<text x="1342" y="725" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a12">Sí</text>
+<text x="1245" y="826" font-size="14" font-weight="bold" fill="#142b3a" text-anchor="middle" stroke="#f7f8f5" stroke-width="6" paint-order="stroke" stroke-linejoin="round" data-n="label" data-arrow="a13">No</text>
+<text x="50" y="935" font-size="15" font-weight="bold" fill="#142b3a" data-n="legend">Leyenda</text><rect x="130" y="922" width="26" height="17" rx="4" fill="#fff3d6" stroke="#b8860b" stroke-width="2"/><text x="166" y="935" font-size="14" fill="#142b3a" data-n="legend">Propuesta de diseño</text><rect x="330.98" y="922" width="26" height="17" rx="4" fill="#eaf2f8" stroke="#4f7590" stroke-width="2"/><text x="366.98" y="935" font-size="14" fill="#142b3a" data-n="legend">Software propuesto (no existe aún)</text><rect x="643.26" y="922" width="26" height="17" rx="4" fill="#fbe4e0" stroke="#b8402f" stroke-width="2"/><text x="679.26" y="935" font-size="14" fill="#142b3a" data-n="legend">Parada, fallo o bloqueado</text><rect x="888.76" y="922" width="26" height="17" rx="4" fill="#ffffff" stroke="#3d5566" stroke-width="2"/><text x="924.76" y="935" font-size="14" fill="#142b3a" data-n="legend">Persona / acción humana</text><path d="M1119.42 930L1145.42 930" stroke="#3d5566" stroke-width="3" fill="none" marker-end="url(#m-flow)"/><text x="1155.42" y="935" font-size="14" fill="#142b3a" data-n="legend">Flujo de datos o secuencia</text><path d="M130 956L156 956" stroke="#b8402f" stroke-width="3" fill="none" marker-end="url(#m-fail)"/><text x="166" y="961" font-size="14" fill="#142b3a" data-n="legend">Fallo → parada o estado seguro</text><path d="M412.6 956L438.6 956" stroke="#6f58a0" stroke-width="3" fill="none" stroke-dasharray="6 4" marker-end="url(#m-future)"/><text x="448.6" y="961" font-size="14" fill="#142b3a" data-n="legend">Futuro D5+ · bloqueado hoy</text><path d="M665.52 956L691.52 956" stroke="#3d5566" stroke-width="3" fill="none" stroke-dasharray="3 5" marker-end="url(#m-human)"/><text x="701.52" y="961" font-size="14" fill="#142b3a" data-n="legend">Acción humana explícita</text>
+<text x="50" y="984" font-size="14" fill="#4a5e6c" text-anchor="start" data-n="footer">Lámina 12 · documento canónico: esquemas/03-flujo-de-visita-vision-y-rag.md · diagrama conceptual: no valida hardware ni autoriza conexión o movimiento.</text>
+</svg>
