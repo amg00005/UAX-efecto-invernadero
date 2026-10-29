@@ -30,3 +30,8 @@ capturas/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Carpetas de modelos
+/.claude
+/.codex
+/docs
