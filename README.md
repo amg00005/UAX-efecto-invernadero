@@ -1,57 +1,72 @@
-# Efecto Invernadero
+# Software del robot de invernadero
 
-Proyecto de robótica de la UAX (curso 2026/27): un robot móvil de inspección para un invernadero y una aplicación web local con asistencia trazable. El sistema combina datos ambientales, fotografías e historial de cada planta para señalar riesgos y explicar qué evidencia los respalda.
+Repositorio de código del PiCar-X: [UAX-efecto-invernadero](https://github.com/amg00005/UAX-efecto-invernadero). Contiene solo el software que se ejecutará en la Raspberry Pi, sus pruebas y los scripts de operación.
 
-**Estado (27-10-2026): puertas D0–D1, diseño e inventario.** El robot no está montado y el sistema operativo no está verificado. No hay movimiento autorizado. El siguiente paso es cerrar inventario, fuente de alimentación y refrigeración. La grabación de la microSD puede adelantarse; el primer arranque espera a que la fuente y la refrigeración queden identificadas.
+La documentación, la arquitectura, el inventario y las evidencias evaluables están en el [repositorio de clase](https://github.com/EuropeanValley/robotic-and-automation-proyecto-final-group-3). Allí se incorpora el código una vez revisado y probado. Este repositorio no publica nada en el de clase automáticamente.
 
-## Alcance
+## Alcance y límites
 
-Cada planta tiene una etiqueta estable (por ejemplo `PL-003`). El robot recorre una ruta corta con estaciones conocidas, se detiene ante cada ejemplar, identifica la etiqueta, registra ambiente de zona cuando los sensores estén seleccionados y calibrados, y guarda fotografías comparables en el expediente. Una medida de zona no se presenta como medida de una maceta. Si la visión y la estación se contradicen, la visita queda pendiente de revisión.
+El objetivo a largo plazo es un robot de inspección de invernadero: recorre una ruta conocida, se detiene en cada planta, toma fotografías y lecturas, y una aplicación local explica sus conclusiones citando la evidencia y absteniéndose cuando falta. El reto académico y sus requisitos están en el repositorio de clase.
 
-La aplicación muestra estado, histórico, alertas, comparador de fotos y salud de sensores y robot. El asistente recupera el historial y el contexto de la especie, cita las fuentes y se abstiene cuando la evidencia falta, es antigua o se contradice.
+Fuera de alcance, salvo decisión registrada del equipo:
 
-Queda fuera de la V1: navegación libre, garantía de detección de plagas u obstáculos, humedad de sustrato inferida desde una foto, riego o contacto con las plantas, y cualquier movimiento sin supervisión humana. El asistente y la aplicación no envían órdenes a los motores.
+- ningún movimiento sin supervisión humana ni navegación libre;
+- la aplicación, la web y la IA (local o externa) **nunca** envían órdenes a los motores;
+- sin garantía de detección de obstáculos o plagas, y sin riego ni contacto con las plantas;
+- una medida de zona no se presenta como medida de una maceta.
 
-## Hardware y software
+## Seguridad
 
-| Elemento | Detalle |
-|----------|---------|
-| Robot | Kit SunFounder PiCar-X. El contenido y la revisión de la Robot HAT no están inventariados. |
-| Ordenador | Raspberry Pi 5, 16 GB |
-| Almacenamiento | microSD Kingston 64 GB |
-| Sistema | Raspberry Pi OS 64-bit con escritorio (Debian Trixie), a grabar con Rufus. Decidido en ADR 0001; instalación no verificada. |
-| Código | Python y Bash, sin ROS |
+El avance físico sigue las puertas D0–D6 documentadas en la [arquitectura del repositorio de clase](https://github.com/EuropeanValley/robotic-and-automation-proyecto-final-group-3/blob/main/docs/arquitectura.md#puertas-de-seguridad-y-calendario-de-hitos). No se abre una puerta sin la evidencia de la anterior. En resumen: D0–D1 misión, inventario, alimentación y corte; D2 arranque de la Pi sin HAT; D3 software sin hardware; D4 cámara con tracción inhibida; D5 banco con ruedas elevadas; D6 rondas lentas y supervisadas.
 
-La arquitectura prevista tiene seis capas: control y navegación con parada segura, percepción, datos locales, reglas de riesgo, aplicación web y recuperación con citas. El marco de la interfaz y de la API queda pendiente de ADR.
+- Una orden de software no garantiza una parada física. El corte independiente de Python todavía no existe ni está validado.
+- No energizar ni mover actuadores hasta cumplir las condiciones de la puerta correspondiente con un procedimiento aprobado.
+- No ejecutar `Picarx()`, scripts del fabricante ni el centrado de servos (`ZERO`).
+- Apagar la Raspberry (`shutdown`) no corta la batería de la HAT.
 
-## Plan de trabajo
+## Qué hay actualmente
 
-El avance se organiza en puertas D0–D6. No se abre la siguiente sin la evidencia de la anterior. El detalle, los procedimientos de grabación y arranque, y el uso de agentes están en la documentación, todo almacenado en el drive conjunto(solicitar acceso a Lorenzo):
+- `src/robotica/safety.py`: regla lógica sin hardware. Un resultado `True` solo significa que **esta regla no bloquea** la orden; no acredita autorización humana ni condiciones físicas, no lee sensores, no detiene una orden en curso ni corta alimentación. Cualquier excepción debe tratarse como bloqueo.
+- `src/robotica/diagnostics.py` y `scripts/preflight.sh`: consulta de solo lectura del sistema de la Pi (modelo, memoria, hora, temperatura del SoC e indicadores `throttled`). No usa SDK, red, GPIO ni actuadores. **Aún no se ha ejecutado en la placa.**
+- `src/robotica/camera_check.py` y `scripts/check_camera.sh`: enumeración de cámaras sin guardar imágenes. Es una consulta real a la pila de cámara, pendiente de probar en la Pi y sujeta a las condiciones de D4. No comprueba la captura ni la seguridad del robot.
+- `src/robotica/camera_capture.py` y `scripts/check_capture.sh`: captura manual de un JPEG en una ruta nueva. Pendiente de probar en la Pi con las condiciones de D4; no verifica la calidad de imagen ni la seguridad.
+- `src/robotica/thermal_watch.py` y `scripts/watch_temperature.sh`: supervisión temporal del SoC y avisos del firmware; no corta alimentación ni detiene otros programas. Pendiente de probar en la Pi.
+- `tests/`: pruebas automáticas con entradas controladas. Comprueban el software, no el robot.
+- `scripts/test.sh`: ejecuta solo las pruebas automáticas en Linux o en la Pi. El diagnóstico `preflight.sh` se ejecuta por separado.
+- `PRUEBAS_REALES.md`: decisiones pendientes antes de encender y objetivos de las pruebas en la Raspberry. Los resultados se registran en el repositorio de clase.
+- `app.py`: muestra información del entorno Python; no controla el robot.
+- `pyproject.toml` y `.github/workflows/tests.yml`: Python 3.11 o superior, solo biblioteca estándar; la CI prueba 3.11 y 3.13 sin hardware.
 
-- Puertas y evidencia: [`docs/CONTEXTO_Y_PUERTAS.md`](docs/CONTEXTO_Y_PUERTAS.md)
-- Grabación de la microSD: [`docs/Guia_Paso_01_Rufus_PiCarX.md`](docs/Guia_Paso_01_Rufus_PiCarX.md)
-- Preguntas abiertas: [`docs/PREGUNTAS_ABIERTAS.md`](docs/PREGUNTAS_ABIERTAS.md)
-- Agentes y skills: [`docs/AGENTES_Y_SKILLS.md`](docs/AGENTES_Y_SKILLS.md)
-- Decisiones: [`docs/decisiones/`](docs/decisiones/)
-- Sesiones: [`docs/sesiones/`](docs/sesiones/)
+## Comprobar la lógica
 
-| Puerta | Contenido |
-|--------|-----------|
-| D0–D1 | Misión, variables, inventario, fuente, refrigeración y corte de motores |
-| D2 | Grabación de la microSD, primer arranque sin HAT y acceso remoto |
-| D3 | Expedientes, API, aplicación y asistente con fotos manuales |
-| D4 | Cámara y etiquetas con tracción inhibida |
-| D5 | Banco: servos, parada, fallos y obstáculo, con ruedas en el aire |
-| D6 | Rondas lentas y supervisadas solo en ruta validada |
+En Windows PowerShell, desde la raíz del repositorio:
 
-## Puesta en marcha del repositorio
+```powershell
+$env:PYTHONPATH = "src"
+python -B -m unittest discover -s tests -v
+```
 
-1. Solicitar acceso a `amg00005` y clonar `https://github.com/amg00005/UAX-efecto-invernadero.git`.
+En Linux o en la Raspberry:
 
-## Normas
+```sh
+sh scripts/test.sh
+```
 
-- No versionar contraseñas, claves SSH, tokens ni números de serie.
-- Cada decisión relevante va a un ADR en `docs/decisiones/`.
-- Cada sesión usa `docs/sesiones/PLANTILLA_SESION.md`. Toda publicación a GitHub incluye ese registro en la misma rama o pull request. El procedimiento está en [`docs/ordenes/README.md`](docs/ordenes/README.md).
-- Las imágenes de la microSD no entran en el repositorio.
-- Una rama por tarea y pull request hacia `main`. Prefijos de commit: `feat:`, `fix:`, `docs:`, `test:`, `chore:`.
+## Diagnóstico de la Raspberry
+
+```sh
+sh scripts/preflight.sh
+```
+
+Solo se ejecuta en la Pi después de registrar las [decisiones previas al encendido](PRUEBAS_REALES.md#decisiones-previas-al-próximo-encendido): que el programa solo lea no hace segura la alimentación. Cada dato que no se puede leer aparece como `DESCONOCIDO` con su motivo. La salida no comprueba batería, HAT, parada física ni inmovilidad y no autoriza movimiento.
+
+La comprobación de cámara se ejecuta con `sh scripts/check_camera.sh` una vez aprobadas las condiciones descritas en el [plan de sensores](PRUEBAS_REALES.md#plan-de-sensores). Las lecturas de ultrasonido y escala de grises aún no están implementadas; las pruebas ambientales requieren sensores adicionales.
+
+Tras enumerar la cámara, crear localmente la carpeta ignorada `capturas/` con `mkdir -p capturas` y ejecutar `sh scripts/check_capture.sh capturas/prueba.jpg`. Así la foto de prueba no se añade al repositorio por accidente; hay que revisarla a mano. Para vigilar el procesador durante una prueba supervisada, `sh scripts/watch_temperature.sh --limite NUMERO` exige el límite en grados previamente acordado. Son herramientas independientes: el monitor no interrumpe la captura ni otros procesos. Sus condiciones y límites están en [pruebas reales](PRUEBAS_REALES.md).
+
+## Normas para los cambios
+
+1. Solo código del robot, scripts de operación, pruebas y ejemplos de configuración. Nada de fotos, vídeos, imágenes de la microSD ni datos voluminosos.
+2. No subir contraseñas, claves SSH, tokens, archivos `.env`, números de serie, usuarios, nombres de equipo ni datos de red, ni entornos virtuales (`venv/`).
+3. Una rama por tarea y pull request hacia `main`, revisado por otro integrante, con las pruebas en verde. Prefijos de commit: `feat:`, `fix:`, `docs:`, `test:`, `chore:`. No actualizar la Raspberry con cambios sin revisar.
+4. Registrar los resultados reales y sus límites en el repositorio de clase. Las pruebas sin hardware no acreditan frenado ni inmovilidad.

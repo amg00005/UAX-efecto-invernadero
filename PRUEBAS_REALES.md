@@ -1,0 +1,103 @@
+# Pruebas en la Raspberry y el PiCar-X
+
+Este documento prepara las pruebas; no registra resultados que no se hayan observado. Los resultados y evidencias evaluables se registran en el repositorio de clase (`docs/pruebas.md` y la bitácora), sin credenciales ni datos privados.
+
+**Procedimientos aprobados hoy: ninguno.** Nada de este archivo autoriza a encender el coche ni a energizar actuadores.
+
+## Estado de partida conocido
+
+- La Pi comunicó Raspberry Pi 5 Rev 1.1, revisión `d04171`, `total_mem=8192`; en la foto de la placa se lee «Robot Hat V4». El SKU, la alimentación y las conexiones están sin contrastar.
+- El coche se encendió con batería y hubo movimiento, según el equipo. Falta registrar qué se movió, cuándo y en qué condiciones, y en qué condiciones se hizo la sesión SSH.
+- Tras `sudo shutdown -h now` la HAT siguió con una luz verde con la batería conectada. Apagar la Pi no corta la batería: lo más probable es que la HAT siga con energía. No se deduce daño. Estado actual del interruptor y de la batería: desconocido.
+- No se han validado corte físico independiente de Python, caducidad, rearme, inmovilidad ni frenado.
+
+## Decisiones previas al próximo encendido
+
+Todas están **PENDIENTES**. Cada una se registra por escrito (responsable, fecha y decisión) antes de encender la Pi, también para el diagnóstico de solo lectura.
+
+1. **Estado de partida fotografiado, sin manipular:** interruptor, LED, batería y cualquier cable USB-C. Si hay calor, olor o deformación, no tocar y avisar al docente.
+2. **Batería:** decidir con el docente y el manual de la revisión real de la HAT si se apaga el interruptor o se desconecta la batería, y cómo.
+3. **Una sola vía de alimentación, decidida por escrito.** Opciones:
+   - (a) USB-C oficial a la Pi con la HAT desmontada y la batería desconectada de ella. Es la coherente con D2 y la propuesta para el diagnóstico. Desconectar solo la batería no demuestra que la HAT esté sin energía: puede recibir alimentación por otras conexiones.
+   - (b) USB-C a la Pi con la HAT puesta: solo con la batería desconectada y según el manual de la revisión real; nunca dos fuentes a la vez.
+   - (c) Batería a través de la HAT: energiza la parte que mueve el robot. No para el diagnóstico.
+4. **Arranques automáticos:** no se puede demostrar con unas pocas consultas que la Pi no ejecute ningún programa al arrancar; pueden existir servicios, tareas o configuraciones de otros usuarios y ámbitos. Por eso la protección real es que, mientras no se sepa, la Pi arranque con la parte que mueve el robot **sin energía** (vía a). Con la Pi encendida así, hacer una **inspección inicial** y registrar su salida, sin tomarla como garantía:
+   - servicios del sistema y del usuario: `systemctl list-unit-files --state=enabled` y `systemctl --user list-unit-files --state=enabled`;
+   - tareas programadas: `crontab -l`, `sudo crontab -l` y `ls /etc/cron.d /etc/cron.*`;
+   - inicio del escritorio y de la sesión: `ls /etc/xdg/autostart ~/.config/autostart`, `cat /etc/rc.local` si existe;
+   - software del fabricante instalado: `pip list 2>/dev/null | grep -i -E "robot|picar|vilib"` y `ls /opt ~`.
+
+   Leer la microSD en otro ordenador sin arrancarla permite revisar lo mismo sin encender nada. Antes de alimentar la HAT, el equipo decide si la inspección es suficiente o si hace falta una imagen limpia de la microSD.
+5. **Si la HAT queda conectada:** ruedas elevadas, dirección y soporte de cámara libres, manos fuera, superficie no combustible y una persona junto a la desconexión accesible. Elevar las ruedas no impide que se muevan los servos.
+6. **Registro:** responsable, fecha, versión del código (`git rev-parse --short HEAD`), `git status --short` y el diff si hay cambios locales. Cualquier movimiento durante el arranque detiene la prueba.
+
+Sin registro de estas decisiones no se enciende la Pi.
+
+## Diagnóstico de solo lectura
+
+Cuando las decisiones anteriores estén registradas, desde la raíz del repositorio:
+
+```sh
+sh scripts/test.sh
+sh scripts/preflight.sh; echo "código de salida: $?"
+```
+
+Contrastar a mano, también en solo lectura: `vcgencmd measure_temp`, `vcgencmd get_throttled`, `grep MemTotal /proc/meminfo` y `tr -d '\0' < /proc/device-tree/model`. Con la placa comunicada se esperan unos 8 GB (`MemTotal` cercano a 8 000 000 kB). Indicar si el usuario pertenece al grupo `video`, sin publicar su nombre.
+
+Cómo leer la salida:
+
+- `DESCONOCIDO (motivo)`: el dato no se pudo leer; el motivo indica si falta el programa, el permiso o hubo un error. Requiere investigar.
+- Temperatura: lectura puntual del procesador en ese instante. No es la máxima, ni la de batería, HAT o motores, ni valida la refrigeración bajo carga.
+- `throttled`: `0x0` indica que el firmware de la Pi no detectó, desde el último arranque, falta de tensión en su alimentación ni limitación de frecuencia o por temperatura del procesador. No mide la batería, la HAT ni la alimentación de motores y servos, y puede no captar caídas muy breves.
+- Fecha: el reloj de la Pi puede no estar sincronizado (en la última sesión, NTP indicaba `no`).
+
+## Plan de sensores
+
+Los ensayos están pendientes de procedimiento y ejecución. El preflight comprueba la Raspberry, no el funcionamiento de estos sensores. Las lecturas no autorizan movimiento.
+
+| Elemento | Prueba real prevista | Pendiente |
+| --- | --- | --- |
+| Cámara | Enumerar con `sh scripts/check_camera.sh` en la Pi, tras aprobar las condiciones de D4, con la HAT desmontada y la cámara fijada. La consulta usa el subsistema de cámara, pero no guarda imágenes. Después, crear localmente la carpeta ignorada con `mkdir -p capturas` y ejecutar `sh scripts/check_capture.sh capturas/prueba.jpg`; la foto no se sobrescribe ni se añade al repositorio por accidente. | Ambos scripts están sin probar en la Pi. Revisar la foto manualmente: una enumeración o archivo creado no comprueban calidad, enfoque ni iluminación. |
+| Ultrasonidos | Identificar modelo, conexiones y software; comparar lecturas con distancias medidas, distintas superficies y ángulos, y registrar pérdidas y puntos ciegos. | Faltan lector y procedimiento de banco. La lectura emite pulsos; valores no positivos o ausentes son inválidos. No fijar distancias de parada sin medir frenado y cobertura. |
+| Escala de grises | Identificar canales y registrar lecturas de línea y fondo en las condiciones reales de altura e iluminación. | Faltan lector y procedimiento de banco. Determinar umbrales a partir de los datos; si las lecturas no se distinguen, no dar por válido el seguimiento. |
+| Temperatura, humedad y luz ambiental | Seleccionar, adquirir e identificar sensores adecuados antes de programar sus lecturas. | No consta que el kit fotografiado los incluya. La temperatura del procesador no es ambiental y el sensor de línea no es un luxómetro. |
+
+Antes de leer sensores por la HAT hay que verificar la alimentación y el aislamiento físico de motores **y** servos, las conexiones y los efectos de la versión instalada del SDK. No instanciar `Picarx()` ni ejecutar ejemplos de calibración que puedan mover el coche. Consultar la [documentación de cámara de Raspberry Pi](https://www.raspberrypi.com/documentation/accessories/camera-software.html) y la [calibración de SunFounder](https://docs.sunfounder.com/projects/picar-x-v20/en/latest/python/python_calibrate.html), y registrar montaje, fecha, responsable, versión, mediciones y anomalías en el repositorio de clase.
+
+### Borrador para sensores de la HAT: todavía no autorizado
+
+1. Con el equipo y docente, identificar cableado, revisión y versión instalada del SDK. Antes de alimentar, definir y verificar cómo aislar motores **y** servos. Desenchufar sus conectores es una opción a estudiar sin alimentación, no una comprobación suficiente por sí sola.
+2. Ultrasonido: usar una cinta métrica y un blanco firme; acordar y registrar distancias dentro del rango del sensor, incluir varias posiciones, superficies y ángulos. Repetir al menos diez lecturas por punto y anotar todas, media, mínimo, máximo y número de inválidas o sin respuesta. Comparar con la referencia, sin deducir distancia segura de frenado.
+3. Escala de grises: mantener el sensor a la altura de trabajo y registrar iluminación y superficie. Repetir al menos diez lecturas por canal sobre línea, fondo y una transición. Anotar valores, mínimos, máximos e inválidos; si los valores se solapan, no decidir un umbral sin investigar.
+4. Registrar fecha, responsable, condiciones, versiones y evidencias. Cualquier movimiento imprevisto, fallo de alimentación o lectura desconocida obliga a interrumpir la prueba y aplicar el procedimiento físico acordado. Los lectores todavía no existen.
+
+La foto del kit muestra cables diferentes para Pi 4 y Pi 5: hay que identificar cuál está instalado y su orientación con todo sin alimentación, sin suponer que el cable esté mal. El modelo real de cámara sigue pendiente.
+
+Si la cámara no se detecta, antes de cambiar configuración revisar cable, conector y orientación con la alimentación desconectada. La enumeración y captura devuelven código 1 ante error o resultado desconocido; el preflight informativo tiene otro criterio de salida. No publicar fotos sensibles ni imágenes de prueba en el repositorio del robot.
+
+### Vigilancia de temperatura del procesador
+
+`sh scripts/watch_temperature.sh --limite NUMERO` consulta repetidamente la temperatura del SoC y los avisos del firmware. Antes de ejecutar se acuerda y registra un límite provisional menor de 80 °C; no existe un valor validado para todo el coche. `--intervalo` y `--duracion` permiten acotar la vigilancia. Sale con error si falta una lectura, se alcanza el límite o aparece un indicador activo, y muestra también avisos históricos. Código 0 significa únicamente que terminó la vigilancia sin detectar esas alarmas.
+
+La vigilancia solo funciona mientras se ejecuta: **no para otros procesos ni corta la alimentación**, y no mide batería, HAT ni motores. El intervalo es orientativo: las consultas consecutivas también consumen tiempo. La persona responsable debe observarla e interrumpir el ensayo y aplicar el procedimiento físico aprobado si aparece una alarma o desaparece la vigilancia. El SoC incorpora sus propios mecanismos de reducción de frecuencia; eso no valida la refrigeración del conjunto. Fuente: [Raspberry Pi: control térmico](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#frequency-management-and-thermal-control).
+
+## Ensayos físicos pendientes
+
+Son objetivos para definir con el docente y el equipo, no instrucciones para ejecutar una prueba energizada.
+
+| Objetivo | Procedimiento aprobado | Mecanismo físico | Resultado |
+| --- | --- | --- | --- |
+| Inventario: cámara y cable, batería, cargador, fuente de la Pi, refrigeración, SKU de la HAT | Ninguno | No aplica | PENDIENTE |
+| Alimentación y conexiones comprobadas antes de energizar | Ninguno | Manual de la revisión real sin contrastar | PENDIENTE |
+| Comportamiento de la HAT al recibir energía, al reiniciarse y si Python muere; creación de `Picarx()` | Ninguno | Ninguno | PENDIENTE |
+| Batería y cargador: identificación y procedimiento de carga | Ninguno | Ninguno | PENDIENTE |
+| Leer un sensor con referencias conocidas y controlar un actuador limitado en banco (H2) | Ninguno | Ninguno | PENDIENTE |
+| Parada local física independiente de Python, red y web, con su rearme (H2) | Ninguno | No existe | PENDIENTE |
+| Caducidad independiente: proceso detenido o congelado, renovación bloqueada y renovación mantenida con el control congelado | Ninguno | No existe | PENDIENTE |
+| Tres pruebas de arranque, lectura y acción registradas, incluidos fallos (H2) | Ninguno | Ninguno | PENDIENTE |
+| Lecturas ausentes, antiguas o inválidas; pérdida de enlace hasta estado seguro en ≤2 s; cámara caída, disco lleno o lento | Ninguno | Ninguno | PENDIENTE |
+| Regla térmica y de alimentación durante una carga real | Ninguno | Ninguno | PENDIENTE |
+| Zona y pista: frenado, cobertura, puntos ciegos y plano medido de distancias a personas, agua y bordes; acceso para retirar el bloque | Ninguno | Ninguno | PENDIENTE |
+| Cámara, IA local sin Internet, web y API externa (H3) | Ninguno | No aplica | PENDIENTE |
+
+Para cada prueba hay que definir antes el mecanismo, los instrumentos, los límites medidos, los responsables, las condiciones de seguridad y cómo se registran éxitos y fallos.

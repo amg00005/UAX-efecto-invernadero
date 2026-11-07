@@ -1,17 +1,21 @@
-import sys
-import os
+"""Muestra información del entorno Python. No controla el robot ni lee hardware."""
 
-def main():
-    print("¡Hola desde el sistema central del PiCar-X!")
-    print("El código se ha desplegado y ejecutado correctamente.")
+import os
+import sys
+
+
+def main() -> None:
+    print("Comprobación del entorno Python del PiCar-X (no controla el robot)")
+    print("app.py ejecutado.")
     print(f"Versión de Python: {sys.version.split()[0]}")
     print(f"Directorio de ejecución: {os.getcwd()}")
-    
-    # Comprobar si estamos corriendo dentro del entorno virtual seguro
+
+    # Un entorno virtual aísla dependencias; no aporta seguridad física.
     if sys.prefix != sys.base_prefix:
-        print("🔒 Entorno virtual (venv): ACTIVO")
+        print("Entorno virtual: activo")
     else:
-        print("⚠️ Advertencia: El entorno virtual está INACTIVO")
+        print("Entorno virtual: inactivo")
+
 
 if __name__ == "__main__":
     main()
