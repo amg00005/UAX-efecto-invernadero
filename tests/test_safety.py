@@ -104,6 +104,31 @@ class UltrasonicObservationTests(unittest.TestCase):
                     (None, None),
                 )
 
+    def test_repeated_or_older_sequence_blocks_when_previous_is_known(self):
+        observation = self.observation(sequence=4)
+        for previous_sequence in (4, 5):
+            with self.subTest(previous_sequence=previous_sequence):
+                self.assertEqual(
+                    ultrasonic_inputs_from_observation(
+                        observation,
+                        now=self.NOW,
+                        max_age=timedelta(seconds=1),
+                        previous_sequence=previous_sequence,
+                    ),
+                    (None, None),
+                )
+
+    def test_newer_sequence_is_accepted_when_previous_is_known(self):
+        self.assertEqual(
+            ultrasonic_inputs_from_observation(
+                self.observation(sequence=5),
+                now=self.NOW,
+                max_age=timedelta(seconds=1),
+                previous_sequence=4,
+            ),
+            (100.0, 0.1),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -35,16 +35,30 @@ def _require_positive_finite(name: str, value: object) -> float:
 
 
 def ultrasonic_inputs_from_observation(
-    observation: SensorObservation, *, now: datetime, max_age: timedelta
+    observation: SensorObservation,
+    *,
+    now: datetime,
+    max_age: timedelta,
+    previous_sequence: int | None = None,
 ) -> tuple[float | None, float | None]:
     """Convierte una observación de ultrasonido en entradas conservadoras.
 
     Solo una lectura válida, reciente, en centímetros y positiva llega a
-    ``movement_allowed``. El par ``(None, None)`` obliga a bloquear la orden
-    lógica; no acredita ningún hecho físico ni autoriza movimiento por sí solo.
+    ``movement_allowed``. Si se facilita la secuencia anterior del mismo
+    sensor, una secuencia repetida o menor también se bloquea: es una señal de
+    flujo congelado, no una afirmación sobre el estado físico del sensor. El
+    par ``(None, None)`` obliga a bloquear la orden lógica; no acredita ningún
+    hecho físico ni autoriza movimiento por sí solo.
     """
     if observation.sensor_id != "ultrasonic_front" or observation.unit != "cm":
         return None, None
+    if previous_sequence is not None:
+        if isinstance(previous_sequence, bool) or not isinstance(previous_sequence, int):
+            raise ValueError("previous_sequence debe ser un entero no negativo o None")
+        if previous_sequence < 0:
+            raise ValueError("previous_sequence debe ser un entero no negativo o None")
+        if observation.sequence <= previous_sequence:
+            return None, None
     if not observation.is_fresh(max_age=max_age, now=now):
         return None, None
     value = _finite_number(observation.value)
