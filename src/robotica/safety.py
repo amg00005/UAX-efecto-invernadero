@@ -10,7 +10,10 @@ enclava la parada, no corta energía y no verifica que el robot esté quieto.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import math
+
+from robotica.contracts import SensorObservation
 
 
 def _finite_number(value: object) -> float | None:
@@ -29,6 +32,25 @@ def _require_positive_finite(name: str, value: object) -> float:
     if number is None or number <= 0:
         raise ValueError(f"{name} debe ser un número finito mayor que 0")
     return number
+
+
+def ultrasonic_inputs_from_observation(
+    observation: SensorObservation, *, now: datetime, max_age: timedelta
+) -> tuple[float | None, float | None]:
+    """Convierte una observación de ultrasonido en entradas conservadoras.
+
+    Solo una lectura válida, reciente, en centímetros y positiva llega a
+    ``movement_allowed``. El par ``(None, None)`` obliga a bloquear la orden
+    lógica; no acredita ningún hecho físico ni autoriza movimiento por sí solo.
+    """
+    if observation.sensor_id != "ultrasonic_front" or observation.unit != "cm":
+        return None, None
+    if not observation.is_fresh(max_age=max_age, now=now):
+        return None, None
+    value = _finite_number(observation.value)
+    if value is None or value <= 0:
+        return None, None
+    return value, (now - observation.observed_at).total_seconds()
 
 
 def movement_allowed(

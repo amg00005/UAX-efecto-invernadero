@@ -27,6 +27,7 @@ El avance físico sigue las puertas D0–D6 documentadas en la [arquitectura del
 ## Qué hay actualmente
 
 - `src/robotica/safety.py`: regla lógica sin hardware. Un resultado `True` solo significa que **esta regla no bloquea** la orden; no acredita autorización humana ni condiciones físicas, no lee sensores, no detiene una orden en curso ni corta alimentación. Cualquier excepción debe tratarse como bloqueo.
+- `src/robotica/contracts.py`: contrato puro para las simulaciones de H2: observaciones con calidad, unidad y hora, y solicitudes lógicas de ronda. No importa SDK/GPIO ni implementa una parada física, actuadores o comunicación con la HAT.
 - `src/robotica/diagnostics.py` y `scripts/preflight.sh`: consulta de solo lectura del sistema de la Pi (modelo, memoria, hora, temperatura del SoC e indicadores `throttled`). No usa SDK, red, GPIO ni actuadores. **Aún no se ha ejecutado en la placa.**
 - `src/robotica/camera_check.py` y `scripts/check_camera.sh`: enumeración de cámaras sin guardar imágenes. Es una consulta real a la pila de cámara, pendiente de probar en la Pi y sujeta a las condiciones de D4. No comprueba la captura ni la seguridad del robot.
 - `src/robotica/camera_capture.py` y `scripts/check_capture.sh`: captura manual de un JPEG en una ruta nueva. Pendiente de probar en la Pi con las condiciones de D4; no verifica la calidad de imagen ni la seguridad.

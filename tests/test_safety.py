@@ -4,9 +4,11 @@ Los valores numéricos son de prueba, no medidas del robot.
 """
 
 import math
+from datetime import datetime, timedelta, timezone
 import unittest
 
-from robotica.safety import movement_allowed
+from robotica.contracts import ObservationQuality, SensorObservation
+from robotica.safety import movement_allowed, ultrasonic_inputs_from_observation
 
 VALID = {
     "emergency_stop": False,
@@ -61,6 +63,46 @@ class SafetyTests(unittest.TestCase):
                 with self.subTest(name=name, value=value):
                     with self.assertRaises(ValueError):
                         allowed(emergency_stop=True, **{name: value})
+
+
+class UltrasonicObservationTests(unittest.TestCase):
+    NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+
+    def observation(self, **overrides):
+        values = {
+            "sensor_id": "ultrasonic_front",
+            "value": 100.0,
+            "unit": "cm",
+            "observed_at": self.NOW - timedelta(milliseconds=100),
+            "quality": ObservationQuality.VALID,
+        }
+        return SensorObservation(**{**values, **overrides})
+
+    def test_valid_fresh_centimetre_observation_becomes_safety_inputs(self):
+        distance, age = ultrasonic_inputs_from_observation(
+            self.observation(), now=self.NOW, max_age=timedelta(seconds=1)
+        )
+        self.assertEqual(distance, 100.0)
+        self.assertEqual(age, 0.1)
+
+    def test_invalid_stale_wrong_unit_or_nonpositive_observation_blocks(self):
+        invalid = self.observation(
+            value=None, quality=ObservationQuality.INVALID, reason="sin respuesta"
+        )
+        cases = (
+            invalid,
+            self.observation(observed_at=self.NOW - timedelta(seconds=2)),
+            self.observation(unit="mm"),
+            self.observation(value=-1.0),
+        )
+        for observation in cases:
+            with self.subTest(observation=observation):
+                self.assertEqual(
+                    ultrasonic_inputs_from_observation(
+                        observation, now=self.NOW, max_age=timedelta(seconds=1)
+                    ),
+                    (None, None),
+                )
 
 
 if __name__ == "__main__":
