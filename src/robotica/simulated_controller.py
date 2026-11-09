@@ -1,7 +1,7 @@
-"""Controlador de rondas exclusivamente l\u00f3gico para las simulaciones de H2.
+"""Controlador de rondas exclusivamente lógico para las simulaciones de H2.
 
 No importa SDK del fabricante, GPIO ni HAT. Sus resultados son registros de
-estado para pruebas: no accionan motores, no prueban una parada f\u00edsica y no
+estado para pruebas: no accionan motores, no prueban una parada física y no
 autorizan una ronda real.
 """
 
@@ -20,11 +20,11 @@ from robotica.contracts import (
 
 
 class SimulatedRoundController:
-    """M\u00e1quina de estados determinista para probar el puerto ``RoundController``.
+    """Máquina de estados determinista para probar el puerto ``RoundController``.
 
     ``clock`` se inyecta para que el vencimiento se pueda probar sin esperas.
-    La inhibici\u00f3n tambi\u00e9n es exclusivamente l\u00f3gica y no representa ning\u00fan
-    rel\u00e9, corte de alimentaci\u00f3n ni confirmaci\u00f3n de inmovilidad.
+    La inhibición también es exclusivamente lógica y no representa ningún
+    relé, corte de alimentación ni confirmación de inmovilidad.
     """
 
     def __init__(self, *, clock: Callable[[], datetime]) -> None:
@@ -34,15 +34,18 @@ class SimulatedRoundController:
         self._started_at: datetime | None = None
         self._inhibited = False
         self._history: list[CommandResult] = []
+        # Identificadores ya aceptados: una autorización caducada o cancelada
+        # no se reutiliza; una ronda nueva necesita un identificador nuevo.
+        self._used_request_ids: set[str] = set()
         self._now()  # Falla pronto si el reloj no devuelve una hora con zona.
 
     @property
     def history(self) -> tuple[CommandResult, ...]:
-        """Instant\u00e1nea inmutable de los resultados l\u00f3gicos registrados."""
+        """Instantánea inmutable de los resultados lógicos registrados."""
         return tuple(self._history)
 
     def set_inhibited(self, inhibited: bool) -> None:
-        """Activa o retira una inhibici\u00f3n puramente l\u00f3gica.
+        """Activa o retira una inhibición puramente lógica.
 
         Activarla descarta cualquier solicitud activa para que el estado no pueda
         aparentar una ronda autorizada. Un STOP ya solicitado no se puede retirar.
@@ -60,7 +63,7 @@ class SimulatedRoundController:
             self._phase = ControllerPhase.IDLE
 
     def request_round(self, request: RoundRequest) -> CommandResult:
-        """Acepta una solicitud si el estado l\u00f3gico permite registrarla."""
+        """Acepta una solicitud si el estado lógico permite registrarla."""
         if not isinstance(request, RoundRequest):
             raise ValueError("request debe ser RoundRequest")
         now = self._now()
@@ -72,7 +75,10 @@ class SimulatedRoundController:
             return self._record(CommandOperation.REQUEST_ROUND, request.request_id, False, "INHIBITED", now)
         if self._phase is ControllerPhase.ACTIVE:
             return self._record(CommandOperation.REQUEST_ROUND, request.request_id, False, "ROUND_ACTIVE", now)
+        if request.request_id in self._used_request_ids:
+            return self._record(CommandOperation.REQUEST_ROUND, request.request_id, False, "REQUEST_ID_USED", now)
 
+        self._used_request_ids.add(request.request_id)
         self._active_request = request
         self._started_at = now
         self._phase = ControllerPhase.ACTIVE
@@ -83,9 +89,9 @@ class SimulatedRoundController:
         now = self._now()
         self._expire_if_needed(now)
         if not isinstance(request_id, str) or not request_id.strip():
-            raise ValueError("request_id debe ser texto no vac\u00edo")
+            raise ValueError("request_id debe ser texto no vacío")
         if not isinstance(reason, str) or not reason.strip():
-            raise ValueError("reason debe ser texto no vac\u00edo")
+            raise ValueError("reason debe ser texto no vacío")
 
         if self._phase is ControllerPhase.ACTIVE and self._active_request is not None:
             if self._active_request.request_id == request_id:
@@ -96,7 +102,7 @@ class SimulatedRoundController:
         return self._record(CommandOperation.CANCEL_ROUND, request_id, False, "NO_ACTIVE_MATCH", now)
 
     def get_status(self) -> ControllerStatus:
-        """Devuelve una fase l\u00f3gica; no afirma nada sobre el robot f\u00edsico."""
+        """Devuelve una fase lógica; no afirma nada sobre el robot físico."""
         now = self._now()
         self._expire_if_needed(now)
         active_id = self._active_request.request_id if self._phase is ControllerPhase.ACTIVE else None
@@ -108,11 +114,11 @@ class SimulatedRoundController:
         )
 
     def stop(self, *, reason: str | None = None) -> CommandResult:
-        """Registra siempre un STOP l\u00f3gico global, incluso si ya estaba parado."""
+        """Registra siempre un STOP lógico global, incluso si ya estaba parado."""
         if reason is None:
             reason = "STOP_REQUESTED"
         if not isinstance(reason, str) or not reason.strip():
-            raise ValueError("reason debe ser texto no vac\u00edo")
+            raise ValueError("reason debe ser texto no vacío")
         now = self._now()
         self._active_request = None
         self._started_at = None

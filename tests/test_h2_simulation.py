@@ -27,7 +27,7 @@ class H2SimulationIntegrationTests(unittest.TestCase):
         return RoundRequest("sim-round-1", "sim-route", timedelta(seconds=10))
 
     @staticmethod
-    def attempt(reader, controller, *, previous_sequence=None):
+    def attempt(reader, controller, *, previous_sequence=None, minimum_obstacle_cm=25):
         return request_round_if_not_blocked(
             reader=reader,
             controller=controller,
@@ -37,9 +37,35 @@ class H2SimulationIntegrationTests(unittest.TestCase):
             previous_ultrasonic_sequence=previous_sequence,
             emergency_stop=False,
             network_connected=True,
-            minimum_obstacle_cm=25,
+            minimum_obstacle_cm=minimum_obstacle_cm,
             max_obstacle_age_s=1,
         )
+
+    def test_errors_in_the_chain_block_instead_of_raising(self):
+        class FailingReader:
+            def read(self, sensor_id):
+                raise RuntimeError("lector caído")
+
+        cases = {
+            "umbral sin medir": dict(minimum_obstacle_cm="POR_MEDIR"),
+            "secuencia anterior no válida": dict(previous_sequence=-1),
+        }
+        for name, overrides in cases.items():
+            with self.subTest(case=name):
+                controller = self.controller()
+                result = self.attempt(
+                    self.reader_for(SensorSample(100.0, NOW, sequence=1)), controller, **overrides
+                )
+                self.assertFalse(result.accepted)
+                self.assertEqual(result.reason, "SAFETY_BLOCKED_ERROR")
+                self.assertEqual(controller.get_status().phase, ControllerPhase.IDLE)
+                self.assertEqual(controller.history, ())
+
+        controller = self.controller()
+        result = self.attempt(FailingReader(), controller)
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "SAFETY_BLOCKED_ERROR")
+        self.assertEqual(controller.history, ())
 
     def test_fresh_valid_ultrasonic_input_can_reach_logical_round_request(self):
         reader = self.reader_for(SensorSample(100.0, NOW, sequence=1))

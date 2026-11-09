@@ -29,29 +29,34 @@ def request_round_if_not_blocked(
     """Solicita una ronda simulada solo si la regla lógica no la bloquea.
 
     Una lectura ausente, antigua, no positiva, de unidad errónea o repetida
-    genera ``SAFETY_BLOCKED`` y no invoca al controlador. Esta barrera sigue
-    siendo puramente lógica y no sustituye ninguna puerta ni parada física.
+    genera ``SAFETY_BLOCKED`` y no invoca al controlador. Cualquier error al
+    leer el sensor o al aplicar la regla (por ejemplo, un umbral todavía
+    ``POR_MEDIR``) genera ``SAFETY_BLOCKED_ERROR``: un error nunca se trata como
+    permiso. Esta barrera sigue siendo puramente lógica y no sustituye ninguna
+    puerta ni parada física.
     """
-    observation = reader.read("ultrasonic_front")
-    obstacle_cm, obstacle_age_s = ultrasonic_inputs_from_observation(
-        observation,
-        now=now,
-        max_age=max_observation_age,
-        previous_sequence=previous_ultrasonic_sequence,
-    )
-    if not movement_allowed(
-        emergency_stop=emergency_stop,
-        network_connected=network_connected,
-        obstacle_cm=obstacle_cm,
-        obstacle_age_s=obstacle_age_s,
-        minimum_obstacle_cm=minimum_obstacle_cm,
-        max_obstacle_age_s=max_obstacle_age_s,
-    ):
-        return CommandResult(
-            CommandOperation.REQUEST_ROUND,
-            request.request_id,
-            False,
-            "SAFETY_BLOCKED",
-            now,
+    try:
+        observation = reader.read("ultrasonic_front")
+        obstacle_cm, obstacle_age_s = ultrasonic_inputs_from_observation(
+            observation,
+            now=now,
+            max_age=max_observation_age,
+            previous_sequence=previous_ultrasonic_sequence,
         )
+        allowed = movement_allowed(
+            emergency_stop=emergency_stop,
+            network_connected=network_connected,
+            obstacle_cm=obstacle_cm,
+            obstacle_age_s=obstacle_age_s,
+            minimum_obstacle_cm=minimum_obstacle_cm,
+            max_obstacle_age_s=max_obstacle_age_s,
+        )
+    except Exception:  # Cualquier fallo de la cadena lógica bloquea la solicitud.
+        return _blocked(request, now, "SAFETY_BLOCKED_ERROR")
+    if not allowed:
+        return _blocked(request, now, "SAFETY_BLOCKED")
     return controller.request_round(request)
+
+
+def _blocked(request: RoundRequest, now: datetime, reason: str) -> CommandResult:
+    return CommandResult(CommandOperation.REQUEST_ROUND, request.request_id, False, reason, now)

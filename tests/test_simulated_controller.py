@@ -63,6 +63,39 @@ class SimulatedRoundControllerTests(unittest.TestCase):
         self.assertEqual(status.phase, ControllerPhase.EXPIRED)
         self.assertIsNone(status.active_request_id)
 
+    def test_expired_request_id_is_never_accepted_again(self):
+        self.controller.request_round(self.request(seconds=3))
+        self.clock.advance(timedelta(seconds=3))
+
+        reused = self.controller.request_round(self.request(seconds=3))
+
+        self.assertFalse(reused.accepted)
+        self.assertEqual(reused.reason, "REQUEST_ID_USED")
+        self.assertEqual(self.controller.get_status().phase, ControllerPhase.EXPIRED)
+
+        fresh = self.controller.request_round(self.request("round-2"))
+        self.assertTrue(fresh.accepted)
+        self.assertEqual(self.controller.get_status().active_request_id, "round-2")
+
+    def test_cancelled_request_id_is_never_accepted_again(self):
+        self.controller.request_round(self.request())
+        self.controller.cancel_round(request_id="round-1", reason="USER_CANCELLED")
+
+        reused = self.controller.request_round(self.request())
+
+        self.assertFalse(reused.accepted)
+        self.assertEqual(reused.reason, "REQUEST_ID_USED")
+        self.assertEqual(self.controller.get_status().phase, ControllerPhase.IDLE)
+
+    def test_rejected_request_id_can_be_sent_again_once_allowed(self):
+        self.controller.set_inhibited(True)
+        self.controller.request_round(self.request())
+        self.controller.set_inhibited(False)
+
+        result = self.controller.request_round(self.request())
+
+        self.assertTrue(result.accepted)
+
     def test_cancel_of_active_round_returns_to_idle(self):
         self.controller.request_round(self.request())
 
