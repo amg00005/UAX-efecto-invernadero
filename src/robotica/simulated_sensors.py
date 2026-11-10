@@ -12,12 +12,12 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from robotica.contracts import ObservationQuality, SensorObservation
-
-
-ULTRASONIC_FRONT = "ultrasonic_front"
-GRAYSCALE_LEFT = "grayscale_left"
-GRAYSCALE_CENTER = "grayscale_center"
-GRAYSCALE_RIGHT = "grayscale_right"
+from robotica.sensor_ids import (
+    GRAYSCALE_CENTER,
+    GRAYSCALE_LEFT,
+    GRAYSCALE_RIGHT,
+    ULTRASONIC_FRONT,
+)
 
 _SENSOR_UNITS = {
     ULTRASONIC_FRONT: "cm",
