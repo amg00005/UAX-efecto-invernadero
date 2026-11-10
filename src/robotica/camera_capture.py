@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import tempfile
 
+from robotica.camera_validation import validate_camera_image
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Captura manual de una imagen JPEG de prueba.")
@@ -38,6 +40,10 @@ def main(argv=None):
                 return 1
             if not image.is_file() or image.stat().st_size == 0:
                 print("DESCONOCIDO: la cámara no produjo una imagen con contenido.")
+                return 1
+            validation = validate_camera_image(image)
+            if not validation.ok:
+                print(f"DESCONOCIDO: la captura no superó la validación JPEG ({validation.reason}).")
                 return 1
             with image.open("rb") as source, destination.open("xb") as target:
                 created_destination = True
