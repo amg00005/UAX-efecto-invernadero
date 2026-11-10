@@ -32,6 +32,7 @@ El avance físico sigue las puertas D0–D6 documentadas en la [arquitectura del
 - `src/robotica/diagnostics.py` y `scripts/preflight.sh`: consulta de solo lectura del sistema de la Pi (modelo, memoria, hora, temperatura del SoC e indicadores `throttled`). No usa SDK, red, GPIO ni actuadores. **Aún no se ha ejecutado en la placa.**
 - `src/robotica/camera_check.py` y `scripts/check_camera.sh`: enumeración de cámaras sin guardar imágenes. Es una consulta real a la pila de cámara, pendiente de probar en la Pi y sujeta a las condiciones de D4. No comprueba la captura ni la seguridad del robot.
 - `src/robotica/camera_capture.py` y `scripts/check_capture.sh`: captura manual de un JPEG en una ruta nueva. Pendiente de probar en la Pi con las condiciones de D4; no verifica la calidad de imagen ni la seguridad.
+- `src/robotica/camera_validation.py`: comprueba una foto **ya guardada**: que el archivo existe, que su tamaño está entre un mínimo y un máximo y que es un JPEG válido. No abre la cámara, no usa el SDK y no evalúa enfoque, iluminación ni contenido. Detalle en [validar una foto guardada](#validar-una-foto-guardada). Responsable: Amaia.
 - `src/robotica/thermal_watch.py` y `scripts/watch_temperature.sh`: supervisión temporal del SoC y avisos del firmware; no corta alimentación ni detiene otros programas. Pendiente de probar en la Pi.
 - `tests/`: pruebas automáticas con entradas controladas. Comprueban el software, no el robot.
 - `scripts/test.sh`: ejecuta solo las pruebas automáticas en Linux o en la Pi. El diagnóstico `preflight.sh` se ejecuta por separado.
@@ -65,6 +66,29 @@ Solo se ejecuta en la Pi después de registrar las [decisiones previas al encend
 La comprobación de cámara se ejecuta con `sh scripts/check_camera.sh` una vez aprobadas las condiciones descritas en el [plan de sensores](PRUEBAS_REALES.md#plan-de-sensores). Las lecturas de ultrasonido y escala de grises aún no están implementadas; las pruebas ambientales requieren sensores adicionales.
 
 Tras enumerar la cámara, crear localmente la carpeta ignorada `capturas/` con `mkdir -p capturas` y ejecutar `sh scripts/check_capture.sh capturas/prueba.jpg`. Así la foto de prueba no se añade al repositorio por accidente; hay que revisarla a mano. Para vigilar el procesador durante una prueba supervisada, `sh scripts/watch_temperature.sh --limite NUMERO` exige el límite en grados previamente acordado. Son herramientas independientes: el monitor no interrumpe la captura ni otros procesos. Sus condiciones y límites están en [pruebas reales](PRUEBAS_REALES.md).
+
+## Validar una foto guardada
+
+`validate_camera_image` (en `src/robotica/camera_validation.py`) revisa un archivo ya guardado, por ejemplo el que deja `check_capture.sh`, antes de usarlo en el expediente de una planta. Solo lee los bytes del archivo, con la biblioteca estándar, así que se prueba en cualquier ordenador, sin la Pi ni la cámara. Comprueba, en este orden:
+
+1. Que el archivo existe y es un archivo normal (no una carpeta).
+2. Que su tamaño está entre un mínimo y un máximo (por defecto, de 1 KB a 20 MB).
+3. Que es un JPEG válido: empieza por `FF D8 FF`, termina en `FF D9`, sus segmentos están bien formados y tiene cabecera de fotograma (SOF) con ancho y alto y datos de imagen (SOS).
+4. Opcionalmente, que la foto mide al menos el ancho y el alto pedidos.
+
+Una foto inválida devuelve `ok=False` con el motivo, sin lanzar excepción; un umbral mal configurado (cero, negativo o que no sea un entero) lanza `ValueError`. No decodifica la imagen completa: un JPEG con estructura correcta pero con los datos comprimidos dañados no se detecta, y una foto válida no dice nada de su calidad.
+
+```python
+from robotica.camera_validation import validate_camera_image
+
+resultado = validate_camera_image("capturas/prueba.jpg", min_width=640, min_height=480)
+if not resultado.ok:
+    print("Foto descartada:", resultado.reason)
+else:
+    print(f"Foto válida: {resultado.width}x{resultado.height}, {resultado.size_bytes} bytes")
+```
+
+Sus pruebas (`tests/test_camera_validation.py`) se ejecutan con el resto mediante `sh scripts/test.sh`, o solas con `PYTHONPATH=src python3 -m unittest tests.test_camera_validation -v` (en PowerShell, `$env:PYTHONPATH = "src"` y después `python -B -m unittest tests.test_camera_validation -v`). Generan JPEG sintéticos en archivos temporales y cubren: archivo válido (normal y progresivo), inexistente o carpeta, tamaño fuera de límites, contenido que no es JPEG, foto truncada, segmentos dañados, falta de SOF o SOS, dimensiones nulas o menores que el mínimo y umbrales inválidos. La prueba de archivo sin permiso de lectura se salta en Windows y como administrador.
 
 ## Normas para los cambios
 
