@@ -27,7 +27,15 @@ class H2SimulationIntegrationTests(unittest.TestCase):
         return RoundRequest("sim-round-1", "sim-route", timedelta(seconds=10))
 
     @staticmethod
-    def attempt(reader, controller, *, previous_sequence=None, minimum_obstacle_cm=25):
+    def attempt(
+        reader,
+        controller,
+        *,
+        previous_sequence=None,
+        minimum_obstacle_cm=25,
+        emergency_stop=False,
+        network_connected=True,
+    ):
         return request_round_if_not_blocked(
             reader=reader,
             controller=controller,
@@ -35,8 +43,8 @@ class H2SimulationIntegrationTests(unittest.TestCase):
             now=NOW,
             max_observation_age=timedelta(seconds=1),
             previous_ultrasonic_sequence=previous_sequence,
-            emergency_stop=False,
-            network_connected=True,
+            emergency_stop=emergency_stop,
+            network_connected=network_connected,
             minimum_obstacle_cm=minimum_obstacle_cm,
             max_obstacle_age_s=1,
         )
@@ -105,13 +113,53 @@ class H2SimulationIntegrationTests(unittest.TestCase):
         self.assertFalse(second.accepted)
         self.assertEqual(second.reason, "SAFETY_BLOCKED")
 
+    def test_obstacle_at_or_below_threshold_blocks_before_controller(self):
+        for distance_cm in (25.0, 24.9, 10.0):
+            with self.subTest(distance_cm=distance_cm):
+                reader = self.reader_for(SensorSample(distance_cm, NOW, sequence=1))
+                controller = self.controller()
+
+                result = self.attempt(reader, controller, minimum_obstacle_cm=25)
+
+                self.assertFalse(result.accepted)
+                self.assertEqual(result.reason, "SAFETY_BLOCKED")
+                self.assertEqual(controller.get_status().phase, ControllerPhase.IDLE)
+                self.assertEqual(controller.history, ())
+
+    def test_emergency_stop_or_disconnected_network_blocks_before_controller(self):
+        cases = (
+            dict(emergency_stop=True),
+            dict(network_connected=False),
+        )
+        for overrides in cases:
+            with self.subTest(overrides=overrides):
+                reader = self.reader_for(SensorSample(100.0, NOW, sequence=1))
+                controller = self.controller()
+
+                result = self.attempt(reader, controller, **overrides)
+
+                self.assertFalse(result.accepted)
+                self.assertEqual(result.reason, "SAFETY_BLOCKED")
+                self.assertEqual(controller.get_status().phase, ControllerPhase.IDLE)
+                self.assertEqual(controller.history, ())
+
+    def test_inhibited_controller_rejects_round_even_when_safety_allows(self):
+        reader = self.reader_for(SensorSample(100.0, NOW, sequence=1))
+        controller = self.controller()
+        controller.set_inhibited(True)
+
+        result = self.attempt(reader, controller)
+
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "INHIBITED")
+        self.assertEqual(controller.get_status().phase, ControllerPhase.INHIBITED)
+
     def test_stop_stays_logical_and_prevents_new_logical_round(self):
+        reader = self.reader_for(SensorSample(100.0, NOW, sequence=1))
         controller = self.controller()
         controller.stop()
 
-        result = controller.request_round(
-            RoundRequest("sim-round-2", "sim-route", timedelta(seconds=10))
-        )
+        result = self.attempt(reader, controller)
 
         self.assertFalse(result.accepted)
         self.assertEqual(result.reason, "STOPPED")
