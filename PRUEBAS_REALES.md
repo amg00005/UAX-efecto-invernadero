@@ -23,9 +23,11 @@ Todas están **PENDIENTES**. Cada una se registra por escrito (responsable, fech
    - (c) Batería a través de la HAT: energiza la parte que mueve el robot. No para el diagnóstico.
 4. **Arranques automáticos:** no se puede demostrar con unas pocas consultas que la Pi no ejecute ningún programa al arrancar; pueden existir servicios, tareas o configuraciones de otros usuarios y ámbitos. Por eso la protección real es que, mientras no se sepa, la Pi arranque con la parte que mueve el robot **sin energía** (vía a). Con la Pi encendida así, hacer una **inspección inicial** y registrar su salida, sin tomarla como garantía:
    - servicios del sistema y del usuario: `systemctl list-unit-files --state=enabled` y `systemctl --user list-unit-files --state=enabled`;
-   - tareas programadas: `crontab -l`, `sudo crontab -l` y `ls /etc/cron.d /etc/cron.*`;
+   - tareas programadas: `crontab -l`, `sudo -n crontab -l` (sin pedir contraseña) y `ls /etc/cron.d /etc/cron.*`;
    - inicio del escritorio y de la sesión: `ls /etc/xdg/autostart ~/.config/autostart`, `cat /etc/rc.local` si existe;
    - software del fabricante instalado: `pip list 2>/dev/null | grep -i -E "robot|picar|vilib"` y `ls /opt ~`.
+
+   Como alternativa reproducible, `sh scripts/audit_startup.sh` reúne una lista cerrada de consultas de solo lectura y nunca solicita una contraseña: cualquier consulta sin permiso queda como `UNAVAILABLE`. Su salida puede contener nombres locales, así que se conserva fuera del repositorio; tampoco demuestra que no exista otra vía de arranque.
 
    Leer la microSD en otro ordenador sin arrancarla permite revisar lo mismo sin encender nada. Antes de alimentar la HAT, el equipo decide si la inspección es suficiente o si hace falta una imagen limpia de la microSD.
 5. **Si la HAT queda conectada:** ruedas elevadas, dirección y soporte de cámara libres, manos fuera, superficie no combustible y una persona junto a la desconexión accesible. Elevar las ruedas no impide que se muevan los servos.
