@@ -1,0 +1,254 @@
+"""Prepara la consulta multimodal del informe externo y valida su respuesta.
+
+Construye la solicitud que exige el reto (imagen de la cámara y texto con la
+distancia medida y el estado local) y comprueba que la respuesta contiene los
+campos ``observacion``, ``riesgo`` y ``recomendacion``. No envía nada, no abre
+conexiones, no lee credenciales y no elige proveedor: el cliente que haga la
+llamada HTTPS queda pendiente de la decisión de privacidad del equipo.
+
+Solo incluye los datos que permite la arquitectura: imagen validada, distancia
+del ultrasonido frontal, estado de la misión, decisión local con su confianza,
+estación y hora. El informe es solo informativo: nunca autoriza ni ordena
+movimiento, y la máquina de estados no lo lee.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import math
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from os import PathLike
+from pathlib import Path
+
+from robotica.camera_validation import validate_camera_image
+from robotica.contracts import ObservationQuality, SensorObservation
+from robotica.sensor_ids import ULTRASONIC_FRONT
+
+LOCAL_DECISIONS = frozenset({"OK", "INCIDENCIA"})
+# Propuesta del equipo: el reto exige el campo ``riesgo`` pero no fija sus valores.
+RISK_LEVELS = ("bajo", "medio", "alto", "desconocido")
+REPORT_FIELDS = ("observacion", "riesgo", "recomendacion")
+DISTANCE_UNIT = "cm"
+DEFAULT_MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_FIELD_CHARS = 600
+MAX_LABEL_CHARS = 32
+
+
+@dataclass(frozen=True)
+class ExternalReportRequest:
+    """Solicitud lista para un futuro cliente HTTPS; no contiene credenciales."""
+
+    prompt: str
+    image_base64: str
+    media_type: str
+    image_sha256: str
+    image_size_bytes: int
+    station_id: str
+    distance_cm: float
+    distance_observed_at: datetime
+    created_at: datetime
+
+    def log_record(self) -> dict[str, object]:
+        """Datos para registrar la solicitud sin la imagen: solo su huella SHA-256."""
+        return {
+            "created_at": self.created_at.isoformat(),
+            "station_id": self.station_id,
+            "distance_cm": self.distance_cm,
+            "distance_observed_at": self.distance_observed_at.isoformat(),
+            "image_sha256": self.image_sha256,
+            "image_size_bytes": self.image_size_bytes,
+            "media_type": self.media_type,
+            "prompt": self.prompt,
+        }
+
+
+@dataclass(frozen=True)
+class RequestBuildResult:
+    """``request`` existe solo si ``ok``; si no, ``reason`` explica por qué no se envía."""
+
+    ok: bool
+    reason: str
+    request: ExternalReportRequest | None = None
+
+
+@dataclass(frozen=True)
+class ExternalReport:
+    """Informe estructurado devuelto por el modelo externo; solo se muestra."""
+
+    observacion: str
+    riesgo: str
+    recomendacion: str
+
+
+@dataclass(frozen=True)
+class ReportParseResult:
+    """``report`` existe solo si ``ok``; una respuesta inválida no se muestra como informe."""
+
+    ok: bool
+    reason: str
+    report: ExternalReport | None = None
+
+
+def _require_aware(name: str, value: object) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{name} debe ser un datetime con zona horaria")
+    return value
+
+
+def _fail(reason: str) -> RequestBuildResult:
+    return RequestBuildResult(ok=False, reason=reason)
+
+
+def _clean_label(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > MAX_LABEL_CHARS or not text.isprintable():
+        return None
+    return text
+
+
+def _valid_confidence(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and 0.0 <= number <= 1.0 else None
+
+
+def _prompt(*, station_id: str, distance_cm: float, distance_at: datetime, mission_state: str,
+            local_decision: str, confidence: float) -> str:
+    niveles = ", ".join(f'"{nivel}"' for nivel in RISK_LEVELS)
+    return (
+        "Eres un asistente que redacta un informe de inspección de plantas en un invernadero. "
+        "Recibes una foto tomada por la cámara de un robot detenido y estos datos medidos:\n"
+        f"- Estación: {station_id}\n"
+        f"- Distancia medida por el ultrasonido frontal: {distance_cm:.1f} cm "
+        f"(medida a las {distance_at.isoformat()})\n"
+        f"- Estado de la misión: {mission_state}\n"
+        f"- Decisión del modelo local: {local_decision} (confianza {confidence:.2f})\n\n"
+        "Describe solo lo que se ve en la foto y en estos datos; si no se puede saber, dilo. "
+        "No des órdenes de movimiento al robot.\n"
+        "Responde únicamente con un objeto JSON con exactamente estas claves de texto: "
+        '"observacion" (qué se ve), '
+        f'"riesgo" (uno de {niveles}) y '
+        '"recomendacion" (qué debería revisar una persona).'
+    )
+
+
+def build_report_request(
+    image_path: str | PathLike[str],
+    *,
+    distance: SensorObservation,
+    mission_state: str,
+    local_decision: str,
+    local_confidence: float,
+    station_id: str,
+    now: datetime,
+    max_distance_age: timedelta,
+    max_image_bytes: int = DEFAULT_MAX_IMAGE_BYTES,
+) -> RequestBuildResult:
+    """Prepara la consulta externa o explica por qué no debe enviarse.
+
+    Una foto inválida, una distancia que no sea del ultrasonido frontal en
+    centímetros, no válida o caducada, o un estado local incompleto devuelven
+    ``ok=False`` y no producen solicitud. Una configuración inválida (hora sin
+    zona horaria, antigüedad máxima no positiva o tamaño máximo no positivo)
+    lanza ValueError.
+    """
+    _require_aware("now", now)
+    if not isinstance(max_distance_age, timedelta) or max_distance_age <= timedelta(0):
+        raise ValueError("max_distance_age debe ser un timedelta positivo")
+
+    if not isinstance(distance, SensorObservation):
+        return _fail("falta la observación de distancia")
+    if distance.sensor_id != ULTRASONIC_FRONT:
+        return _fail(f"la distancia debe venir de {ULTRASONIC_FRONT}")
+    if distance.unit != DISTANCE_UNIT:
+        return _fail(f"la distancia debe estar en {DISTANCE_UNIT}")
+    if distance.quality is not ObservationQuality.VALID:
+        return _fail("la distancia no es una medida válida")
+    if not distance.is_fresh(max_age=max_distance_age, now=now):
+        return _fail("la distancia está caducada o tiene una hora futura")
+    if distance.value <= 0:
+        return _fail("la distancia debe ser mayor que 0")
+
+    if not isinstance(local_decision, str) or local_decision not in LOCAL_DECISIONS:
+        return _fail("la decisión local debe ser OK o INCIDENCIA")
+    confidence = _valid_confidence(local_confidence)
+    if confidence is None:
+        return _fail("la confianza local debe estar entre 0 y 1")
+    state = _clean_label(mission_state)
+    if state is None:
+        return _fail("falta el estado de la misión")
+    station = _clean_label(station_id)
+    if station is None:
+        return _fail("falta un identificador de estación válido")
+
+    check = validate_camera_image(image_path, max_bytes=max_image_bytes)
+    if not check.ok:
+        return _fail(f"foto no válida: {check.reason}")
+    try:
+        data = Path(image_path).read_bytes()
+    except OSError as error:
+        return _fail(f"no se pudo leer la foto: {type(error).__name__}")
+    if len(data) != check.size_bytes:
+        return _fail("la foto cambió después de validarla")
+
+    distance_cm = float(distance.value)
+    request = ExternalReportRequest(
+        prompt=_prompt(station_id=station, distance_cm=distance_cm, distance_at=distance.observed_at,
+                       mission_state=state, local_decision=local_decision, confidence=confidence),
+        image_base64=base64.b64encode(data).decode("ascii"),
+        media_type="image/jpeg",
+        image_sha256=hashlib.sha256(data).hexdigest(),
+        image_size_bytes=len(data),
+        station_id=station,
+        distance_cm=distance_cm,
+        distance_observed_at=distance.observed_at,
+        created_at=now,
+    )
+    return RequestBuildResult(ok=True, reason="ok", request=request)
+
+
+def _strip_code_fence(text: str) -> str:
+    stripped = text.strip()
+    if stripped.startswith("```") and stripped.endswith("```") and len(stripped) >= 6:
+        body = stripped[3:-3]
+        first_line, _, rest = body.partition("\n")
+        return (rest if first_line.strip().lower() in ("", "json") else body).strip()
+    return stripped
+
+
+def parse_report(text: object) -> ReportParseResult:
+    """Valida la respuesta del modelo externo sin lanzar excepciones.
+
+    Acepta un objeto JSON, opcionalmente dentro de un bloque ```json, con
+    exactamente ``observacion``, ``riesgo`` y ``recomendacion``. Cualquier otra
+    forma devuelve ``ok=False``: el panel no debe mostrarla como informe.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return ReportParseResult(ok=False, reason="respuesta vacía")
+    try:
+        data = json.loads(_strip_code_fence(text))
+    except (ValueError, RecursionError):
+        return ReportParseResult(ok=False, reason="la respuesta no es JSON")
+    if not isinstance(data, dict):
+        return ReportParseResult(ok=False, reason="la respuesta no es un objeto JSON")
+    if set(data) != set(REPORT_FIELDS):
+        return ReportParseResult(ok=False, reason="la respuesta no tiene exactamente los campos del informe")
+
+    values: dict[str, str] = {}
+    for field in REPORT_FIELDS:
+        value = data[field]
+        if not isinstance(value, str) or not value.strip():
+            return ReportParseResult(ok=False, reason=f"el campo {field} debe ser texto no vacío")
+        if len(value) > MAX_FIELD_CHARS:
+            return ReportParseResult(ok=False, reason=f"el campo {field} es demasiado largo")
+        values[field] = value.strip()
+    values["riesgo"] = values["riesgo"].lower()
+    if values["riesgo"] not in RISK_LEVELS:
+        return ReportParseResult(ok=False, reason="el riesgo no es uno de los niveles previstos")
+    return ReportParseResult(ok=True, reason="ok", report=ExternalReport(**values))

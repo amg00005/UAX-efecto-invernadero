@@ -33,6 +33,7 @@ El avance físico sigue las puertas D0–D6 documentadas en la [arquitectura del
 - `src/robotica/camera_check.py` y `scripts/check_camera.sh`: enumeración de cámaras sin guardar imágenes. Se identificó una `ov5647`; no acredita por sí sola la captura ni la seguridad del robot.
 - `src/robotica/camera_capture.py` y `scripts/check_capture.sh`: captura manual de un JPEG en una ruta nueva y conserva el archivo solo si supera la validación estructural local. Se capturó una imagen `2592×1944`; la captura acredita la cadena técnica, no enfoque, iluminación, contenido ni seguridad.
 - `src/robotica/camera_validation.py`: comprueba una foto **ya guardada**: que el archivo existe, que su tamaño está entre un mínimo y un máximo y que es un JPEG válido. No abre la cámara, no usa el SDK y no evalúa enfoque, iluminación ni contenido. Detalle en [validar una foto guardada](#validar-una-foto-guardada). Responsable: Amaia.
+- `src/robotica/external_report.py`: prepara la consulta del informe externo (foto validada + texto con la distancia del ultrasonido y el estado local) y valida la respuesta (`observacion`, `riesgo`, `recomendacion`). **No envía nada**, no abre conexiones ni lee claves: el cliente HTTPS sigue pendiente de la decisión de privacidad. Detalle en [preparar el informe externo](#preparar-el-informe-externo). Responsable: Amaia.
 - `src/robotica/hardware_sensors.py`: puente de **solo lectura** listo para conectar un backend inyectado explícitamente. No importa SDK/GPIO ni crea `Picarx()`, PWM, servos o motores. Un canal debe declararse y verificarse físicamente antes de leerse; si falta esa evidencia, el SDK o la lectura fallan, responde `UNKNOWN` o `INVALID`, nunca una medición permisiva. Aún no es un backend SunFounder ni prueba el cableado real.
 - `src/robotica/robot_hat_backend.py`: integración opt-in de Robot HAT V4 para ADC y ultrasonido, usando las APIs oficiales directas y nunca `Picarx()`. El SDK se importa y los objetos físicos se crean solo al pedir una lectura de un `SensorBinding` verificado; hasta entonces no carga `robot_hat`. No asigna A0/A1/A2 a izquierda/centro/derecha, no configura PWM y no habilita movimiento. El backend está probado con un SDK falso; no acredita cableado ni lectura real.
 - `src/robotica/thermal_watch.py` y `scripts/watch_temperature.sh`: supervisión temporal del SoC y avisos del firmware; no corta alimentación ni detiene otros programas. Pendiente de probar en la Pi.
@@ -91,6 +92,37 @@ else:
 ```
 
 Sus pruebas (`tests/test_camera_validation.py`) se ejecutan con el resto mediante `sh scripts/test.sh`, o solas con `PYTHONPATH=src python3 -m unittest tests.test_camera_validation -v` (en PowerShell, `$env:PYTHONPATH = "src"` y después `python -B -m unittest tests.test_camera_validation -v`). Generan JPEG sintéticos en archivos temporales y cubren: archivo válido (normal y progresivo), inexistente o carpeta, tamaño fuera de límites, contenido que no es JPEG, foto truncada, segmentos dañados, falta de SOF o SOS, dimensiones nulas o menores que el mínimo y umbrales inválidos. La prueba de archivo sin permiso de lectura se salta en Windows y como administrador.
+
+## Preparar el informe externo
+
+`src/robotica/external_report.py` prepara para H3 la consulta multimodal que exige el reto y comprueba la respuesta. **No envía nada:** no abre conexiones, no elige proveedor y no lee credenciales. Según la arquitectura, el cliente que haga la llamada HTTPS sigue desactivado hasta que el equipo apruebe la salida de datos y haya credenciales del docente.
+
+**`build_report_request(foto, distance=..., mission_state=..., local_decision=..., local_confidence=..., station_id=..., now=..., max_distance_age=...)`** devuelve la solicitud o el motivo por el que no debe enviarse. Exige:
+
+1. Una foto que pase `validate_camera_image`, de 5 MB como máximo (configurable con `max_image_bytes`).
+2. Una distancia `SensorObservation` del ultrasonido frontal (`ultrasonic_front`), en `cm`, válida, mayor que 0 y no más antigua que `max_distance_age`.
+3. Decisión local `OK` o `INCIDENCIA`, confianza entre 0 y 1, estado de la misión e identificador de estación (por ejemplo `PL-003`).
+
+Solo incluye esos datos y la hora: nada de credenciales, logs completos, ubicación ni datos personales. El texto pide responder solo con un JSON con `observacion`, `riesgo` y `recomendacion`, y prohíbe dar órdenes de movimiento. `log_record()` devuelve los datos para registrar la solicitud **sin la imagen**, solo con su huella SHA-256.
+
+**`parse_report(texto)`** acepta la respuesta solo si es un objeto JSON (también dentro de un bloque ```` ```json ````) con exactamente esos tres campos de texto no vacío y un riesgo `bajo`, `medio`, `alto` o `desconocido`. Esos cuatro niveles son una **propuesta**: el reto exige el campo pero no fija sus valores. Cualquier otra respuesta devuelve `ok=False` y no se muestra como informe. El informe nunca autoriza ni ordena movimiento.
+
+Una foto, distancia o estado local inválidos devuelven `ok=False` con el motivo; una configuración inválida (hora sin zona horaria, antigüedad o tamaño máximos no positivos) lanza `ValueError`.
+
+```python
+from datetime import timedelta
+from robotica.external_report import build_report_request, parse_report
+
+resultado = build_report_request(
+    "capturas/PL-003.jpg", distance=lectura_ultrasonido, mission_state="INSPECCION",
+    local_decision="INCIDENCIA", local_confidence=0.82, station_id="PL-003",
+    now=ahora, max_distance_age=timedelta(seconds=2),
+)
+if not resultado.ok:
+    print("No se envía:", resultado.reason)
+```
+
+Pruebas: `tests/test_external_report.py`, con el resto mediante `sh scripts/test.sh` o solas con `PYTHONPATH=src python3 -m unittest tests.test_external_report -v`. Usan JPEG sintéticos y horas fijas, sin red.
 
 ## Normas para los cambios
 
