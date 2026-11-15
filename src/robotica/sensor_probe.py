@@ -6,10 +6,11 @@ nunca crea ``Picarx()``, PWM, servos ni motores, y el SDK ``robot_hat`` solo se
 importa al pedir la primera lectura de un canal declarado como verificado.
 
 Ningún canal tiene asignación por defecto: la persona que ejecuta la sonda
-declara cada uno y confirma con ``--cableado-verificado`` que lo ha comprobado
-en el robot. Sin esa confirmación no se accede a la HAT. Cada lectura sale como
-``VALID``, ``INVALID`` o ``UNKNOWN`` con su motivo. Las lecturas no autorizan
-movimiento ni acreditan calibración.
+declara cada uno y activa ``--cableado-verificado`` bajo su responsabilidad.
+Esa opción no es una verificación automática del cableado. Sin esa declaración
+no se accede a la HAT. Cada lectura sale como ``VALID``, ``INVALID`` o
+``UNKNOWN`` con su motivo. Las lecturas no autorizan movimiento ni acreditan
+calibración.
 """
 
 from __future__ import annotations
@@ -41,7 +42,11 @@ ADC_UNIT = "adc_raw"
 MAX_SAMPLES = 100
 MIN_INTERVAL_S = 0.05
 MAX_INTERVAL_S = 10.0
-NOTICE = "Solo lectura: no autoriza movimiento ni acredita calibración o cableado."
+NOTICE = (
+    "Solo lectura: no autoriza movimiento ni acredita calibración o cableado. "
+    "--cableado-verificado es una declaración de quien ejecuta; "
+    "no es una verificación automática."
+)
 
 
 @dataclass(frozen=True)
@@ -207,7 +212,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--gris-derecho", type=_adc_channel, metavar="AN",
                         help="Canal ADC del sensor de grises derecho (A0-A7)")
     parser.add_argument("--cableado-verificado", action="store_true",
-                        help="Confirma que cada canal declarado se comprobó físicamente en el robot")
+                        help=("Declaración de quien ejecuta: afirma haber comprobado cada canal; "
+                              "no verifica el cableado automáticamente"))
     parser.add_argument("--muestras", type=int, default=1,
                         help=f"Número de rondas de lectura (1-{MAX_SAMPLES})")
     parser.add_argument("--intervalo", type=float, default=0.5,

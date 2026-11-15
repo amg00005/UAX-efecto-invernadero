@@ -223,6 +223,8 @@ class SensorProbeTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("no crea Picarx(), PWM, servos ni motores", output)
         self.assertIn("Sin --cableado-verificado no se importa el SDK", output)
+        self.assertIn("declaración de quien ejecuta", output)
+        self.assertIn("no es una verificación automática", output)
         self.assertIn("UNKNOWN", output)
         self.assertIn("motivo=PHYSICAL_CONFIGURATION_UNVERIFIED", output)
         self.assertIn("no autoriza movimiento", output)

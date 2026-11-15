@@ -23,6 +23,17 @@ class FixedClock:
         return self.now
 
 
+class FailingClock(FixedClock):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail = False
+
+    def __call__(self) -> datetime:
+        if self.fail:
+            raise RuntimeError("clock unavailable")
+        return super().__call__()
+
+
 class SimulatedBankActuatorTests(unittest.TestCase):
     def setUp(self) -> None:
         self.clock = FixedClock()
@@ -77,6 +88,51 @@ class SimulatedBankActuatorTests(unittest.TestCase):
         self.assertEqual(enable_again.reason, "STOPPED")
         self.assertEqual(after_stop.reason, "STOPPED")
 
+    def test_stop_leaves_state_stopped_when_reason_or_recording_fails(self) -> None:
+        self.actuator.enable_for_simulation(reason="BENCH_ONLY")
+        self.actuator.request_motion(self.request())
+
+        with self.assertRaises(ValueError):
+            self.actuator.stop(reason=" ")
+        self.assertEqual(self.actuator.get_status().phase, BankActuationPhase.STOPPED)
+
+        actuator = SimulatedBankActuator(limits=self.limits, clock=self.clock)
+        actuator.enable_for_simulation(reason="BENCH_ONLY")
+        actuator.request_motion(self.request())
+        actuator._record = lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("log unavailable"))  # type: ignore[method-assign]
+        with self.assertRaisesRegex(RuntimeError, "log unavailable"):
+            actuator.stop()
+        self.assertEqual(actuator.get_status().phase, BankActuationPhase.STOPPED)
+
+    def test_stop_leaves_state_stopped_when_clock_fails(self) -> None:
+        clock = FailingClock()
+        actuator = SimulatedBankActuator(limits=self.limits, clock=clock)
+        actuator.enable_for_simulation(reason="BENCH_ONLY")
+        actuator.request_motion(self.request())
+        clock.fail = True
+
+        with self.assertRaisesRegex(RuntimeError, "clock unavailable"):
+            actuator.stop()
+        clock.fail = False
+        self.assertEqual(actuator.get_status().phase, BankActuationPhase.STOPPED)
+
+    def test_active_simulation_expires_at_its_declared_duration(self) -> None:
+        self.actuator.enable_for_simulation(reason="BENCH_ONLY")
+        self.actuator.request_motion(self.request(duration=timedelta(seconds=1)))
+        self.clock.now += timedelta(seconds=1)
+
+        status = self.actuator.get_status()
+
+        self.assertEqual(status.phase, BankActuationPhase.READY_FOR_SIMULATION)
+        self.assertIsNone(status.active_request)
+        self.assertEqual(self.actuator.history[-1].operation, BankActuationOperation.EXPIRE)
+        self.assertEqual(self.actuator.history[-1].reason, "DURATION_EXPIRED")
+
+    def test_only_forward_direction_is_exposed(self) -> None:
+        self.assertEqual(tuple(ActuationDirection), (ActuationDirection.FORWARD,))
+        with self.assertRaises(ValueError):
+            BankMotionRequest("x", "REVERSE", 0.1, timedelta(seconds=1))  # type: ignore[arg-type]
+
     def test_history_is_immutable_and_timestamps_are_aware(self) -> None:
         result = self.actuator.request_motion(self.request())
         history = self.actuator.history
@@ -94,9 +150,9 @@ class SimulatedBankActuatorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             BankActuationLimits(0.1, timedelta())
         with self.assertRaises(ValueError):
-            BankMotionRequest("x", ActuationDirection.REVERSE, 0, timedelta(seconds=1))
+            BankMotionRequest("x", ActuationDirection.FORWARD, 0, timedelta(seconds=1))
         with self.assertRaises(ValueError):
-            BankMotionRequest("x", ActuationDirection.REVERSE, 0.1, timedelta())
+            BankMotionRequest("x", ActuationDirection.FORWARD, 0.1, timedelta())
         self.assertEqual(self.actuator.get_status().phase, BankActuationPhase.INHIBITED)
 
 

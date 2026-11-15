@@ -82,7 +82,7 @@ def _run(command: tuple[str, ...]) -> CommandOutput:
 def _entry(check: StartupCheck, runner: Runner) -> StartupAuditEntry:
     try:
         result = runner(check.command)
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except (OSError, UnicodeError, subprocess.TimeoutExpired) as error:
         return StartupAuditEntry(
             check.key, check.title, check.command, "UNKNOWN", type(error).__name__, "",
         )

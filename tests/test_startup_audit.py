@@ -55,6 +55,17 @@ class StartupAuditTests(unittest.TestCase):
         self.assertTrue(all(entry.status == "UNKNOWN" for entry in report.entries))
         self.assertTrue(all("FileNotFoundError" in entry.detail for entry in report.entries))
 
+    def test_unicode_decode_error_becomes_unknown_instead_of_raising(self):
+        error = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "byte invalid")
+
+        def runner(command: tuple[str, ...]) -> startup_audit.CommandOutput:
+            raise error
+
+        report = startup_audit.collect_startup_audit(runner)
+
+        self.assertTrue(all(entry.status == "UNKNOWN" for entry in report.entries))
+        self.assertTrue(all("UnicodeDecodeError" in entry.detail for entry in report.entries))
+
     def test_rendered_report_states_its_limits_and_does_not_claim_safety(self):
         report = startup_audit.collect_startup_audit(
             lambda command: startup_audit.CommandOutput(0, "", "")

@@ -16,10 +16,9 @@ from math import isfinite
 
 
 class ActuationDirection(str, Enum):
-    """Sentidos que puede expresar una solicitud simulada."""
+    """Único sentido expuesto por la solicitud simulada."""
 
     FORWARD = "FORWARD"
-    REVERSE = "REVERSE"
 
 
 class BankActuationPhase(str, Enum):
@@ -34,6 +33,7 @@ class BankActuationPhase(str, Enum):
 class BankActuationOperation(str, Enum):
     ENABLE_SIMULATION = "ENABLE_SIMULATION"
     REQUEST_MOTION = "REQUEST_MOTION"
+    EXPIRE = "EXPIRE"
     STOP = "STOP"
 
 
@@ -141,6 +141,7 @@ class SimulatedBankActuator:
         self._clock = clock
         self._phase = BankActuationPhase.INHIBITED
         self._active_request: BankMotionRequest | None = None
+        self._active_until: datetime | None = None
         self._history: list[BankActuationEvent] = []
         self._now()
 
@@ -150,7 +151,9 @@ class SimulatedBankActuator:
         return tuple(self._history)
 
     def get_status(self) -> BankActuationStatus:
-        return BankActuationStatus(self._phase, self._active_request, self._now())
+        now = self._now()
+        self._expire_active_motion(now)
+        return BankActuationStatus(self._phase, self._active_request, now)
 
     def enable_for_simulation(self, *, reason: str) -> BankActuationEvent:
         """Autoriza solo la transición lógica a simulación, nunca hardware."""
@@ -167,6 +170,7 @@ class SimulatedBankActuator:
         if not isinstance(request, BankMotionRequest):
             raise ValueError("request debe ser BankMotionRequest")
         now = self._now()
+        self._expire_active_motion(now)
         if self._phase is BankActuationPhase.STOPPED:
             return self._record(BankActuationOperation.REQUEST_MOTION, request.request_id, False, "STOPPED", now)
         if self._phase is BankActuationPhase.INHIBITED:
@@ -178,17 +182,32 @@ class SimulatedBankActuator:
         if request.duration > self._limits.max_duration:
             return self._record(BankActuationOperation.REQUEST_MOTION, request.request_id, False, "DURATION_LIMIT_EXCEEDED", now)
         self._active_request = request
+        self._active_until = now + request.duration
         self._phase = BankActuationPhase.ACTIVE_SIMULATION
         return self._record(BankActuationOperation.REQUEST_MOTION, request.request_id, True, "SIMULATED", now)
 
     def stop(self, *, reason: str = "STOP_REQUESTED") -> BankActuationEvent:
-        """Registra STOP siempre; repetirlo no rearma ni altera el estado final."""
-        _require_text(reason, "reason")
-        now = self._now()
+        """Enclava STOP antes de validar o registrar datos que puedan fallar."""
         already_stopped = self._phase is BankActuationPhase.STOPPED
         self._active_request = None
+        self._active_until = None
         self._phase = BankActuationPhase.STOPPED
+        _require_text(reason, "reason")
+        now = self._now()
         return self._record(BankActuationOperation.STOP, None, True, reason, now, already_stopped)
+
+    def _expire_active_motion(self, now: datetime) -> None:
+        if self._phase is not BankActuationPhase.ACTIVE_SIMULATION:
+            return
+        if self._active_request is None or self._active_until is None:
+            raise RuntimeError("ACTIVE_SIMULATION sin vencimiento")
+        if now < self._active_until:
+            return
+        request_id = self._active_request.request_id
+        self._active_request = None
+        self._active_until = None
+        self._phase = BankActuationPhase.READY_FOR_SIMULATION
+        self._record(BankActuationOperation.EXPIRE, request_id, False, "DURATION_EXPIRED", now)
 
     def _now(self) -> datetime:
         return _require_aware(self._clock(), "clock")
