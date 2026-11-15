@@ -8,8 +8,9 @@ version = "0.1.0"
 description = "Software del PiCar-X del proyecto de invernadero"
 # La Raspberry comunicó Python 3.13.5; el repositorio de clase usa >=3.11.
 requires-python = ">=3.11"
-# Solo biblioteca estándar. El SDK del fabricante no se declara: su instalación
-# y compatibilidad siguen pendientes de decisión y no se han comprobado.
+# Solo biblioteca estándar. `robot-hat 2.5.8` se observó instalado en la Pi y
+# se usó solo para lecturas; su reinstalación reproducible y compatibilidad
+# completa siguen pendientes de documentar y comprobar.
 dependencies = []
 
 [tool.setuptools.packages.find]
