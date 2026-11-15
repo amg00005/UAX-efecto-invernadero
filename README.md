@@ -36,6 +36,7 @@ El avance físico sigue las puertas D0–D6 documentadas en la [arquitectura del
 - `src/robotica/external_report.py`: prepara la consulta del informe externo (foto validada + texto con la distancia del ultrasonido y el estado local) y valida la respuesta (`observacion`, `riesgo`, `recomendacion`). **No envía nada**, no abre conexiones ni lee claves: el cliente HTTPS sigue pendiente de la decisión de privacidad. Detalle en [preparar el informe externo](#preparar-el-informe-externo). Responsable: Amaia.
 - `src/robotica/hardware_sensors.py`: puente de **solo lectura** listo para conectar un backend inyectado explícitamente. No importa SDK/GPIO ni crea `Picarx()`, PWM, servos o motores. Un canal debe declararse y verificarse físicamente antes de leerse; si falta esa evidencia, el SDK o la lectura fallan, responde `UNKNOWN` o `INVALID`, nunca una medición permisiva. Aún no es un backend SunFounder ni prueba el cableado real.
 - `src/robotica/robot_hat_backend.py`: integración opt-in de Robot HAT V4 para ADC y ultrasonido, usando las APIs oficiales directas y nunca `Picarx()`. El SDK se importa y los objetos físicos se crean solo al pedir una lectura de un `SensorBinding` verificado; hasta entonces no carga `robot_hat`. No asigna A0/A1/A2 a izquierda/centro/derecha, no configura PWM y no habilita movimiento. El backend está probado con un SDK falso; no acredita cableado ni lectura real.
+- `src/robotica/sensor_probe.py` y `scripts/read_sensors.sh`: sonda de **solo lectura** del ultrasonido y los canales ADC de grises, construida sobre los dos módulos anteriores. Cada canal se declara a mano y no se accede a la HAT sin `--cableado-verificado`. Cada lectura sale `VALID`, `INVALID` o `UNKNOWN` con su motivo, en texto o JSON. Nunca crea `Picarx()`, PWM, servos ni motores. Probada con un SDK falso; pendiente de probar en la Pi. Detalle en [leer los sensores](#leer-los-sensores).
 - `src/robotica/thermal_watch.py` y `scripts/watch_temperature.sh`: supervisión temporal del SoC y avisos del firmware; no corta alimentación ni detiene otros programas. Pendiente de probar en la Pi.
 - `tests/`: pruebas automáticas con entradas controladas. Comprueban el software, no el robot.
 - `scripts/test.sh`: ejecuta solo las pruebas automáticas en Linux o en la Pi. El diagnóstico `preflight.sh` se ejecuta por separado.
@@ -66,9 +67,42 @@ sh scripts/preflight.sh
 
 Solo se ejecuta en la Pi después de registrar las [decisiones previas al encendido](PRUEBAS_REALES.md#decisiones-previas-al-próximo-encendido): que el programa solo lea no hace segura la alimentación. Cada dato que no se puede leer aparece como `DESCONOCIDO` con su motivo. La salida no comprueba batería, HAT, parada física ni inmovilidad y no autoriza movimiento.
 
-La comprobación de cámara se ejecuta con `sh scripts/check_camera.sh` una vez aprobadas las condiciones descritas en el [plan de sensores](PRUEBAS_REALES.md#plan-de-sensores). El contrato de lectura de ultrasonido y escala de grises ya está implementado mediante `hardware_sensors.py`, pero falta el backend SunFounder, confirmar cada cable/orientación y ensayarlo sin habilitar actuación; las pruebas ambientales requieren sensores adicionales.
+La comprobación de cámara se ejecuta con `sh scripts/check_camera.sh` una vez aprobadas las condiciones descritas en el [plan de sensores](PRUEBAS_REALES.md#plan-de-sensores). La lectura de ultrasonido y escala de grises ya tiene contrato (`hardware_sensors.py`), backend de Robot HAT V4 (`robot_hat_backend.py`) y sonda (`read_sensors.sh`), pero falta confirmar cada cable y orientación y ensayarla sin habilitar actuación; las pruebas ambientales requieren sensores adicionales.
 
 Tras enumerar la cámara, crear localmente la carpeta ignorada `capturas/` con `mkdir -p capturas` y ejecutar `sh scripts/check_capture.sh capturas/prueba.jpg`. Así la foto de prueba no se añade al repositorio por accidente; hay que revisarla a mano. Para vigilar el procesador durante una prueba supervisada, `sh scripts/watch_temperature.sh --limite NUMERO` exige el límite en grados previamente acordado. Son herramientas independientes: el monitor no interrumpe la captura ni otros procesos. Sus condiciones y límites están en [pruebas reales](PRUEBAS_REALES.md).
+
+## Leer los sensores
+
+`scripts/read_sensors.sh` lee el ultrasonido frontal y hasta tres canales ADC de grises con un solo comando, sin escribir Python a mano. Solo se ejecuta en la Pi tras cumplir las condiciones del [borrador para sensores de la HAT](PRUEBAS_REALES.md#borrador-para-sensores-de-la-hat-todavía-no-autorizado): leer no hace segura la alimentación.
+
+Ningún canal tiene valor por defecto. Quien ejecuta la sonda declara qué pines y canales ha comprobado en el robot, y lo confirma con `--cableado-verificado`:
+
+```sh
+sh scripts/read_sensors.sh --ultrasonido D2:D3 \
+    --gris-izquierdo A0 --gris-central A1 --gris-derecho A2 \
+    --cableado-verificado --muestras 10 --intervalo 0.5
+```
+
+| Opción | Uso |
+|--------|-----|
+| `--ultrasonido TRIGGER:ECHO` | Pines digitales del ultrasonido, `D0`–`D3` |
+| `--gris-izquierdo`, `--gris-central`, `--gris-derecho` | Canal ADC de cada sensor de grises, `A0`–`A7`; un canal no puede repetirse |
+| `--cableado-verificado` | Sin esta opción no se importa `robot_hat` ni se accede a la HAT: todo sale `UNKNOWN` |
+| `--muestras N` | Rondas de lectura, de 1 a 100 (por defecto 1) |
+| `--intervalo S` | Segundos entre rondas, de 0,05 a 10 (por defecto 0,5) |
+| `--json` | Un único documento JSON en la salida estándar, sin texto adicional |
+
+Cada ronda lee siempre los cuatro sensores en el mismo orden (`ultrasonic_front`, `grayscale_left`, `grayscale_center`, `grayscale_right`). Cada lectura incluye calidad, valor, unidad (`cm` o `adc_raw`), canal, motivo, hora y secuencia:
+
+- `VALID`: valor numérico finito; en el ultrasonido, además, mayor que 0.
+- `INVALID`: el SDK respondió con un valor inutilizable, por ejemplo `NON_POSITIVE_DISTANCE` cuando el ultrasonido devuelve `-1` por falta de eco.
+- `UNKNOWN`: no hay lectura. `SENSOR_NOT_CONFIGURED` si el canal no se declaró, `PHYSICAL_CONFIGURATION_UNVERIFIED` sin `--cableado-verificado` y `BACKEND_READ_ERROR` si el SDK falla. En este último caso, `detalle` indica el tipo de error (`SDK_IMPORT_ERROR:ModuleNotFoundError` si `robot_hat` no está instalado).
+
+El código de salida es 0 solo si todas las lecturas de los canales declarados son `VALID`; 1 en cualquier otro caso, también si no se declara ningún canal; 2 si las opciones no son válidas. El código 0 no acredita calibración ni cableado y **no autoriza movimiento**.
+
+La sonda no importa `robot_hat` hasta la primera lectura de un canal verificado. Nunca crea `Picarx()`, PWM, servos ni motores; aun así, la HAT puede alimentar motores y servos si hay batería, así que el aislamiento físico sigue siendo obligatorio. A diferencia de los demás lanzadores, `read_sensors.sh` no usa `python3 -S`, porque `robot_hat` se instala en los paquetes del sistema; sigue usando `-I`, que ignora `PYTHONPATH` y los paquetes del usuario.
+
+Sus pruebas (`tests/test_sensor_probe.py`) usan un SDK falso que falla si se pide `Picarx`, `PWM`, `Servo` o `Motor`, y no requieren la Pi.
 
 ## Validar una foto guardada
 
