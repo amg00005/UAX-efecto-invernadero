@@ -65,7 +65,7 @@ sh scripts/test.sh
 sh scripts/preflight.sh
 ```
 
-Solo se ejecuta en la Pi después de registrar las [decisiones previas al encendido](PRUEBAS_REALES.md#decisiones-previas-al-próximo-encendido): que el programa solo lea no hace segura la alimentación. Cada dato que no se puede leer aparece como `DESCONOCIDO` con su motivo. La salida no comprueba batería, HAT, parada física ni inmovilidad y no autoriza movimiento.
+Si la HAT está conectada o puede alimentar la actuación, solo se ejecuta en la Pi después de registrar las [decisiones previas](PRUEBAS_REALES.md#decisiones-previas-a-cualquier-futura-sesión-con-la-hat-conectada): que el programa solo lea no hace segura la alimentación. Cada dato que no se puede leer aparece como `DESCONOCIDO` con su motivo. La salida no comprueba batería, HAT, parada física ni inmovilidad y no autoriza movimiento.
 
 La comprobación de cámara se ejecuta con `sh scripts/check_camera.sh` una vez aprobadas las condiciones descritas en el [plan de sensores](PRUEBAS_REALES.md#plan-de-sensores). La enumeración y captura se observaron el 10 de noviembre; sus límites están registrados en el [repositorio de clase](https://github.com/EuropeanValley/robotic-and-automation-proyecto-final-group-3/blob/main/docs/pruebas.md#plan-y-resultados-de-pruebas). La lectura de ultrasonido y escala de grises ya tiene contrato (`hardware_sensors.py`), backend de Robot HAT V4 (`robot_hat_backend.py`) y sonda (`read_sensors.sh`); hubo lecturas manuales con el backend, pero falta confirmar cada cable y orientación y ejecutar la sonda sin habilitar actuación. Las pruebas ambientales requieren sensores adicionales.
 
@@ -94,7 +94,7 @@ sh scripts/read_sensors.sh --ultrasonido D2:D3 \
 
 Cada ronda lee siempre los cuatro sensores en el mismo orden (`ultrasonic_front`, `grayscale_left`, `grayscale_center`, `grayscale_right`). Cada lectura incluye calidad, valor, unidad (`cm` o `adc_raw`), canal, motivo, hora y secuencia:
 
-- `VALID`: valor numérico finito; en el ultrasonido, además, mayor que 0.
+- `VALID`: valor numérico finito; en el ultrasonido, además, mayor que 0. No significa que esté dentro del rango físico del sensor ni que su interpretación haya sido calibrada o validada.
 - `INVALID`: el SDK respondió con un valor inutilizable, por ejemplo `NON_POSITIVE_DISTANCE` cuando el ultrasonido devuelve `-1` por falta de eco.
 - `UNKNOWN`: no hay lectura. `SENSOR_NOT_CONFIGURED` si el canal no se declaró, `PHYSICAL_CONFIGURATION_UNVERIFIED` sin `--cableado-verificado` y `BACKEND_READ_ERROR` si el SDK falla. En este último caso, `detalle` indica el tipo de error (`SDK_IMPORT_ERROR:ModuleNotFoundError` si `robot_hat` no está instalado).
 
