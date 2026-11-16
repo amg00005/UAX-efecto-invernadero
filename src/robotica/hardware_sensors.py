@@ -81,8 +81,11 @@ class ReadOnlyHardwareSensorReader:
     """Implementa ``SensorReader`` sin asumir SDK, pines ni orientación.
 
     Ningún error de configuración, ausencia de dato o fallo del backend se
-    transforma en una medición favorable. La secuencia no se inventa: se
-    conserva la del backend para que capas superiores detecten congelaciones.
+    transforma en una medición favorable. La secuencia se conserva con la
+    semántica del backend: solo permite detectar un flujo repetido si el
+    backend aporta una secuencia con esa propiedad. En
+    ``RobotHatV4ReadOnlyBackend`` cuenta llamadas locales, por lo que no
+    demuestra que el sensor físico se haya congelado.
     """
 
     def __init__(

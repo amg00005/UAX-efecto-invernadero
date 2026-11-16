@@ -1,8 +1,8 @@
 # Pruebas en la Raspberry y el PiCar-X
 
-Este documento prepara las pruebas; no registra resultados que no se hayan observado. Los resultados y evidencias evaluables se registran en el repositorio de clase (`docs/pruebas.md` y la bitácora), sin credenciales ni datos privados.
+Este documento prepara los próximos ensayos y no registra resultados que no se hayan observado. También delimita las sesiones de lectura y cámara ya realizadas; sus resultados y evidencias evaluables se registran en el repositorio de clase (`docs/pruebas.md` y la bitácora), sin credenciales ni datos privados.
 
-**Procedimientos aprobados hoy: ninguno.** Nada de este archivo autoriza a encender el coche ni a energizar actuadores.
+**Para el próximo encendido o ensayo de banco no hay ningún procedimiento de actuación aprobado.** Las sesiones de lectura ya registradas no autorizan a encender el coche ni a energizar actuadores.
 
 ## Estado de partida conocido
 
@@ -11,9 +11,9 @@ Este documento prepara las pruebas; no registra resultados que no se hayan obser
 - Tras `sudo shutdown -h now` la HAT siguió con una luz verde con la batería conectada. Apagar la Pi no corta la batería: lo más probable es que la HAT siga con energía. No se deduce daño. Estado actual del interruptor y de la batería: desconocido.
 - No se han validado corte físico independiente de Python, caducidad, rearme, inmovilidad ni frenado.
 
-## Decisiones previas al próximo encendido
+## Decisiones previas al próximo encendido de ensayo de banco
 
-Todas están **PENDIENTES**. Cada una se registra por escrito (responsable, fecha y decisión) antes de encender la Pi, también para el diagnóstico de solo lectura.
+Todas están **PENDIENTES** para el próximo encendido de ensayo de banco. Cada una se registra por escrito (responsable, fecha y decisión) antes de esa sesión; no reinterpreta ni invalida las observaciones de solo lectura ya registradas.
 
 1. **Estado de partida fotografiado, sin manipular:** interruptor, LED, batería y cualquier cable USB-C. Si hay calor, olor o deformación, no tocar y avisar al docente.
 2. **Batería:** decidir con el docente y el manual de la revisión real de la HAT si se apaga el interruptor o se desconecta la batería, y cómo.
@@ -33,7 +33,7 @@ Todas están **PENDIENTES**. Cada una se registra por escrito (responsable, fech
 5. **Si la HAT queda conectada:** ruedas elevadas, dirección y soporte de cámara libres, manos fuera, superficie no combustible y una persona junto a la desconexión accesible. Elevar las ruedas no impide que se muevan los servos.
 6. **Registro:** responsable, fecha, versión del código (`git rev-parse --short HEAD`), `git status --short` y el diff si hay cambios locales. Cualquier movimiento durante el arranque detiene la prueba.
 
-Sin registro de estas decisiones no se enciende la Pi.
+Sin registro de estas decisiones no se inicia el próximo ensayo de banco con la HAT conectada o con posibilidad de actuación.
 
 ## Diagnóstico de solo lectura
 

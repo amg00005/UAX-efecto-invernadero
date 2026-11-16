@@ -114,16 +114,16 @@ class SimulatedRoundController:
         )
 
     def stop(self, *, reason: str | None = None) -> CommandResult:
-        """Registra siempre un STOP lógico global, incluso si ya estaba parado."""
+        """Enclava STOP lógico antes de validar o registrar datos que puedan fallar."""
+        self._active_request = None
+        self._started_at = None
+        self._inhibited = False
+        self._phase = ControllerPhase.STOPPED
         if reason is None:
             reason = "STOP_REQUESTED"
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("reason debe ser texto no vacío")
         now = self._now()
-        self._active_request = None
-        self._started_at = None
-        self._inhibited = False
-        self._phase = ControllerPhase.STOPPED
         return self._record(CommandOperation.STOP, None, True, reason, now)
 
     def _expire_if_needed(self, now: datetime) -> None:

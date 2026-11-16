@@ -130,6 +130,31 @@ class SimulatedRoundControllerTests(unittest.TestCase):
         self.assertTrue(self.controller.get_status().logical_stop_requested)
         self.assertEqual(self.controller.history[-2:], (first, second))
 
+    def test_stop_encloses_logical_state_before_rejecting_invalid_reason(self):
+        self.controller.request_round(self.request())
+
+        with self.assertRaises(ValueError):
+            self.controller.stop(reason="   ")
+
+        status = self.controller.get_status()
+        self.assertEqual(status.phase, ControllerPhase.STOPPED)
+        self.assertTrue(status.logical_stop_requested)
+        self.assertIsNone(status.active_request_id)
+
+    def test_stop_encloses_logical_state_before_clock_failure(self):
+        self.controller.request_round(self.request())
+
+        def broken_clock() -> datetime:
+            raise RuntimeError("clock unavailable")
+
+        self.controller._clock = broken_clock
+        with self.assertRaisesRegex(RuntimeError, "clock unavailable"):
+            self.controller.stop()
+
+        self.assertEqual(self.controller._phase, ControllerPhase.STOPPED)
+        self.assertIsNone(self.controller._active_request)
+        self.assertIsNone(self.controller._started_at)
+
     def test_request_after_stop_is_rejected_without_leaving_stopped_phase(self):
         self.controller.stop()
 

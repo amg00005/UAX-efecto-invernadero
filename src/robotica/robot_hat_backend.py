@@ -65,8 +65,9 @@ class RobotHatV4ReadOnlyBackend:
 
     No establece pines por defecto ni decide qué canal físico es izquierdo,
     central o derecho. La persona que prueba el robot debe aportar el
-    ``backend_key`` y ``physically_verified=True`` al lector exterior una vez
-    comprobado el cableado y el procedimiento de banco.
+    ``backend_key`` y declarar ``physically_verified=True`` al lector exterior
+    tras comprobar cableado y orientación. Esta clase no verifica esa
+    comprobación ni define o ejecuta un procedimiento de banco.
     """
 
     def __init__(
