@@ -141,6 +141,7 @@ class SimulatedBankActuator:
         self._clock = clock
         self._phase = BankActuationPhase.INHIBITED
         self._active_request: BankMotionRequest | None = None
+        self._active_started_at: datetime | None = None
         self._active_until: datetime | None = None
         self._history: list[BankActuationEvent] = []
         self._now()
@@ -182,6 +183,7 @@ class SimulatedBankActuator:
         if request.duration > self._limits.max_duration:
             return self._record(BankActuationOperation.REQUEST_MOTION, request.request_id, False, "DURATION_LIMIT_EXCEEDED", now)
         self._active_request = request
+        self._active_started_at = now
         self._active_until = now + request.duration
         self._phase = BankActuationPhase.ACTIVE_SIMULATION
         return self._record(BankActuationOperation.REQUEST_MOTION, request.request_id, True, "SIMULATED", now)
@@ -190,6 +192,7 @@ class SimulatedBankActuator:
         """Enclava STOP antes de validar o registrar datos que puedan fallar."""
         already_stopped = self._phase is BankActuationPhase.STOPPED
         self._active_request = None
+        self._active_started_at = None
         self._active_until = None
         self._phase = BankActuationPhase.STOPPED
         _require_text(reason, "reason")
@@ -199,15 +202,18 @@ class SimulatedBankActuator:
     def _expire_active_motion(self, now: datetime) -> None:
         if self._phase is not BankActuationPhase.ACTIVE_SIMULATION:
             return
-        if self._active_request is None or self._active_until is None:
+        if self._active_request is None or self._active_started_at is None or self._active_until is None:
             raise RuntimeError("ACTIVE_SIMULATION sin vencimiento")
-        if now < self._active_until:
+        clock_rolled_back = now < self._active_started_at
+        if not clock_rolled_back and now < self._active_until:
             return
         request_id = self._active_request.request_id
         self._active_request = None
+        self._active_started_at = None
         self._active_until = None
         self._phase = BankActuationPhase.READY_FOR_SIMULATION
-        self._record(BankActuationOperation.EXPIRE, request_id, False, "DURATION_EXPIRED", now)
+        reason = "CLOCK_ROLLBACK" if clock_rolled_back else "DURATION_EXPIRED"
+        self._record(BankActuationOperation.EXPIRE, request_id, False, reason, now)
 
     def _now(self) -> datetime:
         return _require_aware(self._clock(), "clock")

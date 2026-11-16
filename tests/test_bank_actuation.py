@@ -128,6 +128,18 @@ class SimulatedBankActuatorTests(unittest.TestCase):
         self.assertEqual(self.actuator.history[-1].operation, BankActuationOperation.EXPIRE)
         self.assertEqual(self.actuator.history[-1].reason, "DURATION_EXPIRED")
 
+    def test_clock_rollback_expires_active_simulation_fail_closed(self) -> None:
+        self.actuator.enable_for_simulation(reason="BENCH_ONLY")
+        self.actuator.request_motion(self.request(duration=timedelta(seconds=1)))
+        self.clock.now -= timedelta(seconds=1)
+
+        status = self.actuator.get_status()
+
+        self.assertEqual(status.phase, BankActuationPhase.READY_FOR_SIMULATION)
+        self.assertIsNone(status.active_request)
+        self.assertEqual(self.actuator.history[-1].operation, BankActuationOperation.EXPIRE)
+        self.assertEqual(self.actuator.history[-1].reason, "CLOCK_ROLLBACK")
+
     def test_only_forward_direction_is_exposed(self) -> None:
         self.assertEqual(tuple(ActuationDirection), (ActuationDirection.FORWARD,))
         with self.assertRaises(ValueError):

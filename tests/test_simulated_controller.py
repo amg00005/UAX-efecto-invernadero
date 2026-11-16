@@ -63,6 +63,15 @@ class SimulatedRoundControllerTests(unittest.TestCase):
         self.assertEqual(status.phase, ControllerPhase.EXPIRED)
         self.assertIsNone(status.active_request_id)
 
+    def test_clock_rollback_expires_active_round_fail_closed(self):
+        self.controller.request_round(self.request(seconds=3))
+        self.clock.advance(timedelta(seconds=-1))
+
+        status = self.controller.get_status()
+
+        self.assertEqual(status.phase, ControllerPhase.EXPIRED)
+        self.assertIsNone(status.active_request_id)
+
     def test_expired_request_id_is_never_accepted_again(self):
         self.controller.request_round(self.request(seconds=3))
         self.clock.advance(timedelta(seconds=3))

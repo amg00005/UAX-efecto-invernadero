@@ -8,7 +8,7 @@ autorizan una ronda real.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from robotica.contracts import (
     CommandOperation,
@@ -130,7 +130,8 @@ class SimulatedRoundController:
         if self._phase is not ControllerPhase.ACTIVE or self._active_request is None:
             return
         assert self._started_at is not None
-        if now - self._started_at >= self._active_request.ttl:
+        elapsed = now - self._started_at
+        if elapsed < timedelta(0) or elapsed >= self._active_request.ttl:
             self._active_request = None
             self._started_at = None
             self._phase = ControllerPhase.EXPIRED
