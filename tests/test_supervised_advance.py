@@ -63,6 +63,25 @@ class SupervisedAdvanceTests(unittest.TestCase):
         self.assertEqual((backend.drives, backend.stops), ([0.30], 1))
         self.assertEqual(result.estimated_progress_cm, 20.0)
 
+    def test_ten_centimetre_target_is_allowed_for_first_ground_calibration(self):
+        limits = SupervisedAdvanceLimits(
+            speed_fraction=0.30, target_progress_cm=10.0, minimum_obstacle_cm=25.0,
+            initial_clearance_margin_cm=5.0, max_duration=timedelta(seconds=2), poll_interval_s=0.1,
+        )
+        backend = Backend()
+        elapsed = [0.0]
+        result = execute_supervised_advance(
+            reader=Reader([obs(50, 1), obs(40, 2)]), backend=backend, limits=limits,
+            now=lambda: NOW, monotonic=lambda: elapsed[0], wait=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+        )
+        self.assertEqual(result.outcome, SupervisedAdvanceOutcome.TARGET_REACHED)
+
+    def test_target_outside_ten_to_twenty_centimetres_is_rejected(self):
+        for target in (9.9, 20.1):
+            with self.subTest(target=target):
+                with self.assertRaises(ValueError):
+                    SupervisedAdvanceLimits(0.30, target, 25.0, 5.0, timedelta(seconds=2), 0.1)
+
     def test_obstacle_during_motion_stops_before_target(self):
         backend = Backend()
         result = self.attempt([obs(60, 1), obs(24, 2)], backend)

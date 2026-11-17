@@ -41,10 +41,12 @@ def _positive(value: str) -> float:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="supervised_advance.sh",
-        description="Avance supervisado de 20 cm estimados contra una referencia ultrasónica plana.",
+        description="Avance supervisado de 10 a 20 cm estimados contra una referencia ultrasónica plana.",
     )
     parser.add_argument("--ultrasonido", required=True, type=_pins, metavar="TRIGGER:ECHO")
     parser.add_argument("--umbral-obstaculo-cm", required=True, type=_positive)
+    parser.add_argument("--progreso-objetivo-cm", type=_positive, default=10.0,
+                        help="reducción estimada de rango, entre 10 y 20 cm; por defecto 10")
     parser.add_argument("--cableado-verificado", action="store_true")
     parser.add_argument("--referencia-plana-confirmada", action="store_true")
     parser.add_argument("--zona-despejada-confirmada", action="store_true")
@@ -63,6 +65,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not all(confirmations):
         print(json.dumps({"outcome": "ERROR", "reason": "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED"}))
         return 2
+    if not 10.0 <= args.progreso_objetivo_cm <= 20.0:
+        print(json.dumps({"outcome": "ERROR", "reason": "TARGET_PROGRESS_OUT_OF_RANGE"}))
+        return 2
     clock = lambda: datetime.now(timezone.utc)
     reader = ReadOnlyHardwareSensorReader(
         RobotHatV4ReadOnlyBackend(),
@@ -70,7 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         clock=clock,
     )
     limits = SupervisedAdvanceLimits(
-        speed_fraction=0.30, target_progress_cm=20.0, minimum_obstacle_cm=args.umbral_obstaculo_cm,
+        speed_fraction=0.30, target_progress_cm=args.progreso_objetivo_cm, minimum_obstacle_cm=args.umbral_obstaculo_cm,
         initial_clearance_margin_cm=5.0, max_duration=timedelta(seconds=3), poll_interval_s=0.1,
     )
     result = execute_supervised_advance(
@@ -78,7 +83,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         now=clock, monotonic=time.monotonic, wait=time.sleep,
     )
     print(json.dumps({
-        "tool": "supervised_advance", "target_progress_cm": 20.0,
+        "tool": "supervised_advance", "target_progress_cm": args.progreso_objetivo_cm,
         "outcome": result.outcome.value, "reason": result.reason,
         "initial_distance_cm": result.initial_distance_cm,
         "final_distance_cm": result.final_distance_cm,

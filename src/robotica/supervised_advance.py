@@ -37,8 +37,8 @@ class SupervisedAdvanceLimits:
                    self.initial_clearance_margin_cm, self.poll_interval_s)
         if not all(isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(float(value)) and value > 0 for value in numbers):
             raise ValueError("los límites deben ser números finitos positivos")
-        if self.speed_fraction > 0.30 or self.target_progress_cm != 20.0:
-            raise ValueError("el ensayo admite como máximo 30 % y objetivo fijo de 20 cm")
+        if self.speed_fraction > 0.30 or not 10.0 <= self.target_progress_cm <= 20.0:
+            raise ValueError("el ensayo admite como máximo 30 % y un objetivo entre 10 y 20 cm")
         if not isinstance(self.max_duration, timedelta) or not timedelta(0) < self.max_duration <= timedelta(seconds=3):
             raise ValueError("duración máxima debe estar entre 0 y 3 s")
 
