@@ -39,8 +39,8 @@ class SupervisedAdvanceLimits:
             raise ValueError("los límites deben ser números finitos positivos")
         if self.speed_fraction > 0.30 or not 10.0 <= self.target_progress_cm <= 20.0:
             raise ValueError("el ensayo admite como máximo 30 % y un objetivo entre 10 y 20 cm")
-        if not isinstance(self.max_duration, timedelta) or not timedelta(0) < self.max_duration <= timedelta(seconds=3):
-            raise ValueError("duración máxima debe estar entre 0 y 3 s")
+        if not isinstance(self.max_duration, timedelta) or not timedelta(0) < self.max_duration <= timedelta(seconds=4):
+            raise ValueError("duración máxima debe estar entre 0 y 4 s")
 
 
 @dataclass(frozen=True)

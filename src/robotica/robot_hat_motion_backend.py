@@ -55,6 +55,22 @@ class RobotHatV4MotionBackend:
             self.stop()
             raise
 
+    def drive_turn(self, direction: str, speed_fraction: float) -> None:
+        """Solicita un giro diferencial; el llamador debe limitar su pulso."""
+        if direction not in {"LEFT", "RIGHT"}:
+            raise ValueError("direction debe ser LEFT o RIGHT")
+        if not _valid_fraction(speed_fraction):
+            raise ValueError("speed_fraction debe estar en (0, 1]")
+        try:
+            left, right = self._motors()
+            percentage = float(speed_fraction) * 100
+            turn_factor = -1 if direction == "LEFT" else 1
+            left.speed(turn_factor * self.configuration.left_forward_sign * percentage)
+            right.speed(turn_factor * self.configuration.right_forward_sign * percentage)
+        except Exception:
+            self.stop()
+            raise
+
     def stop(self) -> None:
         error: Exception | None = None
         # Bloquear antes de una orden no debe inicializar SDK, PWM ni motores.

@@ -137,7 +137,7 @@ El segundo comando no elimina la necesidad de que una persona esté junto al int
 
 ## Ensayo supervisado de 20 cm por referencia (H3/D6)
 
-El ensayo `supervised_advance.sh` no usa tiempo como medida de distancia: frente a una caja o pared plana, perpendicular y fija, compara el rango ultrasónico inicial con el actual. Solicita parada si el rango baja al umbral de obstáculo, deja de ser válido, alcanza una reducción estimada entre 10 y 20 cm o supera tres segundos sin lograrlo. La reducción de rango **no es odometría** y no acredita una distancia certificada ni una parada física independiente.
+El ensayo `supervised_advance.sh` no usa tiempo como medida de distancia: frente a una caja o pared plana, perpendicular y fija, compara el rango ultrasónico inicial con el actual. Solicita parada si el rango baja al umbral de obstáculo, deja de ser válido, alcanza una reducción estimada entre 10 y 20 cm o supera cuatro segundos sin lograrlo. La reducción de rango **no es odometría** y no acredita una distancia certificada ni una parada física independiente.
 
 Solo usar tras el ensayo H2, primero con ruedas elevadas y después en suelo seco y despejado, con una persona junto al interruptor de la HAT. La referencia debe empezar a más de `umbral + 25 cm` (por ejemplo, a más de 50 cm con umbral 25 cm):
 
@@ -149,6 +149,18 @@ sh scripts/supervised_advance.sh --ultrasonido D2:D3 --umbral-obstaculo-cm 25 \
 ```
 
 No lo presentéis como una prueba H2 ni como autorización para pista autónoma. Si devuelve `OBSTACLE_STOP`, `SENSOR_BLOCKED`, `TIMEOUT`, `ACTUATION_ERROR` o `STOP_ERROR`, se detiene el ensayo y no se reintenta sin registrar y revisar la causa.
+
+## Pulso de giro supervisado (calibración H3/D6)
+
+`supervised_turn.sh` es el paso previo a cualquier esquiva: ejecuta **un único** pulso diferencial de 10 % durante 200 ms hacia el lado solicitado y ordena parada en cualquier salida. No decide la dirección, no lee sensores, no reanuda el avance y no acredita un ángulo ni una parada física independiente. Solo se usa en suelo despejado, con una persona junto al interruptor de la HAT y registrando vídeo de cada sentido.
+
+```sh
+sh scripts/supervised_turn.sh --direccion LEFT --cableado-verificado \
+    --zona-despejada-confirmada --interruptor-hat-accesible \
+    --giro-fisico-supervisado --entiendo-limites-d6
+```
+
+El resultado `COMPLETED` solo acredita que se emitió el pulso y la orden lógica de parada. Antes de enlazarlo con `obstacle_avoidance.py`, hay que repetir `LEFT` y `RIGHT`, medir y documentar el giro observado, y leer de nuevo el ultrasonido tras cada pulso.
 
 ## Decisión de giro ante obstáculo (preparación H3)
 

@@ -93,6 +93,11 @@ class SupervisedAdvanceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     SupervisedAdvanceLimits(0.30, target, 25.0, 5.0, timedelta(seconds=2), 0.1)
 
+    def test_four_second_limit_is_allowed_but_above_is_rejected(self):
+        SupervisedAdvanceLimits(0.30, 20.0, 25.0, 5.0, timedelta(seconds=4), 0.1)
+        with self.assertRaises(ValueError):
+            SupervisedAdvanceLimits(0.30, 20.0, 25.0, 5.0, timedelta(seconds=4.1), 0.1)
+
     def test_obstacle_during_motion_stops_before_target(self):
         backend = Backend()
         result = self.attempt([obs(60, 1), obs(24, 2)], backend)

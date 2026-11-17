@@ -48,6 +48,33 @@ class RobotHatMotionBackendTests(unittest.TestCase):
             ("speed", (("pwm:P12", "pin:D5"), 0)),
         ])
 
+    def test_left_turn_reverses_the_observed_forward_polarities(self):
+        events: list[tuple[str, object]] = []
+
+        class FakeMotor:
+            def __init__(self, pwm, pin):
+                self.label = (pwm, pin)
+
+            def speed(self, value):
+                events.append(("speed", (self.label, value)))
+
+        sdk = types.SimpleNamespace(
+            Motor=FakeMotor,
+            PWM=lambda channel: f"pwm:{channel}",
+            Pin=lambda pin: f"pin:{pin}",
+        )
+        backend = RobotHatV4MotionBackend(sdk_loader=lambda: sdk)
+
+        backend.drive_turn("LEFT", 0.10)
+        backend.stop()
+
+        self.assertEqual(events, [
+            ("speed", (("pwm:P13", "pin:D4"), 10.0)),
+            ("speed", (("pwm:P12", "pin:D5"), -10.0)),
+            ("speed", (("pwm:P13", "pin:D4"), 0)),
+            ("speed", (("pwm:P12", "pin:D5"), 0)),
+        ])
+
     def test_stop_attempts_both_channels_after_first_failure(self):
         events: list[tuple[str, object]] = []
 

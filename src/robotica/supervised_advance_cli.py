@@ -76,7 +76,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     limits = SupervisedAdvanceLimits(
         speed_fraction=0.30, target_progress_cm=args.progreso_objetivo_cm, minimum_obstacle_cm=args.umbral_obstaculo_cm,
-        initial_clearance_margin_cm=5.0, max_duration=timedelta(seconds=3), poll_interval_s=0.1,
+        initial_clearance_margin_cm=5.0, max_duration=timedelta(seconds=4), poll_interval_s=0.1,
     )
     result = execute_supervised_advance(
         reader=reader, backend=RobotHatV4MotionBackend(), limits=limits,
