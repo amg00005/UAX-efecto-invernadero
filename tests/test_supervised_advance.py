@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import unittest
+
+from robotica.contracts import ObservationQuality, SensorObservation
+from robotica.supervised_advance import (
+    SupervisedAdvanceLimits,
+    SupervisedAdvanceOutcome,
+    execute_supervised_advance,
+)
+
+
+NOW = datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc)
+
+
+class Reader:
+    def __init__(self, values):
+        self.values = iter(values)
+
+    def read(self, sensor_id):
+        return next(self.values)
+
+
+class Backend:
+    def __init__(self, fail=False):
+        self.fail, self.drives, self.stops = fail, [], 0
+
+    def drive_forward(self, speed):
+        self.drives.append(speed)
+        if self.fail:
+            raise RuntimeError("motor")
+
+    def stop(self):
+        self.stops += 1
+
+
+def obs(value, sequence, *, quality=ObservationQuality.VALID):
+    return SensorObservation("ultrasonic_front", value if quality is ObservationQuality.VALID else None,
+                             "cm", NOW, quality, None if quality is ObservationQuality.VALID else "TEST", sequence)
+
+
+class SupervisedAdvanceTests(unittest.TestCase):
+    def attempt(self, readings, backend=None, **overrides):
+        elapsed = [0.0]
+        limits = SupervisedAdvanceLimits(
+            speed_fraction=0.30, target_progress_cm=20.0, minimum_obstacle_cm=25.0,
+            initial_clearance_margin_cm=5.0, max_duration=timedelta(seconds=2), poll_interval_s=0.1,
+        )
+        options = dict(
+            reader=Reader(readings), backend=backend or Backend(), limits=limits,
+            now=lambda: NOW, monotonic=lambda: elapsed[0], wait=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+        )
+        options.update(overrides)
+        return execute_supervised_advance(**options)
+
+    def test_target_is_reached_from_ultrasonic_reference_then_stopped(self):
+        backend = Backend()
+        result = self.attempt([obs(60, 1), obs(52, 2), obs(40, 3)], backend)
+        self.assertEqual(result.outcome, SupervisedAdvanceOutcome.TARGET_REACHED)
+        self.assertEqual((backend.drives, backend.stops), ([0.30], 1))
+        self.assertEqual(result.estimated_progress_cm, 20.0)
+
+    def test_obstacle_during_motion_stops_before_target(self):
+        backend = Backend()
+        result = self.attempt([obs(60, 1), obs(24, 2)], backend)
+        self.assertEqual(result.outcome, SupervisedAdvanceOutcome.OBSTACLE_STOP)
+        self.assertEqual((backend.drives, backend.stops), ([0.30], 1))
+
+    def test_invalid_reading_during_motion_stops(self):
+        backend = Backend()
+        result = self.attempt([obs(60, 1), obs(None, 2, quality=ObservationQuality.INVALID)], backend)
+        self.assertEqual(result.outcome, SupervisedAdvanceOutcome.SENSOR_BLOCKED)
+        self.assertEqual(backend.stops, 1)
+
+    def test_timeout_stops_when_reference_does_not_change(self):
+        backend = Backend()
+        result = self.attempt([obs(60, index) for index in range(1, 30)], backend)
+        self.assertEqual(result.outcome, SupervisedAdvanceOutcome.TIMEOUT)
+        self.assertEqual(backend.stops, 1)
+
+    def test_insufficient_initial_clearance_never_drives(self):
+        backend = Backend()
+        result = self.attempt([obs(49, 1)], backend)
+        self.assertEqual(result.outcome, SupervisedAdvanceOutcome.PRECHECK_BLOCKED)
+        self.assertEqual(backend.drives, [])
+        self.assertEqual(backend.stops, 1)
+
+    def test_motor_error_still_requests_stop(self):
+        backend = Backend(fail=True)
+        result = self.attempt([obs(60, 1)], backend)
+        self.assertEqual(result.outcome, SupervisedAdvanceOutcome.ACTUATION_ERROR)
+        self.assertEqual(backend.stops, 1)
