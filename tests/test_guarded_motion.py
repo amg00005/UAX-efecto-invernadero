@@ -79,6 +79,16 @@ class GuardedMotionTests(unittest.TestCase):
         self.assertEqual(backend.speeds, [0.30])
         self.assertEqual(backend.stop_calls, 1)
 
+    def test_observation_created_immediately_after_captured_now_is_not_rejected_as_future(self):
+        backend = RecordingBackend()
+        just_read = SensorObservation(
+            "ultrasonic_front", 80.0, "cm", NOW + timedelta(milliseconds=20),
+            ObservationQuality.VALID, sequence=1,
+        )
+        result = self.attempt(StaticReader(just_read), backend)
+        self.assertEqual(result.outcome, GuardedMotionOutcome.COMPLETED)
+        self.assertEqual(backend.speeds, [0.30])
+
     def test_invalid_or_near_observation_never_drives_and_stops(self):
         cases = (
             StaticReader(self.observation(quality=ObservationQuality.INVALID)),

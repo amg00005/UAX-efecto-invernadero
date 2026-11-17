@@ -101,9 +101,20 @@ def execute_guarded_forward_pulse(
             return _result(GuardedMotionOutcome.BLOCKED, "INVALID_WAIT", now)
 
         observation = reader.read("ultrasonic_front")
+        # ``now`` se captura antes de ``reader.read`` por la API original. En
+        # hardware, la observación puede llevar unos milisegundos posteriores;
+        # evaluarla contra aquella hora previa la convertiría falsamente en
+        # futura. Solo se adelanta la referencia hasta la propia observación
+        # dentro de la misma ventana de antigüedad; un salto grande conserva el
+        # bloqueo fail-closed.
+        evaluation_now = now
+        if observation.observed_at > now:
+            if observation.observed_at - now > max_observation_age:
+                return _result(GuardedMotionOutcome.BLOCKED, "SAFETY_BLOCKED", now)
+            evaluation_now = observation.observed_at
         obstacle_cm, obstacle_age_s = ultrasonic_inputs_from_observation(
             observation,
-            now=now,
+            now=evaluation_now,
             max_age=max_observation_age,
             previous_sequence=previous_ultrasonic_sequence,
         )
