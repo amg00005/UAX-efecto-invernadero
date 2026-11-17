@@ -54,10 +54,18 @@ class SupervisedAdvanceResult:
 
 def _distance(reader: SensorReader, now: datetime, *, previous_sequence: int | None) -> tuple[float, int] | None:
     observation = reader.read(ULTRASONIC_FRONT)
+    # La lectura se crea dentro de esta función: puede ser unos milisegundos
+    # posterior a ``now``. Se acepta únicamente dentro de la ventana de
+    # antigüedad, igual que el pulso protegido; un salto grande sigue fallando.
+    evaluation_now = now
+    if observation.observed_at > now:
+        if observation.observed_at - now > timedelta(seconds=1):
+            return None
+        evaluation_now = observation.observed_at
     if (observation.sensor_id != ULTRASONIC_FRONT or observation.unit != "cm" or
             observation.quality is not ObservationQuality.VALID or observation.value is None or
             not isfinite(float(observation.value)) or float(observation.value) <= 0 or
-            not observation.is_fresh(max_age=timedelta(seconds=1), now=now) or
+            not observation.is_fresh(max_age=timedelta(seconds=1), now=evaluation_now) or
             not isinstance(observation.sequence, int) or observation.sequence <= 0 or
             (previous_sequence is not None and observation.sequence <= previous_sequence)):
         return None

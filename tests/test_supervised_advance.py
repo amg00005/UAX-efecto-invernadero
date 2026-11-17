@@ -76,6 +76,17 @@ class SupervisedAdvanceTests(unittest.TestCase):
         )
         self.assertEqual(result.outcome, SupervisedAdvanceOutcome.TARGET_REACHED)
 
+    def test_initial_read_created_immediately_after_now_is_accepted(self):
+        backend = Backend()
+        elapsed = [0.0]
+        just_read = SensorObservation("ultrasonic_front", 50.0, "cm", NOW + timedelta(milliseconds=20), ObservationQuality.VALID, sequence=1)
+        result = execute_supervised_advance(
+            reader=Reader([just_read, obs(40, 2)]), backend=backend,
+            limits=SupervisedAdvanceLimits(0.30, 10.0, 25.0, 5.0, timedelta(seconds=2), 0.1),
+            now=lambda: NOW, monotonic=lambda: elapsed[0], wait=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+        )
+        self.assertEqual(result.outcome, SupervisedAdvanceOutcome.TARGET_REACHED)
+
     def test_target_outside_ten_to_twenty_centimetres_is_rejected(self):
         for target in (9.9, 20.1):
             with self.subTest(target=target):
