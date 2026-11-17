@@ -89,16 +89,16 @@ Si la cámara no se detecta, antes de cambiar configuración revisar cable, cone
 
 La vigilancia solo funciona mientras se ejecuta: **no para otros procesos ni corta la alimentación**, y no mide batería, HAT ni motores. El intervalo es orientativo: las consultas consecutivas también consumen tiempo. La persona responsable debe observarla e interrumpir el ensayo y aplicar el procedimiento físico aprobado si aparece una alarma o desaparece la vigilancia. El SoC incorpora sus propios mecanismos de reducción de frecuencia; eso no valida la refrigeración del conjunto. Fuente: [Raspberry Pi: control térmico](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#frequency-management-and-thermal-control).
 
-## Ensayos físicos pendientes
+## Ensayos físicos posteriores (H3/D6)
 
 Son objetivos para definir con el docente y el equipo, no instrucciones para ejecutar una prueba energizada.
 
 | Objetivo | Procedimiento aprobado | Mecanismo físico | Resultado |
 | --- | --- | --- | --- |
-| Inventario: cámara y cable, batería, cargador, fuente de la Pi, refrigeración, SKU de la HAT | Ninguno | No aplica | PENDIENTE |
-| Alimentación y conexiones comprobadas antes de energizar | Ninguno | Manual de la revisión real sin contrastar | PENDIENTE |
+| Inventario: cámara y cable, batería, cargador, fuente de la Pi, refrigeración, SKU de la HAT | Inventario y fotografías reales registrados en el repositorio de clase | No aplica | H2: registrado; el mapa eléctrico detallado se amplía en H3/D6 |
+| Alimentación y conexiones comprobadas antes de energizar | En P01 se usó batería/HAT como única vía y supervisión presencial; la fuente USB-C de 27 W está identificada | Compatibilidad de carga y mapa eléctrico completo no se infieren | H2: registrado; caracterización avanzada en H3/D6 |
 | Comportamiento de la HAT al recibir energía, al reiniciarse y si Python muere; creación de `Picarx()` | Ninguno | Ninguno | PENDIENTE |
-| Batería y cargador: identificación y procedimiento de carga | Ninguno | Ninguno | PENDIENTE |
+| Batería y cargador: identificación y procedimiento de carga | Etiqueta de batería Li-ion 7,4 V 2000 mAh y fuente Pi 27 W fotografiadas | Procedimiento de carga compatible no se deduce de las fotos | H2: identificación registrada; carga compatible se definirá para H3/D6 |
 | Leer un sensor con referencias conocidas y controlar un actuador limitado en banco (H2) | Lecturas reales A0–A2 y ultrasonido; giro limitado de cada motor trasero y de ambos con ruedas elevadas el 2026-11-17 | Parada lógica `speed(0)` en `finally`; no es un corte físico | H2: registrado en `docs/pruebas.md`; repetición controlada y frenado pasan a H3/D6 |
 | Parada local física independiente de Python, red y web, con su rearme | Interruptor físico accesible de la HAT durante P01, con supervisión presencial | No se midieron corte bajo carga ni rearme | H2: mecanismo local documentado; validación ampliada pasa a H3/D6 |
 | Caducidad independiente: proceso detenido o congelado, renovación bloqueada y renovación mantenida con el control congelado | Ninguno | No existe | PENDIENTE |
