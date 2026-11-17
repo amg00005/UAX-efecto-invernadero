@@ -23,8 +23,8 @@ class Reader:
 
 
 class Backend:
-    def __init__(self, fail=False):
-        self.fail, self.drives, self.stops = fail, [], 0
+    def __init__(self, fail=False, stop_fail=False):
+        self.fail, self.stop_fail, self.drives, self.stops = fail, stop_fail, [], 0
 
     def drive_forward(self, speed):
         self.drives.append(speed)
@@ -33,6 +33,8 @@ class Backend:
 
     def stop(self):
         self.stops += 1
+        if self.stop_fail:
+            raise RuntimeError("stop")
 
 
 def obs(value, sequence, *, quality=ObservationQuality.VALID):
@@ -73,6 +75,22 @@ class SupervisedAdvanceTests(unittest.TestCase):
         self.assertEqual(result.outcome, SupervisedAdvanceOutcome.SENSOR_BLOCKED)
         self.assertEqual(backend.stops, 1)
 
+    def test_repeated_sequence_during_motion_blocks_as_frozen_sensor(self):
+        backend = Backend()
+        result = self.attempt([obs(60, 1), obs(58, 1)], backend)
+        self.assertEqual(result.outcome, SupervisedAdvanceOutcome.SENSOR_BLOCKED)
+        self.assertEqual(backend.stops, 1)
+
+    def test_stale_or_wrong_source_reading_during_motion_blocks(self):
+        stale = SensorObservation("ultrasonic_front", 58.0, "cm", NOW - timedelta(seconds=2), ObservationQuality.VALID, sequence=2)
+        wrong_source = SensorObservation("grayscale_left", 58.0, "cm", NOW, ObservationQuality.VALID, sequence=2)
+        for reading in (stale, wrong_source):
+            with self.subTest(reading=reading):
+                backend = Backend()
+                result = self.attempt([obs(60, 1), reading], backend)
+                self.assertEqual(result.outcome, SupervisedAdvanceOutcome.SENSOR_BLOCKED)
+                self.assertEqual(backend.stops, 1)
+
     def test_timeout_stops_when_reference_does_not_change(self):
         backend = Backend()
         result = self.attempt([obs(60, index) for index in range(1, 30)], backend)
@@ -91,3 +109,8 @@ class SupervisedAdvanceTests(unittest.TestCase):
         result = self.attempt([obs(60, 1)], backend)
         self.assertEqual(result.outcome, SupervisedAdvanceOutcome.ACTUATION_ERROR)
         self.assertEqual(backend.stops, 1)
+
+    def test_stop_error_overrides_result(self):
+        backend = Backend(stop_fail=True)
+        result = self.attempt([obs(60, 1), obs(40, 2)], backend)
+        self.assertEqual(result.outcome, SupervisedAdvanceOutcome.STOP_ERROR)

@@ -176,6 +176,8 @@ Sus pruebas (`tests/test_camera_validation.py`) se ejecutan con el resto mediant
 
 `src/robotica/external_report.py` prepara para H3 la consulta multimodal que exige el reto y comprueba la respuesta. **No envía nada:** no abre conexiones, no elige proveedor y no lee credenciales. Según la arquitectura, el cliente que haga la llamada HTTPS sigue desactivado hasta que el equipo apruebe la salida de datos y haya credenciales del docente.
 
+Antes de usar ese constructor desde un flujo de misión, `inspection_evidence.py` exige un `MissionStatus` en `SAFE_STOPPED`; con `ACTIVE` o `IDLE` devuelve `MISSION_NOT_LOGICALLY_STOPPED` sin preparar informe. Esta puerta es lógica: no demuestra inmovilidad, corte físico ni seguridad de la zona, y tampoco activa la red.
+
 **`build_report_request(foto, distance=..., mission_state=..., local_decision=..., local_confidence=..., station_id=..., now=..., max_distance_age=...)`** devuelve la solicitud o el motivo por el que no debe enviarse. Exige:
 
 1. Una foto que pase `validate_camera_image`, de 5 MB como máximo (configurable con `max_image_bytes`).

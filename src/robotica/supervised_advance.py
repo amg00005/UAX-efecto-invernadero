@@ -52,14 +52,16 @@ class SupervisedAdvanceResult:
     estimated_progress_cm: float | None
 
 
-def _distance(reader: SensorReader, now: datetime) -> float | None:
+def _distance(reader: SensorReader, now: datetime, *, previous_sequence: int | None) -> tuple[float, int] | None:
     observation = reader.read(ULTRASONIC_FRONT)
     if (observation.sensor_id != ULTRASONIC_FRONT or observation.unit != "cm" or
             observation.quality is not ObservationQuality.VALID or observation.value is None or
             not isfinite(float(observation.value)) or float(observation.value) <= 0 or
-            not observation.is_fresh(max_age=timedelta(seconds=1), now=now)):
+            not observation.is_fresh(max_age=timedelta(seconds=1), now=now) or
+            not isinstance(observation.sequence, int) or observation.sequence <= 0 or
+            (previous_sequence is not None and observation.sequence <= previous_sequence)):
         return None
-    return float(observation.value)
+    return float(observation.value), observation.sequence
 
 
 def execute_supervised_advance(
@@ -73,17 +75,20 @@ def execute_supervised_advance(
     """
     initial = final = None
     try:
-        initial = _distance(reader, now())
+        initial_reading = _distance(reader, now(), previous_sequence=None)
+        initial = initial_reading[0] if initial_reading is not None else None
         required = limits.minimum_obstacle_cm + limits.target_progress_cm + limits.initial_clearance_margin_cm
         if initial is None or initial <= required:
             return SupervisedAdvanceResult(SupervisedAdvanceOutcome.PRECHECK_BLOCKED, "INITIAL_REFERENCE_UNSAFE", initial, None, None)
+        previous_sequence = initial_reading[1]
         start = monotonic()
         backend.drive_forward(limits.speed_fraction)
         while monotonic() - start < limits.max_duration.total_seconds():
             wait(limits.poll_interval_s)
-            final = _distance(reader, now())
-            if final is None:
+            reading = _distance(reader, now(), previous_sequence=previous_sequence)
+            if reading is None:
                 return SupervisedAdvanceResult(SupervisedAdvanceOutcome.SENSOR_BLOCKED, "ULTRASONIC_INVALID", initial, None, None)
+            final, previous_sequence = reading
             progress = initial - final
             if final <= limits.minimum_obstacle_cm:
                 return SupervisedAdvanceResult(SupervisedAdvanceOutcome.OBSTACLE_STOP, "OBSTACLE_THRESHOLD", initial, final, progress)
