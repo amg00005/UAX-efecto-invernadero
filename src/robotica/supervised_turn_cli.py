@@ -19,6 +19,10 @@ def _parser() -> argparse.ArgumentParser:
         description="Pulso breve y supervisado para calibrar un giro; no decide ni esquiva automáticamente.",
     )
     parser.add_argument("--direccion", required=True, choices=("LEFT", "RIGHT"))
+    parser.add_argument("--velocidad-fraccion", type=float, choices=(0.10, 0.15), default=0.10,
+                        help="solo 0.10 o 0.15 durante la calibración; por defecto 0.10")
+    parser.add_argument("--duracion-ms", type=int, choices=(100, 200, 300), default=200,
+                        help="solo 100, 200 o 300 ms durante la calibración; por defecto 200")
     parser.add_argument("--cableado-verificado", action="store_true")
     parser.add_argument("--zona-despejada-confirmada", action="store_true")
     parser.add_argument("--interruptor-hat-accesible", action="store_true")
@@ -39,11 +43,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     result = execute_supervised_turn(
         backend=RobotHatV4MotionBackend(), direction=args.direccion,
-        limits=SupervisedTurnLimits(0.10, timedelta(milliseconds=200)), wait=time.sleep,
+        limits=SupervisedTurnLimits(args.velocidad_fraccion, timedelta(milliseconds=args.duracion_ms)), wait=time.sleep,
     )
     print(json.dumps({
         "tool": "supervised_turn", "direction": result.direction,
-        "speed_fraction": 0.10, "duration_ms": 200,
+        "speed_fraction": args.velocidad_fraccion, "duration_ms": args.duracion_ms,
         "outcome": result.outcome.value, "reason": result.reason,
         "notice": "Pulso de calibración; no acredita ángulo, esquiva autónoma ni corte físico.",
     }, ensure_ascii=False))

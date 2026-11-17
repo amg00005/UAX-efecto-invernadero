@@ -20,11 +20,12 @@ class SupervisedTurnCliTests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue())["reason"], "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED")
         backend.assert_not_called()
 
-    def test_confirmed_turn_uses_fixed_low_pulse(self):
+    def test_confirmed_turn_uses_an_explicit_bounded_calibration_pulse(self):
         output = io.StringIO()
         result = SupervisedTurnResult(SupervisedTurnOutcome.COMPLETED, "PULSE_COMPLETED", "RIGHT")
         args = [
-            "--direccion", "RIGHT", "--cableado-verificado", "--zona-despejada-confirmada",
+            "--direccion", "RIGHT", "--velocidad-fraccion", "0.15", "--duracion-ms", "300",
+            "--cableado-verificado", "--zona-despejada-confirmada",
             "--interruptor-hat-accesible", "--giro-fisico-supervisado", "--entiendo-limites-d6",
         ]
         with patch.object(supervised_turn_cli, "execute_supervised_turn", return_value=result) as execute:
@@ -32,6 +33,6 @@ class SupervisedTurnCliTests(unittest.TestCase):
                 code = supervised_turn_cli.main(args)
         self.assertEqual(code, 0)
         self.assertEqual(execute.call_args.kwargs["direction"], "RIGHT")
-        self.assertEqual(execute.call_args.kwargs["limits"].speed_fraction, 0.10)
-        self.assertEqual(execute.call_args.kwargs["limits"].duration.total_seconds(), 0.2)
+        self.assertEqual(execute.call_args.kwargs["limits"].speed_fraction, 0.15)
+        self.assertEqual(execute.call_args.kwargs["limits"].duration.total_seconds(), 0.3)
 
