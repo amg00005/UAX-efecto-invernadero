@@ -116,6 +116,25 @@ La sonda no importa `robot_hat` hasta la primera lectura de un canal verificado.
 
 Sus pruebas (`tests/test_sensor_probe.py`) usan un SDK falso que falla si se pide `Picarx`, `PWM`, `Servo` o `Motor`, y no requieren la Pi.
 
+## Demostración H2 en un solo flujo
+
+`scripts/h2_demo.sh` encadena la sonda de los cuatro sensores y la guardia de avance. Primero exige que todas las lecturas solicitadas sean `VALID`; si una falla, termina con `SENSOR_BLOCKED` y no crea el backend de motores. Si la sonda pasa, la guardia vuelve a medir el ultrasonido justo antes del posible pulso. Por defecto no hay movimiento: el segundo paso solo comprueba la guardia.
+
+```sh
+# Lectura completa y comprobación de guardia, sin pulso físico.
+sh scripts/h2_demo.sh --ultrasonido D2:D3 \
+    --gris-izquierdo A0 --gris-central A1 --gris-derecho A2 \
+    --cableado-verificado --umbral-obstaculo-cm 25 --enlace-local-confirmado
+
+# Añade el único pulso limitado (30 %, 300 ms) tras preparar la zona y la supervisión.
+sh scripts/h2_demo.sh --ultrasonido D2:D3 \
+    --gris-izquierdo A0 --gris-central A1 --gris-derecho A2 \
+    --cableado-verificado --umbral-obstaculo-cm 25 --enlace-local-confirmado \
+    --pulso-fisico --entiendo-limites-d5
+```
+
+El segundo comando no elimina la necesidad de que una persona esté junto al interruptor de la HAT. No acredita corte bajo carga, rearme, watchdog, frenado ni inmovilidad; esas verificaciones siguen en H3/D6.
+
 ## Validar una foto guardada
 
 `validate_camera_image` (en `src/robotica/camera_validation.py`) revisa un archivo ya guardado, por ejemplo el que deja `check_capture.sh`, antes de usarlo en el expediente de una planta. Solo lee los bytes del archivo, con la biblioteca estándar, así que se prueba en cualquier ordenador, sin la Pi ni la cámara. Comprueba, en este orden:
