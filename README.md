@@ -149,6 +149,12 @@ sh scripts/supervised_advance.sh --ultrasonido D2:D3 --umbral-obstaculo-cm 25 \
 
 No lo presentéis como una prueba H2 ni como autorización para pista autónoma. Si devuelve `OBSTACLE_STOP`, `SENSOR_BLOCKED`, `TIMEOUT`, `ACTUATION_ERROR` o `STOP_ERROR`, se detiene el ensayo y no se reintenta sin registrar y revisar la causa.
 
+## Decisión de giro ante obstáculo (preparación H3)
+
+`obstacle_avoidance.py` es una política pura para una exploración futura de **un mismo** ultrasonido orientado sucesivamente a izquierda, frente y derecha. No inventa sensores laterales, no lee la HAT ni gira motores. Con las tres lecturas recientes, válidas, en centímetros y de secuencia distinta, propone `ADVANCE`, `TURN_LEFT`, `TURN_RIGHT` o `STOP`.
+
+Ante una lectura inválida, antigua o congelada, dos laterales bloqueados o una diferencia insuficiente entre ambos lados, propone `STOP`. Una futura capa física deberá calibrar el giro diferencial, ejecutar solo pulsos limitados y volver a explorar después de cada giro; ninguna decisión de esta política reanuda el coche automáticamente.
+
 ## Validar una foto guardada
 
 `validate_camera_image` (en `src/robotica/camera_validation.py`) revisa un archivo ya guardado, por ejemplo el que deja `check_capture.sh`, antes de usarlo en el expediente de una planta. Solo lee los bytes del archivo, con la biblioteca estándar, así que se prueba en cualquier ordenador, sin la Pi ni la cámara. Comprueba, en este orden:
