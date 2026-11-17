@@ -44,6 +44,14 @@ El avance físico sigue las puertas D0–D6 documentadas en la [arquitectura del
 - `app.py`: muestra información del entorno Python; no controla el robot.
 - `pyproject.toml` y `.github/workflows/tests.yml`: Python 3.11 o superior, solo biblioteca estándar; la CI prueba 3.11 y 3.13 sin hardware.
 
+## Movimiento protegido preparado
+
+`guarded_motion.py` prepara una única orden de avance con guardia *fail-closed*: solo invoca el backend cuando el ultrasonido frontal es válido, reciente, nuevo y está por encima del umbral; también bloquea con parada lógica, enlace no disponible, límites incorrectos o cualquier error de lectura. Siempre solicita `stop()` al salir.
+
+`robot_hat_motion_backend.py` es el adaptador opt-in para la HAT V4. No importa `robot_hat` ni crea PWM o motores al importar o construirlo. La configuración observada en la sesión del 17 de noviembre es izquierda `P13/D4` con polaridad `-1` y derecha `P12/D5` con polaridad `+1` para avance. No incluye lanzador automático ni abre D5/D6: `COMPLETED` solo indica que el software terminó el pulso y solicitó velocidad cero; no acredita corte físico, watchdog independiente, inmovilidad ni misión autónoma.
+
+Las pruebas con SDK falso cubren lectura inválida, obstáculo, dato antiguo o repetido, error de SDK, límites, parada final y carga perezosa. Antes de una futura ejecución física se deberá revisar el diff, sincronizarlo con la Pi y acordar un procedimiento de banco/suelo que mantenga D5 pendiente hasta que tenga evidencia real.
+
 ## Comprobar la lógica
 
 En Windows PowerShell, desde la raíz del repositorio:
