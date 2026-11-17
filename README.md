@@ -162,6 +162,26 @@ sh scripts/supervised_turn.sh --direccion LEFT --velocidad-fraccion 0.15 --durac
 
 El resultado `COMPLETED` solo acredita que se emitió el pulso y la orden lógica de parada. Antes de enlazarlo con `obstacle_avoidance.py`, hay que repetir `LEFT` y `RIGHT`, medir y documentar el giro observado, y leer de nuevo el ultrasonido tras cada pulso.
 
+## Parada solicitada desde terminal (demostración supervisada)
+
+`controlled_drive.sh` permite demostrar una parada solicitada desde una segunda terminal, pero **nunca** deja una marcha indefinida: limita el avance a 10 % o 15 %, vigila como máximo cinco segundos y ordena `stop()` tanto al recibir la solicitud como al agotar ese límite. El interruptor físico de la HAT debe seguir accesible.
+
+En una primera terminal, con la zona despejada y el robot vigilado:
+
+```sh
+sh scripts/controlled_drive.sh run --session demo-stop --velocidad-fraccion 0.15 \
+    --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible \
+    --avance-fisico-supervisado --entiendo-limites-d6
+```
+
+Antes de cinco segundos, desde una segunda sesión SSH:
+
+```sh
+sh scripts/controlled_drive.sh stop --session demo-stop
+```
+
+La primera terminal debe terminar con `OPERATOR_STOP`. `WATCHDOG_STOP` acredita que se agotó el límite, no que un operador activó la parada. Ninguna de las dos salidas acredita un corte físico independiente.
+
 ## Decisión de giro ante obstáculo (preparación H3)
 
 `obstacle_avoidance.py` es una política pura para una exploración futura de **un mismo** ultrasonido orientado sucesivamente a izquierda, frente y derecha. No inventa sensores laterales, no lee la HAT ni gira motores. Con las tres lecturas recientes, válidas, en centímetros y de secuencia distinta, propone `ADVANCE`, `TURN_LEFT`, `TURN_RIGHT` o `STOP`.
