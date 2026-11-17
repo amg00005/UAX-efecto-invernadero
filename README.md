@@ -40,6 +40,7 @@ El avance físico sigue las puertas D0–D6 documentadas en la [arquitectura del
 - `src/robotica/robot_hat_backend.py`: integración opt-in de Robot HAT V4 para ADC y ultrasonido, usando las APIs oficiales directas y nunca `Picarx()`. El SDK se importa y los objetos físicos se crean solo al pedir una lectura de un `SensorBinding` verificado; hasta entonces no carga `robot_hat`. No asigna A0/A1/A2 a izquierda/centro/derecha, no configura PWM y no habilita movimiento. Además de las pruebas con SDK falso, el backend se usó para lecturas reales de ADC y ultrasonido con `robot-hat 2.5.8`, registradas en el [repositorio de clase](https://github.com/EuropeanValley/robotic-and-automation-proyecto-final-group-3/blob/main/docs/pruebas.md#seguimiento-de-sensores--2026-11-12). No acredita por sí solo cableado, calibración ni actuación.
 - `src/robotica/sensor_probe.py` y `scripts/read_sensors.sh`: sonda de **solo lectura** del ultrasonido y los canales ADC de grises, construida sobre los dos módulos anteriores. Cada canal se declara a mano y no se accede a la HAT sin `--cableado-verificado`. Cada lectura sale `VALID`, `INVALID` o `UNKNOWN` con su motivo, en texto o JSON. Nunca crea `Picarx()`, PWM, servos ni motores. Probada con un SDK falso; pendiente de probar en la Pi. Detalle en [leer los sensores](#leer-los-sensores).
 - `src/robotica/thermal_watch.py` y `scripts/watch_temperature.sh`: supervisión temporal del SoC y avisos del firmware; no corta alimentación ni detiene otros programas. Ejecutada durante 30 s en la Pi el 17 nov, con SoC entre 41,1 y 42,2 °C y `throttled=0x0`.
+- `src/robotica/terminal_drive.py`, `src/robotica/terminal_drive_cli.py` y `scripts/terminal_drive.sh`: demostración del vídeo de H2 en una sola terminal (lectura del ultrasonido, avance de hasta 15 s parado con Ctrl+C y recorrido temporizado). Siempre ordena velocidad cero al terminar cada fase; es una parada lógica, no un corte físico. Probada con SDK falso, incluida una prueba que envía una señal SIGINT real (solo en Linux); **pendiente de ejecutar en el robot**. Detalle en [vídeo H2](#vídeo-h2-lectura-avance-parado-con-ctrlc-y-recorrido-una-sola-terminal).
 - `tests/`: pruebas automáticas con entradas controladas. Comprueban el software, no el robot.
 - `scripts/test.sh`: ejecuta solo las pruebas automáticas en Linux o en la Pi. El diagnóstico `preflight.sh` se ejecuta por separado.
 - `PRUEBAS_REALES.md`: decisiones pendientes antes de encender y objetivos de las pruebas en la Raspberry. Los resultados se registran en el repositorio de clase.
@@ -181,6 +182,28 @@ sh scripts/controlled_drive.sh stop --session demo-stop
 ```
 
 La primera terminal debe terminar con `OPERATOR_STOP`. `WATCHDOG_STOP` acredita que se agotó el límite, no que un operador activó la parada. Ninguna de las dos salidas acredita un corte físico independiente.
+
+## Vídeo H2: lectura, avance parado con Ctrl+C y recorrido (una sola terminal)
+
+`terminal_drive.sh` encadena las tres acciones del vídeo de H2 en una única terminal:
+
+1. **Lectura:** muestra varias lecturas del ultrasonido en centímetros.
+2. **Avance con parada controlada:** tras pulsar Enter, avanza como máximo 15 s mostrando la distancia. Ctrl+C lo para. También para si hay un obstáculo dentro del umbral, si pasan más de 0,6 s o tres lecturas seguidas sin dato válido del ultrasonido, o si se cumplen los 15 s.
+3. **Recorrido:** sin pulsar nada, tras una cuenta atrás visible de 3 s, avanza `--recorrido-s` segundos y para solo. Ctrl+C durante la cuenta atrás cancela el recorrido; durante el recorrido, lo para. Se ejecuta aunque la fase 2 haya parado por obstáculo, sensor o tiempo; no se ejecuta si falló la orden de parada o llegó `SIGTERM`/`SIGHUP` (por ejemplo, si se cae el SSH).
+
+No arranca si la primera lectura no es válida o ya hay un obstáculo dentro del umbral. La velocidad por defecto es 30 %: es la menor que venció la carga en suelo el 17-11-2026 (al 10 % no se movió). Solo admite 20 %, 25 % y 30 %.
+
+Con la zona despejada, el robot vigilado y el interruptor de la HAT al alcance:
+
+```sh
+sh scripts/terminal_drive.sh --ultrasonido D2:D3 --umbral-obstaculo-cm 25 --recorrido-s 3 \
+    --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible \
+    --avance-fisico-supervisado
+```
+
+Ctrl+C durante el movimiento no cierra el programa: activa una bandera que el bucle revisa tras cada espera de 0,1 s o lectura en curso, y después ordena velocidad cero (`speed(0)`). **Pulsar Ctrl+C una sola vez:** un segundo Ctrl+C durante la cuenta atrás cancela el recorrido (código 130, también con velocidad cero). Al final se imprime un resumen JSON; la salida esperada es `OPERATOR_STOP` en el avance y `TIME_LIMIT` en el recorrido (código 0). Si la orden de velocidad cero falla, el programa muestra `USAR EL INTERRUPTOR DE LA HAT`.
+
+Es una **parada lógica** desde Python, sin vigilante independiente. Si Python se congela o la Pi pierde el control, la HAT puede mantener la última orden: la parada física es el interruptor de la HAT. Las distancias recorridas no están medidas; el umbral de obstáculo (mínimo 10 cm) no es una distancia de frenado comprobada.
 
 ## Decisión de giro ante obstáculo (preparación H3)
 
