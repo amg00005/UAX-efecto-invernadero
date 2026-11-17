@@ -18,8 +18,8 @@ class RobotHatMotionBackendTests(unittest.TestCase):
 
         backend = RobotHatV4MotionBackend(sdk_loader=loader)
         self.assertEqual(imports, [])
-        self.assertEqual(backend.configuration.left_pwm, "P13")
-        self.assertEqual(backend.configuration.right_pwm, "P12")
+        self.assertEqual(backend.configuration.left_pwm, "P12")
+        self.assertEqual(backend.configuration.right_pwm, "P13")
 
     def test_forward_uses_observed_channels_and_polarities(self):
         events: list[tuple[str, object]] = []
@@ -42,10 +42,10 @@ class RobotHatMotionBackendTests(unittest.TestCase):
         backend.stop()
 
         self.assertEqual(events, [
-            ("speed", (("pwm:P13", "pin:D4"), -30.0)),
             ("speed", (("pwm:P12", "pin:D5"), 30.0)),
-            ("speed", (("pwm:P13", "pin:D4"), 0)),
+            ("speed", (("pwm:P13", "pin:D4"), -30.0)),
             ("speed", (("pwm:P12", "pin:D5"), 0)),
+            ("speed", (("pwm:P13", "pin:D4"), 0)),
         ])
 
     def test_left_turn_reverses_the_observed_forward_polarities(self):
@@ -69,10 +69,34 @@ class RobotHatMotionBackendTests(unittest.TestCase):
         backend.stop()
 
         self.assertEqual(events, [
-            ("speed", (("pwm:P13", "pin:D4"), 10.0)),
             ("speed", (("pwm:P12", "pin:D5"), -10.0)),
-            ("speed", (("pwm:P13", "pin:D4"), 0)),
+            ("speed", (("pwm:P13", "pin:D4"), -10.0)),
             ("speed", (("pwm:P12", "pin:D5"), 0)),
+            ("speed", (("pwm:P13", "pin:D4"), 0)),
+        ])
+
+    def test_right_turn_moves_left_forward_and_right_backward(self):
+        events: list[tuple[str, object]] = []
+
+        class FakeMotor:
+            def __init__(self, pwm, pin):
+                self.label = (pwm, pin)
+
+            def speed(self, value):
+                events.append(("speed", (self.label, value)))
+
+        sdk = types.SimpleNamespace(
+            Motor=FakeMotor,
+            PWM=lambda channel: f"pwm:{channel}",
+            Pin=lambda pin: f"pin:{pin}",
+        )
+        backend = RobotHatV4MotionBackend(sdk_loader=lambda: sdk)
+
+        backend.drive_turn("RIGHT", 0.10)
+
+        self.assertEqual(events, [
+            ("speed", (("pwm:P12", "pin:D5"), 10.0)),
+            ("speed", (("pwm:P13", "pin:D4"), 10.0)),
         ])
 
     def test_stop_attempts_both_channels_after_first_failure(self):

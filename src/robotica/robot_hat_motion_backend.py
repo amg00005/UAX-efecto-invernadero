@@ -17,12 +17,12 @@ from typing import Any
 
 @dataclass(frozen=True)
 class RobotHatV4MotionConfiguration:
-    left_pwm: str = "P13"
-    left_direction_pin: str = "D4"
-    left_forward_sign: int = -1
-    right_pwm: str = "P12"
-    right_direction_pin: str = "D5"
-    right_forward_sign: int = 1
+    left_pwm: str = "P12"
+    left_direction_pin: str = "D5"
+    left_forward_sign: int = 1
+    right_pwm: str = "P13"
+    right_direction_pin: str = "D4"
+    right_forward_sign: int = -1
 
     def __post_init__(self) -> None:
         if self.left_forward_sign not in {-1, 1} or self.right_forward_sign not in {-1, 1}:
@@ -64,9 +64,9 @@ class RobotHatV4MotionBackend:
         try:
             left, right = self._motors()
             percentage = float(speed_fraction) * 100
-            turn_factor = -1 if direction == "LEFT" else 1
-            left.speed(turn_factor * self.configuration.left_forward_sign * percentage)
-            right.speed(turn_factor * self.configuration.right_forward_sign * percentage)
+            left_factor, right_factor = (-1, 1) if direction == "LEFT" else (1, -1)
+            left.speed(left_factor * self.configuration.left_forward_sign * percentage)
+            right.speed(right_factor * self.configuration.right_forward_sign * percentage)
         except Exception:
             self.stop()
             raise
