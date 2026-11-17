@@ -64,5 +64,8 @@ class SupervisedTurnTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             SupervisedTurnLimits(0.16, timedelta(milliseconds=200))
         with self.assertRaises(ValueError):
-            SupervisedTurnLimits(0.10, timedelta(milliseconds=301))
+            SupervisedTurnLimits(0.10, timedelta(milliseconds=1001))
+
+    def test_one_second_calibration_pulse_is_allowed(self):
+        SupervisedTurnLimits(0.15, timedelta(seconds=1))
 

@@ -21,8 +21,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--direccion", required=True, choices=("LEFT", "RIGHT"))
     parser.add_argument("--velocidad-fraccion", type=float, choices=(0.10, 0.15), default=0.10,
                         help="solo 0.10 o 0.15 durante la calibración; por defecto 0.10")
-    parser.add_argument("--duracion-ms", type=int, choices=(100, 200, 300), default=200,
-                        help="solo 100, 200 o 300 ms durante la calibración; por defecto 200")
+    parser.add_argument("--duracion-ms", type=int, choices=(100, 200, 300, 500, 750, 1000), default=200,
+                        help="solo 100, 200, 300, 500, 750 o 1000 ms durante la calibración; por defecto 200")
     parser.add_argument("--cableado-verificado", action="store_true")
     parser.add_argument("--zona-despejada-confirmada", action="store_true")
     parser.add_argument("--interruptor-hat-accesible", action="store_true")

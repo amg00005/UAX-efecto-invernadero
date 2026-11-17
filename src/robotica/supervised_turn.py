@@ -31,8 +31,8 @@ class SupervisedTurnLimits:
         if (not isinstance(self.speed_fraction, (int, float)) or isinstance(self.speed_fraction, bool)
                 or not isfinite(float(self.speed_fraction)) or not 0 < self.speed_fraction <= 0.15):
             raise ValueError("speed_fraction debe estar entre 0 y 0.15")
-        if not isinstance(self.duration, timedelta) or not timedelta(0) < self.duration <= timedelta(milliseconds=300):
-            raise ValueError("duration debe estar entre 0 y 300 ms")
+        if not isinstance(self.duration, timedelta) or not timedelta(0) < self.duration <= timedelta(seconds=1):
+            raise ValueError("duration debe estar entre 0 y 1000 ms")
 
 
 @dataclass(frozen=True)

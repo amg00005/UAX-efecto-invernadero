@@ -24,7 +24,7 @@ class SupervisedTurnCliTests(unittest.TestCase):
         output = io.StringIO()
         result = SupervisedTurnResult(SupervisedTurnOutcome.COMPLETED, "PULSE_COMPLETED", "RIGHT")
         args = [
-            "--direccion", "RIGHT", "--velocidad-fraccion", "0.15", "--duracion-ms", "300",
+            "--direccion", "RIGHT", "--velocidad-fraccion", "0.15", "--duracion-ms", "1000",
             "--cableado-verificado", "--zona-despejada-confirmada",
             "--interruptor-hat-accesible", "--giro-fisico-supervisado", "--entiendo-limites-d6",
         ]
@@ -34,5 +34,5 @@ class SupervisedTurnCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(execute.call_args.kwargs["direction"], "RIGHT")
         self.assertEqual(execute.call_args.kwargs["limits"].speed_fraction, 0.15)
-        self.assertEqual(execute.call_args.kwargs["limits"].duration.total_seconds(), 0.3)
+        self.assertEqual(execute.call_args.kwargs["limits"].duration.total_seconds(), 1.0)
 

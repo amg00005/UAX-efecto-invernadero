@@ -152,7 +152,7 @@ No lo presentéis como una prueba H2 ni como autorización para pista autónoma.
 
 ## Pulso de giro supervisado (calibración H3/D6)
 
-`supervised_turn.sh` es el paso previo a cualquier esquiva: ejecuta **un único** pulso diferencial hacia el lado solicitado y ordena parada en cualquier salida. Para calibración solo admite 10 % o 15 % y 100, 200 o 300 ms; no decide la dirección, no lee sensores, no reanuda el avance y no acredita un ángulo ni una parada física independiente. Solo se usa primero con ruedas elevadas y después en suelo despejado, con una persona junto al interruptor de la HAT y registrando vídeo de cada sentido.
+`supervised_turn.sh` es el paso previo a cualquier esquiva: ejecuta **un único** pulso diferencial hacia el lado solicitado y ordena parada en cualquier salida. Para calibración solo admite 10 % o 15 % y 100, 200, 300, 500, 750 o 1000 ms; no decide la dirección, no lee sensores, no reanuda el avance y no acredita un ángulo ni una parada física independiente. Solo se usa primero con ruedas elevadas y después en suelo despejado, con una persona junto al interruptor de la HAT y registrando vídeo de cada sentido.
 
 ```sh
 sh scripts/supervised_turn.sh --direccion LEFT --velocidad-fraccion 0.15 --duracion-ms 300 --cableado-verificado \
