@@ -1,13 +1,13 @@
 # Pruebas en la Raspberry y el PiCar-X
 
-Este documento prepara los próximos ensayos y no registra resultados que no se hayan observado. También delimita las sesiones de lectura y cámara ya realizadas; sus resultados y evidencias evaluables se registran en el repositorio de clase (`docs/pruebas.md` y la bitácora), sin credenciales ni datos privados.
+Este documento prepara los próximos ensayos y no registra resultados que no se hayan observado. Las sesiones de lectura, cámara y actuación limitada ya observadas se resumen aquí y se registran con su evidencia evaluable en el repositorio de clase (`docs/pruebas.md` y la bitácora), sin credenciales ni datos privados.
 
-**Para cualquier futura sesión con la HAT conectada no hay ningún procedimiento de actuación aprobado.** Las sesiones de lectura ya registradas no autorizan a encender el coche ni a energizar actuadores.
+**Las actuaciones limitadas del 17 de noviembre no constituyen un procedimiento de seguridad aprobado para una misión.** Hubo giro en banco elevado y un pulso breve en suelo, documentados en `docs/pruebas.md`; no se validaron corte bajo carga, rearme, watchdog, inmovilidad ni frenado. D5 queda cerrado para el alcance de H2 por el inventario y P01; ninguna sesión previa autoriza por sí sola una actuación posterior de H3/D6.
 
 ## Estado de partida conocido
 
 - La Pi comunicó Raspberry Pi 5 Rev 1.1, revisión `d04171`, `total_mem=8192`; en la foto de la placa se lee «Robot Hat V4». El SKU, la alimentación y las conexiones están sin contrastar.
-- El coche se encendió con batería y hubo movimiento, según el equipo. Falta registrar qué se movió, cuándo y en qué condiciones, y en qué condiciones se hizo la sesión SSH.
+- El 17 de noviembre se observaron los dos motores traseros por separado y juntos en banco elevado; en suelo, `m1=-30`, `m2=30` produjo avance durante un pulso de 0,3 s. La evidencia audiovisual y las condiciones conocidas están en `docs/pruebas.md`; no se midió distancia de frenado, deriva ni tiempo de inmovilidad.
 - Tras `sudo shutdown -h now` la HAT siguió con una luz verde con la batería conectada. Apagar la Pi no corta la batería: lo más probable es que la HAT siga con energía. No se deduce daño. Estado actual del interruptor y de la batería: desconocido.
 - No se han validado corte físico independiente de Python, caducidad, rearme, inmovilidad ni frenado.
 
@@ -33,7 +33,7 @@ Todas están **PENDIENTES** para cualquier futura sesión con la HAT conectada y
 5. **Si la HAT queda conectada:** ruedas elevadas, dirección y soporte de cámara libres, manos fuera, superficie no combustible y una persona junto a la desconexión accesible. Elevar las ruedas no impide que se muevan los servos.
 6. **Registro:** responsable, fecha, versión del código (`git rev-parse --short HEAD`), `git status --short` y el diff si hay cambios locales. Cualquier movimiento durante el arranque detiene la prueba.
 
-Sin registro de estas decisiones no se inicia una futura sesión con la HAT conectada o con posibilidad de actuación, tampoco para leer sensores.
+Estas decisiones son el mínimo para una **futura** sesión con posibilidad de actuación. No reescriben ni convierten en seguras las observaciones limitadas ya registradas.
 
 ## Diagnóstico de solo lectura
 
@@ -53,9 +53,15 @@ Cómo leer la salida:
 - `throttled`: `0x0` indica que el firmware de la Pi no detectó, desde el último arranque, falta de tensión en su alimentación ni limitación de frecuencia o por temperatura del procesador. No mide la batería, la HAT ni la alimentación de motores y servos, y puede no captar caídas muy breves.
 - Fecha: el reloj de la Pi puede no estar sincronizado (en la última sesión, NTP indicaba `no`).
 
+### SDK observado en la Pi
+
+La sesión del 17 de noviembre verificó `robot-hat 2.5.8` y firmware de HAT `2.1.1` con `robot_hat info` y `robot_hat doctor`. La instalación que produjo ese entorno se ejecutó con el instalador oficial de SunFounder sobre la rama `2.5.x` de `https://github.com/sunfounder/robot-hat.git` y reinicio de la Pi; se debe repetir únicamente siguiendo el manual del fabricante y registrando versión, fecha y salida. No se añade el paquete a las dependencias del proyecto porque es específico de la Pi y de la HAT.
+
+En esa versión, `from robot_hat import Motors; Motors()` falló antes de actuar con `NameError: User`. La API directa `Motor(PWM(...), Pin(...))` sí se usó en los pulsos limitados de P01 y terminó con `speed(0)`. Esta observación no prueba compatibilidad general del SDK ni sustituye el corte físico D5.
+
 ## Plan de sensores
 
-Quedan pendientes los ensayos de banco y actuación. Ya se observaron enumeración/captura de cámara y lecturas manuales de sensores; sus resultados y límites están en el [repositorio de clase](https://github.com/EuropeanValley/robotic-and-automation-proyecto-final-group-3/blob/main/docs/pruebas.md#plan-y-resultados-de-pruebas). El preflight comprueba la Raspberry, no el funcionamiento de estos sensores. Ninguna lectura autoriza movimiento.
+Ya se observaron enumeración/captura de cámara, lecturas manuales de sensores y actuación limitada de banco y suelo; sus resultados y límites están en el [repositorio de clase](https://github.com/EuropeanValley/robotic-and-automation-proyecto-final-group-3/blob/main/docs/pruebas.md#plan-y-resultados-de-pruebas). Quedan pendientes los ensayos repetibles de banco, frenado y seguridad física. El preflight comprueba la Raspberry, no el funcionamiento de sensores ni actuadores. Ninguna lectura por sí sola autoriza movimiento.
 
 | Elemento | Prueba real prevista | Pendiente |
 | --- | --- | --- |
@@ -93,10 +99,10 @@ Son objetivos para definir con el docente y el equipo, no instrucciones para eje
 | Alimentación y conexiones comprobadas antes de energizar | Ninguno | Manual de la revisión real sin contrastar | PENDIENTE |
 | Comportamiento de la HAT al recibir energía, al reiniciarse y si Python muere; creación de `Picarx()` | Ninguno | Ninguno | PENDIENTE |
 | Batería y cargador: identificación y procedimiento de carga | Ninguno | Ninguno | PENDIENTE |
-| Leer un sensor con referencias conocidas y controlar un actuador limitado en banco (H2) | Ninguno | Ninguno | PENDIENTE |
-| Parada local física independiente de Python, red y web, con su rearme (H2) | Ninguno | No existe | PENDIENTE |
+| Leer un sensor con referencias conocidas y controlar un actuador limitado en banco (H2) | Lecturas reales A0–A2 y ultrasonido; giro limitado de cada motor trasero y de ambos con ruedas elevadas el 2026-11-17 | Parada lógica `speed(0)` en `finally`; no es un corte físico | H2: registrado en `docs/pruebas.md`; repetición controlada y frenado pasan a H3/D6 |
+| Parada local física independiente de Python, red y web, con su rearme | Interruptor físico accesible de la HAT durante P01, con supervisión presencial | No se midieron corte bajo carga ni rearme | H2: mecanismo local documentado; validación ampliada pasa a H3/D6 |
 | Caducidad independiente: proceso detenido o congelado, renovación bloqueada y renovación mantenida con el control congelado | Ninguno | No existe | PENDIENTE |
-| Tres pruebas de arranque, lectura y acción registradas, incluidos fallos (H2) | Ninguno | Ninguno | PENDIENTE |
+| Tres pruebas de arranque, lectura y acción registradas, incluidos fallos (H2) | Hay diagnóstico/lectura, banco y pulso en suelo registrados; el fallo conocido de `Motors()` y su alternativa directa también están anotados | El procedimiento H2 empleó supervisión presencial y el interruptor accesible de la HAT | H2: registrado; corte/rearme y trazas comparables pasan a H3/D6 |
 | Lecturas ausentes, antiguas o inválidas; pérdida de enlace hasta estado seguro en ≤2 s; cámara caída, disco lleno o lento | Ninguno | Ninguno | PENDIENTE |
 | Regla térmica y de alimentación durante una carga real | Ninguno | Ninguno | PENDIENTE |
 | Zona y pista: frenado, cobertura, puntos ciegos y plano medido de distancias a personas, agua y bordes; acceso para retirar el bloque | Ninguno | Ninguno | PENDIENTE |
