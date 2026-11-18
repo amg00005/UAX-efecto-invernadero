@@ -1,6 +1,6 @@
 """CLI de inferencia local: clasifica fotos y mide la latencia (sin Internet).
 
-Con el robot DETENIDO. La IA solo decide OK/INCIDENCIA; no ordena movimiento.
+Con el robot DETENIDO. La IA solo decide OK/INCIDENCIA (y la categoría de residuo); no ordena movimiento.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from robotica import dataset_capture
 from robotica.local_inference import (
     REASON_CLASSIFIED,
     REASON_LOW_CONFIDENCE,
+    REASON_WASTE_DETECTED,
     LocalInferenceResult,
     failure_result,
     load_classifier,
@@ -31,7 +32,7 @@ from robotica.vision_model import ModelDependencyError, ModelLabelsError, ModelU
 
 DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[2] / "models"
 MAX_REPEATS = 1000
-_NORMAL_REASONS = {REASON_CLASSIFIED, REASON_LOW_CONFIDENCE}
+_NORMAL_REASONS = {REASON_CLASSIFIED, REASON_LOW_CONFIDENCE, REASON_WASTE_DETECTED}
 
 
 def percentile(values: Sequence[float], fraction: float) -> float:
@@ -70,6 +71,8 @@ def measure_image(classifier, image: Path, *, repeats: int, warmup: int, min_con
         "decision": first.decision,
         "confianza": first.confidence,
         "motivo": first.reason,
+        "categoria": first.category,
+        "puede_dar_ok": first.can_report_ok,
         "descripcion": first.description,
         "scores": dict(first.scores),
         "decisiones_estables": len({(r.decision, r.reason) for r in results}) == 1,
@@ -114,7 +117,7 @@ def _emit(payload: dict, as_json: bool, out: Callable[[str], None]) -> None:
     out("Temperatura SoC: " + ("no disponible" if temperature is None else f"{temperature:.1f} °C"))
     for item in payload["resultados"]:
         lat = item["latencia_ms"]
-        out(f"{item['imagen']}: {item['decision']} (confianza {item['confianza']:.3f}, motivo {item['motivo']}: "
+        out(f"{item['imagen']}: {item['decision']} (categoría {item['categoria']}, confianza {item['confianza']:.3f}, motivo {item['motivo']}: "
             f"{item['descripcion']})")
         out(f"  latencia ms: mediana {lat['mediana']:.1f}, p95 {lat['p95']:.1f}, min {lat['min']:.1f}, "
             f"max {lat['max']:.1f} ({item['repeticiones']} repeticiones)")

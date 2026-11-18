@@ -102,7 +102,9 @@ function render(s) {
   put("dec", s.local_decision);
   var conf = (typeof s.local_confidence === "number") ? s.local_confidence.toFixed(2) : "-";
   var lat = (typeof s.local_latency_ms === "number") ? s.local_latency_ms.toFixed(0) + " ms" : "-";
-  put("dec_det", "Confianza: " + conf + " | Latencia: " + lat);
+  var cat = s.local_category ? "Clase: " + s.local_category + " | " : "";
+  var why = s.local_reason ? " | Motivo: " + s.local_reason : "";
+  put("dec_det", cat + "Confianza: " + conf + " | Latencia: " + lat + why);
   put("con", s.link_connected === false ? "Enlace del robot: DESCONECTADO" : (s.link_connected === true ? "Enlace del robot: CONECTADO" : "-"));
   put("evento", s.last_event ? "Evento: " + s.last_event : "");
   renderStop(s); renderDistance(s); renderApi(s);

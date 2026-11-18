@@ -1,6 +1,11 @@
-"""Inferencia local OK/INCIDENCIA sobre una foto, con latencia y motivo.
+"""Inferencia local de inspección de residuos sobre una foto, con latencia y motivo.
 
-La IA solo emite una decisión de inspección: nunca ordena movimiento. Ante
+Decisión: la clase ganadora ``sin_residuo`` con confianza suficiente es OK; cualquier
+otra clase conocida con confianza suficiente es INCIDENCIA (``WASTE_DETECTED``, con
+``category``); confianza baja es INCIDENCIA (``LOW_CONFIDENCE``). Un modelo sin la
+clase ``sin_residuo`` (solo materiales) es válido pero nunca puede dar OK
+(``can_report_ok`` = False). Se mantiene el modelo antiguo con etiquetas exactas
+ok/incidencia. La IA solo emite una decisión de inspección: nunca ordena movimiento. Ante
 cualquier fallo (imagen inválida, modelo ausente o roto, etiquetas
 incorrectas, tiempo agotado o confianza baja) el resultado es INCIDENCIA con un
 motivo y el robot debe permanecer detenido. Funciona sin Internet.
@@ -16,6 +21,7 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 from robotica.camera_validation import validate_camera_image
+from robotica.waste_classes import CLEAN_CLASS, WASTE_CLASSES
 from robotica.vision_model import (
     LABELS_FILENAME,
     MODEL_FILENAME,
@@ -36,6 +42,9 @@ REASON_TIMEOUT = "TIMEOUT"
 REASON_IMAGE_INVALID = "IMAGE_INVALID"
 REASON_LABELS_INVALID = "LABELS_INVALID"
 REASON_MODEL_MISSING = "MODEL_MISSING"
+REASON_WASTE_DETECTED = "WASTE_DETECTED"
+
+LEGACY_LABELS = frozenset({"ok", "incidencia"})
 
 REASON_DESCRIPTIONS = {
     REASON_CLASSIFIED: "clasificación con confianza suficiente",
@@ -45,6 +54,7 @@ REASON_DESCRIPTIONS = {
     REASON_IMAGE_INVALID: "sin decisión: imagen inválida",
     REASON_LABELS_INVALID: "sin decisión: etiquetas del modelo inválidas",
     REASON_MODEL_MISSING: "sin decisión: modelo ausente",
+    REASON_WASTE_DETECTED: "residuo detectado con confianza suficiente",
 }
 
 
@@ -56,6 +66,8 @@ class LocalInferenceResult:
     reason: str
     scores: Mapping[str, float] = field(default_factory=dict)
     model_sha256: str | None = None
+    category: str | None = None  # clase ganadora (informativa si la confianza es baja)
+    can_report_ok: bool = False  # el modelo tiene clase de "limpio" y por tanto puede dar OK
 
     @property
     def description(self) -> str:
@@ -70,6 +82,8 @@ class LocalInferenceResult:
             "description": self.description,
             "scores": dict(self.scores),
             "model_sha256": self.model_sha256,
+            "category": self.category,
+            "can_report_ok": self.can_report_ok,
         }
 
 
@@ -84,17 +98,29 @@ def _decide(scores: Mapping[str, float], min_confidence: float, latency_ms: floa
     by_label: dict[str, float] = {}
     for label, value in scores.items():
         by_label[str(label).strip().lower()] = float(value)
-    if set(by_label) != {"ok", "incidencia"} or len(by_label) != len(scores):
+    names = set(by_label)
+    legacy = names == LEGACY_LABELS
+    valid = legacy or (len(names) >= 2 and names <= set(WASTE_CLASSES))
+    if not valid or len(by_label) != len(scores):
         return failure_result(REASON_LABELS_INVALID, latency_ms, sha)
     if not all(math.isfinite(v) for v in by_label.values()):
         return failure_result(REASON_MODEL_ERROR, latency_ms, sha)
     label = max(by_label, key=lambda name: by_label[name])
     confidence = by_label[label]
+    can_report_ok = legacy or CLEAN_CLASS in names
+    category = None if legacy else label
+
+    def build(decision: str, reason: str) -> LocalInferenceResult:
+        return LocalInferenceResult(decision, confidence, latency_ms, reason, by_label, sha,
+                                    category, can_report_ok)
+
     if confidence < min_confidence:
-        return LocalInferenceResult(
-            DECISION_INCIDENCIA, confidence, latency_ms, REASON_LOW_CONFIDENCE, by_label, sha)
-    decision = DECISION_OK if label == "ok" else DECISION_INCIDENCIA
-    return LocalInferenceResult(decision, confidence, latency_ms, REASON_CLASSIFIED, by_label, sha)
+        return build(DECISION_INCIDENCIA, REASON_LOW_CONFIDENCE)
+    if label in ("ok", CLEAN_CLASS):
+        return build(DECISION_OK, REASON_CLASSIFIED)
+    if legacy:
+        return build(DECISION_INCIDENCIA, REASON_CLASSIFIED)
+    return build(DECISION_INCIDENCIA, REASON_WASTE_DETECTED)
 
 
 def run_local_inference(

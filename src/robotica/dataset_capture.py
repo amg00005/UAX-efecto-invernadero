@@ -1,4 +1,4 @@
-"""Captura de fotos para el dataset de la IA local (clases ok / incidencia).
+"""Captura de fotos para el dataset de la IA local (clases de residuos).
 
 Usa ``rpicam-still`` como ``camera_capture`` y valida cada JPEG con
 ``camera_validation``. No toca la HAT ni mueve el robot: el robot debe estar
@@ -11,6 +11,7 @@ suben a Git (carpeta ``dataset/`` ignorada).
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import tempfile
@@ -20,8 +21,10 @@ from pathlib import Path
 from typing import Callable
 
 from robotica.camera_validation import validate_camera_image
+from robotica.waste_classes import WASTE_CLASSES
 
-ALLOWED_CLASSES = ("ok", "incidencia")
+ALLOWED_CLASSES = WASTE_CLASSES
+GROUP_PATTERN = re.compile(r"[a-z0-9-]{1,32}")
 DEFAULT_RESOLUTION = (1296, 972)
 MAX_PHOTOS = 500
 MAX_PAUSE_S = 300.0
@@ -68,14 +71,23 @@ def validate_class(name: str) -> str:
     return label
 
 
-def photo_name(label: str, moment: datetime, counter: int) -> str:
-    return f"{label}_{moment.strftime('%Y%m%d-%H%M%S')}_{counter:03d}.jpg"
+def validate_group(name: str) -> str:
+    """ID de objeto o escena ([a-z0-9-]{1,32}); sirve para separar train/test por grupo."""
+    group = str(name).strip().lower()
+    if not GROUP_PATTERN.fullmatch(group):
+        raise ValueError("el grupo (ID de objeto o escena) debe cumplir [a-z0-9-]{1,32}")
+    return group
+
+
+def photo_name(label: str, group: str, moment: datetime, counter: int) -> str:
+    return f"{label}_{group}_{moment.strftime('%Y%m%dT%H%M%S')}_{counter:03d}.jpg"
 
 
 def capture_dataset(
     label: str,
     count: int,
     *,
+    group: str,
     dataset_dir: Path,
     pause_s: float = 3.0,
     resolution: tuple[int, int] = DEFAULT_RESOLUTION,
@@ -86,6 +98,7 @@ def capture_dataset(
 ) -> list[Path]:
     """Captura ``count`` fotos en ``dataset_dir/<label>/``; devuelve las rutas creadas."""
     label = validate_class(label)
+    group = validate_group(group)
     if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_PHOTOS:
         raise ValueError(f"el número de fotos debe estar entre 1 y {MAX_PHOTOS}")
     if not 0 <= pause_s <= MAX_PAUSE_S:
@@ -99,7 +112,7 @@ def capture_dataset(
     for index in range(1, count + 1):
         if index > 1 and pause_s > 0:
             sleep(pause_s)
-        target = folder / photo_name(label, now(), index)
+        target = folder / photo_name(label, group, now(), index)
         capturer(target, width, height)
         created.append(target)
         report(f"[{index}/{count}] {target}")
@@ -118,7 +131,9 @@ def parse_resolution(text: str) -> tuple[int, int]:
 
 def main(argv=None, *, capturer: Capturer = capture_jpeg, sleep: Callable[[float], None] = time.sleep) -> int:
     parser = argparse.ArgumentParser(description="Captura fotos para el dataset (robot detenido).")
-    parser.add_argument("--clase", required=True, help="ok o incidencia")
+    parser.add_argument("--clase", required=True, help="una de: " + ", ".join(ALLOWED_CLASSES))
+    parser.add_argument("--grupo", required=True,
+                        help="ID del objeto o escena ([a-z0-9-]{1,32}); fotos del mismo grupo no se reparten entre train y test")
     parser.add_argument("--n", type=int, default=10, help=f"número de fotos (1-{MAX_PHOTOS})")
     parser.add_argument("--pausa", type=float, default=3.0, help="segundos entre fotos para mover planta/luz")
     parser.add_argument("--resolucion", type=parse_resolution, default=DEFAULT_RESOLUTION,
@@ -129,7 +144,7 @@ def main(argv=None, *, capturer: Capturer = capture_jpeg, sleep: Callable[[float
     print(PEOPLE_WARNING)
     print("El robot debe estar DETENIDO; este script no mueve nada.")
     try:
-        paths = capture_dataset(args.clase, args.n, dataset_dir=args.dataset, pause_s=args.pausa,
+        paths = capture_dataset(args.clase, args.n, group=args.grupo, dataset_dir=args.dataset, pause_s=args.pausa,
                                 resolution=args.resolucion, capturer=capturer, sleep=sleep)
     except ValueError as error:
         print(f"ERROR: {error}")

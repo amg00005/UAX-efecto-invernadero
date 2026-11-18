@@ -1,6 +1,6 @@
 #!/bin/sh
 # Captura fotos para el dataset de la IA (robot DETENIDO, sin personas en el encuadre).
-# Uso: scripts/capture_dataset.sh --clase ok|incidencia --n 20 --pausa 3 [--resolucion 1296x972]
+# Uso: scripts/capture_dataset.sh --clase sin_residuo|plastico|... --grupo ID-objeto --n 20 --pausa 3 [--resolucion 1296x972]
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 if ! command -v python3 >/dev/null 2>&1; then

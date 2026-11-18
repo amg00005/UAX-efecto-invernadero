@@ -1,4 +1,4 @@
-# Software del robot de invernadero
+# Software del robot de inspección ambiental de residuos
 
 Repositorio de código del PiCar-X: [UAX-efecto-invernadero](https://github.com/amg00005/UAX-efecto-invernadero). Contiene solo el software que se ejecutará en la Raspberry Pi, sus pruebas y los scripts de operación.
 
@@ -6,14 +6,14 @@ La documentación, la arquitectura, el inventario y las evidencias evaluables es
 
 ## Alcance y límites
 
-El objetivo a largo plazo es un robot de inspección de invernadero: recorre una ruta conocida, se detiene en cada planta, toma fotografías y lecturas, y una aplicación local explica sus conclusiones citando la evidencia y absteniéndose cuando falta. El reto académico y sus requisitos están en el repositorio de clase.
+Desde el 18 de noviembre de 2026 la aplicación del equipo es la **inspección ambiental de residuos** en una zona delimitada (antes, inspección de plantas en un invernadero; el nombre del repositorio se conserva). El robot recorre una ruta conocida, se detiene en una bahía, toma una foto y una medida, y la IA local decide si la bahía está limpia (`sin_residuo` → `OK`) o hay un residuo de algún material (→ `INCIDENCIA`). El reto académico, la decisión y sus requisitos están en el repositorio de clase.
 
 Fuera de alcance, salvo decisión registrada del equipo:
 
 - ningún movimiento sin supervisión humana ni navegación libre;
 - la aplicación, la web y la IA (local o externa) **nunca** envían órdenes a los motores;
-- sin garantía de detección de obstáculos o plagas, y sin riego ni contacto con las plantas;
-- una medida de zona no se presenta como medida de una maceta.
+- sin garantía de detección de obstáculos o de residuos, y sin recogida ni contacto con los objetos;
+- la app de incidencias con mapa, zonas y responsables es una ampliación posterior, separada del control del robot.
 
 ## Seguridad
 
@@ -320,7 +320,17 @@ El script guarda un registro con fecha. Comprobad también con `pinctrl get 25` 
 
 ## IA local MobileNetV2 (H3)
 
-Clasificador de imágenes `OK` / `INCIDENCIA` que se ejecuta en la Pi, sin Internet, sobre una foto hecha con el robot **detenido** en la bahía (`vision_model.py`, `local_inference.py`). Se entrena en el portátil (Keras/TensorFlow), se exporta a `.tflite` y la Pi lo ejecuta con `ai-edge-litert` en CPU. La IA solo emite una decisión de inspección: nunca ordena movimiento. Ante fallo, modelo ausente, timeout o confianza baja (< 0,7 por defecto) el resultado es `INCIDENCIA` con motivo (`LOW_CONFIDENCE`, `MODEL_ERROR`, `TIMEOUT`, `IMAGE_INVALID`, `LABELS_INVALID`, `MODEL_MISSING`) y el robot permanece detenido.
+Clasificador de residuos que se ejecuta en la Pi, sin Internet, sobre una foto hecha con el robot **detenido** en la bahía (`vision_model.py`, `local_inference.py`, clases en `waste_classes.py`). Clases, en este orden: `sin_residuo`, `carton_papel`, `plastico`, `metal`, `vidrio`, `organico`, `textil`, `otros_residuos`. La decisión del reto se obtiene así:
+
+| Resultado del modelo | Decisión | Motivo |
+| --- | --- | --- |
+| `sin_residuo` con confianza ≥ umbral (0,7 por defecto) | `OK` | `CLASSIFIED` |
+| Un material con confianza ≥ umbral | `INCIDENCIA` (con `category`) | `WASTE_DETECTED` |
+| Confianza baja, fallo, timeout, modelo ausente o etiquetas no válidas | `INCIDENCIA` | `LOW_CONFIDENCE`, `MODEL_ERROR`, `TIMEOUT`, `MODEL_MISSING`, `LABELS_INVALID`, `IMAGE_INVALID` |
+
+Un modelo entrenado **sin** la clase `sin_residuo` (por ejemplo, solo con RealWaste) es válido pero **nunca puede dar `OK`** (`can_report_ok: false`). La IA nunca ordena movimiento; el robot permanece detenido. El panel muestra la clase, la confianza, la latencia y el motivo.
+
+**Datos:** [RealWaste](https://doi.org/10.24432/C5SS4G) (UCI, CC BY 4.0, hay que citarlo) como base: 4.752 fotos de objetos sueltos sobre un suelo gris de hormigón, vistos desde arriba. Se excluye `Vegetation` (podría confundirse con plantas vivas). `sin_residuo` no existe en RealWaste: sale de fotos propias. **Riesgo de atajo:** si los residuos solo se ven sobre hormigón gris y la bahía limpia solo sobre el suelo del aula, el modelo aprenderá el suelo, no el objeto. Por eso hay que fotografiar también **residuos reales en vuestra bahía**, con la cámara del robot.
 
 **1. Instalar en la Pi (una vez, con Internet):**
 
@@ -332,23 +342,48 @@ export UAX_PYTHON=~/uax-venv/bin/python
 
 Los lanzadores usan `python3 -I -B`; `-I` ignora los paquetes de usuario (`~/.local`) pero respeta un venv, y `--system-site-packages` mantiene visible `robot-hat`. `scripts/capture_dataset.sh` solo usa la biblioteca estándar.
 
-**2. Capturar el dataset (Pi, robot detenido):**
+**2. Capturar fotos propias (Pi, robot detenido):**
 
 ```sh
-sh scripts/capture_dataset.sh --clase ok --n 30 --pausa 4 --resolucion 1296x972
-sh scripts/capture_dataset.sh --clase incidencia --n 30 --pausa 4
+sh scripts/capture_dataset.sh --clase sin_residuo --grupo bahia-a --n 30 --pausa 4
+sh scripts/capture_dataset.sh --clase plastico --grupo botella-01 --n 20 --pausa 4
 ```
 
-Guarda `dataset/ok/` y `dataset/incidencia/` (ignorado por Git). Cambiad planta, ángulo y luz entre fotos. **Sin personas ni caras en el encuadre.** Usad plantas o escenas distintas para entrenamiento y prueba: fotos casi idénticas en ambos conjuntos inflan las métricas. Copiad `dataset/` al portátil con `scp -r`.
+`--grupo` es obligatorio: identifica el objeto o la escena (`[a-z0-9-]`). Las fotos se llaman `<clase>_<grupo>_<fecha>_<n>.jpg` y el entrenamiento separa entrenamiento, validación y test **por grupo**, nunca por foto, para que un mismo objeto no aparezca en dos conjuntos. Cambiad ángulo, distancia (20–40 cm) y luz entre fotos; usad varias bahías y los mismos fondos en todas las clases. **Sin personas ni caras en el encuadre.** Se guarda en `dataset/` (ignorado por Git); copiadlo al portátil con `scp -r`.
 
 **3. Entrenar en el portátil:**
 
 ```sh
-pip install -r tools/requirements-train.txt
-python tools/train_mobilenet.py --dataset dataset --salida models_out --int8
+pip install -r tools/requirements-train.txt             # TensorFlow 2.20/2.21, probado con Python 3.13 en Windows
+python tools/prepare_realwaste.py --origen <RealWaste descomprimido> --destino dataset   # copia y atribución
+python tools/train_mobilenet.py --dataset dataset --salida models_out --epocas 12 --epocas-afinado 5 --int8
+python tools/train_mobilenet.py --dataset dataset --salida models_prueba --rapido        # solo comprobar el flujo
 ```
 
-MobileNetV2 preentrenada (224×224, base congelada, aumento de datos; `--epocas-afinado N` para afinar con lr=1e-5). Genera `model.tflite` (float32), `model_int8.tflite` (con `--int8`), `labels.txt` y `metadata.json` (métricas, matriz de confusión del test y SHA-256). El preprocesado (RGB, 224×224, `x/127.5 - 1`) es idéntico en la Pi.
+MobileNetV2 preentrenada (224×224, base congelada y después afinado desde la capa 100 con lr=1e-5). Aumento de datos suave (volteo, rotación, zoom, traslación, brillo y contraste) **sin cambios de color**, porque el color distingue materiales. Pesos por clase para el desequilibrio. Genera `model.tflite` (float32), `model_int8.tflite` (con `--int8`), `labels.txt` y `metadata.json`: clases, fotos por clase y conjunto, semilla, versión de TensorFlow, SHA-256, atribución de RealWaste y métricas del test (exactitud, matriz de confusión, precisión/recall/F1 por clase, F1 macro y recall de residuo) **evaluadas también sobre los `.tflite` exportados**. El preprocesado (RGB, 224×224, `x/127.5 - 1`) es idéntico en la Pi. RealWaste no da identificador de objeto: con él, cada foto es su propio grupo y el test puede salir optimista.
+
+**3b. Dataset con fondos variados (contra el atajo del fondo):** los objetos de RealWaste (hormigón gris) y de [TrashNet](https://github.com/garythung/trashnet) (MIT, cartulina blanca) se recortan con `rembg` (U²-Net, MIT/Apache-2.0) y se pegan sobre 106 suelos de interior de [Poly Haven](https://polyhaven.com/license) (CC0) deformados a la perspectiva rasante del robot; los mismos suelos sin objeto forman `sin_residuo`. Se entrena **solo con composiciones** (sin las fotos originales), para que el fondo no distinga clases:
+
+```sh
+python tools/download_floor_textures.py fondos/raw                 # Poly Haven, CC0
+python tools/warp_floor_textures.py fondos/raw fondos/rasante        # perspectiva rasante
+python tools/prepare_trashnet.py --zip dataset-resized.zip --destino dataset_trashnet
+pip install "rembg[cpu]"
+python tools/paste_augment.py --dataset dataset --fondos fondos/rasante --salida paste_rw --segmentador auto --por-imagen 2 --procesos 8 --hilos-rembg 2 --cache-mascaras mascaras_rw --mosaico mosaico_rw.jpg
+python tools/paste_augment.py --dataset dataset_trashnet --fondos fondos/rasante --salida paste_tn --segmentador auto --por-imagen 2 --sin-residuo 0 --procesos 8 --hilos-rembg 2 --cache-mascaras mascaras_tn
+# juntar paste_rw y paste_tn en dataset_v1/<clase>/ y entrenar con train_mobilenet.py
+```
+
+Revisad siempre el mosaico (`--mosaico`) antes de entrenar. Resultados medidos en el portátil el 18-11-2026 (modelos fuera de Git), siempre con objetos que el modelo no vio al entrenar:
+
+| Prueba | v0 (solo RealWaste) | v1 (composiciones) |
+| --- | --- | --- |
+| Su propio test | 84,3 % | 66,1 % |
+| Mismos objetos sobre suelos nuevos | **53,6 %** (−31 puntos: había aprendido el hormigón) | 66,1 % |
+| Fotos originales de RealWaste / TrashNet | 84,3 % / — | 70,1 % / 73,2 % (fondos nunca vistos) |
+| ¿Puede dar `OK`? | No (sin `sin_residuo`) | Sí: `sin_residuo` 98 %; residuo frente a limpio 99,7 % |
+
+El int8 da la misma exactitud que el float32 (≈2,7 MB). Lo flojo del v1 es el material: plástico frente a vidrio o metal, y `otros_residuos` (34–47 %). **Nada de esto está medido todavía con la cámara del robot ni con el suelo real**: el `sin_residuo` del 98 % es sobre suelos sintéticos.
 
 **4. Copiar el modelo a la Pi:**
 
@@ -367,9 +402,9 @@ sh scripts/infer_image.sh --capturar --repeticiones 20 --calentamiento 3
 sh scripts/infer_image.sh --json foto_ok.jpg foto_incidencia.jpg
 ```
 
-Informa decisión, confianza, mediana y p95 de latencia (preprocesado + inferencia), SHA-256 del modelo y temperatura del SoC. Usad dos casos reales (uno `OK` y otro `INCIDENCIA`) y guardad la salida `--json` como evidencia. `sudo ip route del default` se deshace reiniciando la red o la Pi.
+Informa decisión, clase, confianza, mediana y p95 de latencia (preprocesado + inferencia), SHA-256 del modelo y temperatura del SoC. Para P04: un caso `sin_residuo`, un residuo y un caso incierto o de fallo; guardad la salida `--json` como evidencia. `sudo ip route del default` se deshace reiniciando la red o la Pi.
 
-**Límites:** es un clasificador de dos clases entrenado con pocas fotos: solo es fiable en condiciones parecidas a las del dataset. Las métricas del test no se reevalúan sobre el `.tflite` (sobre todo el INT8): comprobadlo en la Pi con fotos reales. Si vence el timeout, el hilo de inferencia puede seguir en segundo plano hasta terminar. Una confianza alta no demuestra seguridad ni autoriza movimiento.
+**Límites:** solo es fiable en condiciones parecidas a las del dataset; las métricas sobre RealWaste no dicen cómo funcionará con la cámara del robot. Validad con fotos propias de objetos no vistos en el entrenamiento. Si vence el timeout, el hilo de inferencia puede seguir en segundo plano hasta terminar. Una confianza alta no demuestra seguridad ni autoriza movimiento.
 
 ## Validar una foto guardada
 

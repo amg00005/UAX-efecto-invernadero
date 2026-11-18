@@ -64,6 +64,14 @@ class CliTests(unittest.TestCase):
         self.assertIn("p95", text)
         self.assertIn("51.2", text)
 
+    def test_waste_category_is_reported_and_exit_zero(self):
+        code, _ = self.call([str(self.image), "--repeticiones", "1", "--calentamiento", "0", "--json"],
+                            FakeClassifier({"sin_residuo": 0.05, "metal": 0.95}))
+        item = json.loads("\n".join(self.lines))["resultados"][0]
+        self.assertEqual(code, 0)
+        self.assertEqual((item["decision"], item["motivo"], item["categoria"], item["puede_dar_ok"]),
+                         ("INCIDENCIA", "WASTE_DETECTED", "metal", True))
+
     def test_low_confidence_is_reported_and_exit_zero(self):
         code, _ = self.call([str(self.image), "--repeticiones", "1", "--calentamiento", "0", "--json"],
                             FakeClassifier({"ok": 0.5, "incidencia": 0.5}))

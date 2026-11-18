@@ -111,6 +111,48 @@ class InferenceTests(unittest.TestCase):
         self.assertIn("description", data)
 
 
+class WasteDecisionTests(unittest.TestCase):
+    setUp = InferenceTests.setUp
+    run_it = InferenceTests.run_it
+
+    def test_clean_class_is_ok(self):
+        result = self.run_it(Fake({"sin_residuo": 0.9, "plastico": 0.1}))
+        self.assertEqual((result.decision, result.reason, result.category), ("OK", "CLASSIFIED", "sin_residuo"))
+        self.assertTrue(result.can_report_ok)
+
+    def test_material_is_incidencia_waste_detected(self):
+        scores = {"sin_residuo": 0.05, "plastico": 0.85, "metal": 0.1}
+        result = self.run_it(Fake(scores))
+        self.assertEqual((result.decision, result.reason, result.category),
+                         ("INCIDENCIA", "WASTE_DETECTED", "plastico"))
+        data = result.to_dict()
+        self.assertEqual((data["category"], data["can_report_ok"]), ("plastico", True))
+
+    def test_low_confidence_keeps_informative_category(self):
+        result = self.run_it(Fake({"sin_residuo": 0.4, "vidrio": 0.35, "metal": 0.25}))
+        self.assertEqual((result.decision, result.reason, result.category),
+                         ("INCIDENCIA", "LOW_CONFIDENCE", "sin_residuo"))
+
+    def test_unknown_or_mixed_labels_are_invalid(self):
+        for scores in ({"sin_residuo": 0.5, "papel": 0.5}, {"ok": 0.5, "plastico": 0.5},
+                       {"plastico": 1.0}):
+            self.assertEqual(self.run_it(Fake(scores)).reason, "LABELS_INVALID")
+
+    def test_legacy_model_still_works(self):
+        result = self.run_it(Fake({"ok": 0.9, "incidencia": 0.1}))
+        self.assertEqual((result.decision, result.category, result.can_report_ok), ("OK", None, True))
+
+    def test_model_without_clean_class_never_reports_ok(self):
+        result = self.run_it(Fake({"plastico": 0.2, "metal": 0.8}))
+        self.assertEqual((result.decision, result.reason, result.can_report_ok),
+                         ("INCIDENCIA", "WASTE_DETECTED", False))
+        self.assertFalse(result.to_dict()["can_report_ok"])
+
+    def test_failures_cannot_report_ok(self):
+        result = self.run_it(Fake(error=RuntimeError("x")))
+        self.assertEqual((result.category, result.can_report_ok), (None, False))
+
+
 class ClassifyPhotoTests(unittest.TestCase):
     def setUp(self):
         li.clear_classifier_cache()

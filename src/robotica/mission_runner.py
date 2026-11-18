@@ -74,6 +74,7 @@ class MissionHooks:
 @dataclass
 class _Inspection:
     decision: LocalDecision = LocalDecision.UNKNOWN
+    category: str | None = None  # p. ej. sin_residuo, plastico (informativa)
     confidence: float | None = None
     latency_ms: float | None = None
     reason: str | None = None
@@ -329,6 +330,8 @@ class MissionRunner:
             result = self._hooks.classify(photo)
             decision = str(getattr(result, "decision", "INCIDENCIA"))
             inspection.decision = LocalDecision.OK if decision == "OK" else LocalDecision.INCIDENCIA
+            category = getattr(result, "category", None)
+            inspection.category = category if isinstance(category, str) and category else None
             inspection.confidence = _number_or_none(getattr(result, "confidence", None))
             inspection.latency_ms = _number_or_none(getattr(result, "latency_ms", None))
             inspection.reason = str(getattr(result, "reason", "")) or None
@@ -380,6 +383,7 @@ class MissionRunner:
             "stop_source": latched.source.value if latched else None,
             "stop_reason": latched.reason if latched else None,
             "local_decision": live.inspection.decision.value,
+            "local_category": live.inspection.category,
             "local_confidence": live.inspection.confidence,
             "local_latency_ms": live.inspection.latency_ms,
             "local_reason": live.inspection.reason,

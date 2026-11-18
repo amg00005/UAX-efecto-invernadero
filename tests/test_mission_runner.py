@@ -74,6 +74,7 @@ class FakeResult:
     confidence: float
     latency_ms: float
     reason: str
+    category: str | None = None
 
 
 def build(world, *, drive_s=2.0, mode=DriveMode.ESPERAR, supervisor=(True, "OK"),
@@ -409,6 +410,16 @@ class MissionRunnerTests(unittest.TestCase):
         world.exit_at = 12.0
         self.assertEqual(runner.run(), "STOPPED:MISSION")
         self.assertIn(world.arbiter.latched.reason, {"AVOID_TIMEOUT", "AVOID_TOTAL_TIME_EXCEEDED"})
+
+    def test_waste_category_is_published(self):
+        world = World()
+        runner = build(world, drive_s=1.0,
+                       classify=lambda path: FakeResult("INCIDENCIA", 0.91, 30.0, "WASTE_DETECTED", "plastico"))
+        start_at(world, 0.2)
+        world.exit_at = 2.0
+        runner.run()
+        snap = world.bus.latest()
+        self.assertEqual((snap["local_decision"], snap["local_category"]), ("INCIDENCIA", "plastico"))
 
     def test_config_validation(self):
         for kwargs in ({"drive_s": 0.5}, {"drive_s": 120}, {"drive_s": 5, "tick_s": 1.0},
