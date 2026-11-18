@@ -1,0 +1,5 @@
+# Entrenamiento en el PORTÁTIL (no en la Pi). Python 3.10-3.12 recomendado para TensorFlow.
+# Versiones orientativas: fija las que uses tras comprobarlas (no verificadas en este repo).
+tensorflow>=2.16,<2.21
+numpy>=1.26,<3
+Pillow>=10.0

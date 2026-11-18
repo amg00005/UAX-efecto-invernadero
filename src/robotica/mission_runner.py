@@ -1,0 +1,440 @@
+"""Misión corta de H3: INICIO desde el panel, conducción autónoma, parada e inspección.
+
+Secuencia:
+1. ``IDLE``: publica telemetría y espera un ``INICIO`` del panel. Solo lo acepta
+   si el enlace del panel está vivo, la parada no está enclavada y, salvo que se
+   desactive a propósito, el supervisor externo está listo.
+2. ``ACTIVE``: en cada ciclo late hacia el supervisor, comprueba el árbitro de
+   paradas y el enlace, lee el ultrasonido y aplica la orden de ``AutonomyPolicy``.
+3. Al cumplirse el tiempo de recorrido se detiene, toma una foto y ejecuta la IA
+   local con el robot parado. La decisión queda publicada; el robot sigue parado.
+4. Cualquier parada (panel, enlace, Ctrl+C, supervisor, error) detiene motores,
+   centra la dirección y deja ``SAFE_STOPPED``. Nada se reanuda solo.
+
+Todo el hardware llega inyectado (``MissionHooks``), así que se prueba sin robot.
+Es control lógico: la parada que no depende de este proceso es el supervisor
+externo y la física es el interruptor de la HAT.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from math import isfinite
+from pathlib import Path
+import threading
+from typing import Any
+
+from robotica.autonomy import AutonomyConfig, AutonomyPolicy, DriveCommand, MotionState
+from robotica.contracts import ObservationQuality, SensorObservation
+from robotica.control_bus import ControlBus
+from robotica.mission_state import MissionIntent, MissionIntentOperation, SupervisedMissionState
+from robotica.stop_arbiter import StopArbiter, StopSource
+from robotica.telemetry import ApiReportState, LocalDecision, build_telemetry
+
+START_TTL = timedelta(seconds=5)
+STOP_ATTEMPTS = 3
+MAX_DISTANCE_AGE = timedelta(milliseconds=500)
+
+
+@dataclass(frozen=True)
+class MissionConfig:
+    drive_s: float
+    tick_s: float = 0.1
+    link_timeout_s: float = 1.0
+    require_supervisor: bool = True
+
+    def __post_init__(self) -> None:
+        if not _finite(self.drive_s) or not 1 <= self.drive_s <= 60:
+            raise ValueError("drive_s debe estar entre 1 y 60 s")
+        if not _finite(self.tick_s) or not 0.02 <= self.tick_s <= 0.2:
+            raise ValueError("tick_s debe estar entre 0,02 y 0,2 s")
+        if not _finite(self.link_timeout_s) or not 0.3 <= self.link_timeout_s <= 1.5:
+            raise ValueError("link_timeout_s debe estar entre 0,3 y 1,5 s")
+
+
+@dataclass
+class MissionHooks:
+    """Piezas de hardware y sistema; todas sustituibles en pruebas."""
+
+    read_distance: Callable[[], SensorObservation]
+    drive: Any  # drive_forward(speed) y stop()
+    steering: Any  # set_steering(deg) y center()
+    beat_control: Callable[[], bool] = lambda: True
+    set_armed: Callable[[bool], None] = lambda armed: None
+    supervisor_ready: Callable[[], tuple[bool, str]] = lambda: (True, "NOT_CHECKED")
+    request_external_stop: Callable[[str], bool] = lambda reason: True
+    capture_photo: Callable[[], Path | None] | None = None
+    classify: Callable[[Path], Any] | None = None
+    notify_watchdog: Callable[[], None] = lambda: None
+    log: Callable[[str], None] = lambda message: None
+
+
+@dataclass
+class _Inspection:
+    decision: LocalDecision = LocalDecision.UNKNOWN
+    confidence: float | None = None
+    latency_ms: float | None = None
+    reason: str | None = None
+    photo: str | None = None
+
+
+@dataclass
+class _Live:
+    command: DriveCommand | None = None
+    observation: SensorObservation | None = None
+    drive_started: float | None = None
+    drive_ended: float | None = None
+    last_event: str = "WAITING_START"
+    inspection: _Inspection = field(default_factory=_Inspection)
+
+
+class MissionRunner:
+    def __init__(
+        self,
+        *,
+        config: MissionConfig,
+        autonomy: AutonomyConfig,
+        hooks: MissionHooks,
+        bus: ControlBus,
+        arbiter: StopArbiter,
+        monotonic: Callable[[], float],
+        wall_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        wait: Callable[[float], None],
+        should_exit: Callable[[], bool],
+    ) -> None:
+        self._config = config
+        self._autonomy = autonomy
+        self._hooks = hooks
+        self._bus = bus
+        self._arbiter = arbiter
+        self._monotonic = monotonic
+        self._wall_clock = wall_clock
+        self._wait = wait
+        self._should_exit = should_exit
+        self._state = SupervisedMissionState(clock=wall_clock)
+        self._live = _Live()
+
+    # --- ciclo de vida -----------------------------------------------------
+    def run(self) -> str:
+        """Espera INICIO, ejecuta una misión y mantiene el estado final visible."""
+        started = self._wait_for_start()
+        if not started:
+            # Una PARADA en reposo no cierra el panel: el estado sigue visible.
+            while not self._should_exit():
+                self._idle_tick()
+            self._publish()
+            return "EXITED_BEFORE_START"
+        outcome = self._drive_and_stop()
+        self._finish(outcome)
+        while not self._should_exit():
+            self._idle_tick()
+        return outcome
+
+    def _wait_for_start(self) -> bool:
+        while not self._should_exit():
+            if self._arbiter():
+                latched = self._arbiter.latched
+                self._enter_stopped(latched.reason if latched else "STOP")
+                return False
+            for request in self._bus.take_start_requests():
+                if self._try_start(request.intent_id):
+                    return True
+            self._idle_tick()
+        return False
+
+    def _try_start(self, intent_id: str) -> bool:
+        age = self._bus.heartbeat_age()
+        if age is None or age > self._config.link_timeout_s:
+            return self._reject(intent_id, "LINK_NOT_ALIVE")
+        if self._config.require_supervisor:
+            ready, reason = self._safe_supervisor()
+            if not ready:
+                return self._reject(intent_id, f"SUPERVISOR_NOT_READY:{reason}")
+        intent = MissionIntent(intent_id, MissionIntentOperation.START, self._wall_clock(), START_TTL)
+        result = self._state.submit(intent)
+        if not result.accepted:
+            return self._reject(intent_id, result.reason)
+        self._event(f"START_ACCEPTED:{intent_id}")
+        return True
+
+    def _reject(self, intent_id: str, reason: str) -> bool:
+        self._event(f"START_REJECTED:{intent_id}:{reason}")
+        return False
+
+    # --- conducción --------------------------------------------------------
+    def _drive_and_stop(self) -> str:
+        policy = AutonomyPolicy(self._autonomy)
+        outcome = "INTERNAL_ERROR"
+        try:
+            # Primera lectura antes de armar: carga el SDK (lento) sin que el
+            # supervisor esté exigiendo latidos todavía.
+            self._read_distance_cm()
+            if not self._hooks.beat_control() and self._config.require_supervisor:
+                raise RuntimeError("CONTROL_HEARTBEAT_UNWRITABLE")
+            self._hooks.set_armed(True)  # lanza si no puede armar: se para sin moverse
+            self._live.drive_started = self._monotonic()
+            outcome = self._drive_loop(policy)
+        except Exception as error:  # cualquier fallo acaba en parada
+            self._arbiter.request(StopSource.INTERNAL_ERROR, type(error).__name__)
+            outcome = "INTERNAL_ERROR"
+        finally:
+            stopped = self._stop_motion()
+            self._live.drive_ended = self._monotonic()
+            latched = self._arbiter.latched
+            if latched is not None:
+                # La parada pasa también por la capa externa (el supervisor enclava).
+                self._safe_external_stop(f"{latched.source.value}")
+            if stopped:
+                self._hooks.set_armed(False)
+            else:
+                # Sin confirmación de parada se deja "armado": al morir el latido
+                # del control, el supervisor externo dispara.
+                self._arbiter.request(StopSource.INTERNAL_ERROR, "STOP_FAILED")
+                outcome = "STOP_FAILED"
+        return outcome
+
+    def _drive_loop(self, policy: AutonomyPolicy) -> str:
+        while True:
+            self._hooks.beat_control()
+            self._hooks.notify_watchdog()
+            reason = self._stop_reason()
+            if reason is not None:
+                return reason
+            if self._monotonic() - (self._live.drive_started or 0.0) >= self._config.drive_s:
+                return "ROUTE_COMPLETED"
+            distance = self._read_distance_cm()
+            # La lectura puede tardar ~0,2 s sin eco: latir de nuevo y no mover si
+            # durante ella llegó una parada.
+            self._hooks.beat_control()
+            if self._arbiter():
+                continue
+            elapsed = self._monotonic() - (self._live.drive_started or 0.0)
+            command = policy.step(distance, elapsed)
+            if command.state is MotionState.BLOCKED:
+                self._arbiter.request(StopSource.MISSION, command.reason)
+            self._apply(command)
+            self._publish()
+            self._wait(self._config.tick_s)
+
+    def _stop_reason(self) -> str | None:
+        if self._should_exit():
+            self._arbiter.request(StopSource.OPERATOR_SIGNAL, "PROCESS_EXIT_REQUESTED")
+        age = self._bus.heartbeat_age()
+        if age is None or age > self._config.link_timeout_s:
+            self._arbiter.request(StopSource.LINK_LOST, f"PANEL_HEARTBEAT_AGE:{age}")
+            self._state.set_link_connected(False)
+        if self._config.require_supervisor:
+            ready, reason = self._safe_supervisor()
+            if not ready:
+                self._arbiter.request(StopSource.SUPERVISOR, reason)
+        if self._arbiter():
+            latched = self._arbiter.latched
+            return f"STOPPED:{latched.source.value}" if latched else "STOPPED"
+        return None
+
+    def _apply(self, command: DriveCommand) -> None:
+        previous = self._live.command
+        self._live.command = command
+        if command.speed <= 0:
+            self._hooks.drive.stop()
+            if previous is None or previous.steer_deg != 0.0:
+                self._hooks.steering.center()
+            return
+        if previous is None or previous.steer_deg != command.steer_deg:
+            self._hooks.steering.set_steering(command.steer_deg)
+        self._hooks.drive.drive_forward(command.speed)
+
+    def _stop_motion(self) -> bool:
+        """Velocidad cero (hasta 3 intentos) y dirección centrada; True si el stop se confirmó."""
+        stopped = False
+        for attempt in range(STOP_ATTEMPTS):
+            try:
+                self._hooks.drive.stop()
+                stopped = True
+                break
+            except Exception as error:
+                self._hooks.log(f"fallo al parar (intento {attempt + 1}): {type(error).__name__}")
+                self._wait(0.02)
+        try:
+            self._hooks.steering.center()
+        except Exception as error:
+            self._hooks.log(f"fallo al centrar la dirección: {type(error).__name__}")
+        self._live.command = None
+        return stopped
+
+    def _read_distance_cm(self) -> float | None:
+        try:
+            observation = self._hooks.read_distance()
+        except Exception as error:
+            self._hooks.log(f"lectura del ultrasonido fallida: {type(error).__name__}")
+            return None
+        self._live.observation = observation
+        if observation.quality is not ObservationQuality.VALID or observation.value is None:
+            return None
+        if not observation.is_fresh(max_age=MAX_DISTANCE_AGE, now=self._wall_clock()):
+            return None
+        return float(observation.value)
+
+    # --- cierre e inspección -----------------------------------------------
+    def _finish(self, outcome: str) -> None:
+        if outcome == "ROUTE_COMPLETED" and not self._arbiter():
+            self._event("STATION_REACHED")
+            self._publish()  # el panel ve el robot parado antes de la foto y la IA
+            self._inspect()
+            self._enter_stopped("MISSION_COMPLETE")
+        else:
+            self._enter_stopped(outcome)
+
+    def _inspect(self) -> None:
+        # Foto + IA pueden tardar segundos sin pasar por el bucle. El robot ya
+        # está parado y desarmado, así que un hilo auxiliar mantiene el latido
+        # del watchdog de systemd solo durante esta fase.
+        done = threading.Event()
+        keeper = threading.Thread(target=self._keep_watchdog_alive, args=(done,), daemon=True)
+        keeper.start()
+        try:
+            self._inspect_stopped()
+        finally:
+            done.set()
+            keeper.join(timeout=1.0)
+
+    def _keep_watchdog_alive(self, done: threading.Event) -> None:
+        while not done.wait(0.2):
+            try:
+                self._hooks.notify_watchdog()
+            except Exception:
+                pass
+
+    def _inspect_stopped(self) -> None:
+        inspection = self._live.inspection
+        if self._hooks.capture_photo is None or self._hooks.classify is None:
+            inspection.reason = "LOCAL_AI_NOT_CONFIGURED"
+            return
+        try:
+            photo = self._hooks.capture_photo()
+        except Exception as error:
+            photo, inspection.reason = None, f"CAPTURE_ERROR:{type(error).__name__}"
+        if photo is None:
+            inspection.decision = LocalDecision.INCIDENCIA
+            inspection.reason = inspection.reason or "CAPTURE_FAILED"
+            return
+        inspection.photo = str(photo)
+        self._apply_inference(inspection, photo)
+        self._publish()
+
+    def _apply_inference(self, inspection: _Inspection, photo: Path) -> None:
+        try:
+            result = self._hooks.classify(photo)
+            decision = str(getattr(result, "decision", "INCIDENCIA"))
+            inspection.decision = LocalDecision.OK if decision == "OK" else LocalDecision.INCIDENCIA
+            inspection.confidence = _number_or_none(getattr(result, "confidence", None))
+            inspection.latency_ms = _number_or_none(getattr(result, "latency_ms", None))
+            inspection.reason = str(getattr(result, "reason", "")) or None
+        except Exception as error:
+            inspection.decision = LocalDecision.INCIDENCIA
+            inspection.reason = f"MODEL_ERROR:{type(error).__name__}"
+        self._event(f"LOCAL_DECISION:{inspection.decision.value}")
+
+    def _enter_stopped(self, reason: str) -> None:
+        self._state.submit(MissionIntent(
+            f"internal-stop-{int(self._monotonic() * 1000)}", MissionIntentOperation.STOP,
+            self._wall_clock(), START_TTL,
+        ))
+        self._event(f"SAFE_STOPPED:{reason}")
+        self._publish()
+
+    # --- telemetría --------------------------------------------------------
+    def _idle_tick(self) -> None:
+        # En reposo el enlace solo se muestra: no hay movimiento que parar y
+        # marcarlo como perdido dejaría la misión en SAFE_STOPPED antes de empezar.
+        self._hooks.notify_watchdog()
+        self._publish()
+        self._wait(self._config.tick_s)
+
+    def _event(self, text: str) -> None:
+        self._live.last_event = text
+        self._hooks.log(text)
+
+    def _publish(self) -> None:
+        self._bus.publish(self.snapshot())
+
+    def snapshot(self) -> dict[str, Any]:
+        now = self._wall_clock()
+        status = self._state.status()
+        latched = self._arbiter.latched
+        live = self._live
+        data: dict[str, Any] = {
+            "recorded_at": now.isoformat(),
+            "mission_phase": status.phase.value,
+            "mission_reason": status.reason,
+            "link_connected": self._link_alive() and status.local_link_connected,
+            "panel_heartbeat_age_s": self._heartbeat_age_rounded(),
+            "motion_state": live.command.state.value if live.command else MotionState.HOLD.value,
+            "speed": live.command.speed if live.command else 0.0,
+            "steer_deg": live.command.steer_deg if live.command else 0.0,
+            "motion_reason": live.command.reason if live.command else "MOTORS_STOPPED",
+            "elapsed_s": self._elapsed(),
+            "stop_latched": latched is not None,
+            "stop_source": latched.source.value if latched else None,
+            "stop_reason": latched.reason if latched else None,
+            "local_decision": live.inspection.decision.value,
+            "local_confidence": live.inspection.confidence,
+            "local_latency_ms": live.inspection.latency_ms,
+            "local_reason": live.inspection.reason,
+            "api_state": ApiReportState.NOT_REQUESTED.value,
+            "api_report": None,
+            "last_event": live.last_event,
+        }
+        data.update(self._distance_fields(status, now))
+        return data
+
+    def _distance_fields(self, status: Any, now: datetime) -> dict[str, Any]:
+        observation = self._live.observation
+        if observation is None:
+            return {"distance_cm": None, "distance_state": "UNKNOWN", "distance_observed_at": None}
+        snapshot = build_telemetry(
+            mission=status, distance=observation, local_decision=self._live.inspection.decision,
+            api_state=ApiReportState.NOT_REQUESTED, now=now, max_distance_age=MAX_DISTANCE_AGE,
+        )
+        return {
+            "distance_cm": snapshot.distance_cm,
+            "distance_state": snapshot.distance_state.value,
+            "distance_observed_at": snapshot.distance_observed_at.isoformat(),
+        }
+
+    def _elapsed(self) -> float | None:
+        if self._live.drive_started is None:
+            return None
+        end = self._live.drive_ended if self._live.drive_ended is not None else self._monotonic()
+        return round(end - self._live.drive_started, 2)
+
+    def _link_alive(self) -> bool:
+        age = self._bus.heartbeat_age()
+        return age is not None and age <= self._config.link_timeout_s
+
+    def _heartbeat_age_rounded(self) -> float | None:
+        age = self._bus.heartbeat_age()
+        return None if age is None else round(age, 2)
+
+    def _safe_external_stop(self, reason: str) -> None:
+        try:
+            if not self._hooks.request_external_stop(reason):
+                self._hooks.log("no se pudo pedir la parada al supervisor externo")
+        except Exception as error:
+            self._hooks.log(f"petición de parada externa fallida: {type(error).__name__}")
+
+    def _safe_supervisor(self) -> tuple[bool, str]:
+        try:
+            return self._hooks.supervisor_ready()
+        except Exception as error:
+            return False, type(error).__name__
+
+
+def _finite(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(float(value))
+
+
+def _number_or_none(value: object) -> float | None:
+    return round(float(value), 3) if _finite(value) else None

@@ -1,0 +1,435 @@
+#!/bin/sh
+# Supervisor de parada independiente del proceso de control (H3).
+# Se ejecuta como root (servicio uax-supervisor). POSIX sh, sin bashismos.
+#
+# Vigila los latidos del control y el botón USR de la HAT. Si algo falla,
+# DISPARA: mantiene GPIO5 (reset del MCU de la HAT) en bajo, mata el servicio de
+# control y enclava stop.latch. El rearme es siempre manual (--rearmar).
+#
+# Separación de privilegios (el supervisor es root):
+#   UAX_RUN_DIR (/run/uax-robot)   root:root 0755. SOLO root escribe aquí:
+#                                  supervisor.hb y stop.latch (mktemp + mv -f).
+#   UAX_RUN_DIR/ctl                root:<grupo de control> 1770. Ahí escribe el
+#                                  control: control.hb, panel.hb y armed. El
+#                                  supervisor solo LEE de ctl (fichero regular,
+#                                  no symlink, lectura con timeout) y solo
+#                                  borra con rm -f (no sigue symlinks).
+# Cualquier anomalía en ctl estando armado (symlink, FIFO, ilegible) DISPARA.
+#
+# Uso:
+#   uax-supervisor.sh                          bucle de supervisión (servicio)
+#   uax-supervisor.sh --una-vuelta             una sola vuelta (pruebas)
+#   uax-supervisor.sh --disparar MOTIVO        dispara ahora
+#   uax-supervisor.sh --disparar-si-anomalo M  dispara si hay armed o SERVICE_RESULT != success
+#   uax-supervisor.sh --rearmar --confirmado-por NOMBRE
+#
+# Variables (todas opcionales):
+#   UAX_RUN_DIR (/run/uax-robot)  PINCTRL (pinctrl)  SYSTEMCTL (systemctl)
+#   UPTIME_FILE (/proc/uptime)    CONTROL_MAX_AGE (0.5)  PANEL_MAX_AGE (1.0)
+#   LOOP_INTERVAL (0.05)          USR_PIN (25)  USR_ACTIVE_LEVEL (0 = bajo al pulsar)
+#   RESET_PIN (5)  LED_PIN (26)   MISSION_UNIT (uax-mision.service)
+#   REARM_QUIET_S (2)  REARM_SETTLE (0.2)  UAX_RUN_GROUP (grupo de ctl)
+#   ROOT_UID (0; solo pruebas: uid que se considera "root" para stop.latch)
+#   MKTEMP (mktemp)  READ_TIMEOUT (0.2 s por lectura en ctl)
+#   TERM_WAIT (0.15 s entre SIGTERM y SIGKILL al control)
+#
+# Petición de parada: si el control crea ctl/stop.request (motivo corto), el
+# supervisor dispara con PETICION_CONTROL:<motivo> aunque no esté armado.
+#
+# Decisión de rearme: se libera GPIO5 con "pinctrl set 5 op dh" y la línea se
+# DEJA como salida en alto (igual que el SDK robot-hat tras su reset): así no
+# queda flotante. El SDK vuelve a pulsar el reset al iniciar el control, lo cual
+# es inocuo. El LED (GPIO26) se apaga al rearmar.
+#
+# Con systemd Type=notify/NotifyAccess=all se envía WATCHDOG=1 con
+# systemd-notify; si no hay systemd-notify, el watchdog de hardware de la Pi y
+# la comprobación de supervisor.hb por parte del control cubren su caída.
+
+set -u
+
+RUN_DIR=${UAX_RUN_DIR:-/run/uax-robot}
+PINCTRL=${PINCTRL:-pinctrl}
+SYSTEMCTL=${SYSTEMCTL:-systemctl}
+UPTIME_FILE=${UPTIME_FILE:-/proc/uptime}
+CONTROL_MAX_AGE=${CONTROL_MAX_AGE:-0.5}
+PANEL_MAX_AGE=${PANEL_MAX_AGE:-1.0}
+LOOP_INTERVAL=${LOOP_INTERVAL:-0.05}
+USR_PIN=${USR_PIN:-25}
+USR_ACTIVE_LEVEL=${USR_ACTIVE_LEVEL:-0}
+RESET_PIN=${RESET_PIN:-5}
+LED_PIN=${LED_PIN:-26}
+MISSION_UNIT=${MISSION_UNIT:-uax-mision.service}
+REARM_QUIET_S=${REARM_QUIET_S:-2}
+REARM_SETTLE=${REARM_SETTLE:-0.2}
+WATCHDOG_EVERY=${WATCHDOG_EVERY:-5}
+ROOT_UID=${ROOT_UID:-0}
+MKTEMP=${MKTEMP:-mktemp}
+READ_TIMEOUT=${READ_TIMEOUT:-0.2}
+TERM_WAIT=${TERM_WAIT:-0.15}
+
+CTL_DIR="$RUN_DIR/ctl"
+CONTROL_HB="$CTL_DIR/control.hb"
+PANEL_HB="$CTL_DIR/panel.hb"
+ARMED="$CTL_DIR/armed"
+STOP_REQ="$CTL_DIR/stop.request"
+SUPERVISOR_HB="$RUN_DIR/supervisor.hb"
+LATCH="$RUN_DIR/stop.latch"
+
+log() {
+    printf '%s uax-supervisor: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$*" >&2
+}
+
+die() {
+    log "ERROR: $1"
+    exit "${2:-1}"
+}
+
+# to_ms VALOR -> REPLY_MS (milisegundos enteros). Falla si no es decimal válido.
+to_ms() {
+    _v=$1
+    case $_v in
+        ''|*[!0-9.]*|*.*.*|.) return 1 ;;
+    esac
+    case $_v in
+        *.*) _int=${_v%%.*}; _frac=${_v#*.} ;;
+        *) _int=$_v; _frac= ;;
+    esac
+    [ -n "$_int" ] || _int=0
+    while :; do
+        case $_int in
+            0?*) _int=${_int#0} ;;
+            *) break ;;
+        esac
+    done
+    case $_int in
+        ????????????*) return 1 ;;
+    esac
+    _frac=${_frac}000
+    _frac=${_frac%"${_frac#???}"}
+    REPLY_MS=$((_int * 1000 + (1$_frac - 1000)))
+}
+
+read_now_ms() {
+    _up=
+    { read -r _up _rest; } < "$UPTIME_FILE" 2>/dev/null || return 1
+    to_ms "$_up" || return 1
+    NOW_MS=$REPLY_MS
+}
+
+# reg_state FICHERO: 0 fichero regular, 1 no existe, 2 anomalía (symlink,
+# FIFO, directorio...). Nunca abre el fichero.
+reg_state() {
+    [ -L "$1" ] && return 2
+    [ -e "$1" ] || return 1
+    [ -f "$1" ] || return 2
+    return 0
+}
+
+# safe_read FICHERO -> REPLY_TXT (primera línea, máx. 64 bytes). Retorno: 0 bien,
+# 1 no existe, 2 anomalía o ilegible. La lectura es acotada y con timeout, así
+# una FIFO colocada tras la comprobación no puede bloquear al root.
+safe_read() {
+    reg_state "$1"
+    _rs=$?
+    [ "$_rs" -eq 0 ] || return "$_rs"
+    _txt=$(timeout "$READ_TIMEOUT" head -c 64 -- "$1" 2>/dev/null) || return 2
+    REPLY_TXT=${_txt%%
+*}
+    return 0
+}
+
+# file_age_ms FICHERO -> AGE_MS. Retorno: 0 bien, 1 no existe, 2 ilegible/anómalo.
+file_age_ms() {
+    safe_read "$1"
+    _rc=$?
+    [ "$_rc" -eq 0 ] || return "$_rc"
+    to_ms "$REPLY_TXT" || return 2
+    AGE_MS=$((NOW_MS - REPLY_MS))
+    [ "$AGE_MS" -ge -1000 ] || return 2
+    [ "$AGE_MS" -ge 0 ] || AGE_MS=0
+    return 0
+}
+
+# Escritura atómica de un fichero de texto en el directorio RAIZ (solo root
+# escribe ahí): temporal con nombre aleatorio (mktemp) + mv -f.
+atomic_write() {
+    _tmp=$("$MKTEMP" "$RUN_DIR/.$(basename "$1").XXXXXXXX" 2>/dev/null) || return 1
+    if printf '%s\n' "$2" > "$_tmp" 2>/dev/null && chmod 0644 "$_tmp" 2>/dev/null \
+            && mv -f "$_tmp" "$1" 2>/dev/null; then
+        return 0
+    fi
+    rm -f -- "$_tmp" 2>/dev/null
+    return 1
+}
+
+owned_by_root() {
+    _owner=$(stat -c %u -- "$1" 2>/dev/null) || return 1
+    [ "$_owner" = "$ROOT_UID" ]
+}
+
+latch_present() { [ -e "$LATCH" ] || [ -L "$LATCH" ]; }
+
+# Latch válido: fichero regular, no symlink, propiedad de root.
+latch_valid() {
+    [ -f "$LATCH" ] && [ ! -L "$LATCH" ] && owned_by_root "$LATCH"
+}
+
+# ensure_latch MOTIVO: conserva un latch válido; si falta o es ajeno/symlink lo
+# sustituye por uno propio (rm -f no sigue symlinks).
+ensure_latch() {
+    latch_valid && return 0
+    rm -f -- "$LATCH" 2>/dev/null
+    atomic_write "$LATCH" "$1 $(date '+%Y-%m-%dT%H:%M:%S%z')" \
+        || log "aviso: no se pudo escribir $LATCH"
+}
+
+prepare_run_dir() {
+    mkdir -p "$RUN_DIR" 2>/dev/null || die "no se puede crear $RUN_DIR" 2
+    # Raíz: root:root 0755. Los fallos de chown (pruebas sin root) no son fatales.
+    chown 0:0 "$RUN_DIR" 2>/dev/null || true
+    chmod 0755 "$RUN_DIR" 2>/dev/null || log "aviso: no se pudo fijar 0755 en $RUN_DIR"
+    if [ -L "$CTL_DIR" ] || { [ -e "$CTL_DIR" ] && [ ! -d "$CTL_DIR" ]; }; then
+        die "$CTL_DIR no es un directorio normal" 2
+    fi
+    [ -d "$CTL_DIR" ] || mkdir -m 0755 "$CTL_DIR" 2>/dev/null || die "no se puede crear $CTL_DIR" 2
+    # ctl: root:<grupo control> 1770. Sin grupo válido queda 0755 root: el
+    # control no puede escribir latidos y por tanto no se mueve (fallo seguro).
+    if [ -n "${UAX_RUN_GROUP:-}" ] && chgrp "$UAX_RUN_GROUP" "$CTL_DIR" 2>/dev/null; then
+        chmod 1770 "$CTL_DIR" 2>/dev/null || log "aviso: no se pudo fijar 1770 en $CTL_DIR"
+    else
+        chmod 0755 "$CTL_DIR" 2>/dev/null
+        log "aviso: UAX_RUN_GROUP ausente o inválido; $CTL_DIR queda 0755 root (el control no podrá moverse)"
+    fi
+    return 0
+}
+
+hold_reset() {
+    "$PINCTRL" set "$RESET_PIN" op dl >/dev/null 2>&1 \
+        || log "aviso: pinctrl no pudo poner GPIO$RESET_PIN en bajo"
+}
+
+sanitize() {
+    printf '%s' "$1" | tr -c 'A-Za-z0-9._:= -' '_' | cut -c1-120
+}
+
+# trip MOTIVO: orden fijo (a) GPIO5 bajo, (b) latch, (c) SIGTERM al control y
+# una pausa breve para que Python ordene speed(0), (d) SIGKILL, (e) LED,
+# (f) registro.
+trip() {
+    _reason=$(sanitize "$1")
+    hold_reset
+    ensure_latch "$_reason"
+    "$SYSTEMCTL" kill -s TERM "$MISSION_UNIT" >/dev/null 2>&1 || true
+    sleep "$TERM_WAIT"
+    "$SYSTEMCTL" kill -s KILL "$MISSION_UNIT" >/dev/null 2>&1 || true
+    "$PINCTRL" set "$LED_PIN" op dh >/dev/null 2>&1 || true
+    log "PARADA DISPARADA: $_reason"
+}
+
+# Petición de parada del control (ctl/stop.request). Devuelve 0 si disparó.
+check_stop_request() {
+    safe_read "$STOP_REQ"
+    case $? in
+        0) _why=$(printf '%s' "$REPLY_TXT" | tr -c 'A-Za-z0-9_:-' '_' | cut -c1-64)
+           trip "PETICION_CONTROL:$_why" ;;
+        1) return 1 ;;
+        *) trip "PETICION_CONTROL_ANOMALA" ;;
+    esac
+    rm -f -- "$STOP_REQ" 2>/dev/null
+    return 0
+}
+
+button_pressed() {
+    _out=$("$PINCTRL" get "$USR_PIN" 2>/dev/null) || return 1
+    case $_out in
+        *"| lo"*) _lvl=0 ;;
+        *"| hi"*) _lvl=1 ;;
+        *) return 1 ;;
+    esac
+    [ "$_lvl" = "$USR_ACTIVE_LEVEL" ]
+}
+
+# Comprobaciones con el estado armado. Siempre devuelve 0. Toda anomalía en ctl
+# (symlink, FIFO, directorio, contenido ilegible) dispara: fail-safe.
+check_armed() {
+    reg_state "$ARMED"
+    case $? in
+        0) ;;
+        1) return 0 ;; # armed desapareció entre comprobaciones: reposo
+        *) trip "ARMED_ANOMALO"; return 0 ;;
+    esac
+    file_age_ms "$CONTROL_HB"
+    case $? in
+        0)
+            if [ "$AGE_MS" -gt "$CONTROL_MAX_MS" ]; then
+                trip "CONTROL_SIN_LATIDO edad_ms=$AGE_MS"; return 0
+            fi ;;
+        1)
+            # Armado sin ningún latido: se usa la hora anotada en armed.
+            _t=
+            if safe_read "$ARMED"; then
+                _t=${REPLY_TXT#* }; _t=${_t%% *}
+            fi
+            if to_ms "$_t" && [ $((NOW_MS - REPLY_MS)) -le "$CONTROL_MAX_MS" ]; then
+                :
+            else
+                trip "ARMADO_SIN_LATIDO_DE_CONTROL"; return 0
+            fi ;;
+        *) trip "CONTROL_LATIDO_ILEGIBLE"; return 0 ;;
+    esac
+    file_age_ms "$PANEL_HB"
+    case $? in
+        0)
+            if [ "$AGE_MS" -gt "$PANEL_MAX_MS" ]; then
+                trip "PANEL_SIN_LATIDO edad_ms=$AGE_MS"; return 0
+            fi ;;
+        1) : ;; # sin panel (modo terminal): no se exige
+        *) trip "PANEL_LATIDO_ILEGIBLE"; return 0 ;;
+    esac
+    return 0
+}
+
+armed_present() { [ -e "$ARMED" ] || [ -L "$ARMED" ]; }
+
+one_lap() {
+    if read_now_ms; then
+        atomic_write "$SUPERVISOR_HB" "$_up" || log "aviso: no se pudo escribir supervisor.hb"
+        _clock_ok=1
+    else
+        _clock_ok=0
+    fi
+    if latch_present; then
+        ensure_latch "LATCH_NO_VALIDO"
+        hold_reset
+        return 0
+    fi
+    if check_stop_request; then
+        return 0
+    fi
+    if button_pressed; then
+        trip "BOTON_USR"; return 0
+    fi
+    if armed_present; then
+        if [ "$_clock_ok" -eq 0 ]; then
+            trip "RELOJ_ILEGIBLE"; return 0
+        fi
+        check_armed
+        return 0
+    fi
+    # En reposo, un panel.hb viejo (o anómalo) de una sesión anterior se retira
+    # para que no dispare al armar de nuevo. rm -f no sigue symlinks.
+    if [ "$_clock_ok" -eq 1 ]; then
+        file_age_ms "$PANEL_HB"
+        case $? in
+            0) if [ "$AGE_MS" -gt "$PANEL_MAX_MS" ]; then rm -f -- "$PANEL_HB" 2>/dev/null; fi ;;
+            1) : ;;
+            *) rm -f -- "$PANEL_HB" 2>/dev/null ;;
+        esac
+    fi
+    return 0
+}
+
+notify() {
+    [ -n "${NOTIFY_SOCKET:-}" ] || return 0
+    command -v systemd-notify >/dev/null 2>&1 || return 0
+    systemd-notify "$@" >/dev/null 2>&1 || true
+}
+
+run_loop() {
+    trap 'log "recibida señal de fin; GPIO$RESET_PIN se deja como está"; exit 0' TERM INT
+    notify --ready
+    log "supervisor en marcha (dir=$RUN_DIR, control>${CONTROL_MAX_AGE}s, panel>${PANEL_MAX_AGE}s)"
+    _n=0
+    while :; do
+        one_lap
+        _n=$((_n + 1))
+        if [ "$_n" -ge "$WATCHDOG_EVERY" ]; then
+            _n=0
+            notify WATCHDOG=1
+        fi
+        sleep "$LOOP_INTERVAL"
+    done
+}
+
+rearm() {
+    _who=$1
+    case $_who in
+        ''|*[!A-Za-z0-9._\ -]*) die "--confirmado-por requiere un NOMBRE (letras, cifras, . _ - y espacios)" 2 ;;
+    esac
+    to_ms "$REARM_QUIET_S" || die "REARM_QUIET_S inválido" 2
+    _quiet_ms=$REPLY_MS
+    if "$SYSTEMCTL" is-active --quiet "$MISSION_UNIT" >/dev/null 2>&1; then
+        die "el servicio $MISSION_UNIT sigue activo; deténgalo antes de rearmar" 3
+    fi
+    if read_now_ms && file_age_ms "$CONTROL_HB" && [ "$AGE_MS" -le "$_quiet_ms" ]; then
+        die "control.hb es reciente (${AGE_MS} ms): hay un control activo; deténgalo antes de rearmar" 3
+    fi
+    log "REARME manual confirmado por: $_who"
+    rm -f -- "$LATCH" "$ARMED" "$CONTROL_HB" "$PANEL_HB" "$STOP_REQ" 2>/dev/null
+    if latch_present; then
+        die "no se pudo borrar $LATCH (no es un fichero normal); rearme abortado" 4
+    fi
+    # Espera a que una vuelta del bucle que ya viera el latch termine de
+    # reafirmar GPIO5 en bajo antes de liberarlo.
+    sleep "$REARM_SETTLE"
+    if ! "$PINCTRL" set "$RESET_PIN" op dh >/dev/null 2>&1; then
+        atomic_write "$LATCH" "REARME_FALLIDO $(date '+%Y-%m-%dT%H:%M:%S%z')"
+        die "pinctrl no pudo liberar GPIO$RESET_PIN; se restablece el latch" 4
+    fi
+    "$PINCTRL" set "$LED_PIN" op dl >/dev/null 2>&1 || true
+    log "GPIO$RESET_PIN liberado (salida en alto); latch y armed borrados"
+}
+
+# --- Programa principal ---
+mode=loop
+reason=
+who=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --una-vuelta) mode=once ;;
+        --rearmar) mode=rearm ;;
+        --confirmado-por)
+            [ $# -ge 2 ] || die "falta el NOMBRE tras --confirmado-por" 2
+            who=$2; shift ;;
+        --disparar)
+            [ $# -ge 2 ] || die "falta el MOTIVO tras --disparar" 2
+            mode=trip; reason=$2; shift ;;
+        --disparar-si-anomalo)
+            [ $# -ge 2 ] || die "falta el MOTIVO tras --disparar-si-anomalo" 2
+            mode=trip_anomalous; reason=$2; shift ;;
+        -h|--ayuda|--help) sed -n '2,42p' "$0"; exit 0 ;;
+        *) die "argumento desconocido: $1" 2 ;;
+    esac
+    shift
+done
+
+if [ "$mode" != rearm ] && [ -n "$who" ]; then
+    die "--confirmado-por solo es válido con --rearmar" 2
+fi
+
+to_ms "$CONTROL_MAX_AGE" || die "CONTROL_MAX_AGE inválido: $CONTROL_MAX_AGE" 2
+CONTROL_MAX_MS=$REPLY_MS
+to_ms "$PANEL_MAX_AGE" || die "PANEL_MAX_AGE inválido: $PANEL_MAX_AGE" 2
+PANEL_MAX_MS=$REPLY_MS
+
+for _cmd in timeout head stat basename "$MKTEMP"; do
+    command -v "$_cmd" >/dev/null 2>&1 || die "falta el comando requerido: $_cmd" 2
+done
+
+prepare_run_dir
+
+case $mode in
+    loop) run_loop ;;
+    once) one_lap ;;
+    trip) trip "$reason" ;;
+    trip_anomalous)
+        if armed_present || [ "${SERVICE_RESULT:-success}" != success ]; then
+            trip "$reason ${SERVICE_RESULT:-}${EXIT_STATUS:+ estado=$EXIT_STATUS}"
+        else
+            log "salida limpia de control (sin armed): no se dispara"
+        fi ;;
+    rearm)
+        [ -n "$who" ] || die "--rearmar exige --confirmado-por NOMBRE" 2
+        rearm "$who" ;;
+esac
+exit 0

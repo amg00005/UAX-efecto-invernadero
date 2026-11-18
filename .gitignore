@@ -35,3 +35,10 @@ desktop.ini
 /.claude
 /.codex
 /docs
+
+# IA local (H3): modelos y datasets fuera de Git (pueden contener fotos de plantas; nunca personas)
+/models/*
+!/models/README.md
+/dataset/
+/models_out/
+*.tflite

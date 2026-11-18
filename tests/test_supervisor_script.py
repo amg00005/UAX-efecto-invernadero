@@ -1,0 +1,438 @@
+"""Pruebas de uax-supervisor.sh con pinctrl/systemctl falsos (solo POSIX)."""
+
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "deploy" / "supervisor" / "uax-supervisor.sh"
+HOLD = ROOT / "deploy" / "supervisor" / "uax-mcu-hold.sh"
+INSTALL = ROOT / "scripts" / "install_services.sh"
+POSIX = os.name == "posix" and shutil.which("sh") is not None
+
+FAKE_PINCTRL = """#!/bin/sh
+echo "pinctrl $*" >> "$FAKE_CALLS"
+if [ "$1" = get ] && [ "$2" = 25 ]; then
+    cat "$FAKE_BUTTON" 2>/dev/null || echo "25: ip    pu | hi // GPIO25 = input"
+fi
+exit 0
+"""
+FAKE_MKTEMP = """#!/bin/sh
+echo "mktemp $*" >> "$FAKE_CALLS"
+exec mktemp "$@"
+"""
+FAKE_SYSTEMCTL = """#!/bin/sh
+echo "systemctl $*" >> "$FAKE_CALLS"
+[ "$1" = is-active ] && exit "${FAKE_ACTIVE_RC:-3}"
+exit 0
+"""
+
+
+@unittest.skipUnless(POSIX, "requiere sh nativo de POSIX")
+class SupervisorScriptTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="uax sup ")
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.run_dir = self.tmp / "run"
+        self.run_dir.mkdir()
+        self.ctl = self.run_dir / "ctl"
+        self.ctl.mkdir()
+        self.calls = self.tmp / "calls.txt"
+        self.calls.write_text("")
+        self.button = self.tmp / "button.txt"
+        self.uptime = self.tmp / "uptime"
+        self.set_now(1000.0)
+        for name, body in (("pinctrl", FAKE_PINCTRL), ("systemctl", FAKE_SYSTEMCTL),
+                           ("mktemp", FAKE_MKTEMP)):
+            path = self.tmp / name
+            path.write_text(body, encoding="utf-8", newline="\n")
+            path.chmod(0o755)
+        # Los ficheros de prueba los crea el usuario actual: se le trata como "root".
+        self.extra_env = {"ROOT_UID": str(os.getuid()) if POSIX else "0"}
+
+    def set_now(self, seconds):
+        self.uptime.write_text(f"{seconds:.2f} 1.00\n")
+
+    def run_script(self, *args):
+        env = os.environ.copy()
+        env.update({
+            "UAX_RUN_DIR": str(self.run_dir), "PINCTRL": str(self.tmp / "pinctrl"),
+            "SYSTEMCTL": str(self.tmp / "systemctl"), "UPTIME_FILE": str(self.uptime),
+            "FAKE_CALLS": str(self.calls), "FAKE_BUTTON": str(self.button),
+            "REARM_SETTLE": "0", "TERM_WAIT": "0", "LOOP_INTERVAL": "0.01",
+            "MKTEMP": str(self.tmp / "mktemp"),
+        })
+        env.update(self.extra_env)
+        return subprocess.run(["sh", str(SCRIPT), *args], env=env, capture_output=True,
+                              text=True, timeout=30)
+
+    def calls_text(self):
+        return self.calls.read_text()
+
+    def test_scripts_have_valid_syntax(self):
+        for script in (SCRIPT, HOLD, ROOT / "scripts" / "install_services.sh",
+                       ROOT / "scripts" / "bench_stop_tests.sh"):
+            with self.subTest(script=script.name):
+                result = subprocess.run(["sh", "-n", str(script)], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_idle_with_stale_control_does_not_trip(self):
+        (self.ctl / "control.hb").write_text("10.0\n")
+        result = self.run_script("--una-vuelta")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.run_dir / "stop.latch").exists())
+        self.assertNotIn("op dl", self.calls_text())
+        self.assertEqual(float((self.run_dir / "supervisor.hb").read_text()), 1000.0)
+
+    def test_armed_with_stale_control_trips(self):
+        (self.ctl / "armed").write_text("control 999.0\n")
+        (self.ctl / "control.hb").write_text("999.000\n")
+        result = self.run_script("--una-vuelta")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls_text().splitlines()
+        kill = "systemctl kill -s KILL uax-mision.service"
+        self.assertIn("pinctrl set 5 op dl", calls)
+        self.assertIn(kill, calls)
+        self.assertLess(calls.index("pinctrl set 5 op dl"), calls.index(kill))
+        self.assertIn("pinctrl set 26 op dh", calls)
+        self.assertIn("CONTROL_SIN_LATIDO", (self.run_dir / "stop.latch").read_text())
+
+    def test_armed_with_fresh_control_does_not_trip(self):
+        (self.ctl / "armed").write_text("control 999.9\n")
+        (self.ctl / "control.hb").write_text("999.800\n")
+        (self.ctl / "panel.hb").write_text("999.500\n")
+        self.run_script("--una-vuelta")
+        self.assertFalse((self.run_dir / "stop.latch").exists())
+        self.assertNotIn("op dl", self.calls_text())
+
+    def test_armed_with_stale_panel_trips(self):
+        (self.ctl / "armed").write_text("control 999.9\n")
+        (self.ctl / "control.hb").write_text("999.900\n")
+        (self.ctl / "panel.hb").write_text("998.000\n")
+        self.run_script("--una-vuelta")
+        self.assertIn("PANEL_SIN_LATIDO", (self.run_dir / "stop.latch").read_text())
+
+    def test_armed_with_garbage_control_trips(self):
+        (self.ctl / "armed").write_text("control 999.9\n")
+        (self.ctl / "control.hb").write_text("basura\n")
+        self.run_script("--una-vuelta")
+        self.assertIn("CONTROL_LATIDO_ILEGIBLE", (self.run_dir / "stop.latch").read_text())
+
+    def test_trip_order_gpio_latch_term_then_kill(self):
+        self.run_script("--disparar", "X")
+        calls = self.calls_text().splitlines()
+        term = "systemctl kill -s TERM uax-mision.service"
+        kill = "systemctl kill -s KILL uax-mision.service"
+        self.assertIn(term, calls)
+        self.assertLess(calls.index("pinctrl set 5 op dl"), calls.index(term))
+        self.assertLess(calls.index(term), calls.index(kill))
+
+    def test_stop_request_trips_when_not_armed_and_is_removed(self):
+        (self.ctl / "stop.request").write_text("ENCLAVE x;y\n")
+        self.run_script("--una-vuelta")
+        self.assertIn("PETICION_CONTROL:ENCLAVE_x_y", (self.run_dir / "stop.latch").read_text())
+        self.assertFalse((self.ctl / "stop.request").exists())
+        self.assertIn("pinctrl set 5 op dl", self.calls_text().splitlines())
+
+    def test_stop_request_symlink_trips_without_following(self):
+        victim = self.tmp / "victima"
+        victim.write_text("intacta\n")
+        (self.ctl / "stop.request").symlink_to(victim)
+        self.run_script("--una-vuelta")
+        self.assertIn("PETICION_CONTROL_ANOMALA", (self.run_dir / "stop.latch").read_text())
+        self.assertFalse((self.ctl / "stop.request").is_symlink())
+        self.assertEqual(victim.read_text(), "intacta\n")
+
+    def test_stop_request_fifo_does_not_block(self):
+        os.mkfifo(self.ctl / "stop.request")
+        result = self.run_script("--una-vuelta")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PETICION_CONTROL_ANOMALA", (self.run_dir / "stop.latch").read_text())
+
+    def test_rearm_removes_stop_request(self):
+        (self.run_dir / "stop.latch").write_text("x\n")
+        (self.ctl / "stop.request").write_text("x\n")
+        result = self.run_script("--rearmar", "--confirmado-por", "Ana")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.ctl / "stop.request").exists())
+
+    def test_button_pressed_trips(self):
+        self.button.write_text("25: ip    pu | lo // GPIO25 = input\n")
+        self.run_script("--una-vuelta")
+        self.assertIn("pinctrl set 5 op dl", self.calls_text().splitlines())
+        self.assertIn("BOTON_USR", (self.run_dir / "stop.latch").read_text())
+
+    def test_button_polarity_is_configurable(self):
+        self.button.write_text("25: ip    pu | hi // GPIO25 = input\n")
+        self.extra_env["USR_ACTIVE_LEVEL"] = "1"
+        self.run_script("--una-vuelta")
+        self.assertIn("BOTON_USR", (self.run_dir / "stop.latch").read_text())
+
+    def test_existing_latch_keeps_reset_low(self):
+        (self.run_dir / "stop.latch").write_text("BOOT 2026\n")
+        self.run_script("--una-vuelta")
+        self.assertIn("pinctrl set 5 op dl", self.calls_text().splitlines())
+        self.assertEqual((self.run_dir / "stop.latch").read_text(), "BOOT 2026\n")
+
+    def test_trip_keeps_first_latch_reason(self):
+        (self.run_dir / "stop.latch").write_text("BOOT 2026\n")
+        self.run_script("--disparar", "OTRO")
+        self.assertTrue((self.run_dir / "stop.latch").read_text().startswith("BOOT"))
+
+    def test_manual_trip_creates_latch(self):
+        self.run_script("--disparar", "CONTROL_EXIT")
+        self.assertTrue((self.run_dir / "stop.latch").read_text().startswith("CONTROL_EXIT"))
+
+    def test_trip_if_anomalous_ignores_clean_exit(self):
+        self.run_script("--disparar-si-anomalo", "CONTROL_EXIT")
+        self.assertFalse((self.run_dir / "stop.latch").exists())
+        (self.ctl / "armed").write_text("control 1.0\n")
+        self.run_script("--disparar-si-anomalo", "CONTROL_EXIT")
+        self.assertTrue((self.run_dir / "stop.latch").exists())
+
+    def test_rearm_without_confirmation_fails(self):
+        (self.run_dir / "stop.latch").write_text("BOOT 2026\n")
+        result = self.run_script("--rearmar")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((self.run_dir / "stop.latch").exists())
+        self.assertNotIn("op dh", self.calls_text())
+
+    def test_rearm_rejects_unsafe_name(self):
+        (self.run_dir / "stop.latch").write_text("BOOT 2026\n")
+        result = self.run_script("--rearmar", "--confirmado-por", "a;rm")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((self.run_dir / "stop.latch").exists())
+
+    def test_rearm_releases_reset_and_clears_state(self):
+        (self.run_dir / "stop.latch").write_text("x\n")
+        for name in ("armed", "panel.hb"):
+            (self.ctl / name).write_text("x\n")
+        result = self.run_script("--rearmar", "--confirmado-por", "Ana")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.run_dir / "stop.latch").exists())
+        for name in ("armed", "panel.hb"):
+            self.assertFalse((self.ctl / name).exists(), name)
+        self.assertIn("pinctrl set 5 op dh", self.calls_text().splitlines())
+        self.assertIn("Ana", result.stderr)
+
+    def test_rearm_refused_while_control_is_active(self):
+        (self.run_dir / "stop.latch").write_text("BOOT 2026\n")
+        (self.ctl / "control.hb").write_text("999.500\n")
+        result = self.run_script("--rearmar", "--confirmado-por", "Ana")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertTrue((self.run_dir / "stop.latch").exists())
+
+    def test_rearm_refused_while_mission_service_active(self):
+        (self.run_dir / "stop.latch").write_text("BOOT 2026\n")
+        self.extra_env["FAKE_ACTIVE_RC"] = "0"
+        result = self.run_script("--rearmar", "--confirmado-por", "Ana")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertTrue((self.run_dir / "stop.latch").exists())
+
+    def test_mcu_hold_creates_boot_latch_and_holds_reset(self):
+        result = subprocess.run(["sh", str(HOLD)], env=self.hold_env(), capture_output=True,
+                                text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.run_dir / "stop.latch").read_text().startswith("BOOT"))
+        self.assertIn("pinctrl set 5 op dl", self.calls_text().splitlines())
+        self.assertTrue((self.run_dir / "ctl").is_dir())
+        self.assertEqual(stat.S_IMODE(self.run_dir.stat().st_mode), 0o755)
+        self.assertEqual(sorted(p.name for p in self.run_dir.iterdir()), ["ctl", "stop.latch"])
+
+    def hold_env(self, **extra):
+        env = os.environ.copy()
+        env.pop("UAX_RUN_GROUP", None)
+        env.update({"UAX_RUN_DIR": str(self.run_dir), "PINCTRL": str(self.tmp / "pinctrl"),
+                    "MKTEMP": str(self.tmp / "mktemp"), "FAKE_CALLS": str(self.calls)})
+        env.update(extra)
+        return env
+
+    def test_mcu_hold_uses_mktemp(self):
+        subprocess.run(["sh", str(HOLD)], env=self.hold_env(), capture_output=True,
+                       text=True, timeout=30)
+        self.assertIn("mktemp ", self.calls_text())
+
+    def test_mcu_hold_without_group_leaves_ctl_root_only(self):
+        shutil.rmtree(self.ctl)
+        result = subprocess.run(["sh", str(HOLD)], env=self.hold_env(), capture_output=True,
+                                text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stat.S_IMODE(self.ctl.stat().st_mode), 0o755)
+        self.assertIn("UAX_RUN_GROUP", result.stderr)
+
+    def test_mcu_hold_with_group_makes_ctl_1770(self):
+        shutil.rmtree(self.ctl)
+        result = subprocess.run(["sh", str(HOLD)], env=self.hold_env(UAX_RUN_GROUP=self.own_group()),
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stat.S_IMODE(self.ctl.stat().st_mode), 0o1770)
+
+    def own_group(self):
+        import grp
+        return grp.getgrgid(os.getgid()).gr_name
+
+    def test_supervisor_creates_ctl_with_group_1770(self):
+        shutil.rmtree(self.ctl)
+        self.extra_env["UAX_RUN_GROUP"] = self.own_group()
+        result = self.run_script("--una-vuelta")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stat.S_IMODE(self.ctl.stat().st_mode), 0o1770)
+        self.assertEqual(stat.S_IMODE(self.run_dir.stat().st_mode), 0o755)
+
+    def test_supervisor_without_group_never_makes_anything_world_writable(self):
+        shutil.rmtree(self.ctl)
+        self.run_script("--una-vuelta")
+        for path in (self.run_dir, self.ctl):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode) & 0o022, 0, path)
+
+    # --- Anomalías en ctl estando armado: fail-safe ---
+    def arm_fresh(self):
+        (self.ctl / "armed").write_text("control 999.9\n")
+        (self.ctl / "control.hb").write_text("999.800\n")
+
+    def test_armed_symlink_trips(self):
+        victim = self.tmp / "victima"
+        victim.write_text("control 999.9\n")
+        (self.ctl / "armed").symlink_to(victim)
+        (self.ctl / "control.hb").write_text("999.800\n")
+        self.run_script("--una-vuelta")
+        self.assertIn("ARMED_ANOMALO", (self.run_dir / "stop.latch").read_text())
+
+    def test_control_hb_symlink_trips(self):
+        victim = self.tmp / "victima"
+        victim.write_text("999.800\n")
+        (self.ctl / "armed").write_text("control 999.9\n")
+        (self.ctl / "control.hb").symlink_to(victim)
+        self.run_script("--una-vuelta")
+        self.assertIn("CONTROL_LATIDO_ILEGIBLE", (self.run_dir / "stop.latch").read_text())
+
+    def test_panel_hb_symlink_trips(self):
+        self.arm_fresh()
+        victim = self.tmp / "victima"
+        victim.write_text("999.800\n")
+        (self.ctl / "panel.hb").symlink_to(victim)
+        self.run_script("--una-vuelta")
+        self.assertIn("PANEL_LATIDO_ILEGIBLE", (self.run_dir / "stop.latch").read_text())
+
+    def test_fifo_as_armed_does_not_block_and_trips(self):
+        os.mkfifo(self.ctl / "armed")
+        (self.ctl / "control.hb").write_text("999.800\n")
+        result = self.run_script("--una-vuelta")  # TimeoutExpired (30 s) si se bloqueara
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ARMED_ANOMALO", (self.run_dir / "stop.latch").read_text())
+
+    def test_fifo_as_control_hb_does_not_block_and_trips(self):
+        (self.ctl / "armed").write_text("control 999.9\n")
+        os.mkfifo(self.ctl / "control.hb")
+        result = self.run_script("--una-vuelta")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("CONTROL_LATIDO_ILEGIBLE", (self.run_dir / "stop.latch").read_text())
+
+    def test_fifo_as_panel_hb_does_not_block_and_trips(self):
+        self.arm_fresh()
+        os.mkfifo(self.ctl / "panel.hb")
+        self.run_script("--una-vuelta")
+        self.assertIn("PANEL_LATIDO_ILEGIBLE", (self.run_dir / "stop.latch").read_text())
+
+    def test_idle_removes_anomalous_panel_hb_without_following_symlink(self):
+        victim = self.tmp / "victima"
+        victim.write_text("intacta\n")
+        (self.ctl / "panel.hb").symlink_to(victim)
+        self.run_script("--una-vuelta")
+        self.assertFalse((self.ctl / "panel.hb").is_symlink())
+        self.assertEqual(victim.read_text(), "intacta\n")
+        self.assertFalse((self.run_dir / "stop.latch").exists())
+
+    # --- stop.latch: dueño y symlinks ---
+    def test_latch_owned_by_other_user_is_replaced_on_trip(self):
+        (self.run_dir / "stop.latch").write_text("FALSO del atacante\n")
+        self.extra_env["ROOT_UID"] = "99999"  # el fichero no es "de root"
+        self.run_script("--disparar", "MOTIVO_REAL")
+        text = (self.run_dir / "stop.latch").read_text()
+        self.assertTrue(text.startswith("MOTIVO_REAL"), text)
+
+    def test_foreign_latch_is_replaced_even_without_trip(self):
+        (self.run_dir / "stop.latch").write_text("FALSO\n")
+        self.extra_env["ROOT_UID"] = "99999"
+        self.run_script("--una-vuelta")
+        self.assertTrue((self.run_dir / "stop.latch").read_text().startswith("LATCH_NO_VALIDO"))
+        self.assertIn("pinctrl set 5 op dl", self.calls_text().splitlines())
+
+    def test_latch_symlink_is_replaced_without_touching_target(self):
+        victim = self.tmp / "victima"
+        victim.write_text("intacta\n")
+        (self.run_dir / "stop.latch").symlink_to(victim)
+        self.run_script("--disparar", "MOTIVO")
+        latch = self.run_dir / "stop.latch"
+        self.assertFalse(latch.is_symlink())
+        self.assertTrue(latch.read_text().startswith("MOTIVO"))
+        self.assertEqual(victim.read_text(), "intacta\n")
+
+    def test_writes_use_mktemp_and_leave_no_temporaries(self):
+        self.run_script("--una-vuelta")
+        self.run_script("--disparar", "MOTIVO")
+        self.assertIn("mktemp ", self.calls_text())
+        self.assertEqual(sorted(p.name for p in self.run_dir.iterdir()),
+                         ["ctl", "stop.latch", "supervisor.hb"])
+
+    def test_supervisor_never_writes_in_ctl(self):
+        self.run_script("--una-vuelta")
+        self.run_script("--disparar", "MOTIVO")
+        self.assertEqual(list(self.ctl.iterdir()), [])
+
+    def test_scripts_have_no_predictable_temporary_names(self):
+        for script in (SCRIPT, HOLD):
+            text = script.read_text(encoding="utf-8")
+            self.assertNotIn(".$$.tmp", text)
+            self.assertNotIn("$LATCH.tmp", text)
+            self.assertIn("mktemp", text.lower())
+
+    # --- install_services.sh ---
+    def run_install(self, *args, **env_extra):
+        env = os.environ.copy()
+        env.pop("SUDO_USER", None)
+        env.update({"DEFAULTS_FILE": str(self.tmp / "defaults")})
+        env.update(env_extra)
+        return subprocess.run(["sh", str(INSTALL), *args], env=env, capture_output=True,
+                              text=True, timeout=30)
+
+    def test_install_simulation_without_group_fails(self):
+        result = self.run_install("--simular")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("UAX_RUN_GROUP", result.stderr)
+        self.assertNotIn("[simulado] install", result.stdout)
+
+    def test_install_simulation_with_group_creates_defaults_0600(self):
+        result = self.run_install("--simular", "--grupo", "robots")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("UAX_RUN_GROUP=robots", result.stdout)
+        self.assertIn("0600", result.stdout)
+
+    def test_install_rejects_invalid_group_name(self):
+        result = self.run_install("--simular", "--grupo", "a;b")
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_install_existing_defaults_without_group_fails(self):
+        (self.tmp / "defaults").write_text("UAX_PANEL_TOKEN=x\n")
+        result = self.run_install("--simular")
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_systemd_units_are_hardened_and_lf(self):
+        for name in ("uax-supervisor.service", "uax-mcu-hold.service"):
+            raw = (ROOT / "deploy" / "systemd" / name).read_bytes()
+            self.assertNotIn(b"\r", raw, name)
+            text = raw.decode("utf-8")
+            for directive in ("NoNewPrivileges=yes", "ProtectHome=yes", "ProtectSystem=strict",
+                              "ReadWritePaths=/run/uax-robot"):
+                self.assertIn(directive, text, name)
+            self.assertNotIn("\nPrivateDevices=", text)
+            self.assertNotIn("\nRestrictAddressFamilies=", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

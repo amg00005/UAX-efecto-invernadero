@@ -19,3 +19,7 @@ dependencies = []
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[project.optional-dependencies]
+# IA local H3 (solo en la Pi; sin Internet en la demo). Versiones por fijar tras probarlas allí.
+ia = ["ai-edge-litert", "numpy", "Pillow"]

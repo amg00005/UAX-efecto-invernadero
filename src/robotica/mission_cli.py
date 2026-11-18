@@ -1,0 +1,301 @@
+"""Lanzador de la misión H3: panel web, conducción autónoma, parada e IA local.
+
+Uso típico en la Pi (con el supervisor instalado y el token en el entorno)::
+
+    export UAX_PANEL_TOKEN='una-clave-larga'
+    sh scripts/mission.sh --ultrasonido D2:D3 --modo esperar --duracion-s 8 \\
+        --modelo-dir models/actual --cableado-verificado --zona-despejada-confirmada \\
+        --interruptor-hat-accesible --avance-fisico-supervisado
+
+Después se abre ``http://<IP-de-la-Pi>:8080/?clave=<token>`` en el móvil y se
+pulsa INICIO. PARADA, la pérdida del latido del móvil o Ctrl+C detienen el
+robot. Es control lógico: la parada que no depende de este proceso es el
+supervisor externo y la física es el interruptor de la HAT.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import sys
+import time
+from typing import Any, Sequence
+
+from robotica.autonomy import AutonomyConfig, DriveMode, MAX_SPEED
+from robotica.control_bus import ControlBus
+from robotica.mission_runner import MissionConfig, MissionHooks, MissionRunner
+from robotica.stop_arbiter import StopArbiter, StopSource
+
+TOKEN_ENV = "UAX_PANEL_TOKEN"
+MIN_TOKEN_LENGTH = 16
+CLEAN_OUTCOMES = {"ROUTE_COMPLETED", "EXITED_BEFORE_START"}
+MISSION_PHOTO_RESOLUTION = (1296, 972)  # igual que el dataset por defecto
+
+
+def _pins(value: str) -> tuple[str, str]:
+    from robotica.robot_hat_backend import ultrasonic_key
+
+    trigger, separator, echo = value.partition(":")
+    if not separator:
+        raise argparse.ArgumentTypeError("usar TRIGGER:ECHO, por ejemplo D2:D3")
+    try:
+        ultrasonic_key(trigger, echo)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+    return trigger, echo
+
+
+def _bounded(minimum: float, maximum: float):
+    def parse(text: str) -> float:
+        try:
+            number = float(text)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError("debe ser un número") from exc
+        if number != number or not minimum <= number <= maximum:
+            raise argparse.ArgumentTypeError(f"debe estar entre {minimum:g} y {maximum:g}")
+        return number
+    return parse
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="mission.sh", description="Misión H3 supervisada desde el panel web.")
+    p.add_argument("--ultrasonido", required=True, type=_pins, metavar="TRIGGER:ECHO")
+    p.add_argument("--modo", choices=("esperar", "sortear"), default="esperar",
+                   help="esperar: para ante el obstáculo y reanuda al retirarlo (reto); sortear: lo rodea")
+    p.add_argument("--duracion-s", type=_bounded(1, 30), default=8.0,
+                   help="tiempo de recorrido (1-30 s); a ~7 cm/s, 30 s son ~2 m: debe caber en la zona despejada")
+    p.add_argument("--velocidad", type=float, choices=(0.20, 0.25, 0.30), default=MAX_SPEED)
+    p.add_argument("--umbral-parada-cm", type=_bounded(10, 100), default=25.0)
+    p.add_argument("--umbral-esquiva-cm", type=_bounded(15, 150), default=45.0)
+    p.add_argument("--umbral-libre-cm", type=_bounded(15, 300), default=60.0)
+    p.add_argument("--lado-esquiva", choices=("izquierda", "derecha"), default="izquierda")
+    p.add_argument("--angulo-esquiva", type=_bounded(5, 25), default=20.0)
+    p.add_argument("--servo-direccion", default="P2", help="canal del servo de dirección (verificar en banco)")
+    p.add_argument("--offset-direccion", type=_bounded(-15, 15), default=0.0)
+    p.add_argument("--invertir-direccion", action="store_true")
+    p.add_argument("--servo-verificado", action="store_true",
+                   help="declara que canal, signo y centrado del servo de dirección se midieron en banco; "
+                        "sin esta opción la dirección no se usa y solo se admite --modo esperar")
+    p.add_argument("--panel-host", default="0.0.0.0")
+    p.add_argument("--panel-puerto", type=int, default=8080)
+    p.add_argument("--modelo-dir", type=Path, help="carpeta con model.tflite y labels.txt")
+    p.add_argument("--fotos-dir", type=Path, default=Path("capturas/mision"))
+    p.add_argument("--confianza-minima", type=_bounded(0.5, 0.99), default=0.7)
+    p.add_argument("--run-dir", type=Path, help="directorio de latidos (por defecto UAX_RUN_DIR o /run/uax-robot)")
+    p.add_argument("--sin-supervisor-autorizado-por", metavar="NOMBRE",
+                   help="no exige el supervisor externo (la parada dependerá solo de este proceso y del "
+                        "interruptor de la HAT); hay que nombrar a quien lo autoriza")
+    for flag in ("--cableado-verificado", "--zona-despejada-confirmada",
+                 "--interruptor-hat-accesible", "--avance-fisico-supervisado"):
+        p.add_argument(flag, action="store_true")
+    return p
+
+
+def _validate(args: argparse.Namespace) -> str | None:
+    if not all((args.cableado_verificado, args.zona_despejada_confirmada,
+                args.interruptor_hat_accesible, args.avance_fisico_supervisado)):
+        return "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED"
+    if args.modo == "sortear" and not args.servo_verificado:
+        return "SORTEAR_REQUIRES_VERIFIED_STEERING_SERVO"
+    if args.sin_supervisor_autorizado_por is not None and not re.fullmatch(
+            r"[^\W\d_][\w .'-]{1,40}", args.sin_supervisor_autorizado_por.strip()):
+        return "INVALID_AUTHORIZER_NAME"
+    if not 1 <= args.panel_puerto <= 65535:
+        return "INVALID_PANEL_PORT"
+    token = os.environ.get(TOKEN_ENV, "")
+    if len(token.strip()) < MIN_TOKEN_LENGTH:
+        return f"{TOKEN_ENV}_MISSING_OR_SHORT"
+    try:
+        _autonomy(args)
+    except ValueError:
+        return "INCOHERENT_THRESHOLDS"
+    if args.modelo_dir is not None:
+        return _check_model(args.modelo_dir)
+    return None
+
+
+def _check_model(model_dir: Path) -> str | None:
+    """Carga el modelo antes de arrancar: un error se ve ahora, no al final de la misión."""
+    from robotica.local_inference import load_classifier
+
+    try:
+        load_classifier(model_dir)
+    except Exception as error:
+        return f"LOCAL_MODEL_NOT_LOADABLE:{type(error).__name__}"
+    return None
+
+
+def _without_supervisor(args: argparse.Namespace) -> bool:
+    return args.sin_supervisor_autorizado_por is not None
+
+
+def _autonomy(args: argparse.Namespace) -> AutonomyConfig:
+    return AutonomyConfig(
+        mode=DriveMode.SORTEAR if args.modo == "sortear" else DriveMode.ESPERAR,
+        stop_cm=args.umbral_parada_cm, avoid_cm=args.umbral_esquiva_cm, clear_cm=args.umbral_libre_cm,
+        cruise_speed=args.velocidad, avoid_speed=args.velocidad,
+        avoid_side="LEFT" if args.lado_esquiva == "izquierda" else "RIGHT",
+        avoid_steer_deg=args.angulo_esquiva,
+    )
+
+
+class _SystemdNotifier:
+    """sd_notify mínimo: READY=1 al arrancar y WATCHDOG=1 en cada ciclo."""
+
+    def __init__(self) -> None:
+        address = os.environ.get("NOTIFY_SOCKET", "")
+        self._address = ("\0" + address[1:]) if address.startswith("@") else address
+
+    def send(self, message: str) -> None:
+        if not self._address or not hasattr(socket, "AF_UNIX"):
+            return
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+                sock.sendto(message.encode("ascii"), self._address)
+        except OSError:
+            pass
+
+
+def _log(text: str) -> None:
+    stamp = datetime.now(timezone.utc).strftime("%H:%M:%S.%f")[:-3]
+    print(f"[{stamp}] {text}", file=sys.stderr, flush=True)
+
+
+def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[MissionHooks, Any]:
+    from robotica.heartbeat import HeartbeatWriter, default_run_dir, request_external_stop
+    from robotica.supervisor_link import check_supervisor
+
+    run_dir = args.run_dir or default_run_dir()
+    control = HeartbeatWriter("control", run_dir=run_dir)
+    panel_beat = HeartbeatWriter("panel", run_dir=run_dir)
+
+    def supervisor_ready() -> tuple[bool, str]:
+        state = check_supervisor(run_dir)
+        return state.ready, state.reason
+
+    def set_armed(armed: bool) -> None:
+        ok = (control.arm if armed else control.disarm)()
+        if ok:
+            return
+        if armed and not _without_supervisor(args):
+            # Sin "armed" el supervisor no vigilaría la marcha: no se arranca.
+            raise RuntimeError("ARM_FAILED")
+        _log(f"aviso: no se pudo {'armar' if armed else 'desarmar'} (directorio de latidos)")
+
+    hooks = MissionHooks(
+        read_distance=_distance_reader(args), drive=_motion(), steering=_steering(args),
+        beat_control=control.beat, set_armed=set_armed, supervisor_ready=supervisor_ready,
+        request_external_stop=lambda reason: request_external_stop(reason, run_dir=run_dir),
+        capture_photo=_photo_capturer(args.fotos_dir) if args.modelo_dir else None,
+        classify=_classifier(args) if args.modelo_dir else None,
+        notify_watchdog=lambda: notifier.send("WATCHDOG=1"), log=_log,
+    )
+    return hooks, panel_beat.beat
+
+
+def _distance_reader(args: argparse.Namespace):
+    from robotica.hardware_sensors import ReadOnlyHardwareSensorReader, SensorBinding
+    from robotica.robot_hat_backend import RobotHatV4ReadOnlyBackend, ultrasonic_key
+    from robotica.sensor_ids import ULTRASONIC_FRONT
+
+    reader = ReadOnlyHardwareSensorReader(
+        RobotHatV4ReadOnlyBackend(), [SensorBinding(ULTRASONIC_FRONT, ultrasonic_key(*args.ultrasonido), "cm", True)],
+        clock=lambda: datetime.now(timezone.utc),
+    )
+    return lambda: reader.read(ULTRASONIC_FRONT)
+
+
+def _motion():
+    from robotica.robot_hat_motion_backend import RobotHatV4MotionBackend
+
+    return RobotHatV4MotionBackend()
+
+
+def _steering(args: argparse.Namespace):
+    from robotica.steering_backend import NullSteering, RobotHatV4SteeringBackend
+
+    if not args.servo_verificado:
+        return NullSteering()
+    return RobotHatV4SteeringBackend(channel=args.servo_direccion, offset_deg=args.offset_direccion,
+                                     invert=args.invertir_direccion)
+
+
+def _photo_capturer(folder: Path):
+    from robotica.dataset_capture import CaptureError, capture_jpeg
+
+    def capture() -> Path | None:
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"mision-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.jpg"
+        try:
+            capture_jpeg(target, *MISSION_PHOTO_RESOLUTION)
+        except CaptureError as error:
+            _log(f"captura fallida: {error}")
+            return None
+        return target
+    return capture
+
+
+def _classifier(args: argparse.Namespace):
+    from robotica.local_inference import classify_photo
+
+    return lambda photo: classify_photo(args.modelo_dir, photo, min_confidence=args.confianza_minima)
+
+
+def _install_signals(arbiter: StopArbiter, exit_flag: dict[str, bool]) -> None:
+    def handler(number: int, _frame: object) -> None:
+        exit_flag["exit"] = True
+        arbiter.request(StopSource.OPERATOR_SIGNAL, signal.Signals(number).name)
+
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            signal.signal(number, handler)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    problem = _validate(args)
+    if problem:
+        print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": problem}))
+        return 2
+    from robotica.web_panel import build_panel
+
+    arbiter = StopArbiter()
+    bus = ControlBus(arbiter=arbiter)
+    exit_flag = {"exit": False}
+    _install_signals(arbiter, exit_flag)
+    notifier = _SystemdNotifier()
+    hooks, panel_beat = _build_hooks(args, notifier)
+    if _without_supervisor(args):
+        _log(f"AVISO: sin supervisor externo (autorizado por {args.sin_supervisor_autorizado_por.strip()}): "
+             "la parada depende solo de este proceso y del interruptor de la HAT")
+    panel = build_panel(bus, host=args.panel_host, port=args.panel_puerto,
+                        token=os.environ[TOKEN_ENV].strip(), on_heartbeat=panel_beat)
+    runner = MissionRunner(
+        config=MissionConfig(drive_s=args.duracion_s, require_supervisor=not _without_supervisor(args)),
+        autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
+        monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
+    )
+    panel.start()
+    notifier.send("READY=1")
+    _log(f"panel en http://<IP-de-la-Pi>:{panel.address[1]}/?clave=<{TOKEN_ENV}> · Ctrl+C para salir")
+    try:
+        outcome = runner.run()
+    finally:
+        panel.stop()
+    snapshot = bus.latest()
+    print(json.dumps({"tool": "mission", "outcome": outcome, "final": snapshot}, ensure_ascii=False, default=str))
+    # Una parada ordenada (panel, enlace, Ctrl+C) es una salida limpia: así el
+    # ExecStopPost del servicio no la confunde con un fallo. STOP_FAILED o
+    # INTERNAL_ERROR sí devuelven 1 y el supervisor enclava.
+    return 0 if outcome in CLEAN_OUTCOMES or outcome.startswith("STOPPED:") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

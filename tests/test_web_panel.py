@@ -1,0 +1,183 @@
+"""Pruebas del panel web local: servidor real en 127.0.0.1, puerto 0, sin red externa."""
+
+import json
+import re
+import unittest
+import urllib.error
+import urllib.request
+
+from robotica.control_bus import ControlBus
+from robotica.stop_arbiter import StopArbiter, StopSource
+from robotica.web_panel import WebPanelServer, build_panel
+from robotica.web_panel_page import PAGE_HTML
+
+TOKEN = "clave-de-prueba"
+
+
+class WebPanelTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.arbiter = StopArbiter()
+        self.bus = ControlBus(arbiter=self.arbiter)
+        self.beats = 0
+        self.beat_error: Exception | None = None
+        self.server = build_panel(self.bus, host="127.0.0.1", port=0, token=TOKEN, on_heartbeat=self._on_beat)
+        self.server.start()
+        host, port = self.server.address
+        self.base = f"http://{host}:{port}"
+
+    def tearDown(self) -> None:
+        self.server.stop()
+
+    def _on_beat(self) -> None:
+        self.beats += 1
+        if self.beat_error is not None:
+            raise self.beat_error
+
+    def request(self, method, path, *, body=None, token=TOKEN, ctype="application/json", raw=None):
+        data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+        req = urllib.request.Request(self.base + path, data=data, method=method)
+        if token is not None:
+            req.add_header("X-Panel-Token", token)
+        if data is not None and ctype:
+            req.add_header("Content-Type", ctype)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as error:
+            payload = error.read()
+            error.close()
+            return error.code, payload
+
+    def test_serves_page(self) -> None:
+        status, body = self.request("GET", "/?clave=abc", token=None)
+        self.assertEqual(status, 200)
+        self.assertIn("PARADA", body.decode())
+
+    def test_state_has_server_time_and_snapshot(self) -> None:
+        self.bus.publish({"mission_phase": "RUNNING", "distance_cm": 42.0})
+        status, body = self.request("GET", "/api/estado")
+        data = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["mission_phase"], "RUNNING")
+        self.assertRegex(data["server_time"], r"^\d{4}-\d\d-\d\dT.*([+-]\d\d:\d\d|Z)$")
+
+    def test_state_rejects_bad_or_missing_token(self) -> None:
+        self.assertEqual(self.request("GET", "/api/estado", token="mal")[0], 403)
+        self.assertEqual(self.request("GET", "/api/estado", token=None)[0], 403)
+
+    def test_stop_without_token_still_latches(self) -> None:
+        status, body = self.request("POST", "/api/parada", body={"id": "p1"}, token=None)
+        data = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertTrue(self.arbiter())
+        self.assertIn("TOKEN", data["reason"])
+        self.assertEqual(self.arbiter.latched.source, StopSource.PANEL)
+
+    def test_stop_with_token_latches(self) -> None:
+        status, body = self.request("POST", "/api/parada", body={"id": "p2"})
+        self.assertEqual((status, json.loads(body)["reason"]), (200, "STOP_LATCHED"))
+        self.assertTrue(self.arbiter())
+
+    def test_stop_with_invalid_json_latches(self) -> None:
+        status, _ = self.request("POST", "/api/parada", raw=b"{no json")
+        self.assertEqual(status, 200)
+        self.assertTrue(self.arbiter())
+
+    def test_stop_with_oversized_body_latches(self) -> None:
+        self.request("POST", "/api/parada", raw=b"x" * 5000)
+        self.assertTrue(self.arbiter())
+
+    def test_start_queues_in_bus(self) -> None:
+        status, body = self.request("POST", "/api/inicio", body={"id": "abc-123"})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["accepted"])
+        self.assertEqual([r.intent_id for r in self.bus.take_start_requests()], ["abc-123"])
+
+    def test_start_requires_token_and_valid_json(self) -> None:
+        self.assertEqual(self.request("POST", "/api/inicio", body={"id": "a"}, token="mal")[0], 403)
+        self.assertEqual(self.request("POST", "/api/inicio", raw=b"{")[0], 400)
+        status, body = self.request("POST", "/api/inicio", body={"id": "<script>"})
+        self.assertEqual(status, 400)
+        self.assertFalse(json.loads(body)["accepted"])
+        self.assertEqual(self.bus.take_start_requests(), ())
+
+    def test_heartbeat_updates_bus_and_callback(self) -> None:
+        self.assertIsNone(self.bus.heartbeat_age())
+        status, _ = self.request("POST", "/api/latido", body={})
+        self.assertEqual(status, 200)
+        self.assertIsNotNone(self.bus.heartbeat_age())
+        self.assertEqual(self.beats, 1)
+
+    def test_heartbeat_callback_failure_does_not_break_server(self) -> None:
+        self.beat_error = RuntimeError("fallo")
+        with self.assertLogs("robotica.web_panel", level="ERROR"):
+            status, _ = self.request("POST", "/api/latido", body={})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request("GET", "/api/estado")[0], 200)
+
+    def test_oversized_body_is_413(self) -> None:
+        status, _ = self.request("POST", "/api/inicio", raw=b"x" * 2000)
+        self.assertEqual(status, 413)
+
+    def test_non_json_content_type_is_400(self) -> None:
+        status, _ = self.request("POST", "/api/inicio", raw=b'{"id":"a"}', ctype="text/plain")
+        self.assertEqual(status, 400)
+
+    def test_unknown_route_is_404(self) -> None:
+        self.assertEqual(self.request("GET", "/nada")[0], 404)
+        self.assertEqual(self.request("POST", "/api/nada", body={})[0], 404)
+
+    def test_wrong_methods_are_405(self) -> None:
+        self.assertEqual(self.request("GET", "/api/inicio")[0], 405)
+        self.assertEqual(self.request("POST", "/api/estado", body={})[0], 405)
+        self.assertEqual(self.request("PUT", "/api/parada", body={})[0], 405)
+        self.assertEqual(self.request("DELETE", "/")[0], 405)
+
+    def test_stop_latches_even_if_body_never_arrives(self) -> None:
+        import socket
+        import time
+
+        host, port = self.server.address
+        with socket.create_connection((host, port), timeout=5) as sock:
+            sock.sendall(b"POST /api/parada HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                         b"Content-Length: 500\r\n\r\n")
+            deadline = time.monotonic() + 2
+            while not self.arbiter() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(self.arbiter(), "la parada debe aplicarse sin esperar al cuerpo")
+
+    def test_security_headers_on_page(self) -> None:
+        req = urllib.request.Request(self.base + "/")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertIn("frame-ancestors 'none'", resp.headers["Content-Security-Policy"])
+            self.assertEqual(resp.headers["X-Frame-Options"], "DENY")
+
+    def test_empty_token_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            WebPanelServer(self.bus, host="127.0.0.1", port=0, token="  ")
+
+
+class PageContentTests(unittest.TestCase):
+    def test_page_does_not_use_inner_html(self) -> None:
+        self.assertNotIn("innerHTML", PAGE_HTML)
+        self.assertNotIn("document.write", PAGE_HTML)
+        self.assertIn("textContent", PAGE_HTML)
+
+    def test_page_has_no_external_dependencies(self) -> None:
+        self.assertNotRegex(PAGE_HTML, r"(src|href)=[\"']https?://")
+
+    def test_page_intervals(self) -> None:
+        constants = {k: int(v) for k, v in re.findall(r"(\w+_MS) = (\d+)", PAGE_HTML)}
+        self.assertLessEqual(constants["HEARTBEAT_MS"], 250)
+        self.assertLessEqual(constants["POLL_MS"], 500)
+        self.assertLessEqual(constants["LOST_MS"], 1000)
+        self.assertIn("setInterval(beat, HEARTBEAT_MS)", PAGE_HTML)
+        self.assertIn("setInterval(poll, POLL_MS)", PAGE_HTML)
+
+    def test_page_texts(self) -> None:
+        for text in ("ENLACE PERDIDO", "API_NO_DISPONIBLE", "Zona despejada y persona junto al robot"):
+            self.assertIn(text, PAGE_HTML)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,107 @@
+"""Pruebas de los latidos en disco (heartbeat.py); funcionan en Windows."""
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from robotica.heartbeat import HeartbeatWriter, boot_clock, default_control_dir, default_run_dir, request_external_stop
+
+
+class HeartbeatTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        # En la Pi, ctl lo crea root (uax-mcu-hold); HeartbeatWriter no lo crea.
+        self.dir = self.root / "ctl"
+        self.dir.mkdir()
+
+    def test_beat_writes_clock_value_atomically(self):
+        writer = HeartbeatWriter("control", run_dir=self.root, clock=lambda: 123.456)
+        self.assertTrue(writer.beat())
+        self.assertEqual(float((self.dir / "control.hb").read_text()), 123.456)
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["control.hb"])
+
+    def test_beat_overwrites_previous_value(self):
+        times = iter([1.0, 2.5])
+        writer = HeartbeatWriter("panel", run_dir=self.root, clock=lambda: next(times))
+        writer.beat()
+        writer.beat()
+        self.assertEqual(float((self.dir / "panel.hb").read_text()), 2.5)
+
+    def test_beat_returns_false_and_logs_once_when_dir_missing(self):
+        writer = HeartbeatWriter("control", run_dir=self.root / "no_existe", clock=lambda: 1.0)
+        with self.assertLogs("robotica.heartbeat", level="ERROR") as logs:
+            self.assertFalse(writer.beat())
+            self.assertFalse(writer.beat())
+        self.assertEqual(len(logs.records), 1)
+
+    def test_beat_never_raises_if_clock_fails(self):
+        def broken():
+            raise RuntimeError("reloj roto")
+        writer = HeartbeatWriter("control", run_dir=self.root, clock=broken)
+        with self.assertLogs("robotica.heartbeat", level="ERROR"):
+            self.assertFalse(writer.beat())
+
+    def test_invalid_names_rejected(self):
+        for bad in ("", "Control", "con trol", "../x", "a" * 17, "c1", "control.hb"):
+            with self.subTest(name=bad), self.assertRaises(ValueError):
+                HeartbeatWriter(bad, run_dir=self.root)
+
+    def test_arm_and_disarm(self):
+        writer = HeartbeatWriter("control", run_dir=self.root, clock=lambda: 7.0)
+        self.assertTrue(writer.arm())
+        self.assertEqual((self.dir / "armed").read_text().split(), ["control", "7.000"])
+        self.assertTrue(writer.disarm())
+        self.assertFalse((self.dir / "armed").exists())
+        self.assertTrue(writer.disarm())
+
+    def test_writes_only_under_ctl_and_never_in_root(self):
+        writer = HeartbeatWriter("control", run_dir=self.root, clock=lambda: 1.0)
+        writer.beat()
+        writer.arm()
+        self.assertEqual(writer.path, self.root / "ctl" / "control.hb")
+        self.assertEqual([p.name for p in self.root.iterdir()], ["ctl"])
+
+    def test_does_not_create_ctl_when_missing(self):
+        root = self.root / "otra"
+        root.mkdir()
+        writer = HeartbeatWriter("control", run_dir=root, clock=lambda: 1.0)
+        with self.assertLogs("robotica.heartbeat", level="ERROR"):
+            self.assertFalse(writer.beat())
+        self.assertFalse(writer.arm())
+        self.assertFalse((root / "ctl").exists())
+
+    def test_default_control_dir_is_ctl_under_run_dir(self):
+        with mock.patch.dict(os.environ, {"UAX_RUN_DIR": str(self.root)}):
+            self.assertEqual(default_control_dir(), self.root / "ctl")
+
+    def test_default_run_dir_uses_environment(self):
+        with mock.patch.dict(os.environ, {"UAX_RUN_DIR": str(self.root)}):
+            self.assertEqual(default_run_dir(), self.root)
+        env = {k: v for k, v in os.environ.items() if k != "UAX_RUN_DIR"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(default_run_dir(), Path("/run/uax-robot"))
+
+    def test_request_external_stop_writes_sanitized_reason_in_ctl(self):
+        self.assertTrue(request_external_stop("ENCLAVE: x;y/z " + "a" * 100, run_dir=self.root))
+        text = (self.dir / "stop.request").read_text().strip()
+        self.assertRegex(text, r"^[A-Za-z0-9_:-]{1,64}$")
+        self.assertEqual(len(text), 64)
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["stop.request"])
+
+    def test_request_external_stop_empty_reason_and_missing_ctl(self):
+        self.assertTrue(request_external_stop("", run_dir=self.root))
+        self.assertEqual((self.dir / "stop.request").read_text().strip(), "SIN_MOTIVO")
+        with self.assertLogs("robotica.heartbeat", level="ERROR"):
+            self.assertFalse(request_external_stop("X", run_dir=self.root / "no_existe"))
+
+    def test_boot_clock_is_monotonic_number(self):
+        first = boot_clock()
+        self.assertGreaterEqual(boot_clock(), first)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,296 @@
+"""Servidor HTTP local del panel web de H3 (solo biblioteca estándar).
+
+El panel nunca envía órdenes de motor: solo deposita **intenciones** (``INICIO``,
+``PARADA``) y latidos en el :class:`~robotica.control_bus.ControlBus` y lee la
+última instantánea publicada por la misión.
+
+Seguridad mínima: token compartido en la cabecera ``X-Panel-Token`` para todas
+las rutas ``/api/*``. Excepción deliberada: ``POST /api/parada`` aplica la
+parada aunque el token o el cuerpo sean inválidos, porque parar nunca debe
+bloquearse. La parada es **lógica**; la que no depende de este proceso es el
+supervisor externo y la física es el interruptor de la HAT.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
+import json
+import logging
+import threading
+from typing import Any
+from urllib.parse import urlsplit
+
+from robotica.control_bus import BusReply, ControlBus
+from robotica.web_panel_page import PAGE_HTML
+
+LOGGER = logging.getLogger(__name__)
+MAX_BODY_BYTES = 1024
+MAX_DRAIN_BYTES = 65536
+TOKEN_HEADER = "X-Panel-Token"
+_POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido")
+_GET_ROUTES = ("/", "/api/estado")
+
+
+SOCKET_TIMEOUT_S = 5
+MAX_CONNECTIONS = 32
+CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+       "connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+
+
+class _BoundedThreadingServer(ThreadingHTTPServer):
+    """Limita las conexiones simultáneas: muchas conexiones lentas no agotan hilos ni fds."""
+
+    daemon_threads = True
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class WebPanelServer:
+    """Envuelve ``ThreadingHTTPServer``; ``start()`` lanza un hilo daemon."""
+
+    def __init__(
+        self,
+        bus: ControlBus,
+        *,
+        host: str,
+        port: int,
+        token: str,
+        on_heartbeat: Callable[[], None] | None = None,
+        clock: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        if not isinstance(token, str) or not token.strip():
+            raise ValueError("El token del panel no puede estar vacío.")
+        self._bus = bus
+        self._token = token.encode("utf-8")
+        self._on_heartbeat = on_heartbeat
+        self._clock = clock
+        self._httpd = _BoundedThreadingServer((host, port), _make_handler(self))
+        self._thread: threading.Thread | None = None
+
+    @property
+    def address(self) -> tuple[str, int]:
+        host, port = self._httpd.server_address[:2]
+        return str(host), int(port)
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._serve, name="web-panel", daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        self._httpd.serve_forever(poll_interval=0.05)
+
+    def stop(self) -> None:
+        if self._thread is not None:
+            self._httpd.shutdown()
+            self._thread.join(timeout=5)
+            self._thread = None
+        self._httpd.server_close()
+
+    # --- lógica independiente de HTTP ---------------------------------
+    def token_ok(self, supplied: str | None) -> bool:
+        if not supplied:
+            return False
+        return hmac.compare_digest(supplied.encode("utf-8", "replace"), self._token)
+
+    def state_payload(self) -> dict[str, Any]:
+        payload = dict(self._bus.latest())
+        payload["server_time"] = self._clock().astimezone().isoformat()
+        return payload
+
+    def handle_heartbeat(self) -> BusReply:
+        reply = self._bus.heartbeat()
+        if self._on_heartbeat is not None:
+            try:
+                self._on_heartbeat()
+            except Exception:
+                LOGGER.exception("Fallo en on_heartbeat del panel; el servidor sigue activo.")
+        return reply
+
+    def handle_start(self, body: Any) -> BusReply:
+        intent_id = body.get("id") if isinstance(body, dict) else None
+        return self._bus.submit_start(intent_id)
+
+    def handle_stop(self, body: Any, *, token_valid: bool) -> BusReply:
+        intent_id = body.get("id") if isinstance(body, dict) else None
+        reply = self._bus.submit_stop(intent_id)
+        if not token_valid:
+            return BusReply(reply.accepted, "STOP_LATCHED_INVALID_TOKEN")
+        return reply
+
+
+def build_panel(
+    bus: ControlBus,
+    *,
+    host: str,
+    port: int,
+    token: str,
+    on_heartbeat: Callable[[], None] | None = None,
+) -> WebPanelServer:
+    return WebPanelServer(bus, host=host, port=port, token=token, on_heartbeat=on_heartbeat)
+
+
+def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
+    class PanelHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "RoboticaPanel"
+        sys_version = ""
+        timeout = SOCKET_TIMEOUT_S  # un cliente lento no retiene un hilo indefinidamente
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return  # no inundar stderr con cada petición
+
+        def log_error(self, format: str, *args: Any) -> None:  # noqa: A002
+            # No se registra la línea de petición: podría contener ?clave=<token>.
+            LOGGER.warning("Panel web: error en una petición de %s", self.client_address[0])
+
+        # --- respuestas ---
+        def _send(self, status: int, body: bytes, content_type: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", CSP)
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            if self.close_connection:
+                self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, status: int, data: Any) -> None:
+            raw = json.dumps(data, default=str, ensure_ascii=False).encode("utf-8")
+            self._send(status, raw, "application/json; charset=utf-8")
+
+        def _reply(self, status: int, accepted: bool, reason: str) -> None:
+            self._json(status, {"accepted": accepted, "reason": reason})
+
+        def _token_valid(self) -> bool:
+            return panel.token_ok(self.headers.get(TOKEN_HEADER))
+
+        def _drain_body(self) -> None:
+            """Descarta (con tope) el cuerpo no usado para que el cierre no parezca un reinicio."""
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                return
+            if length > 0:
+                self.rfile.read(min(length, MAX_DRAIN_BYTES))
+
+        def _wrong_route(self, allowed: tuple[str, ...], path: str) -> None:
+            self.close_connection = True
+            self._drain_body()
+            if path in _GET_ROUTES + _POST_ROUTES and path not in allowed:
+                self._reply(405, False, "METODO_NO_PERMITIDO")
+            else:
+                self._reply(404, False, "RUTA_DESCONOCIDA")
+
+        # --- métodos ---
+        def do_GET(self) -> None:
+            path = urlsplit(self.path).path
+            if path == "/":
+                self._send(200, PAGE_HTML.encode("utf-8"), "text/html; charset=utf-8")
+            elif path == "/api/estado":
+                if self._token_valid():
+                    self._json(200, panel.state_payload())
+                else:
+                    self._reply(403, False, "TOKEN_INVALIDO")
+            else:
+                self._wrong_route(_GET_ROUTES, path)
+
+        def do_POST(self) -> None:
+            path = urlsplit(self.path).path
+            if path not in _POST_ROUTES:
+                self._wrong_route(_POST_ROUTES, path)
+                return
+            valid = self._token_valid()
+            if path == "/api/parada":
+                self._post_stop(valid)
+            elif not valid:
+                self.close_connection = True
+                self._drain_body()
+                self._reply(403, False, "TOKEN_INVALIDO")
+            elif path == "/api/latido":
+                reply = panel.handle_heartbeat()
+                self._reply(200, reply.accepted, reply.reason)
+            else:
+                self._post_start()
+
+        def _method_not_allowed(self) -> None:
+            self.close_connection = True
+            self._drain_body()
+            self._reply(405, False, "METODO_NO_PERMITIDO")
+
+        do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _method_not_allowed
+
+        # --- cuerpo ---
+        def _read_json(self) -> tuple[Any, int, str]:
+            """Devuelve (cuerpo, estado_http_error, motivo); estado 0 = correcto."""
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self.close_connection = True
+                return None, 400, "LONGITUD_INVALIDA"
+            if length < 0:
+                self.close_connection = True
+                return None, 400, "LONGITUD_INVALIDA"
+            if length > MAX_BODY_BYTES:
+                self.close_connection = True
+                # Vaciar (con tope) lo enviado evita que el cierre se vea como un reinicio de conexión.
+                self.rfile.read(min(length, MAX_DRAIN_BYTES))
+                return None, 413, "CUERPO_DEMASIADO_GRANDE"
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            raw = self.rfile.read(length) if length else b""
+            if ctype != "application/json":
+                return None, 400, "CONTENT_TYPE_NO_JSON"
+            try:
+                return json.loads(raw.decode("utf-8")), 0, ""
+            except (UnicodeDecodeError, ValueError):
+                return None, 400, "JSON_INVALIDO"
+
+        def _post_start(self) -> None:
+            body, status, reason = self._read_json()
+            if status:
+                self._reply(status, False, reason)
+                return
+            reply = panel.handle_start(body)
+            self._reply(200 if reply.accepted else 400, reply.accepted, reply.reason)
+
+        def _post_stop(self, token_valid: bool) -> None:
+            """Enclava la parada ANTES de leer nada: un cuerpo lento o ausente no la retrasa."""
+            reply = panel.handle_stop(None, token_valid=token_valid)
+            self.close_connection = True
+            try:
+                self._drain_body()
+            except Exception:
+                pass
+            self._reply(200, reply.accepted, reply.reason)
+
+    return PanelHandler

@@ -19,9 +19,9 @@ Fuera de alcance, salvo decisión registrada del equipo:
 
 El avance físico sigue las puertas D0–D6 documentadas en la [arquitectura del repositorio de clase](https://github.com/EuropeanValley/robotic-and-automation-proyecto-final-group-3/blob/main/docs/arquitectura.md#puertas-de-seguridad-y-calendario-de-hitos). No se abre una puerta sin la evidencia de la anterior. En resumen: D0–D1 misión, inventario, alimentación y corte; D2 arranque de la Pi sin HAT; D3 software sin hardware; D4 cámara con tracción inhibida; D5 banco con ruedas elevadas; D6 rondas lentas y supervisadas.
 
-- Una orden de software no garantiza una parada física. El corte independiente de Python todavía no existe ni está validado.
+- Una orden de software no garantiza una parada física. Existe un supervisor independiente del proceso Python ([H3](#supervisor-de-parada-independiente-h3)), pero **no está validado**: su eficacia depende de los ensayos de banco B1–B3. La única parada física es el interruptor de la HAT.
 - No energizar ni mover actuadores hasta cumplir las condiciones de la puerta correspondiente con un procedimiento aprobado.
-- No ejecutar `Picarx()`, scripts del fabricante ni el centrado de servos (`ZERO`).
+- No ejecutar `Picarx()`, scripts del fabricante ni el centrado de servos del fabricante (`ZERO`). El centrado de la dirección de la misión H3 (`steering_backend.center()`) es otra cosa: solo se usa con `--servo-verificado`, tras medir canal, signo y corrección en banco.
 - Apagar la Raspberry (`shutdown`) no corta la batería de la HAT.
 
 ## Qué hay actualmente
@@ -41,6 +41,7 @@ El avance físico sigue las puertas D0–D6 documentadas en la [arquitectura del
 - `src/robotica/sensor_probe.py` y `scripts/read_sensors.sh`: sonda de **solo lectura** del ultrasonido y los canales ADC de grises, construida sobre los dos módulos anteriores. Cada canal se declara a mano y no se accede a la HAT sin `--cableado-verificado`. Cada lectura sale `VALID`, `INVALID` o `UNKNOWN` con su motivo, en texto o JSON. Nunca crea `Picarx()`, PWM, servos ni motores. Probada con un SDK falso; pendiente de probar en la Pi. Detalle en [leer los sensores](#leer-los-sensores).
 - `src/robotica/thermal_watch.py` y `scripts/watch_temperature.sh`: supervisión temporal del SoC y avisos del firmware; no corta alimentación ni detiene otros programas. Ejecutada durante 30 s en la Pi el 17 nov, con SoC entre 41,1 y 42,2 °C y `throttled=0x0`.
 - `src/robotica/terminal_drive.py`, `src/robotica/terminal_drive_cli.py` y `scripts/terminal_drive.sh`: demostración del vídeo de H2 en una sola terminal (lectura del ultrasonido, avance de hasta 15 s parado con Ctrl+C y recorrido temporizado). Siempre ordena velocidad cero al terminar cada fase; es una parada lógica, no un corte físico. Se ejecutó en el robot el 17 de noviembre: las lecturas, `OPERATOR_STOP` por Ctrl+C y parada por obstáculo quedaron registradas como P02c en el repositorio de clase. Detalle en [vídeo H2](#vídeo-h2-lectura-avance-parado-con-ctrlc-y-recorrido-una-sola-terminal).
+- **H3 (sin ensayar en el robot):** misión autónoma supervisada (`mission_runner.py`, `autonomy.py`, `steering_backend.py`, `scripts/mission.sh`), panel web local (`web_panel.py`), árbitro de paradas (`stop_arbiter.py`, `control_bus.py`), supervisor de parada independiente del proceso Python (`deploy/`, `heartbeat.py`, `supervisor_link.py`) e IA local MobileNetV2 (`vision_model.py`, `local_inference.py`, `tools/train_mobilenet.py`). Detalle en [H3: misión autónoma supervisada](#h3-misión-autónoma-supervisada).
 - `tests/`: pruebas automáticas con entradas controladas. Comprueban el software, no el robot.
 - `scripts/test.sh`: ejecuta solo las pruebas automáticas en Linux o en la Pi. El diagnóstico `preflight.sh` se ejecuta por separado.
 - `PRUEBAS_REALES.md`: decisiones pendientes antes de encender y objetivos de las pruebas en la Raspberry. Los resultados se registran en el repositorio de clase.
@@ -210,6 +211,165 @@ Es una **parada lógica** desde Python, sin vigilante independiente. Si Python s
 `obstacle_avoidance.py` es una política pura para una exploración futura de **un mismo** ultrasonido orientado sucesivamente a izquierda, frente y derecha. No inventa sensores laterales, no lee la HAT ni gira motores. Con las tres lecturas recientes, válidas, en centímetros y de secuencia distinta, propone `ADVANCE`, `TURN_LEFT`, `TURN_RIGHT` o `STOP`.
 
 Ante una lectura inválida, antigua o congelada, dos laterales bloqueados o una diferencia insuficiente entre ambos lados, propone `STOP`. Una futura capa física deberá calibrar el giro diferencial, ejecutar solo pulsos limitados y volver a explorar después de cada giro; ninguna decisión de esta política reanuda el coche automáticamente.
+
+## H3: misión autónoma supervisada
+
+> **Estado:** implementado y probado con robot simulado (pruebas automáticas). **No está autorizado su uso en suelo** hasta completar en banco, con las ruedas elevadas, los ensayos B1–B3 del supervisor y la verificación del servo de dirección (ver [ensayos antes del suelo](#ensayos-antes-de-usar-la-misión-en-suelo)).
+
+`scripts/mission.sh` reúne todas las piezas de H3 en un único programa:
+
+1. Arranca el **panel web** y espera un `INICIO` desde el móvil. Solo lo acepta si el móvil está enviando latido, la parada no está enclavada y el **supervisor externo** está activo. Prescindir del supervisor exige `--sin-supervisor-autorizado-por NOMBRE`, y entonces la parada depende solo de este proceso y del interruptor de la HAT.
+2. **Conduce de forma autónoma** durante `--duracion-s` segundos (máximo 30; a ~7 cm/s son unos 2 m, que deben caber en la zona despejada) con `autonomy.py`, leyendo el ultrasonido en cada ciclo de 0,1 s. **Arranca parado** y solo se mueve tras ver la vía libre (más de `--umbral-libre-cm`) durante 2 s.
+   - `--modo esperar` (lo que pide el reto): avanza recto y se detiene a `--umbral-parada-cm`. Es una **espera por obstáculo**: reanuda automáticamente cuando el obstáculo se retira y la vía sigue libre 2 s. Quien retire el bloque debe hacerlo de lado y apartarse al menos 60 cm.
+   - `--modo sortear` (experimental; **no** para la demostración del reto): al acercarse a `--umbral-esquiva-cm` gira la dirección hacia `--lado-esquiva` hasta ver la vía libre y después contragira el mismo tiempo. El ultrasonido es frontal y fijo: **no ve los laterales**, así que el costado puede rozar el obstáculo. Si llega a la distancia de parada, espera como en `esperar`. Tras 4 s en un intento, 8 s de esquiva acumulada o 3 intentos, **se bloquea y la misión enclava la parada** (no reanuda).
+   - Sin marcha atrás. Si el ultrasonido pasa más de 0,6 s sin dato válido, espera parado.
+3. Al terminar el recorrido **se detiene**, toma una foto y ejecuta la **IA local** (`--modelo-dir`, que se carga y comprueba antes de arrancar). La decisión `OK`/`INCIDENCIA` se muestra en el panel y el robot sigue parado.
+4. **Paradas enclavadas:** `PARADA` del panel, **pérdida del latido del móvil durante más de 1 s**, Ctrl+C/SIGTERM/SIGHUP en la Pi, supervisor no listo (se comprueba en cada ciclo), esquiva bloqueada o error interno. Todas detienen los motores, centran la dirección, se piden también al supervisor externo (`ctl/stop.request`) y dejan `SAFE_STOPPED`. **Una parada enclavada nunca se reanuda sola**: para otra misión se rearma el supervisor a mano y se vuelve a lanzar el programa. La única reanudación automática es la espera por obstáculo o por sensor del punto 2.
+
+La dirección usa el **servo de dirección** (`steering_backend.py`, canal `P2` por defecto, limitado a ±25° también después de la corrección de centrado), no giro diferencial: las ruedas delanteras del PiCar-X no giran con los motores traseros. **Por defecto no se usa**: solo con `--servo-verificado`, después de comprobar en banco que `P2` mueve la dirección (y no la cámara), que un ángulo positivo gira a la derecha (si no, `--invertir-direccion`), medir la corrección de centrado (`--offset-direccion`) y anotar los topes mecánicos. Sin esa opción solo se admite `--modo esperar`.
+
+```sh
+export UAX_PANEL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"   # ≥16 caracteres; no se sube a git
+echo "$UAX_PANEL_TOKEN"                    # anotarlo para abrir el panel en el móvil
+export UAX_PYTHON=~/uax-venv/bin/python   # solo si se usa la IA local
+sh scripts/mission.sh --ultrasonido D2:D3 --modo esperar --duracion-s 8 \
+    --modelo-dir models --cableado-verificado --zona-despejada-confirmada \
+    --interruptor-hat-accesible --avance-fisico-supervisado
+```
+
+En el móvil: `http://<IP-de-la-Pi>:8080/?clave=<token>` y pulsar **INICIO**. Al salir se imprime un resumen JSON con el resultado y el último estado. Los umbrales (25/45/60 cm), la velocidad (30 %) y los tiempos son valores de software iniciales, **no distancias de frenado medidas**: hay que medirlos en banco y en suelo antes de fijarlos.
+
+Módulos: `stop_arbiter.py` (parada enclavada con fuente y motivo, rearme nominal), `control_bus.py` (buzón entre panel y misión: `PARADA` se aplica en el acto), `autonomy.py` (política pura), `steering_backend.py`, `mission_runner.py` (bucle de la misión con todo inyectado) y `mission_cli.py`. Pruebas: `test_stop_arbiter_bus.py`, `test_autonomy.py`, `test_mission_runner.py` y `test_mission_cli.py`.
+
+### Ensayos antes de usar la misión en suelo
+
+Siempre con las ruedas elevadas primero y una mano en el interruptor de la HAT. En cada ensayo se registra persona, fecha, commit, tensión de batería, journal y vídeo con reloj visible. Ningún resultado se da por bueno sin registro en `docs/pruebas.md` del repositorio de clase.
+
+1. **Servo de dirección:** qué canal (P0, P1, P2) mueve la dirección, el signo y la corrección de centrado; topes mecánicos a ±10° y ±25°.
+2. **B1–B3** (`scripts/bench_stop_tests.sh`): ¿siguen girando los motores con Python muerto? ¿Los para el reset del MCU? ¿Siguen parados con el reset mantenido? Cinco repeticiones cada uno. **Si B2/B3 fallan, el supervisor no vale y no se pasa al suelo.**
+3. **Supervisor de extremo a extremo:** con la misión armada, `kill -STOP <pid>` y medir el tiempo hasta que paran las ruedas y se crea el latch.
+4. **Pérdida del panel:** modo avión en el móvil y cerrar la pestaña, cinco veces: tiempo hasta parar (objetivo ≤2 s).
+5. **PARADA, Ctrl+C y botón USR:** tiempos; polaridad de USR con `pinctrl get 25`.
+6. **Sensor:** tapar el eco, mano a 1–3 cm y a 25 cm, superficie blanda o en ángulo, espacio abierto de más de 3 m: debe esperar parado.
+7. **Reinicio de la Pi con motores girando:** qué hacen hasta que actúa `uax-mcu-hold`.
+8. **Suelo, `--modo esperar` sin servo:** distancia real de parada frente a un bloque, diez veces (margen ≥10 cm sobre el umbral) y tiempo de reanudación al retirarlo.
+
+`--modo sortear` solo después de todo lo anterior y del punto 1, y nunca en la demostración del reto. Solo en suelo, nunca sobre una mesa: no hay detección de bordes.
+
+## Panel web local (H3)
+
+El panel web es una página pequeña, pensada para el móvil, que sirve el propio robot en la red local (`web_panel.py`, `web_panel_page.py`). Muestra, con refresco de al menos una vez por segundo: estado de la misión y hora, distancia (con la hora de la medida y si está `FRESH`, `STALE` o `INVALID`), decisión local (`OK` o `INCIDENCIA`, con confianza y latencia), estado y resumen de la API externa, conexión y estado de la parada (enclavada, fuente y motivo). Tiene dos botones: **INICIO**, que pide confirmación («¿Zona despejada y persona junto al robot?»), y **PARADA**, grande, roja y sin confirmación.
+
+La web nunca envía órdenes de motor: solo deposita intenciones (`INICIO`, `PARADA`) y latidos en el buzón de control; la misión decide.
+
+**Cómo abrirlo:** con el móvil en la misma Wi-Fi que el robot, abrir `http://<IP-del-robot>:8080/?clave=<token>`. La página guarda el token solo en memoria y lo quita de la barra de direcciones.
+
+**Token:** todas las rutas `/api/*` exigen la cabecera `X-Panel-Token`; sin ella responden 403. La excepción es la **PARADA**: si llega sin token válido (o con JSON roto), la parada se aplica igualmente y la respuesta indica que el token era inválido, porque parar nunca debe bloquearse. El token se pasa por la variable `UAX_PANEL_TOKEN` (mínimo 16 caracteres) y no se sube al repositorio. Viaja sin cifrar por la red local: es una barrera mínima, no seguridad fuerte.
+
+**Enlace perdido y API caída:** la página envía un latido cada 250 ms y pide el estado cada 500 ms. Si no logra contactar con el robot durante más de 1 s, muestra en grande «ENLACE PERDIDO — el robot se habrá detenido» con la hora del último dato. Es distinto de `API_NO_DISPONIBLE`, que aparece en su propio recuadro cuando falla la API externa y el enlace local sigue vivo.
+
+**Límites:** la PARADA del panel es una parada **lógica**, dentro del proceso de control; la que no depende de ese proceso es el supervisor externo y la física, el interruptor de la HAT. Cuerpos de más de 1 KB se rechazan (413). Sin cifrado ni cuentas de usuario: solo en una red local de confianza.
+
+## Supervisor de parada independiente (H3)
+
+Un proceso aparte, el supervisor (`deploy/supervisor/uax-supervisor.sh`, servicio systemd de root escrito en `sh`, no en Python), vigila al proceso de control y puede parar el robot aunque ese proceso Python se cuelgue o muera. **Parte de una hipótesis que no está verificada:** que mantener en reset el microcontrolador de la HAT (GPIO5 en bajo) detiene los motores. Hasta superar los ensayos B1–B3 no es una parada válida.
+
+**Capas:**
+
+1. **Interruptor físico de la HAT:** la única parada que no depende de la Pi. Siempre al alcance de la persona que supervisa.
+2. **Supervisor (root):** cada 50 ms escribe `supervisor.hb` y comprueba `control.hb` (edad máxima 0,5 s), `panel.hb` (1,0 s), el botón USR de la HAT (GPIO25) y `stop.latch`. Los dos latidos solo se exigen con el robot «armado» (existe `armed`, que la misión crea al empezar a moverse y borra al parar limpiamente).
+3. **Al disparar:** pone GPIO5 en bajo y lo mantiene, crea `stop.latch` con motivo y hora, envía SIGTERM a `uax-mision.service` (para que Python ordene `speed(0)`), espera 0,15 s y después SIGKILL, enciende el LED (GPIO26) y lo registra en el journal. También dispara si la misión deja `ctl/stop.request` (lo hace en cualquier parada enclavada estando armada), aunque no esté armado.
+4. **Watchdog de systemd del proceso de control** (plantilla `deploy/systemd/uax-mision.service`: `WatchdogSec=1s`, SIGKILL, sin reinicio) y `ExecStopPost`, que dispara el supervisor si el control sale de forma anómala o estando armado.
+5. **Arranque:** `uax-mcu-hold.service` deja el MCU en reset y crea `stop.latch` con motivo `BOOT` en cada arranque. Por eso **tras encender la Pi hay que rearmar** antes de la primera misión.
+
+Los ficheros viven en `/run/uax-robot` (configurable con `UAX_RUN_DIR`), separados por privilegios: la raíz es `root:root 0755` y solo el supervisor escribe en ella (`supervisor.hb`, `stop.latch`); el subdirectorio `ctl/` es `root:<grupo> 1770` y en él escribe la misión (`control.hb`, `panel.hb`, `armed`, `stop.request`). El supervisor solo lee `ctl/`, con lecturas acotadas, y dispara ante enlaces simbólicos, FIFO o contenido ilegible estando armado. `mission.sh` no acepta `INICIO` si `check_supervisor()` no indica `ready`, y lo comprueba en cada ciclo; prescindir de él exige `--sin-supervisor-autorizado-por NOMBRE`.
+
+**Instalación (nunca automática):**
+
+```sh
+sh scripts/install_services.sh --simular             # ver qué haría
+sudo sh scripts/install_services.sh --confirmo --grupo admin   # instala y habilita; no arranca nada
+sudo sh scripts/install_services.sh --desinstalar --confirmo
+```
+
+Instala en `/usr/local/lib/uax-robot` y `/etc/systemd/system`. El grupo (`--grupo`, o el del usuario que usa `sudo`) es obligatorio: es el del usuario que ejecuta la misión y el único que puede escribir en `ctl/`; sin él la misión no puede moverse. Crea `/etc/default/uax-robot` con permisos `0600` de root, donde se guardan `UAX_RUN_GROUP` y, si se usa el servicio, `UAX_PANEL_TOKEN`. `uax-mision.service` es una plantilla: no se instala; se copia y edita a mano (usuario, rutas, token) solo después de superar los ensayos de banco.
+
+**Rearme (siempre manual, nombrando a quien lo confirma):**
+
+```sh
+sudo /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por SU_NOMBRE
+```
+
+Se rechaza si el servicio de control está activo o `control.hb` es reciente. Borra `stop.latch` y `armed` y libera GPIO5 (`pinctrl set 5 op dh`, como hace el SDK).
+
+**Ensayos de banco B1–B3 (obligatorios antes de confiar en él).** Ruedas elevadas y una persona con la mano en el interruptor de la HAT:
+
+```sh
+sh scripts/bench_stop_tests.sh
+```
+
+En otra terminal se mueven los motores con `sh scripts/terminal_drive.sh --ultrasonido D2:D3 --umbral-obstaculo-cm 25 --recorrido-s 3 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado`.
+
+- **B1:** `kill -9` del proceso con los motores girando. ¿Siguen girando?
+- **B2:** pulso de reset de 10 ms en GPIO5. ¿Paran los motores?
+- **B3:** GPIO5 mantenido en bajo y después intentar mover. ¿Sigue parado?
+
+El script guarda un registro con fecha. Comprobad también con `pinctrl get 25` la polaridad del botón USR (`USR_ACTIVE_LEVEL`). **Si B2/B3 no paran los motores, el supervisor no es una parada válida.**
+
+**Límites honestos:** no es independiente de la Pi (corre en la misma Raspberry): si se cuelga la Pi entera, solo queda el interruptor de la HAT. Si el supervisor muere, systemd lo reinicia y la misión deja de considerarlo listo al caducar `supervisor.hb`. El reset del MCU puede mover los servos o dejarlos en posición indeterminada. Hay una ventana de unos segundos al encender antes de que `uax-mcu-hold` actúe. Solo `ctl/` es escribible por el grupo del usuario de control: un proceso comprometido de ese usuario podría falsificar latidos (pero ese usuario ya puede mover el robot con el SDK).
+
+## IA local MobileNetV2 (H3)
+
+Clasificador de imágenes `OK` / `INCIDENCIA` que se ejecuta en la Pi, sin Internet, sobre una foto hecha con el robot **detenido** en la bahía (`vision_model.py`, `local_inference.py`). Se entrena en el portátil (Keras/TensorFlow), se exporta a `.tflite` y la Pi lo ejecuta con `ai-edge-litert` en CPU. La IA solo emite una decisión de inspección: nunca ordena movimiento. Ante fallo, modelo ausente, timeout o confianza baja (< 0,7 por defecto) el resultado es `INCIDENCIA` con motivo (`LOW_CONFIDENCE`, `MODEL_ERROR`, `TIMEOUT`, `IMAGE_INVALID`, `LABELS_INVALID`, `MODEL_MISSING`) y el robot permanece detenido.
+
+**1. Instalar en la Pi (una vez, con Internet):**
+
+```sh
+python3 -m venv --system-site-packages ~/uax-venv
+~/uax-venv/bin/pip install ai-edge-litert numpy Pillow
+export UAX_PYTHON=~/uax-venv/bin/python
+```
+
+Los lanzadores usan `python3 -I -B`; `-I` ignora los paquetes de usuario (`~/.local`) pero respeta un venv, y `--system-site-packages` mantiene visible `robot-hat`. `scripts/capture_dataset.sh` solo usa la biblioteca estándar.
+
+**2. Capturar el dataset (Pi, robot detenido):**
+
+```sh
+sh scripts/capture_dataset.sh --clase ok --n 30 --pausa 4 --resolucion 1296x972
+sh scripts/capture_dataset.sh --clase incidencia --n 30 --pausa 4
+```
+
+Guarda `dataset/ok/` y `dataset/incidencia/` (ignorado por Git). Cambiad planta, ángulo y luz entre fotos. **Sin personas ni caras en el encuadre.** Usad plantas o escenas distintas para entrenamiento y prueba: fotos casi idénticas en ambos conjuntos inflan las métricas. Copiad `dataset/` al portátil con `scp -r`.
+
+**3. Entrenar en el portátil:**
+
+```sh
+pip install -r tools/requirements-train.txt
+python tools/train_mobilenet.py --dataset dataset --salida models_out --int8
+```
+
+MobileNetV2 preentrenada (224×224, base congelada, aumento de datos; `--epocas-afinado N` para afinar con lr=1e-5). Genera `model.tflite` (float32), `model_int8.tflite` (con `--int8`), `labels.txt` y `metadata.json` (métricas, matriz de confusión del test y SHA-256). El preprocesado (RGB, 224×224, `x/127.5 - 1`) es idéntico en la Pi.
+
+**4. Copiar el modelo a la Pi:**
+
+```sh
+scp models_out/model.tflite models_out/labels.txt models_out/metadata.json <usuario>@<ip>:UAX-efecto-invernadero/models/
+sha256sum models/model.tflite    # debe coincidir con metadata.json
+```
+
+Más detalle en `models/README.md`. Los modelos y datasets no se suben a Git.
+
+**5. Medir la latencia sin Internet:** cortad solo la salida a Internet manteniendo la red local (SSH sigue funcionando), por ejemplo quitando la ruta por defecto, y reconectad después:
+
+```sh
+sudo ip route del default      # la LAN sigue; ping -c1 -W2 8.8.8.8 debe fallar
+sh scripts/infer_image.sh --capturar --repeticiones 20 --calentamiento 3
+sh scripts/infer_image.sh --json foto_ok.jpg foto_incidencia.jpg
+```
+
+Informa decisión, confianza, mediana y p95 de latencia (preprocesado + inferencia), SHA-256 del modelo y temperatura del SoC. Usad dos casos reales (uno `OK` y otro `INCIDENCIA`) y guardad la salida `--json` como evidencia. `sudo ip route del default` se deshace reiniciando la red o la Pi.
+
+**Límites:** es un clasificador de dos clases entrenado con pocas fotos: solo es fiable en condiciones parecidas a las del dataset. Las métricas del test no se reevalúan sobre el `.tflite` (sobre todo el INT8): comprobadlo en la Pi con fotos reales. Si vence el timeout, el hilo de inferencia puede seguir en segundo plano hasta terminar. Una confianza alta no demuestra seguridad ni autoriza movimiento.
 
 ## Validar una foto guardada
 
