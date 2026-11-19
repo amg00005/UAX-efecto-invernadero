@@ -90,6 +90,41 @@ class BuildReportRequestTests(unittest.TestCase):
             self.assertIn(f'"{field}"', prompt)
         self.assertIn("No des órdenes de movimiento", prompt)
 
+    def test_prompt_describes_waste_inspection_and_local_category(self):
+        prompt = self.build(local_category="plastico").request.prompt
+        self.assertIn("residuos", prompt)
+        self.assertNotIn("planta", prompt)
+        self.assertIn("plastico", prompt)
+        self.assertIn("puede equivocarse", prompt)
+        self.assertIn("no identifiques personas", prompt)
+
+    def test_missing_category_is_reported_as_not_available(self):
+        request = self.build().request
+        self.assertIn("no disponible", request.prompt)
+        self.assertIsNone(request.local_category)
+
+    def test_category_goes_to_log_record(self):
+        request = self.build(local_category="vidrio").request
+        self.assertEqual(request.local_category, "vidrio")
+        self.assertEqual(request.log_record()["local_category"], "vidrio")
+
+    def test_unknown_category_blocks_request(self):
+        for value in ("plastic", "Plastico", "", 3, ["metal"]):
+            with self.subTest(categoria=value):
+                result = self.build(local_category=value)
+                self.assertFalse(result.ok)
+                self.assertIn("clase local", result.reason)
+
+    def test_ok_decision_only_accepts_clean_or_no_category(self):
+        self.assertTrue(self.build(local_decision="OK", local_category="sin_residuo").ok)
+        self.assertTrue(self.build(local_decision="OK").ok)
+        result = self.build(local_decision="OK", local_category="metal")
+        self.assertFalse(result.ok)
+        self.assertIn("decisión OK", result.reason)
+
+    def test_low_confidence_incident_may_carry_clean_category(self):
+        self.assertTrue(self.build(local_decision="INCIDENCIA", local_category="sin_residuo").ok)
+
     def test_log_record_has_hash_but_not_the_image(self):
         request = self.build().request
         record = request.log_record()

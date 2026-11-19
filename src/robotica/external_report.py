@@ -1,4 +1,4 @@
-"""Prepara la consulta multimodal del informe externo y valida su respuesta.
+"""Prepara la consulta multimodal del informe externo de residuos y valida su respuesta.
 
 Construye la solicitud que exige el reto (imagen de la cámara y texto con la
 distancia medida y el estado local) y comprueba que la respuesta contiene los
@@ -6,9 +6,10 @@ campos ``observacion``, ``riesgo`` y ``recomendacion``. No envía nada, no abre
 conexiones, no lee credenciales y no elige proveedor: el cliente que haga la
 llamada HTTPS queda pendiente de la decisión de privacidad del equipo.
 
-Solo incluye los datos que permite la arquitectura: imagen validada, distancia
-del ultrasonido frontal, estado de la misión, decisión local con su confianza,
-estación y hora. El informe es solo informativo: nunca autoriza ni ordena
+Misión: inspección ambiental de residuos. Solo incluye los datos que permite la
+arquitectura: imagen validada, distancia del ultrasonido frontal, estado de la
+misión, decisión local con su confianza y, si existe, la clase de residuo del
+modelo local (``waste_classes``), estación y hora. El informe es solo informativo: nunca autoriza ni ordena
 movimiento, y la máquina de estados no lo lee.
 """
 
@@ -26,6 +27,7 @@ from pathlib import Path
 from robotica.camera_validation import validate_camera_image
 from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.sensor_ids import ULTRASONIC_FRONT
+from robotica.waste_classes import CLEAN_CLASS, WASTE_CLASSES
 
 LOCAL_DECISIONS = frozenset({"OK", "INCIDENCIA"})
 # Propuesta del equipo: el reto exige el campo ``riesgo`` pero no fija sus valores.
@@ -50,6 +52,7 @@ class ExternalReportRequest:
     distance_cm: float
     distance_observed_at: datetime
     created_at: datetime
+    local_category: str | None = None
 
     def log_record(self) -> dict[str, object]:
         """Datos para registrar la solicitud sin la imagen: solo su huella SHA-256."""
@@ -57,6 +60,7 @@ class ExternalReportRequest:
             "created_at": self.created_at.isoformat(),
             "station_id": self.station_id,
             "distance_cm": self.distance_cm,
+            "local_category": self.local_category,
             "distance_observed_at": self.distance_observed_at.isoformat(),
             "image_sha256": self.image_sha256,
             "image_size_bytes": self.image_size_bytes,
@@ -119,22 +123,28 @@ def _valid_confidence(value: object) -> float | None:
 
 
 def _prompt(*, station_id: str, distance_cm: float, distance_at: datetime, mission_state: str,
-            local_decision: str, confidence: float) -> str:
+            local_decision: str, confidence: float, category: str | None) -> str:
     niveles = ", ".join(f'"{nivel}"' for nivel in RISK_LEVELS)
+    clase = category if category is not None else "no disponible"
     return (
-        "Eres un asistente que redacta un informe de inspección de plantas en un invernadero. "
-        "Recibes una foto tomada por la cámara de un robot detenido y estos datos medidos:\n"
+        "Eres un asistente que redacta un informe de inspección ambiental de residuos. "
+        "Un robot detenido en una bahía de inspección ha tomado una foto del suelo que tiene "
+        "delante; una persona revisará el informe y, si hay un residuo, lo retirará. "
+        "Datos medidos:\n"
         f"- Estación: {station_id}\n"
         f"- Distancia medida por el ultrasonido frontal: {distance_cm:.1f} cm "
         f"(medida a las {distance_at.isoformat()})\n"
         f"- Estado de la misión: {mission_state}\n"
-        f"- Decisión del modelo local: {local_decision} (confianza {confidence:.2f})\n\n"
+        f"- Decisión del modelo local: {local_decision} (confianza {confidence:.2f})\n"
+        f"- Clase de residuo del modelo local: {clase} "
+        f"(posibles: {', '.join(WASTE_CLASSES)})\n\n"
+        "El modelo local puede equivocarse: di si la foto confirma o contradice su clase. "
         "Describe solo lo que se ve en la foto y en estos datos; si no se puede saber, dilo. "
-        "No des órdenes de movimiento al robot.\n"
+        "No des órdenes de movimiento ni de recogida al robot y no identifiques personas.\n"
         "Responde únicamente con un objeto JSON con exactamente estas claves de texto: "
-        '"observacion" (qué se ve), '
-        f'"riesgo" (uno de {niveles}) y '
-        '"recomendacion" (qué debería revisar una persona).'
+        '"observacion" (qué residuo o superficie se ve), '
+        f'"riesgo" (uno de {niveles}, según lo urgente que sea retirarlo) y '
+        '"recomendacion" (qué debería hacer la persona que revise la zona).'
     )
 
 
@@ -149,12 +159,15 @@ def build_report_request(
     now: datetime,
     max_distance_age: timedelta,
     max_image_bytes: int = DEFAULT_MAX_IMAGE_BYTES,
+    local_category: str | None = None,
 ) -> RequestBuildResult:
     """Prepara la consulta externa o explica por qué no debe enviarse.
 
     Una foto inválida, una distancia que no sea del ultrasonido frontal en
     centímetros, no válida o caducada, o un estado local incompleto devuelven
-    ``ok=False`` y no producen solicitud. Una configuración inválida (hora sin
+    ``ok=False`` y no producen solicitud. ``local_category`` es la clase
+    ganadora del modelo local (una de ``WASTE_CLASSES``) o None; con decisión
+    OK solo puede ser None o ``sin_residuo``. Una configuración inválida (hora sin
     zona horaria, antigüedad máxima no positiva o tamaño máximo no positivo)
     lanza ValueError.
     """
@@ -180,6 +193,11 @@ def build_report_request(
     confidence = _valid_confidence(local_confidence)
     if confidence is None:
         return _fail("la confianza local debe estar entre 0 y 1")
+    if local_category is not None and (not isinstance(local_category, str)
+                                       or local_category not in WASTE_CLASSES):
+        return _fail("la clase local no es una de las clases de residuos")
+    if local_decision == "OK" and local_category not in (None, CLEAN_CLASS):
+        return _fail("una decisión OK no puede venir con una clase de residuo")
     state = _clean_label(mission_state)
     if state is None:
         return _fail("falta el estado de la misión")
@@ -200,7 +218,8 @@ def build_report_request(
     distance_cm = float(distance.value)
     request = ExternalReportRequest(
         prompt=_prompt(station_id=station, distance_cm=distance_cm, distance_at=distance.observed_at,
-                       mission_state=state, local_decision=local_decision, confidence=confidence),
+                       mission_state=state, local_decision=local_decision, confidence=confidence,
+                       category=local_category),
         image_base64=base64.b64encode(data).decode("ascii"),
         media_type="image/jpeg",
         image_sha256=hashlib.sha256(data).hexdigest(),
@@ -209,6 +228,7 @@ def build_report_request(
         distance_cm=distance_cm,
         distance_observed_at=distance.observed_at,
         created_at=now,
+        local_category=local_category,
     )
     return RequestBuildResult(ok=True, reason="ok", request=request)
 

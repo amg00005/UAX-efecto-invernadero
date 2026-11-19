@@ -54,6 +54,12 @@ class InspectionEvidenceTests(unittest.TestCase):
         self.assertTrue(result.ok, result.reason)
         self.assertEqual(result.request.station_id, "PL-003")
 
+    def test_local_category_passes_through_to_report(self):
+        result = self.build(local_decision="INCIDENCIA", local_category="metal")
+        self.assertTrue(result.ok, result.reason)
+        self.assertEqual(result.request.local_category, "metal")
+        self.assertIn("metal", result.request.prompt)
+
     def test_active_or_idle_mission_blocks_before_report(self):
         for phase in (MissionPhase.ACTIVE, MissionPhase.IDLE):
             with self.subTest(phase=phase):

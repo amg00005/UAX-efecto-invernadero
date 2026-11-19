@@ -24,6 +24,7 @@ def prepare_stopped_inspection_report(
     station_id: str,
     now: datetime,
     max_distance_age: timedelta,
+    local_category: str | None = None,
 ) -> RequestBuildResult:
     """Construye un informe solo si la misión está lógicamente detenida.
 
@@ -44,4 +45,5 @@ def prepare_stopped_inspection_report(
         station_id=station_id,
         now=now,
         max_distance_age=max_distance_age,
+        local_category=local_category,
     )
