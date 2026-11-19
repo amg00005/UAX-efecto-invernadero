@@ -33,7 +33,10 @@ El avance físico sigue las puertas D0–D6 documentadas en la [arquitectura del
 - `src/robotica/camera_check.py` y `scripts/check_camera.sh`: enumeración de cámaras sin guardar imágenes. Se identificó una `ov5647`; no acredita por sí sola la captura ni la seguridad del robot.
 - `src/robotica/camera_capture.py` y `scripts/check_capture.sh`: captura manual de un JPEG en una ruta nueva y conserva el archivo solo si supera la validación estructural local. Se capturó una imagen `2592×1944` el 10 de noviembre, pero no consta si esa sesión ya usaba la validación, añadida ese día en `2001e56`; la captura acredita la cadena técnica, no enfoque, iluminación, contenido ni seguridad.
 - `src/robotica/camera_validation.py`: comprueba una foto **ya guardada**: que el archivo existe, que su tamaño está entre un mínimo y un máximo y que es un JPEG válido. No abre la cámara, no usa el SDK y no evalúa enfoque, iluminación ni contenido. Detalle en [validar una foto guardada](#validar-una-foto-guardada). Responsable: Amaia.
-- `src/robotica/external_report.py`: prepara la consulta del informe externo (foto validada + texto con la distancia del ultrasonido y el estado local) y valida la respuesta (`observacion`, `riesgo`, `recomendacion`). **No envía nada**, no abre conexiones ni lee claves: el cliente HTTPS sigue pendiente de la decisión de privacidad. Detalle en [preparar el informe externo](#preparar-el-informe-externo). Responsable: Amaia.
+- `src/robotica/external_report.py`: prepara la consulta del informe externo de residuos (foto validada + texto con la distancia del ultrasonido, el estado local y la clase de residuo del modelo local) y valida la respuesta (`observacion`, `riesgo`, `recomendacion`). **No envía nada**, no abre conexiones ni lee claves: el cliente HTTPS sigue pendiente de la decisión de privacidad. Detalle en [preparar el informe externo](#preparar-el-informe-externo). Responsable: Amaia.
+- `src/robotica/incident_log.py`: registro de incidencias de residuos en `datos/incidencias.jsonl` (solo añade líneas): fecha, bahía, clase, confianza, motivo y foto con su SHA-256, para que una persona las revise. `python -m robotica.incident_log listar | retirar <id> | descartar <id>`. Aún no está conectado a la misión. No mueve el robot. Responsable: Amaia.
+- `src/robotica/real_photo_eval.py` y `scripts/evaluate_real_photos.sh`: evalúan la IA local con fotos **reales** de la cámara, etiquetadas en `validacion_real/<clase>/` (carpeta ignorada por Git). Dan el acierto, los **falsos OK** (residuo dado por limpio), la matriz de confusión, la latencia y un barrido de umbrales en `datos/evaluacion_real/`. Responsable: Amaia.
+- `tools/dataset_manifest.py`: inventario del dataset con el origen, la licencia y el SHA-256 de cada foto, y una huella única del dataset para versionarlo junto al modelo. Falla si hay fotos de origen desconocido. Responsable: Amaia.
 - `src/robotica/mission_state.py`: base pura de H3 para el estado lógico de una misión supervisada. Acepta intenciones caducables `INICIO`/`PARADA`; consume identificadores de inicio para evitar reenvíos, prioriza una `PARADA` y pasa a `SAFE_STOPPED` al perder el enlace local, sin reanudar al reconectar. No abre red, no lee sensores ni ordena motores: ese estado no acredita inmovilidad, corte físico, autenticación ni autorización humana.
 - `src/robotica/telemetry.py`: contrato puro para la futura vista del panel local. Conserva estado, enlace, decisión local, estado de API y hora de la distancia; distingue distancia `FRESH`, `STALE`, `INVALID` y `UNKNOWN`, sin mostrar como actual un valor no positivo, futuro o antiguo. La API externa nunca sustituye la decisión local y el módulo no publica datos ni emite órdenes.
 - `src/robotica/hardware_sensors.py`: puente de **solo lectura** que recibe un backend inyectado explícitamente. No importa SDK/GPIO ni crea `Picarx()`, PWM, servos o motores. Un canal debe declararse y verificarse físicamente antes de leerse; si falta esa evidencia, el SDK o la lectura fallan, responde `UNKNOWN` o `INVALID`, nunca una medición permisiva.
@@ -408,7 +411,7 @@ Informa decisión, clase, confianza, mediana y p95 de latencia (preprocesado + i
 
 ## Validar una foto guardada
 
-`validate_camera_image` (en `src/robotica/camera_validation.py`) revisa un archivo ya guardado, por ejemplo el que deja `check_capture.sh`, antes de usarlo en el expediente de una planta. Solo lee los bytes del archivo, con la biblioteca estándar, así que se prueba en cualquier ordenador, sin la Pi ni la cámara. Comprueba, en este orden:
+`validate_camera_image` (en `src/robotica/camera_validation.py`) revisa un archivo ya guardado, por ejemplo el que deja `check_capture.sh`, antes de clasificarlo o de guardarlo como evidencia de una incidencia. Solo lee los bytes del archivo, con la biblioteca estándar, así que se prueba en cualquier ordenador, sin la Pi ni la cámara. Comprueba, en este orden:
 
 1. Que el archivo existe y es un archivo normal (no una carpeta).
 2. Que su tamaño está entre un mínimo y un máximo (por defecto, de 1 KB a 20 MB).
@@ -461,6 +464,75 @@ if not resultado.ok:
 ```
 
 Pruebas: `tests/test_external_report.py`, con el resto mediante `sh scripts/test.sh` o solas con `PYTHONPATH=src python3 -m unittest tests.test_external_report -v`. Usan JPEG sintéticos y horas fijas, sin red.
+
+## Validar la IA con fotos reales y registrar incidencias (H3, Amaia)
+
+Esta sección explica, paso a paso, cómo comprobar que la IA local funciona **con la cámara del robot** y qué se hace con cada residuo detectado. El entrenamiento (sección anterior) mide el modelo con fotos de datasets. Lo que importa en la demostración es la bahía real: su suelo, su luz y la cámara a ras de suelo. Siempre con el robot **detenido** y **sin personas** en el encuadre. Nada de esto mueve el robot.
+
+**1. Inventariar el dataset antes de entrenar (portátil).**
+
+```bash
+python tools/dataset_manifest.py --dataset dataset --salida datos/manifiesto
+```
+
+Por el nombre de cada foto, el script sabe de dónde sale:
+
+| Prefijo del archivo | Origen | Licencia |
+| --- | --- | --- |
+| `realwaste_*` | RealWaste | CC BY 4.0 |
+| `trashnet_*` | TrashNet | MIT |
+| `*_paste<k>` | Composición: objeto recortado sobre un suelo de Poly Haven | La del objeto; el suelo es CC0 |
+| `<clase>_<grupo>_<fecha>_<n>` | Foto propia del equipo | Propia |
+
+Calcula el SHA-256 de cada foto y una **huella del dataset**: si cambia una sola foto, cambia la huella. Anota esa huella en `docs/ia.md`, junto al SHA-256 del modelo que da `metadata.json`. Si alguna foto tiene origen desconocido, el script termina con error: no se entrena con ella hasta documentar su licencia.
+
+**2. Capturar fotos de validación en la bahía (Pi).** Van en una carpeta **distinta** de la de entrenamiento, `validacion_real/`, que Git ignora, y con objetos o escenas **que no se usaron para entrenar**. Hacen falta al menos 2 grupos por clase (un grupo es un objeto o una escena).
+
+```bash
+python -m robotica.dataset_capture --dataset validacion_real --clase sin_residuo --grupo suelo-bahia-1 --n 5
+python -m robotica.dataset_capture --dataset validacion_real --clase plastico --grupo botella-3 --n 5
+```
+
+**3. Evaluar el modelo con esas fotos (Pi, sin Internet).**
+
+```bash
+sh scripts/evaluate_real_photos.sh --fotos validacion_real --modelo models
+```
+
+Clasifica cada foto una vez, más una de calentamiento que no cuenta, y escribe en `datos/evaluacion_real/`:
+- `resumen.md`: tablas listas para pegar en `docs/ia.md`;
+- `fotos.csv`: una fila por foto;
+- `evaluacion.json`: todo lo anterior junto.
+
+Cómo leer el resumen:
+- **Falsos OK:** había un residuo y el robot diría `OK`. Es **el error que hay que llevar a cero**, porque el residuo se quedaría en el suelo sin que nadie lo sepa.
+- **Falsas incidencias:** la bahía estaba limpia y el robot avisa. Molesta, pero es seguro: alguien va a mirar y no encuentra nada.
+- **Barrido de umbral:** recalcula la decisión con umbrales de 0,5 a 0,9 sobre las mismas puntuaciones, sin volver a ejecutar el modelo. Se elige el umbral más bajo que deje los falsos OK en cero.
+- **Evidencia insuficiente:** si una clase tiene menos de 2 grupos, su resultado no es fiable. Hay que capturar más objetos distintos.
+
+**4. Registrar las incidencias para que alguien las retire.** `src/robotica/incident_log.py` guarda cada `INCIDENCIA` en `datos/incidencias.jsonl`, con estos datos:
+- fecha;
+- bahía;
+- clase y confianza;
+- motivo;
+- ruta de la foto y su SHA-256.
+
+Una decisión `OK` no se registra. Si falta la foto, la incidencia se registra igual y se indica el motivo.
+
+El archivo solo crece: cada cambio es una línea nueva y nunca se reescribe. Un corte de corriente como mucho estropea la última línea, que se ignora al leer. La persona que revisa la zona usa:
+
+```bash
+python -m robotica.incident_log listar             # pendientes
+python -m robotica.incident_log listar --todas
+python -m robotica.incident_log retirar INC-20261126T180000Z-a1b2c3 --nota "botella al contenedor"
+python -m robotica.incident_log descartar INC-...  # falso aviso
+```
+
+La nota es texto corto y **sin datos personales**. **Pendiente:** conectar el registro a `mission_runner.py`, después de `_apply_inference`, con `IncidentLog().record_inference(resultado, station_id=..., now=..., photo=foto)`. Se acordará con Lorenzo, porque la misión es suya.
+
+**5. Informe externo con la clase de residuo.** `build_report_request(..., local_category=resultado.category)` envía a la API la clase del modelo local y le pide que diga si la foto la confirma o la contradice. Una decisión `OK` solo admite `sin_residuo` o ninguna clase. El texto sigue prohibiendo órdenes de movimiento o de recogida y pide no identificar personas.
+
+Pruebas: `tests/test_real_photo_eval.py`, `tests/test_dataset_manifest.py`, `tests/test_incident_log.py` y `tests/test_external_report.py`. Usan JPEG sintéticos y un clasificador falso, sin TFLite, sin cámara y sin red.
 
 ## Normas para los cambios
 
