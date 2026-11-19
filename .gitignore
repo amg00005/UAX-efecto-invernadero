@@ -40,5 +40,6 @@ desktop.ini
 /models/*
 !/models/README.md
 /dataset/
+/validacion_real/
 /models_out/
 *.tflite
