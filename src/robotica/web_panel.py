@@ -204,6 +204,23 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
             if length > 0:
                 self.rfile.read(min(length, MAX_DRAIN_BYTES))
 
+        def _consume_small_body(self) -> bool:
+            """Lee un cuerpo pequeño no usado; si es inválido o grande, responde y cierra."""
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if length < 0 or length > MAX_BODY_BYTES:
+                self.close_connection = True
+                if length > 0:
+                    self.rfile.read(min(length, MAX_DRAIN_BYTES))
+                self._reply(413 if length > MAX_BODY_BYTES else 400, False,
+                            "CUERPO_DEMASIADO_GRANDE" if length > MAX_BODY_BYTES else "LONGITUD_INVALIDA")
+                return False
+            if length:
+                self.rfile.read(length)
+            return True
+
         def _wrong_route(self, allowed: tuple[str, ...], path: str) -> None:
             self.close_connection = True
             self._drain_body()
@@ -238,6 +255,10 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                 self._drain_body()
                 self._reply(403, False, "TOKEN_INVALIDO")
             elif path == "/api/latido":
+                # El cuerpo no se usa, pero hay que leerlo: si se queda en la
+                # conexión persistente, se tomaría como el inicio de la siguiente petición.
+                if not self._consume_small_body():
+                    return
                 reply = panel.handle_heartbeat()
                 self._reply(200, reply.accepted, reply.reason)
             else:

@@ -1,0 +1,440 @@
+"""Calibración de solo lectura de los tres sensores de escala de grises.
+
+El operador coloca los tres sensores sobre el SUELO, luego sobre la LÍNEA y,
+opcionalmente, sobre la MARCA de la bahía, con el robot detenido. Para cada
+superficie se toman ``N`` lecturas por canal y se calculan media, desviación y
+rango. Por canal se deriva:
+
+- ``umbral``: punto medio entre suelo y línea.
+- ``polaridad``: ``+1`` si la línea da valores MAYORES que el suelo, ``-1`` si
+  MENORES. Es por canal: el 12 nov el canal A2 mostró polaridad distinta.
+- ``margen``: ``|línea - suelo| / desviación_combinada``, donde la desviación
+  combinada es ``sqrt((s_suelo² + s_línea²) / 2)`` con un mínimo de
+  ``MIN_STD`` (cuantización del ADC). Se rechaza si es inferior a
+  ``MIN_MARGIN_SIGMA`` (3) o si la separación absoluta es menor de
+  ``MIN_SEPARATION`` cuentas ADC.
+
+Este módulo NUNCA mueve motores: solo crea un lector de solo lectura. El lector
+se inyecta, de modo que las pruebas no necesitan SDK. El fichero JSON resultante
+(``calibracion_grises.json``) es local del robot y no debe subirse a Git.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+import math
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+from typing import TextIO
+
+from robotica.contracts import ObservationQuality
+from robotica.hardware_sensors import ReadOnlyHardwareSensorReader, ReadOnlySensorBackend
+from robotica.robot_hat_backend import RobotHatV4ReadOnlyBackend
+from robotica.sensor_ids import GRAYSCALE_CENTER, GRAYSCALE_LEFT, GRAYSCALE_RIGHT
+from robotica.sensor_probe import _adc_channel, build_bindings
+
+CHANNEL_NAMES = ("izquierdo", "central", "derecho")
+SENSOR_ID_BY_NAME = {
+    "izquierdo": GRAYSCALE_LEFT,
+    "central": GRAYSCALE_CENTER,
+    "derecho": GRAYSCALE_RIGHT,
+}
+ADC_MAX = 4095.0  # ADC de 12 bits de la Robot HAT
+MIN_STD = 1.0  # cuentas ADC: evita márgenes infinitos con lecturas cuantizadas
+MIN_MARGIN_SIGMA = 3.0
+MIN_SEPARATION = 50.0  # cuentas ADC entre suelo y línea
+MIN_SAMPLES = 5
+MAX_SAMPLES = 200
+FORMAT_VERSION = 1
+DEFAULT_OUTPUT = "calibracion_grises.json"
+_REL_TOL = 1e-6
+
+SURFACE_FLOOR = "SUELO"
+SURFACE_LINE = "LINEA"
+SURFACE_MARK = "MARCA"
+
+# Lectura simultánea de los tres canales: nombre -> valor (None si no es válida).
+TripletReader = Callable[[], Mapping[str, float | None]]
+
+
+class CalibrationError(ValueError):
+    """Calibración imposible, rechazada o con fichero inválido."""
+
+
+@dataclass(frozen=True)
+class SurfaceStats:
+    """Estadísticas de las lecturas de un canal sobre una superficie."""
+
+    mean: float
+    std: float
+    minimum: float
+    maximum: float
+    n: int
+
+    @classmethod
+    def from_samples(cls, values: Sequence[float]) -> "SurfaceStats":
+        if len(values) < MIN_SAMPLES:
+            raise CalibrationError(f"se necesitan al menos {MIN_SAMPLES} lecturas")
+        if not all(_valid_adc(v) for v in values):
+            raise CalibrationError("lecturas fuera de 0..4095 o no finitas")
+        n = len(values)
+        mean = math.fsum(values) / n
+        variance = math.fsum((v - mean) ** 2 for v in values) / (n - 1)
+        return cls(mean, math.sqrt(variance), min(values), max(values), n)
+
+    def to_dict(self) -> dict[str, float | int]:
+        return {"media": self.mean, "desviacion": self.std, "minimo": self.minimum,
+                "maximo": self.maximum, "n": self.n}
+
+    @classmethod
+    def from_dict(cls, data: object) -> "SurfaceStats":
+        if not isinstance(data, dict):
+            raise CalibrationError("estadísticas mal formadas")
+        try:
+            numbers = [data["media"], data["desviacion"], data["minimo"], data["maximo"]]
+            n = data["n"]
+        except KeyError as exc:
+            raise CalibrationError(f"falta la clave {exc.args[0]} en estadísticas") from None
+        if not all(_is_number(x) for x in numbers) or isinstance(n, bool) or not isinstance(n, int) or n < 2:
+            raise CalibrationError("estadísticas con valores no numéricos")
+        mean, std, low, high = (float(x) for x in numbers)
+        if std < 0 or not low <= mean <= high or not _valid_adc(low) or not _valid_adc(high):
+            raise CalibrationError("estadísticas incoherentes")
+        return cls(mean, std, low, high, n)
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _valid_adc(value: object) -> bool:
+    return _is_number(value) and 0.0 <= float(value) <= ADC_MAX  # type: ignore[arg-type]
+
+
+def _separation_sigma(a: SurfaceStats, b: SurfaceStats) -> float:
+    pooled = math.sqrt((max(a.std, MIN_STD) ** 2 + max(b.std, MIN_STD) ** 2) / 2.0)
+    return abs(a.mean - b.mean) / pooled
+
+
+@dataclass(frozen=True)
+class ChannelCalibration:
+    """Calibración de un canal: suelo, línea y (opcional) marca."""
+
+    channel: str  # canal ADC, p. ej. "A0"
+    floor: SurfaceStats
+    line: SurfaceStats
+    mark: SurfaceStats | None = None
+
+    @property
+    def floor_value(self) -> float:
+        return self.floor.mean
+
+    @property
+    def line_value(self) -> float:
+        return self.line.mean
+
+    @property
+    def mark_value(self) -> float | None:
+        return self.mark.mean if self.mark else None
+
+    @property
+    def threshold(self) -> float:
+        return (self.floor.mean + self.line.mean) / 2.0
+
+    @property
+    def polarity(self) -> int:
+        """+1 si la línea da valores mayores que el suelo, -1 si menores."""
+        return 1 if self.line.mean > self.floor.mean else -1
+
+    @property
+    def margin(self) -> float:
+        return _separation_sigma(self.floor, self.line)
+
+    def problems(self, min_margin: float = MIN_MARGIN_SIGMA) -> list[str]:
+        found: list[str] = []
+        separation = abs(self.line.mean - self.floor.mean)
+        if separation < MIN_SEPARATION:
+            found.append(f"separación suelo/línea de solo {separation:.0f} cuentas (mínimo {MIN_SEPARATION:.0f})")
+        if self.margin < min_margin:
+            found.append(f"margen {self.margin:.1f} desviaciones (mínimo {min_margin:g})")
+        if self.mark is not None:
+            for label, other in (("suelo", self.floor), ("línea", self.line)):
+                sigma = _separation_sigma(self.mark, other)
+                if sigma < min_margin or abs(self.mark.mean - other.mean) < MIN_SEPARATION:
+                    found.append(f"la marca no se distingue de la {label} ({sigma:.1f} desviaciones)")
+        return found
+
+    def position(self, value: float) -> float:
+        """Posición sobre la línea 0 (suelo) .. 1 (línea), respetando la polaridad."""
+        span = self.line.mean - self.floor.mean
+        return min(1.0, max(0.0, (value - self.floor.mean) / span))
+
+    def classify(self, value: float, use_mark: bool) -> str:
+        """Superficie cuyo valor medio está más cerca de ``value``."""
+        candidates = [(SURFACE_FLOOR, self.floor.mean), (SURFACE_LINE, self.line.mean)]
+        if use_mark and self.mark is not None:
+            candidates.append((SURFACE_MARK, self.mark.mean))
+        return min(candidates, key=lambda item: abs(value - item[1]))[0]
+
+    def to_dict(self) -> dict[str, object]:
+        stats = {"suelo": self.floor.to_dict(), "linea": self.line.to_dict()}
+        if self.mark is not None:
+            stats["marca"] = self.mark.to_dict()
+        return {
+            "canal": self.channel, "valor_suelo": self.floor_value, "valor_linea": self.line_value,
+            "valor_marca": self.mark_value, "umbral": self.threshold, "polaridad": self.polarity,
+            "margen": self.margin, "estadisticas": stats,
+        }
+
+    @classmethod
+    def from_dict(cls, data: object) -> "ChannelCalibration":
+        if not isinstance(data, dict) or not isinstance(data.get("estadisticas"), dict):
+            raise CalibrationError("canal de calibración mal formado")
+        stats = data["estadisticas"]
+        channel = data.get("canal")
+        if not isinstance(channel, str):
+            raise CalibrationError("falta el canal ADC")
+        try:
+            _adc_channel(channel)
+            floor = SurfaceStats.from_dict(stats.get("suelo"))
+            line = SurfaceStats.from_dict(stats.get("linea"))
+            mark = SurfaceStats.from_dict(stats["marca"]) if stats.get("marca") is not None else None
+        except Exception as exc:  # argparse.ArgumentTypeError o CalibrationError
+            raise CalibrationError(f"canal {channel!r}: {exc}") from None
+        result = cls(channel, floor, line, mark)
+        result._check_derived(data)
+        return result
+
+    def _check_derived(self, data: dict) -> None:
+        expected = self.to_dict()
+        for key in ("valor_suelo", "valor_linea", "umbral", "margen"):
+            if not _close(data.get(key), expected[key]):
+                raise CalibrationError(f"canal {self.channel}: {key} no coincide con las estadísticas")
+        if data.get("polaridad") != self.polarity:
+            raise CalibrationError(f"canal {self.channel}: polaridad no coincide con las estadísticas")
+        stored_mark = data.get("valor_marca")
+        if (stored_mark is None) != (self.mark is None) or (
+                stored_mark is not None and not _close(stored_mark, self.mark_value)):
+            raise CalibrationError(f"canal {self.channel}: valor_marca no coincide con las estadísticas")
+
+
+def _close(a: object, b: object) -> bool:
+    return _is_number(a) and _is_number(b) and math.isclose(float(a), float(b), rel_tol=_REL_TOL, abs_tol=1e-9)
+
+
+@dataclass(frozen=True)
+class GrayscaleCalibration:
+    left: ChannelCalibration
+    center: ChannelCalibration
+    right: ChannelCalibration
+
+    @property
+    def channels(self) -> tuple[ChannelCalibration, ChannelCalibration, ChannelCalibration]:
+        return (self.left, self.center, self.right)
+
+    @property
+    def has_mark(self) -> bool:
+        return all(c.mark is not None for c in self.channels)
+
+    def problems(self, min_margin: float = MIN_MARGIN_SIGMA) -> list[str]:
+        return [f"{name} ({channel.channel}): {problem}"
+                for name, channel in zip(CHANNEL_NAMES, self.channels)
+                for problem in channel.problems(min_margin)]
+
+    def require_valid(self, min_margin: float = MIN_MARGIN_SIGMA) -> None:
+        problems = self.problems(min_margin)
+        if problems:
+            raise CalibrationError("calibración rechazada: " + "; ".join(problems))
+
+    def to_dict(self, created: datetime | None = None) -> dict[str, object]:
+        stamp = (created or datetime.now(timezone.utc)).isoformat()
+        return {"version": FORMAT_VERSION, "creado": stamp,
+                "canales": {name: ch.to_dict() for name, ch in zip(CHANNEL_NAMES, self.channels)}}
+
+    @classmethod
+    def from_dict(cls, data: object) -> "GrayscaleCalibration":
+        if not isinstance(data, dict) or data.get("version") != FORMAT_VERSION:
+            raise CalibrationError(f"formato de calibración no soportado (se espera version {FORMAT_VERSION})")
+        channels = data.get("canales")
+        if not isinstance(channels, dict) or set(channels) != set(CHANNEL_NAMES):
+            raise CalibrationError("la calibración debe tener los canales izquierdo, central y derecho")
+        left, center, right = (ChannelCalibration.from_dict(channels[n]) for n in CHANNEL_NAMES)
+        if len({left.channel, center.channel, right.channel}) != 3:
+            raise CalibrationError("dos sensores comparten el mismo canal ADC")
+        return cls(left, center, right)
+
+
+def save_calibration(path: str | os.PathLike[str], calibration: GrayscaleCalibration) -> None:
+    """Escritura atómica del JSON (fichero temporal + reemplazo)."""
+    target = Path(path)
+    payload = json.dumps(calibration.to_dict(), ensure_ascii=False, indent=2) + "\n"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=".calib_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_name, target)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
+def load_calibration(path: str | os.PathLike[str]) -> GrayscaleCalibration:
+    """Carga y valida un JSON de calibración; exige márgenes suficientes."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CalibrationError(f"no se pudo leer la calibración {path}: {exc}") from None
+    calibration = GrayscaleCalibration.from_dict(data)
+    calibration.require_valid()
+    return calibration
+
+
+def collect_surface(read_triplet: TripletReader, *, samples: int, interval_s: float,
+                    sleep: Callable[[float], None], surface: str) -> dict[str, SurfaceStats]:
+    """Toma ``samples`` lecturas de los tres canales; cualquier lectura inválida aborta."""
+    if not MIN_SAMPLES <= samples <= MAX_SAMPLES:
+        raise CalibrationError(f"samples debe estar entre {MIN_SAMPLES} y {MAX_SAMPLES}")
+    values: dict[str, list[float]] = {name: [] for name in CHANNEL_NAMES}
+    for index in range(samples):
+        reading = read_triplet()
+        for name in CHANNEL_NAMES:
+            value = reading.get(name)
+            if not _valid_adc(value):
+                raise CalibrationError(f"lectura inválida en el sensor {name} sobre {surface} (muestra {index + 1})")
+            values[name].append(float(value))  # type: ignore[arg-type]
+        if index < samples - 1:
+            sleep(interval_s)
+    return {name: SurfaceStats.from_samples(values[name]) for name in CHANNEL_NAMES}
+
+
+def calibrate(read_triplet: TripletReader, adc_channels: Mapping[str, str], *, samples: int = 20,
+              interval_s: float = 0.05, with_mark: bool = False,
+              prompt: Callable[[str], None] = lambda surface: None,
+              sleep: Callable[[float], None] = time.sleep,
+              min_margin: float = MIN_MARGIN_SIGMA) -> GrayscaleCalibration:
+    """Ejecuta la secuencia suelo -> línea (-> marca) y devuelve una calibración válida o falla."""
+    surfaces = [SURFACE_FLOOR, SURFACE_LINE] + ([SURFACE_MARK] if with_mark else [])
+    stats: dict[str, dict[str, SurfaceStats]] = {}
+    for surface in surfaces:
+        prompt(surface)
+        stats[surface] = collect_surface(read_triplet, samples=samples, interval_s=interval_s,
+                                         sleep=sleep, surface=surface)
+    channels = [ChannelCalibration(adc_channels[name], stats[SURFACE_FLOOR][name], stats[SURFACE_LINE][name],
+                                   stats[SURFACE_MARK][name] if with_mark else None)
+                for name in CHANNEL_NAMES]
+    calibration = GrayscaleCalibration(*channels)
+    calibration.require_valid(min_margin)
+    return calibration
+
+
+def describe(calibration: GrayscaleCalibration) -> str:
+    lines = []
+    for name, ch in zip(CHANNEL_NAMES, calibration.channels):
+        sense = "mayor" if ch.polarity > 0 else "menor"
+        mark = f" marca={ch.mark_value:.0f}" if ch.mark is not None else ""
+        lines.append(
+            f"{name:<9} {ch.channel}: suelo={ch.floor_value:.0f}±{ch.floor.std:.1f} "
+            f"[{ch.floor.minimum:.0f}-{ch.floor.maximum:.0f}] línea={ch.line_value:.0f}±{ch.line.std:.1f} "
+            f"[{ch.line.minimum:.0f}-{ch.line.maximum:.0f}]{mark} umbral={ch.threshold:.0f} "
+            f"polaridad=línea {sense} que suelo margen={ch.margin:.1f}σ")
+    return "\n".join(lines)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="calibrate_grayscale.sh",
+        description=("Calibra en solo lectura los sensores de grises (suelo, línea y marca opcional). "
+                     "Robot detenido: nunca mueve motores."))
+    parser.add_argument("--izquierdo", type=_adc_channel, default="A0", metavar="AN",
+                        help="Canal ADC del sensor izquierdo (por defecto A0)")
+    parser.add_argument("--central", type=_adc_channel, default="A1", metavar="AN",
+                        help="Canal ADC del sensor central (por defecto A1)")
+    parser.add_argument("--derecho", type=_adc_channel, default="A2", metavar="AN",
+                        help="Canal ADC del sensor derecho (por defecto A2)")
+    parser.add_argument("--con-marca", action="store_true", help="Calibra también la marca de la bahía")
+    parser.add_argument("--muestras", type=int, default=20, help=f"Lecturas por superficie ({MIN_SAMPLES}-{MAX_SAMPLES})")
+    parser.add_argument("--intervalo", type=float, default=0.05, help="Segundos entre lecturas (0.01-2)")
+    parser.add_argument("--salida", default=DEFAULT_OUTPUT, help=f"JSON de salida (por defecto {DEFAULT_OUTPUT})")
+    parser.add_argument("--sobrescribir", action="store_true", help="Permite reemplazar un fichero existente")
+    parser.add_argument("--cableado-verificado", action="store_true",
+                        help="Declaración de quien ejecuta de haber comprobado cada canal (sin ella no se accede a la HAT)")
+    return parser
+
+
+def _make_triplet_reader(args: argparse.Namespace, backend: ReadOnlySensorBackend,
+                         clock: Callable[[], datetime]) -> TripletReader:
+    grayscale = {SENSOR_ID_BY_NAME[name]: getattr(args, name) for name in CHANNEL_NAMES}
+    bindings = build_bindings(ultrasonic=None, grayscale=grayscale, verified=args.cableado_verificado)
+    reader = ReadOnlyHardwareSensorReader(backend, bindings, clock=clock)
+
+    def read_triplet() -> dict[str, float | None]:
+        out: dict[str, float | None] = {}
+        for name in CHANNEL_NAMES:
+            obs = reader.read(SENSOR_ID_BY_NAME[name])
+            out[name] = obs.value if obs.quality is ObservationQuality.VALID else None
+        return out
+
+    return read_triplet
+
+
+def main(argv: Sequence[str] | None = None, *, module_loader: Callable[[], object] | None = None,
+         clock: Callable[[], datetime] | None = None, sleep: Callable[[float], None] = time.sleep,
+         stdout: TextIO | None = None, input_fn: Callable[[str], str] = input,
+         backend: ReadOnlySensorBackend | None = None) -> int:
+    """0 = calibración guardada; 1 = rechazada o fallo de lectura; 2 = uso incorrecto."""
+    out = stdout if stdout is not None else sys.stdout
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if not MIN_SAMPLES <= args.muestras <= MAX_SAMPLES:
+        parser.error(f"--muestras debe estar entre {MIN_SAMPLES} y {MAX_SAMPLES}")
+    if not (math.isfinite(args.intervalo) and 0.01 <= args.intervalo <= 2.0):
+        parser.error("--intervalo debe estar entre 0.01 y 2 segundos")
+    if not args.cableado_verificado:
+        parser.error("falta --cableado-verificado: sin esa declaración no se accede a la HAT")
+    adc_channels = {name: getattr(args, name) for name in CHANNEL_NAMES}
+    if len(set(adc_channels.values())) != 3:
+        parser.error("los tres sensores deben usar canales ADC distintos")
+    target = Path(args.salida)
+    if target.exists() and not args.sobrescribir:
+        parser.error(f"{target} ya existe; usa --sobrescribir para reemplazarlo")
+
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    if backend is None:
+        options: dict[str, object] = {"clock": clock}
+        if module_loader is not None:
+            options["module_loader"] = module_loader
+        backend = RobotHatV4ReadOnlyBackend(**options)
+    read_triplet = _make_triplet_reader(args, backend, clock)
+
+    def prompt(surface: str) -> None:
+        where = {SURFACE_FLOOR: "el SUELO (sin línea)", SURFACE_LINE: "la LÍNEA",
+                 SURFACE_MARK: "la MARCA de la bahía"}[surface]
+        input_fn(f"Robot DETENIDO. Coloca los tres sensores sobre {where} y pulsa Enter... ")
+
+    print("Calibración de solo lectura: no crea Picarx(), PWM, servos ni motores.", file=out)
+    try:
+        calibration = calibrate(read_triplet, adc_channels, samples=args.muestras, interval_s=args.intervalo,
+                                with_mark=args.con_marca, prompt=prompt, sleep=sleep)
+    except CalibrationError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print("No se guardó ningún fichero.", file=sys.stderr)
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        print("Calibración interrumpida: no se guardó nada.", file=sys.stderr)
+        return 130
+    print(describe(calibration), file=out)
+    save_calibration(target, calibration)
+    print(f"Calibración guardada en {target} (no subir a Git).", file=out)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

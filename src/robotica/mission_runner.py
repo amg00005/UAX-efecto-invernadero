@@ -44,6 +44,8 @@ class MissionConfig:
     tick_s: float = 0.1
     link_timeout_s: float = 1.0
     require_supervisor: bool = True
+    # Modo LINEA: el recorrido termina al llegar a la bahía; drive_s es el máximo.
+    require_station: bool = False
 
     def __post_init__(self) -> None:
         if not _finite(self.drive_s) or not 1 <= self.drive_s <= 60:
@@ -65,8 +67,17 @@ class MissionHooks:
     set_armed: Callable[[bool], None] = lambda armed: None
     supervisor_ready: Callable[[], tuple[bool, str]] = lambda: (True, "NOT_CHECKED")
     request_external_stop: Callable[[str], bool] = lambda reason: True
+    # Modo LINEA: devuelve (izquierdo, central, derecho); None en un canal = lectura no válida.
+    read_grayscale: Callable[[], tuple] | None = None
     capture_photo: Callable[[], Path | None] | None = None
     classify: Callable[[Path], Any] | None = None
+    # Inspección en la bahía (station_inspection.inspect_station): nº de fotos con
+    # votación conservadora, umbral, identificador y registro/informe opcionales.
+    station_photos: int = 1
+    min_confidence: float = 0.7
+    station_id: str = "BAHIA-1"
+    log_incident: Callable[..., Any] | None = None
+    prepare_report: Callable[..., Any] | None = None
     notify_watchdog: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda message: None
 
@@ -79,12 +90,16 @@ class _Inspection:
     latency_ms: float | None = None
     reason: str | None = None
     photo: str | None = None
+    photos: int = 0
+    incident_logged: bool | None = None
+    report_prepared: bool | None = None
 
 
 @dataclass
 class _Live:
     command: DriveCommand | None = None
     observation: SensorObservation | None = None
+    last_valid_observation: SensorObservation | None = None  # para el informe externo
     drive_started: float | None = None
     drive_ended: float | None = None
     last_event: str = "WAITING_START"
@@ -104,6 +119,7 @@ class MissionRunner:
         wall_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         wait: Callable[[float], None],
         should_exit: Callable[[], bool],
+        policy_factory: Callable[[], Any] | None = None,
     ) -> None:
         self._config = config
         self._autonomy = autonomy
@@ -114,6 +130,7 @@ class MissionRunner:
         self._wall_clock = wall_clock
         self._wait = wait
         self._should_exit = should_exit
+        self._policy_factory = policy_factory or (lambda: AutonomyPolicy(autonomy))
         self._state = SupervisedMissionState(clock=wall_clock)
         self._live = _Live()
 
@@ -127,8 +144,7 @@ class MissionRunner:
                 self._idle_tick()
             self._publish()
             return "EXITED_BEFORE_START"
-        outcome = self._drive_and_stop()
-        self._finish(outcome)
+        outcome = self._finish(self._drive_and_stop())
         while not self._should_exit():
             self._idle_tick()
         return outcome
@@ -166,7 +182,7 @@ class MissionRunner:
 
     # --- conducción --------------------------------------------------------
     def _drive_and_stop(self) -> str:
-        policy = AutonomyPolicy(self._autonomy)
+        policy = self._policy_factory()
         outcome = "INTERNAL_ERROR"
         try:
             # Primera lectura antes de armar: carga el SDK (lento) sin que el
@@ -188,7 +204,11 @@ class MissionRunner:
                 # La parada pasa también por la capa externa (el supervisor enclava).
                 self._safe_external_stop(f"{latched.source.value}")
             if stopped:
-                self._hooks.set_armed(False)
+                try:
+                    self._hooks.set_armed(False)
+                except Exception as error:
+                    self._hooks.log(f"no se pudo desarmar: {type(error).__name__}")
+                    self._arbiter.request(StopSource.INTERNAL_ERROR, "DISARM_FAILED")
             else:
                 # Sin confirmación de parada se deja "armado": al morir el latido
                 # del control, el supervisor externo dispara.
@@ -196,7 +216,7 @@ class MissionRunner:
                 outcome = "STOP_FAILED"
         return outcome
 
-    def _drive_loop(self, policy: AutonomyPolicy) -> str:
+    def _drive_loop(self, policy: Any) -> str:
         while True:
             self._hooks.beat_control()
             self._hooks.notify_watchdog()
@@ -204,6 +224,9 @@ class MissionRunner:
             if reason is not None:
                 return reason
             if self._monotonic() - (self._live.drive_started or 0.0) >= self._config.drive_s:
+                if self._config.require_station:
+                    self._arbiter.request(StopSource.MISSION, "STATION_NOT_REACHED")
+                    continue
                 return "ROUTE_COMPLETED"
             distance = self._read_distance_cm()
             # La lectura puede tardar ~0,2 s sin eco: latir de nuevo y no mover si
@@ -212,10 +235,20 @@ class MissionRunner:
             if self._arbiter():
                 continue
             elapsed = self._monotonic() - (self._live.drive_started or 0.0)
-            command = policy.step(distance, elapsed)
+            if self._hooks.read_grayscale is not None:
+                command = policy.step(distance, elapsed, self._read_grayscale())
+            else:
+                command = policy.step(distance, elapsed)
             if command.state is MotionState.BLOCKED:
                 self._arbiter.request(StopSource.MISSION, command.reason)
+            # La lectura de grises también tarda: no mandar avance si entretanto
+            # llegó una parada (teclado, botón, panel).
+            if command.speed > 0 and self._arbiter():
+                continue
             self._apply(command)
+            if command.state is MotionState.STATION:
+                self._publish()
+                return "ROUTE_COMPLETED"
             self._publish()
             self._wait(self._config.tick_s)
 
@@ -265,6 +298,14 @@ class MissionRunner:
         self._live.command = None
         return stopped
 
+    def _read_grayscale(self) -> tuple:
+        try:
+            values = tuple(self._hooks.read_grayscale())
+        except Exception as error:
+            self._hooks.log(f"lectura de grises fallida: {type(error).__name__}")
+            return (None, None, None)
+        return values if len(values) == 3 else (None, None, None)
+
     def _read_distance_cm(self) -> float | None:
         try:
             observation = self._hooks.read_distance()
@@ -272,6 +313,8 @@ class MissionRunner:
             self._hooks.log(f"lectura del ultrasonido fallida: {type(error).__name__}")
             return None
         self._live.observation = observation
+        if observation.quality is ObservationQuality.VALID and observation.value is not None:
+            self._live.last_valid_observation = observation
         if observation.quality is not ObservationQuality.VALID or observation.value is None:
             return None
         if not observation.is_fresh(max_age=MAX_DISTANCE_AGE, now=self._wall_clock()):
@@ -279,14 +322,19 @@ class MissionRunner:
         return float(observation.value)
 
     # --- cierre e inspección -----------------------------------------------
-    def _finish(self, outcome: str) -> None:
+    def _finish(self, outcome: str) -> str:
         if outcome == "ROUTE_COMPLETED" and not self._arbiter():
             self._event("STATION_REACHED")
             self._publish()  # el panel ve el robot parado antes de la foto y la IA
             self._inspect()
-            self._enter_stopped("MISSION_COMPLETE")
+            # Una parada durante la inspección (tecla, botón, panel) no se oculta.
+            latched = self._arbiter.latched
+            if latched is not None:
+                outcome = f"STOPPED:{latched.source.value}"
+            self._enter_stopped(outcome if latched else "MISSION_COMPLETE")
         else:
             self._enter_stopped(outcome)
+        return outcome
 
     def _inspect(self) -> None:
         # Foto + IA pueden tardar segundos sin pasar por el bucle. El robot ya
@@ -313,21 +361,25 @@ class MissionRunner:
         if self._hooks.capture_photo is None or self._hooks.classify is None:
             inspection.reason = "LOCAL_AI_NOT_CONFIGURED"
             return
-        try:
-            photo = self._hooks.capture_photo()
-        except Exception as error:
-            photo, inspection.reason = None, f"CAPTURE_ERROR:{type(error).__name__}"
-        if photo is None:
-            inspection.decision = LocalDecision.INCIDENCIA
-            inspection.reason = inspection.reason or "CAPTURE_FAILED"
-            return
-        inspection.photo = str(photo)
-        self._apply_inference(inspection, photo)
+        from robotica.station_inspection import inspect_station
+
+        result = inspect_station(
+            capture=self._hooks.capture_photo, classify=self._hooks.classify,
+            photos=self._hooks.station_photos, wait=self._wait, clock=self._wall_clock,
+            min_confidence=self._hooks.min_confidence, station_id=self._hooks.station_id,
+            distance_obs=self._live.last_valid_observation,
+            log_incident=self._hooks.log_incident, prepare_report=self._hooks.prepare_report,
+        )
+        inspection.photo = str(result.photo) if result.photo else None
+        inspection.photos = len(result.votes)
+        inspection.incident_logged = result.incident_logged
+        inspection.report_prepared = result.report_prepared
+        self._apply_result(inspection, result)
         self._publish()
 
-    def _apply_inference(self, inspection: _Inspection, photo: Path) -> None:
+    def _apply_result(self, inspection: _Inspection, result: Any) -> None:
+        """Copia el resultado (StationInspection o LocalInferenceResult) sin confiar en él."""
         try:
-            result = self._hooks.classify(photo)
             decision = str(getattr(result, "decision", "INCIDENCIA"))
             inspection.decision = LocalDecision.OK if decision == "OK" else LocalDecision.INCIDENCIA
             category = getattr(result, "category", None)
@@ -387,6 +439,8 @@ class MissionRunner:
             "local_confidence": live.inspection.confidence,
             "local_latency_ms": live.inspection.latency_ms,
             "local_reason": live.inspection.reason,
+            "local_photos": live.inspection.photos,
+            "incident_logged": live.inspection.incident_logged,
             "api_state": ApiReportState.NOT_REQUESTED.value,
             "api_report": None,
             "last_event": live.last_event,

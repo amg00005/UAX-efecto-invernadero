@@ -152,6 +152,25 @@ class WebPanelTests(unittest.TestCase):
             self.assertIn("frame-ancestors 'none'", resp.headers["Content-Security-Policy"])
             self.assertEqual(resp.headers["X-Frame-Options"], "DENY")
 
+    def test_keep_alive_heartbeats_do_not_corrupt_next_request(self) -> None:
+        import http.client
+
+        host, port = self.server.address
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        headers = {"X-Panel-Token": TOKEN, "Content-Type": "application/json"}
+        try:
+            for _ in range(3):  # misma conexión persistente, como el navegador
+                conn.request("POST", "/api/latido", body="{}", headers=headers)
+                response = conn.getresponse()
+                self.assertEqual(response.status, 200)
+                response.read()
+            conn.request("GET", "/api/estado", headers={"X-Panel-Token": TOKEN})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            response.read()
+        finally:
+            conn.close()
+
     def test_empty_token_raises(self) -> None:
         with self.assertRaises(ValueError):
             WebPanelServer(self.bus, host="127.0.0.1", port=0, token="  ")

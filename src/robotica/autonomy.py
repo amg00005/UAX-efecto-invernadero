@@ -27,6 +27,7 @@ from math import isfinite
 class DriveMode(str, Enum):
     ESPERAR = "ESPERAR"
     SORTEAR = "SORTEAR"
+    LINEA = "LINEA"  # seguimiento de línea con grises (ver line_drive.py); el obstáculo usa ESPERAR
 
 
 class MotionState(str, Enum):
@@ -34,7 +35,8 @@ class MotionState(str, Enum):
     AVOID_OUT = "AVOID_OUT"  # girando para apartarse del obstáculo
     AVOID_BACK = "AVOID_BACK"  # contragiro para volver a la trayectoria
     HOLD = "HOLD"  # detenido por obstáculo o sensor; reanuda al ver la vía libre
-    BLOCKED = "BLOCKED"  # esquiva fallida: parado y NO reanuda (la misión enclava la parada)
+    BLOCKED = "BLOCKED"  # esquiva fallida o línea perdida: parado y NO reanuda (la misión enclava la parada)
+    STATION = "STATION"  # modo LINEA: llegada a la bahía; la misión para e inspecciona
 
 
 MAX_STEER_DEG = 25.0

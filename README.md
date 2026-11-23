@@ -226,8 +226,8 @@ Ante una lectura inválida, antigua o congelada, dos laterales bloqueados o una 
    - `--modo esperar` (lo que pide el reto): avanza recto y se detiene a `--umbral-parada-cm`. Es una **espera por obstáculo**: reanuda automáticamente cuando el obstáculo se retira y la vía sigue libre 2 s. Quien retire el bloque debe hacerlo de lado y apartarse al menos 60 cm.
    - `--modo sortear` (experimental; **no** para la demostración del reto): al acercarse a `--umbral-esquiva-cm` gira la dirección hacia `--lado-esquiva` hasta ver la vía libre y después contragira el mismo tiempo. El ultrasonido es frontal y fijo: **no ve los laterales**, así que el costado puede rozar el obstáculo. Si llega a la distancia de parada, espera como en `esperar`. Tras 4 s en un intento, 8 s de esquiva acumulada o 3 intentos, **se bloquea y la misión enclava la parada** (no reanuda).
    - Sin marcha atrás. Si el ultrasonido pasa más de 0,6 s sin dato válido, espera parado.
-3. Al terminar el recorrido **se detiene**, toma una foto y ejecuta la **IA local** (`--modelo-dir`, que se carga y comprueba antes de arrancar). La decisión `OK`/`INCIDENCIA` se muestra en el panel y el robot sigue parado.
-4. **Paradas enclavadas:** `PARADA` del panel, **pérdida del latido del móvil durante más de 1 s**, Ctrl+C/SIGTERM/SIGHUP en la Pi, supervisor no listo (se comprueba en cada ciclo), esquiva bloqueada o error interno. Todas detienen los motores, centran la dirección, se piden también al supervisor externo (`ctl/stop.request`) y dejan `SAFE_STOPPED`. **Una parada enclavada nunca se reanuda sola**: para otra misión se rearma el supervisor a mano y se vuelve a lanzar el programa. La única reanudación automática es la espera por obstáculo o por sensor del punto 2.
+3. Al terminar el recorrido (o al llegar a la bahía en `--modo linea`) **se detiene** e inspecciona con la **IA local** (`--modelo-dir`, que se carga y comprueba antes de arrancar): toma `--fotos-estacion` fotos (3 por defecto) y vota de forma conservadora (ver [inspección en la bahía](#inspección-en-la-bahía)). La decisión `OK`/`INCIDENCIA` se muestra en el panel y el robot sigue parado.
+4. **Paradas enclavadas:** `PARADA` del panel, **pérdida del latido del móvil durante más de 1 s**, Ctrl+C/SIGTERM/SIGHUP en la Pi, **tecla espacio/P/S** en la terminal, **botón USR de la HAT** (opcional), supervisor no listo (se comprueba en cada ciclo), esquiva bloqueada o error interno. Todas detienen los motores, centran la dirección, se piden también al supervisor externo (`ctl/stop.request`) y dejan `SAFE_STOPPED`. **Una parada enclavada nunca se reanuda sola**: para otra misión se rearma el supervisor a mano y se vuelve a lanzar el programa. La única reanudación automática es la espera por obstáculo o por sensor del punto 2 (en `--modo linea`, también una lectura de grises inválida aislada: para ese ciclo y sigue; si dura más de 0,5 s, se bloquea).
 
 La dirección usa el **servo de dirección** (`steering_backend.py`, canal `P2` por defecto, limitado a ±25° también después de la corrección de centrado), no giro diferencial: las ruedas delanteras del PiCar-X no giran con los motores traseros. **Por defecto no se usa**: solo con `--servo-verificado`, después de comprobar en banco que `P2` mueve la dirección (y no la cámara), que un ángulo positivo gira a la derecha (si no, `--invertir-direccion`), medir la corrección de centrado (`--offset-direccion`) y anotar los topes mecánicos. Sin esa opción solo se admite `--modo esperar`.
 
@@ -244,6 +244,29 @@ En el móvil: `http://<IP-de-la-Pi>:8080/?clave=<token>` y pulsar **INICIO**. Al
 
 Módulos: `stop_arbiter.py` (parada enclavada con fuente y motivo, rearme nominal), `control_bus.py` (buzón entre panel y misión: `PARADA` se aplica en el acto), `autonomy.py` (política pura), `steering_backend.py`, `mission_runner.py` (bucle de la misión con todo inyectado) y `mission_cli.py`. Pruebas: `test_stop_arbiter_bus.py`, `test_autonomy.py`, `test_mission_runner.py` y `test_mission_cli.py`.
 
+### Paradas sin Ctrl+C
+
+Además del panel, la misión escucha por defecto el **teclado** de la terminal donde se lanzó: **espacio**, **P** o **S** piden la parada y la enclavan en el siguiente ciclo de control (fuente `KEYBOARD`; latencia sin medir en el robot). Se desactiva con `--sin-parada-teclado`. Con `--parada-boton-hat` también vigila el **botón USR de la Robot HAT** (GPIO25, leído con `pinctrl get 25`, sin librerías Python nuevas): una pulsación confirmada en dos lecturas para y enclava (fuente `HAT_BUTTON`). La polaridad del botón no está medida: `--nivel-activo-boton-hat lo|hi` (por defecto `lo`). Si el botón no se puede leer al arrancar, queda desactivado (solo se registra); con `--parada-boton-hat-estricta`, la misión se para. Si deja de poder leerse **en marcha**, la misión se para siempre (`HAT_BUTTON_LOST`). El teclado no funciona si la misión no se lanza desde una terminal (por ejemplo, como servicio). Ninguna de estas paradas depende de Ctrl+C; todas son **lógicas** (dentro del proceso). Las que no dependen del proceso son el supervisor externo y el interruptor de la HAT. Código: `stop_sources.py`; pruebas: `test_stop_sources.py`.
+
+### Inspección en la bahía
+
+`station_inspection.py` hace la inspección cuando el robot ya está parado: toma 1–5 fotos (`--fotos-estacion`), las clasifica y decide `OK` **solo si todas las fotos válidas dicen `sin_residuo` con confianza suficiente**. Si alguna ve residuo, hay desacuerdo, baja confianza, falla la cámara o el modelo, la decisión es `INCIDENCIA` con su motivo (`WASTE_DETECTED`, `DISAGREEMENT`, `UNCERTAIN`, `CAPTURE_FAILED`, `MODEL_ERROR`, `INSUFFICIENT_PHOTOS`). Cada incidencia se añade a `--incidencias` (por defecto `datos/incidencias.jsonl`) con la bahía (`--estacion`, por defecto `BAHIA-1`) y se prepara el informe externo, que **no se envía** (no hay credenciales de la API). Pruebas: `test_station_inspection.py`.
+
+### Modo línea (`--modo linea`)
+
+Sigue una línea con los tres sensores de grises (`--grises A0,A1,A2`) y se para en la bahía, marcada con una banda transversal más clara/oscura que la línea. El orden de prioridad en cada ciclo es: **obstáculo** (espera como en `esperar`) → **línea** (control PD sobre la dirección y velocidad reducida en curva) → **bahía** (parar e inspeccionar). Si pasa más de 0,5 s sin ver la línea (contando lecturas inválidas y esperas por obstáculo), se bloquea y enclava la parada (no busca girando). En ese medio segundo avanza a ciegas al 70 % de la velocidad: la distancia recorrida está sin medir. Si no llega a la bahía en `--duracion-s`, se para con `STATION_NOT_REACHED` y no inspecciona. Exige `--servo-verificado` y una calibración previa en el suelo de la pista:
+
+```sh
+sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --muestras 20 --cableado-verificado
+sh scripts/mission.sh --ultrasonido D2:D3 --modo linea --servo-verificado --duracion-s 20 \
+    --calibracion-grises calibracion_grises.json --modelo-dir models --cableado-verificado \
+    --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado
+```
+
+Los canales de `--grises` deben coincidir con los de la calibración (si no, `GRAYSCALE_CHANNELS_MISMATCH`). La calibración (`calibracion_grises.json`, fuera de git) guarda por canal la media y la dispersión de suelo, línea y marca; se rechaza si no hay margen suficiente entre superficies. Las ganancias (kp 22, kd 1,5) son valores iniciales **sin ajustar en el robot**. Código: `grayscale_calibration.py`, `line_follow.py`, `line_drive.py`; pruebas: `test_grayscale_calibration.py`, `test_line_follow.py`, `test_line_drive.py`.
+
+**Sin probar en el robot:** botón USR (polaridad), teclado en la Pi por SSH, calibración de grises real, seguimiento de línea, ganancias y votación con la cámara real. Todo lo anterior está probado solo con robot simulado.
+
 ### Ensayos antes de usar la misión en suelo
 
 Siempre con las ruedas elevadas primero y una mano en el interruptor de la HAT. En cada ensayo se registra persona, fecha, commit, tensión de batería, journal y vídeo con reloj visible. Ningún resultado se da por bueno sin registro en `docs/pruebas.md` del repositorio de clase.
@@ -257,7 +280,7 @@ Siempre con las ruedas elevadas primero y una mano en el interruptor de la HAT. 
 7. **Reinicio de la Pi con motores girando:** qué hacen hasta que actúa `uax-mcu-hold`.
 8. **Suelo, `--modo esperar` sin servo:** distancia real de parada frente a un bloque, diez veces (margen ≥10 cm sobre el umbral) y tiempo de reanudación al retirarlo.
 
-`--modo sortear` solo después de todo lo anterior y del punto 1, y nunca en la demostración del reto. Solo en suelo, nunca sobre una mesa: no hay detección de bordes.
+`--modo sortear` y `--modo linea` solo después de todo lo anterior y del punto 1; `sortear` nunca en la demostración del reto. Siempre en suelo, nunca sobre una mesa: no hay detección de bordes. Para el modo línea, además: con la línea perdida (sensores tapados o fuera de la pista), comprobar en banco que se bloquea en ≤0,5 s y medir en suelo cuánto avanza.
 
 ## Panel web local (H3)
 

@@ -31,6 +31,7 @@ from robotica.autonomy import AutonomyConfig, DriveMode, MAX_SPEED
 from robotica.control_bus import ControlBus
 from robotica.mission_runner import MissionConfig, MissionHooks, MissionRunner
 from robotica.stop_arbiter import StopArbiter, StopSource
+from robotica.stop_sources import start_stop_sources, stop_all
 
 TOKEN_ENV = "UAX_PANEL_TOKEN"
 MIN_TOKEN_LENGTH = 16
@@ -66,8 +67,13 @@ def _bounded(minimum: float, maximum: float):
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mission.sh", description="Misión H3 supervisada desde el panel web.")
     p.add_argument("--ultrasonido", required=True, type=_pins, metavar="TRIGGER:ECHO")
-    p.add_argument("--modo", choices=("esperar", "sortear"), default="esperar",
-                   help="esperar: para ante el obstáculo y reanuda al retirarlo (reto); sortear: lo rodea")
+    p.add_argument("--modo", choices=("esperar", "sortear", "linea"), default="esperar",
+                   help="esperar: recto, para ante el obstáculo y reanuda al retirarlo; sortear: lo rodea; "
+                        "linea: sigue la línea con los grises, espera ante el obstáculo y termina en la bahía")
+    p.add_argument("--calibracion-grises", type=Path, default=Path("calibracion_grises.json"),
+                   help="JSON de scripts/calibrate_grayscale.sh (modo linea)")
+    p.add_argument("--grises", default="A0,A1,A2", metavar="IZQ,CEN,DER",
+                   help="canales ADC de los grises izquierdo, central y derecho (orientación verificada en banco)")
     p.add_argument("--duracion-s", type=_bounded(1, 30), default=8.0,
                    help="tiempo de recorrido (1-30 s); a ~7 cm/s, 30 s son ~2 m: debe caber en la zona despejada")
     p.add_argument("--velocidad", type=float, choices=(0.20, 0.25, 0.30), default=MAX_SPEED)
@@ -87,10 +93,23 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--modelo-dir", type=Path, help="carpeta con model.tflite y labels.txt")
     p.add_argument("--fotos-dir", type=Path, default=Path("capturas/mision"))
     p.add_argument("--confianza-minima", type=_bounded(0.5, 0.99), default=0.7)
+    p.add_argument("--fotos-estacion", type=int, choices=range(1, 6), default=3, metavar="1-5",
+                   help="fotos en la bahía; OK solo si todas salen limpias (3 por defecto)")
+    p.add_argument("--estacion", default="BAHIA-1", help="identificador de la bahía para el registro")
+    p.add_argument("--incidencias", type=Path, default=Path("datos/incidencias.jsonl"),
+                   help="registro de incidencias (JSON Lines; datos/ no se sube a Git)")
     p.add_argument("--run-dir", type=Path, help="directorio de latidos (por defecto UAX_RUN_DIR o /run/uax-robot)")
     p.add_argument("--sin-supervisor-autorizado-por", metavar="NOMBRE",
                    help="no exige el supervisor externo (la parada dependerá solo de este proceso y del "
                         "interruptor de la HAT); hay que nombrar a quien lo autoriza")
+    p.add_argument("--sin-parada-teclado", dest="parada_teclado", action="store_false",
+                   help="desactiva la parada con ESPACIO, P o S en la terminal (activa por defecto)")
+    p.add_argument("--parada-boton-hat", action="store_true",
+                   help="el botón USR de la HAT (GPIO25, solo lectura con pinctrl) también para el robot")
+    p.add_argument("--nivel-activo-boton-hat", choices=("lo", "hi"), default="lo",
+                   help="nivel del botón USR al pulsarlo (sin verificar en banco: comprobar con pinctrl get 25)")
+    p.add_argument("--parada-boton-hat-estricta", action="store_true",
+                   help="si el botón no se puede leer, el robot no se mueve (fail_closed)")
     for flag in ("--cableado-verificado", "--zona-despejada-confirmada",
                  "--interruptor-hat-accesible", "--avance-fisico-supervisado"):
         p.add_argument(flag, action="store_true")
@@ -101,8 +120,12 @@ def _validate(args: argparse.Namespace) -> str | None:
     if not all((args.cableado_verificado, args.zona_despejada_confirmada,
                 args.interruptor_hat_accesible, args.avance_fisico_supervisado)):
         return "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED"
-    if args.modo == "sortear" and not args.servo_verificado:
-        return "SORTEAR_REQUIRES_VERIFIED_STEERING_SERVO"
+    if args.modo in ("sortear", "linea") and not args.servo_verificado:
+        return f"{args.modo.upper()}_REQUIRES_VERIFIED_STEERING_SERVO"
+    if args.modo == "linea":
+        problem = _check_line_setup(args)
+        if problem:
+            return problem
     if args.sin_supervisor_autorizado_por is not None and not re.fullmatch(
             r"[^\W\d_][\w .'-]{1,40}", args.sin_supervisor_autorizado_por.strip()):
         return "INVALID_AUTHORIZER_NAME"
@@ -131,13 +154,72 @@ def _check_model(model_dir: Path) -> str | None:
     return None
 
 
+def _gray_channels(args: argparse.Namespace) -> tuple[str, str, str]:
+    channels = tuple(part.strip().upper() for part in args.grises.split(","))
+    if len(channels) != 3 or len(set(channels)) != 3 or not all(re.fullmatch(r"A[0-7]", c) for c in channels):
+        raise ValueError("--grises debe ser tres canales distintos A0-A7, p. ej. A0,A1,A2")
+    return channels  # type: ignore[return-value]
+
+
+def _check_line_setup(args: argparse.Namespace) -> str | None:
+    """Calibración y canales válidos antes de construir nada de hardware."""
+    from robotica.grayscale_calibration import load_calibration
+    from robotica.line_follow import LineFollowPolicy
+
+    try:
+        _gray_channels(args)
+    except ValueError:
+        return "INVALID_GRAYSCALE_CHANNELS"
+    try:
+        calibration = load_calibration(args.calibracion_grises)
+        LineFollowPolicy(calibration)
+    except Exception as error:
+        return f"GRAYSCALE_CALIBRATION_INVALID:{type(error).__name__}"
+    # Calibrar con unos canales y leer otros invertiría la dirección.
+    if tuple(c.channel.upper() for c in calibration.channels) != _gray_channels(args):
+        return "GRAYSCALE_CHANNELS_MISMATCH"
+    return None
+
+
+def _line_policy_factory(args: argparse.Namespace):
+    from robotica.grayscale_calibration import load_calibration
+    from robotica.line_drive import LineDrivePolicy
+    from robotica.line_follow import LineFollowPolicy
+
+    calibration = load_calibration(args.calibracion_grises)
+    autonomy = _autonomy(args)
+    return lambda: LineDrivePolicy(autonomy, LineFollowPolicy(calibration))
+
+
+def _gray_reader(args: argparse.Namespace):
+    from robotica.contracts import ObservationQuality
+    from robotica.hardware_sensors import ReadOnlyHardwareSensorReader, SensorBinding
+    from robotica.robot_hat_backend import RobotHatV4ReadOnlyBackend, adc_key
+    from robotica.sensor_ids import GRAYSCALE_CENTER, GRAYSCALE_LEFT, GRAYSCALE_RIGHT
+
+    ids = (GRAYSCALE_LEFT, GRAYSCALE_CENTER, GRAYSCALE_RIGHT)
+    bindings = [SensorBinding(sensor_id, adc_key(channel), "adc_raw", True)
+                for sensor_id, channel in zip(ids, _gray_channels(args))]
+    reader = ReadOnlyHardwareSensorReader(RobotHatV4ReadOnlyBackend(), bindings,
+                                          clock=lambda: datetime.now(timezone.utc))
+
+    def read() -> tuple:
+        values = []
+        for sensor_id in ids:
+            observation = reader.read(sensor_id)
+            valid = observation.quality is ObservationQuality.VALID and observation.value is not None
+            values.append(float(observation.value) if valid else None)
+        return tuple(values)
+    return read
+
+
 def _without_supervisor(args: argparse.Namespace) -> bool:
     return args.sin_supervisor_autorizado_por is not None
 
 
 def _autonomy(args: argparse.Namespace) -> AutonomyConfig:
     return AutonomyConfig(
-        mode=DriveMode.SORTEAR if args.modo == "sortear" else DriveMode.ESPERAR,
+        mode={"sortear": DriveMode.SORTEAR, "linea": DriveMode.LINEA}.get(args.modo, DriveMode.ESPERAR),
         stop_cm=args.umbral_parada_cm, avoid_cm=args.umbral_esquiva_cm, clear_cm=args.umbral_libre_cm,
         cruise_speed=args.velocidad, avoid_speed=args.velocidad,
         avoid_side="LEFT" if args.lado_esquiva == "izquierda" else "RIGHT",
@@ -194,6 +276,9 @@ def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[
         request_external_stop=lambda reason: request_external_stop(reason, run_dir=run_dir),
         capture_photo=_photo_capturer(args.fotos_dir) if args.modelo_dir else None,
         classify=_classifier(args) if args.modelo_dir else None,
+        station_photos=args.fotos_estacion, min_confidence=args.confianza_minima, station_id=args.estacion,
+        read_grayscale=_gray_reader(args) if args.modo == "linea" else None,
+        **(_station_extras(args) if args.modelo_dir else {}),
         notify_watchdog=lambda: notifier.send("WATCHDOG=1"), log=_log,
     )
     return hooks, panel_beat.beat
@@ -231,7 +316,7 @@ def _photo_capturer(folder: Path):
 
     def capture() -> Path | None:
         folder.mkdir(parents=True, exist_ok=True)
-        target = folder / f"mision-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.jpg"
+        target = folder / f"mision-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}.jpg"
         try:
             capture_jpeg(target, *MISSION_PHOTO_RESOLUTION)
         except CaptureError as error:
@@ -239,6 +324,22 @@ def _photo_capturer(folder: Path):
             return None
         return target
     return capture
+
+
+def _station_extras(args: argparse.Namespace) -> dict:
+    """Registro de incidencias y preparación (sin envío) del informe externo."""
+    from datetime import timedelta
+    from functools import partial
+
+    from robotica.external_report import build_report_request
+    from robotica.incident_log import IncidentLog
+
+    return {
+        "log_incident": IncidentLog(args.incidencias).record,
+        # La distancia válida más reciente puede tener unos segundos tras las fotos.
+        "prepare_report": partial(build_report_request, mission_state="SAFE_STOPPED",
+                                  max_distance_age=timedelta(seconds=30)),
+    }
 
 
 def _classifier(args: argparse.Namespace):
@@ -278,16 +379,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     panel = build_panel(bus, host=args.panel_host, port=args.panel_puerto,
                         token=os.environ[TOKEN_ENV].strip(), on_heartbeat=panel_beat)
     runner = MissionRunner(
-        config=MissionConfig(drive_s=args.duracion_s, require_supervisor=not _without_supervisor(args)),
+        config=MissionConfig(drive_s=args.duracion_s, require_supervisor=not _without_supervisor(args),
+                             require_station=args.modo == "linea"),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
+        policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
     )
-    panel.start()
-    notifier.send("READY=1")
-    _log(f"panel en http://<IP-de-la-Pi>:{panel.address[1]}/?clave=<{TOKEN_ENV}> · Ctrl+C para salir")
+    sources: list = []
     try:
+        sources = start_stop_sources(
+            arbiter, keyboard=args.parada_teclado,
+            hat_button=args.parada_boton_hat or args.parada_boton_hat_estricta,
+            hat_options={"active_level": args.nivel_activo_boton_hat,
+                         "fail_closed": args.parada_boton_hat_estricta},
+            log=_log)
+        names = [type(source).__name__ for source in sources]
+        _log(f"fuentes de parada adicionales: {names or 'ninguna (señales, panel y latido)'}")
+        panel.start()
+        notifier.send("READY=1")
+        keys = " · ESPACIO, P o S paran el robot" if "KeyboardStopSource" in names else ""
+        _log(f"panel en http://<IP-de-la-Pi>:{panel.address[1]}/?clave=<{TOKEN_ENV}>{keys} · Ctrl+C para salir")
         outcome = runner.run()
     finally:
+        stop_all(sources)
         panel.stop()
     snapshot = bus.latest()
     print(json.dumps({"tool": "mission", "outcome": outcome, "final": snapshot}, ensure_ascii=False, default=str))

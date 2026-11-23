@@ -1,0 +1,251 @@
+"""Política pura de seguimiento de línea con tres sensores de escala de grises.
+
+No lee sensores ni mueve motores: recibe las tres lecturas ADC (izquierdo,
+central, derecho) y la hora, y devuelve una orden ``LineCommand``. Convenciones
+iguales a ``autonomy``/``steering_backend``: dirección positiva = derecha,
+limitada a ±``MAX_STEER_DEG``; sin marcha atrás (``speed_factor`` en 0..1, el
+ejecutor lo multiplica por la velocidad de crucero).
+
+Modelo:
+
+1. Cada lectura se normaliza a "posición sobre la línea" 0..1 con la
+   calibración y la polaridad DE ESE CANAL (un canal invertido funciona igual).
+2. Error lateral = media ponderada por esa posición de los pesos
+   izquierda=-1, centro=0, derecha=+1 (error<0: la línea queda a la izquierda).
+3. Dirección = kp*error + kd*d(error)/dt (derivada filtrada), saturada a
+   ±``max_steer_deg``. Positivo = derecha: línea a la derecha -> gira a la derecha.
+4. ``speed_factor`` baja linealmente de 1.0 (recto) a ``min_speed_factor`` (0.7)
+   según |dirección|/máximo.
+
+Estados (``LineState``):
+
+- ``FOLLOWING``: al menos un sensor ve la línea.
+- ``LINE_LOST``: ningún sensor la ve. Mantiene la última dirección como mucho
+  ``max_lost_s``; pasado ese tiempo para y se ENCLAVA (no busca girando). Solo
+  ``reset()`` lo libera.
+- ``STATION``: llegada a la bahía, enclavada (``reset()`` para rearmar). Se
+  decide con ``station_mode``:
+  ``MARK`` (por defecto) los tres sensores ven la MARCA calibrada durante
+  ``station_confirm_s``; exige calibración con ``--con-marca``.
+  ``CROSS``: los tres ven línea (cruce perpendicular) durante
+  ``station_confirm_s``; sirve si la bahía se marca con una banda transversal,
+  pero una línea muy ancha o un cruce intermedio también lo dispararían.
+  ``OFF``: nunca se declara estación.
+- ``SENSOR_INVALID``: lectura ausente, no finita, fuera de 0..4095 o tiempo que
+  retrocede -> parada inmediata (recupera cuando vuelven lecturas válidas).
+
+Cualquier duda -> ``speed_factor`` 0 con una razón explícita.
+
+AVISO: ``kp`` y ``kd`` por defecto se ajustaron en una simulación cinemática
+sencilla (tests/test_line_follow.py). En el robot hay que reajustarlos: dependen
+de la velocidad real, el retardo de la dirección, la altura de los sensores y el
+ancho de la línea.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from math import isfinite
+
+from robotica.autonomy import MAX_STEER_DEG
+from robotica.grayscale_calibration import (
+    ADC_MAX,
+    SURFACE_FLOOR,
+    SURFACE_LINE,
+    SURFACE_MARK,
+    GrayscaleCalibration,
+)
+
+_WEIGHTS = (-1.0, 0.0, 1.0)
+_MAX_DERIVATIVE_DT_S = 0.5  # huecos mayores: no se deriva
+
+
+class LineState(str, Enum):
+    FOLLOWING = "FOLLOWING"
+    LINE_LOST = "LINE_LOST"
+    STATION = "STATION"
+    SENSOR_INVALID = "SENSOR_INVALID"
+
+
+class StationMode(str, Enum):
+    MARK = "MARK"
+    CROSS = "CROSS"
+    OFF = "OFF"
+
+
+@dataclass(frozen=True)
+class LineFollowConfig:
+    """Parámetros del seguimiento (todos validados).
+
+    kp_deg: grados de dirección por unidad de error (error en [-1, 1]).
+    kd_deg_s: grados por (unidad de error / s). 0 desactiva la derivada.
+    d_filter: factor del filtro de la derivada (1 = sin filtrar).
+    max_steer_deg: saturación de la dirección (<= 25).
+    min_speed_factor: factor de velocidad con la dirección al máximo (0.7..1).
+    lost_speed_factor: factor mientras se tolera la línea perdida.
+    max_lost_s: tiempo máximo manteniendo la última dirección sin línea.
+    station_mode / station_confirm_s: ver el docstring del módulo.
+    """
+
+    kp_deg: float = 22.0
+    kd_deg_s: float = 1.5
+    d_filter: float = 0.5
+    max_steer_deg: float = MAX_STEER_DEG
+    min_speed_factor: float = 0.7
+    lost_speed_factor: float = 0.7
+    max_lost_s: float = 0.5
+    station_mode: StationMode = StationMode.MARK
+    station_confirm_s: float = 0.3
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.station_mode, StationMode):
+            raise ValueError("station_mode debe ser StationMode")
+        if not _in_range(self.kp_deg, 0.0, 100.0, low_open=True):
+            raise ValueError("kp_deg debe estar en (0, 100]")
+        if not _in_range(self.kd_deg_s, 0.0, 20.0):
+            raise ValueError("kd_deg_s debe estar en [0, 20]")
+        if not _in_range(self.d_filter, 0.0, 1.0, low_open=True):
+            raise ValueError("d_filter debe estar en (0, 1]")
+        if not _in_range(self.max_steer_deg, 0.0, MAX_STEER_DEG, low_open=True):
+            raise ValueError(f"max_steer_deg debe estar en (0, {MAX_STEER_DEG:g}]")
+        for name in ("min_speed_factor", "lost_speed_factor"):
+            if not _in_range(getattr(self, name), 0.0, 1.0, low_open=True):
+                raise ValueError(f"{name} debe estar en (0, 1]")
+        if not _in_range(self.max_lost_s, 0.0, 1.0, low_open=True):
+            raise ValueError("max_lost_s debe estar en (0, 1]")
+        if not _in_range(self.station_confirm_s, 0.0, 5.0, low_open=True):
+            raise ValueError("station_confirm_s debe estar en (0, 5]")
+
+
+@dataclass(frozen=True)
+class LineCommand:
+    steer_deg: float  # positivo = derecha
+    speed_factor: float  # 0 = parado; nunca negativo
+    state: LineState
+    reason: str
+    error: float | None = None  # error lateral -1..1 (diagnóstico)
+
+
+class LineFollowPolicy:
+    """Máquina de estados determinista; el tiempo lo aporta quien llama."""
+
+    def __init__(self, calibration: GrayscaleCalibration, config: LineFollowConfig | None = None) -> None:
+        if not isinstance(calibration, GrayscaleCalibration):
+            raise ValueError("calibration debe ser GrayscaleCalibration")
+        config = config if config is not None else LineFollowConfig()
+        if not isinstance(config, LineFollowConfig):
+            raise ValueError("config debe ser LineFollowConfig")
+        calibration.require_valid()
+        if config.station_mode is StationMode.MARK and not calibration.has_mark:
+            raise ValueError("station_mode=MARK exige calibrar la marca (--con-marca); "
+                             "usa CROSS u OFF si no hay marca")
+        self._cal = calibration
+        self._config = config
+        self.reset()
+
+    @property
+    def config(self) -> LineFollowConfig:
+        return self._config
+
+    def reset(self) -> None:
+        """Rearma la política (libera STATION y la parada por línea perdida)."""
+        self._latched: LineCommand | None = None
+        self._last_time_s: float | None = None
+        self._soft_reset()
+
+    def _soft_reset(self) -> None:
+        self._prev_error: float | None = None
+        self._deriv = 0.0
+        self._last_steer = 0.0
+        self._lost_since_s: float | None = None
+        self._station_since_s: float | None = None
+
+    @property
+    def state(self) -> LineState | None:
+        return self._latched.state if self._latched else None
+
+    def step(self, left: object, center: object, right: object, now_s: float) -> LineCommand:
+        if not _is_number(now_s) or (self._last_time_s is not None and now_s < self._last_time_s):
+            self._soft_reset()
+            return _stop(LineState.SENSOR_INVALID, "TIME_INVALID")
+        dt = None if self._last_time_s is None else now_s - self._last_time_s
+        self._last_time_s = now_s
+        if self._latched is not None:
+            return self._latched
+        raw = (left, center, right)
+        if not all(_is_number(v) and 0.0 <= v <= ADC_MAX for v in raw):
+            self._soft_reset()
+            return _stop(LineState.SENSOR_INVALID, "SENSOR_READING_INVALID")
+        classes = tuple(c.classify(float(v), self._uses_mark()) for c, v in zip(self._cal.channels, raw))
+        positions = tuple(1.0 if k == SURFACE_MARK else c.position(float(v))
+                          for c, v, k in zip(self._cal.channels, raw, classes))
+        station = self._check_station(classes, now_s)
+        if station is not None:
+            return station
+        if all(k == SURFACE_FLOOR for k in classes):
+            return self._lost(now_s)
+        self._lost_since_s = None
+        return self._follow(positions, dt)
+
+    def _uses_mark(self) -> bool:
+        return self._config.station_mode is StationMode.MARK
+
+    def _check_station(self, classes: tuple[str, ...], now_s: float) -> LineCommand | None:
+        mode = self._config.station_mode
+        if mode is StationMode.OFF:
+            return None
+        target = {SURFACE_MARK} if mode is StationMode.MARK else {SURFACE_LINE, SURFACE_MARK}
+        if not all(k in target for k in classes):
+            self._station_since_s = None
+            return None
+        if self._station_since_s is None:
+            self._station_since_s = now_s
+        if now_s - self._station_since_s >= self._config.station_confirm_s:
+            self._latched = _stop(LineState.STATION, f"STATION_REACHED_{mode.value}")
+            return self._latched
+        return None
+
+    def _lost(self, now_s: float) -> LineCommand:
+        config = self._config
+        self._prev_error = None
+        if self._lost_since_s is None:
+            self._lost_since_s = now_s
+        if now_s - self._lost_since_s > config.max_lost_s:
+            self._latched = _stop(LineState.LINE_LOST, "LINE_LOST_TIMEOUT")
+            return self._latched
+        return LineCommand(self._last_steer, config.lost_speed_factor, LineState.LINE_LOST,
+                           "LINE_LOST_HOLDING_STEER")
+
+    def _follow(self, positions: tuple[float, ...], dt: float | None) -> LineCommand:
+        config = self._config
+        total = sum(positions)
+        error = sum(w * p for w, p in zip(_WEIGHTS, positions)) / total
+        if self._prev_error is not None and dt is not None and 0.0 < dt <= _MAX_DERIVATIVE_DT_S:
+            raw_deriv = (error - self._prev_error) / dt
+            self._deriv = config.d_filter * raw_deriv + (1.0 - config.d_filter) * self._deriv
+        else:
+            self._deriv = 0.0
+        self._prev_error = error
+        steer = config.kp_deg * error + config.kd_deg_s * self._deriv
+        steer = max(-config.max_steer_deg, min(config.max_steer_deg, steer))
+        self._last_steer = steer
+        factor = 1.0 - (1.0 - config.min_speed_factor) * abs(steer) / config.max_steer_deg
+        reason = "STATION_CONFIRMING" if self._station_since_s is not None else "LINE_TRACKED"
+        if self._station_since_s is not None:
+            factor = min(factor, config.min_speed_factor)
+        return LineCommand(steer, factor, LineState.FOLLOWING, reason, error)
+
+
+def _stop(state: LineState, reason: str) -> LineCommand:
+    return LineCommand(0.0, 0.0, state, reason)
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value)
+
+
+def _in_range(value: object, low: float, high: float, *, low_open: bool = False) -> bool:
+    if not _is_number(value):
+        return False
+    return (value > low if low_open else value >= low) and value <= high

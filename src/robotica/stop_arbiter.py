@@ -27,6 +27,8 @@ class StopSource(str, Enum):
     SUPERVISOR = "SUPERVISOR"  # el supervisor externo enclavó la parada
     INTERNAL_ERROR = "INTERNAL_ERROR"  # excepción o estado imposible en el control
     MISSION = "MISSION"  # la propia misión decide detenerse (fin, sensor, tiempo)
+    KEYBOARD = "KEYBOARD"  # tecla ESPACIO, P o S en la terminal
+    HAT_BUTTON = "HAT_BUTTON"  # botón USR de la HAT (GPIO25), leído por la misión
 
 
 @dataclass(frozen=True)

@@ -75,6 +75,7 @@ class FakeResult:
     latency_ms: float
     reason: str
     category: str | None = None
+    can_report_ok: bool = True  # modelo con clase sin_residuo
 
 
 def build(world, *, drive_s=2.0, mode=DriveMode.ESPERAR, supervisor=(True, "OK"),
@@ -220,7 +221,8 @@ class MissionRunnerTests(unittest.TestCase):
         world.exit_at = 2.0
         runner.run()
         self.assertEqual(world.bus.latest()["local_decision"], "INCIDENCIA")
-        self.assertEqual(world.bus.latest()["local_reason"], "CAPTURE_FAILED")
+        # Con capturas fallidas no hay fotos válidas suficientes para votar.
+        self.assertEqual(world.bus.latest()["local_reason"], "INSUFFICIENT_PHOTOS")
 
     def test_model_exception_gives_incidencia(self):
         world = World()
@@ -330,6 +332,19 @@ class MissionRunnerTests(unittest.TestCase):
         self.assertGreaterEqual(world.t, 2.0)
         self.assertEqual(world.bus.latest()["mission_phase"], "SAFE_STOPPED")
 
+    def test_stop_during_inspection_is_not_hidden(self):
+        world = World()
+
+        def classify(path):
+            world.arbiter.request(StopSource.KEYBOARD, "KEY_SPACE")
+            return FakeResult("OK", 0.9, 10.0, "CONFIDENT")
+
+        runner = build(world, drive_s=1.0, classify=classify)
+        start_at(world, 0.2)
+        world.exit_at = 2.0
+        self.assertEqual(runner.run(), "STOPPED:KEYBOARD")
+        self.assertIn("KEYBOARD", str(world.bus.latest()))
+
     def test_stopped_state_published_before_inspection(self):
         world = World()
         seen = {}
@@ -420,6 +435,39 @@ class MissionRunnerTests(unittest.TestCase):
         runner.run()
         snap = world.bus.latest()
         self.assertEqual((snap["local_decision"], snap["local_category"]), ("INCIDENCIA", "plastico"))
+
+    def test_station_votes_over_several_photos(self):
+        world = World()
+        results = iter([FakeResult("OK", 0.9, 10.0, "CLASSIFIED", "sin_residuo"),
+                        FakeResult("INCIDENCIA", 0.8, 10.0, "WASTE_DETECTED", "plastico"),
+                        FakeResult("OK", 0.9, 10.0, "CLASSIFIED", "sin_residuo")])
+        logged = []
+        runner = build(world, drive_s=1.0, classify=lambda path: next(results))
+        runner._hooks.station_photos = 3
+        runner._hooks.log_incident = lambda **kw: logged.append(kw) or None
+        start_at(world, 0.2)
+        world.exit_at = 3.0
+        runner.run()
+        snap = world.bus.latest()
+        # Una sola foto con residuo basta para INCIDENCIA: el error grave es el falso OK.
+        self.assertEqual((snap["local_decision"], snap["local_category"], snap["local_photos"]),
+                         ("INCIDENCIA", "plastico", 3))
+        self.assertEqual(len(logged), 1)
+
+    def test_last_valid_distance_reaches_report_preparation(self):
+        world = World()
+        seen = {}
+
+        def prepare(photo, **kwargs):
+            seen.update(kwargs)
+            return None
+
+        runner = build(world, drive_s=1.0)
+        runner._hooks.prepare_report = prepare
+        start_at(world, 0.2)
+        world.exit_at = 2.0
+        runner.run()
+        self.assertEqual(seen["distance"].value, 150.0)
 
     def test_config_validation(self):
         for kwargs in ({"drive_s": 0.5}, {"drive_s": 120}, {"drive_s": 5, "tick_s": 1.0},
