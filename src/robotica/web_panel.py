@@ -19,6 +19,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
 import json
 import logging
+import os
+import stat
+from pathlib import Path
 import threading
 from typing import Any
 from urllib.parse import urlsplit
@@ -31,13 +34,17 @@ MAX_BODY_BYTES = 1024
 MAX_DRAIN_BYTES = 65536
 TOKEN_HEADER = "X-Panel-Token"
 _POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido")
-_GET_ROUTES = ("/", "/api/estado")
+_GET_ROUTES = ("/", "/api/estado", "/api/foto", "/api/incidencias")
+MAX_PHOTO_BYTES = 3 * 1024 * 1024
+MAX_INCIDENTS = 10
+MAX_FIELD_CHARS = 64
+_PHOTO_SUFFIXES = (".jpg", ".jpeg")
 
 
 SOCKET_TIMEOUT_S = 5
 MAX_CONNECTIONS = 32
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-       "connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+       "connect-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
 
 class _BoundedThreadingServer(ThreadingHTTPServer):
@@ -82,6 +89,8 @@ class WebPanelServer:
         token: str,
         on_heartbeat: Callable[[], None] | None = None,
         clock: Callable[[], datetime] = _utc_now,
+        latest_photo: Callable[[], Path | None] | None = None,
+        recent_incidents: Callable[[], list[dict]] | None = None,
     ) -> None:
         if not isinstance(token, str) or not token.strip():
             raise ValueError("El token del panel no puede estar vacío.")
@@ -89,6 +98,8 @@ class WebPanelServer:
         self._token = token.encode("utf-8")
         self._on_heartbeat = on_heartbeat
         self._clock = clock
+        self._latest_photo = latest_photo
+        self._recent_incidents = recent_incidents
         self._httpd = _BoundedThreadingServer((host, port), _make_handler(self))
         self._thread: threading.Thread | None = None
 
@@ -124,6 +135,41 @@ class WebPanelServer:
         payload["server_time"] = self._clock().astimezone().isoformat()
         return payload
 
+    def photo_bytes(self) -> tuple[int, bytes]:
+        """(estado HTTP, JPEG). El cliente nunca influye en qué archivo se lee."""
+        if self._latest_photo is None:
+            return 404, b""
+        try:
+            path = self._latest_photo()
+            if path is None or path.suffix.lower() not in _PHOTO_SUFFIXES:
+                return 404, b""
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+            with os.fdopen(fd, "rb") as handle:
+                info = os.fstat(handle.fileno())
+                if not stat.S_ISREG(info.st_mode):
+                    return 404, b""
+                if info.st_size > MAX_PHOTO_BYTES:
+                    return 413, b""
+                data = handle.read(MAX_PHOTO_BYTES + 1)
+        except Exception:
+            LOGGER.warning("Panel web: no se pudo leer la última foto.")
+            return 404, b""
+        if len(data) > MAX_PHOTO_BYTES:
+            return 413, b""
+        return 200, data
+
+    def incidents_payload(self) -> dict[str, Any]:
+        """Últimas incidencias con campos en lista blanca (sin rutas ni hashes)."""
+        if self._recent_incidents is None:
+            return {"incidencias": []}
+        try:
+            items = list(self._recent_incidents())[-MAX_INCIDENTS:]
+            clean = [_public_incident(item) for item in reversed(items)]
+        except Exception:
+            LOGGER.warning("Panel web: fallo al leer las incidencias.")
+            return {"incidencias": [], "error": "INCIDENCIAS_NO_DISPONIBLES"}
+        return {"incidencias": clean}
+
     def handle_heartbeat(self) -> BusReply:
         reply = self._bus.heartbeat()
         if self._on_heartbeat is not None:
@@ -145,6 +191,24 @@ class WebPanelServer:
         return reply
 
 
+def _text(value: Any) -> str | None:
+    if value is None:
+        return None
+    return str(value)[:MAX_FIELD_CHARS]
+
+
+def _public_incident(item: dict) -> dict[str, Any]:
+    confidence = item.get("confidence")
+    return {
+        "id": _text(item.get("incident_id")),
+        "hora": _text(item.get("created_at")),
+        "estacion": _text(item.get("station_id")),
+        "categoria": _text(item.get("category")),
+        "confianza": float(confidence) if isinstance(confidence, (int, float)) else None,
+        "estado": _text(item.get("status")),
+    }
+
+
 def build_panel(
     bus: ControlBus,
     *,
@@ -152,8 +216,11 @@ def build_panel(
     port: int,
     token: str,
     on_heartbeat: Callable[[], None] | None = None,
+    latest_photo: Callable[[], Path | None] | None = None,
+    recent_incidents: Callable[[], list[dict]] | None = None,
 ) -> WebPanelServer:
-    return WebPanelServer(bus, host=host, port=port, token=token, on_heartbeat=on_heartbeat)
+    return WebPanelServer(bus, host=host, port=port, token=token, on_heartbeat=on_heartbeat,
+                          latest_photo=latest_photo, recent_incidents=recent_incidents)
 
 
 def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
@@ -239,8 +306,25 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                     self._json(200, panel.state_payload())
                 else:
                     self._reply(403, False, "TOKEN_INVALIDO")
+            elif path == "/api/incidencias":
+                if self._token_valid():
+                    self._json(200, panel.incidents_payload())
+                else:
+                    self._reply(403, False, "TOKEN_INVALIDO")
+            elif path == "/api/foto":
+                self._get_photo()
             else:
                 self._wrong_route(_GET_ROUTES, path)
+
+        def _get_photo(self) -> None:
+            if not self._token_valid():
+                self._reply(403, False, "TOKEN_INVALIDO")
+                return
+            status, data = panel.photo_bytes()
+            if status == 200:
+                self._send(200, data, "image/jpeg")
+            else:
+                self._reply(status, False, "FOTO_NO_DISPONIBLE" if status == 404 else "FOTO_DEMASIADO_GRANDE")
 
         def do_POST(self) -> None:
             path = urlsplit(self.path).path

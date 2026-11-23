@@ -24,6 +24,8 @@ h1{font-size:20px;margin:4px 0 8px}
 #parada{display:block;width:100%;min-height:120px;font-size:40px;font-weight:bold;background:#d00;color:#fff;border:4px solid #fff;border-radius:12px;margin:8px 0}
 #inicio{display:block;width:100%;min-height:60px;font-size:24px;background:#064;color:#fff;border:2px solid #0f0;border-radius:8px}
 #parada:active{background:#800}
+#foto{display:block;max-width:100%;height:auto;border-radius:4px}
+#lista_inc{margin:0;padding-left:20px}
 #msg{min-height:1.4em;font-size:16px;color:#ff0}
 </style>
 </head>
@@ -38,6 +40,8 @@ h1{font-size:20px;margin:4px 0 8px}
 <div class="caja"><h2>Decisi&oacute;n local</h2><div class="valor" id="dec">-</div><div class="peq" id="dec_det"></div></div>
 <div class="caja" id="c_api"><h2>API externa</h2><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
 <div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div></div>
+<div class="caja"><h2>&Uacute;ltima inspecci&oacute;n</h2><img id="foto" alt="Foto de la &uacute;ltima inspecci&oacute;n" hidden><div class="peq" id="foto_txt">Sin foto</div></div>
+<div class="caja"><h2>Incidencias</h2><ol id="lista_inc"></ol><div class="peq" id="inc_txt">Sin incidencias</div></div>
 <button id="inicio" type="button">INICIO</button>
 <script>
 "use strict";
@@ -110,6 +114,61 @@ function render(s) {
   renderStop(s); renderDistance(s); renderApi(s);
 }
 
+var photoKey = null, photoUrl = null, photoBusy = false, photoRetryAt = 0, PHOTO_RETRY_MS = 10000, INC_MS = 5000, PHOTO_TIMEOUT_MS = 4000;
+
+function photoKeyOf(s) {
+  return JSON.stringify([s.local_photos, s.local_decision, s.local_category, s.local_confidence]);
+}
+
+function showPhoto(url) {
+  var img = $("foto");
+  if (photoUrl) { URL.revokeObjectURL(photoUrl); }
+  photoUrl = url;
+  if (url) { img.src = url; img.hidden = false; put("foto_txt", ""); }
+  else { img.hidden = true; img.removeAttribute("src"); put("foto_txt", "Sin foto"); }
+}
+
+function loadPhoto(key) {
+  if (photoBusy) { return; }
+  photoBusy = true;
+  var ctl = new AbortController();
+  var timer = setTimeout(function () { ctl.abort(); }, PHOTO_TIMEOUT_MS);
+  fetch("/api/foto", { headers: { "X-Panel-Token": token }, cache: "no-store", signal: ctl.signal }).then(function (r) {
+    if (r.status === 200) { return r.blob().then(function (b) { photoKey = key; showPhoto(URL.createObjectURL(b)); }); }
+    if (r.status === 404) { photoKey = key; showPhoto(null); return; }
+    photoRetryAt = Date.now() + PHOTO_RETRY_MS;
+  }).catch(function () { photoRetryAt = Date.now() + PHOTO_RETRY_MS; }).then(function () { clearTimeout(timer); photoBusy = false; });
+}
+
+function maybePhoto(s) {
+  var key = photoKeyOf(s);
+  if (key !== photoKey && Date.now() >= photoRetryAt) { loadPhoto(key); }
+}
+
+function renderIncidents(list) {
+  var ol = $("lista_inc");
+  while (ol.firstChild) { ol.removeChild(ol.firstChild); }
+  for (var i = 0; i < list.length; i++) {
+    var it = list[i], li = document.createElement("li");
+    var conf = (typeof it.confianza === "number") ? it.confianza.toFixed(2) : "-";
+    li.className = "peq";
+    li.textContent = (it.hora || "-") + " | " + (it.estacion || "-") + " | " + (it.categoria || "-") + " | conf " + conf + " | " + (it.estado || "-") + " | " + (it.id || "-");
+    ol.appendChild(li);
+  }
+  put("inc_txt", list.length ? "" : "Sin incidencias");
+}
+
+function pollIncidents() {
+  fetch("/api/incidencias", { headers: { "X-Panel-Token": token }, cache: "no-store" }).then(function (r) {
+    return r.json().then(function (j) {
+      if (r.status === 200 && j && Array.isArray(j.incidencias)) {
+        renderIncidents(j.incidencias);
+        if (j.error) { put("inc_txt", "Incidencias no disponibles"); }
+      }
+    });
+  }).catch(function () {});
+}
+
 function checkLink() {
   var gap = Date.now() - lastOk;
   lost = gap > LOST_MS;
@@ -119,7 +178,7 @@ function checkLink() {
 
 function poll() {
   call("GET", "/api/estado").then(function (r) {
-    if (r.status === 200) { lastOk = Date.now(); lastDataTime = r.data.server_time || new Date().toISOString(); render(r.data); }
+    if (r.status === 200) { lastOk = Date.now(); lastDataTime = r.data.server_time || new Date().toISOString(); render(r.data); maybePhoto(r.data); }
     else { put("msg", "Acceso denegado (token) o error " + r.status); }
   }, function () {});
 }
@@ -145,7 +204,8 @@ $("inicio").addEventListener("click", function () {
 setInterval(beat, HEARTBEAT_MS);
 setInterval(poll, POLL_MS);
 setInterval(checkLink, 250);
-beat(); poll();
+setInterval(pollIncidents, INC_MS);
+beat(); poll(); pollIncidents();
 </script>
 </body>
 </html>

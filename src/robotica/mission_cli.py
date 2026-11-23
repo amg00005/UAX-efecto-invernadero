@@ -24,6 +24,7 @@ import re
 import signal
 import socket
 import sys
+import threading
 import time
 from typing import Any, Sequence
 
@@ -326,6 +327,72 @@ def _photo_capturer(folder: Path):
     return capture
 
 
+PROVIDER_CACHE_TTL_S = 2.0
+PHOTO_MIN_AGE_S = 1.0
+MAX_INCIDENT_LOG_BYTES = 2 * 1024 * 1024
+
+
+def _latest_photo_provider(folder: Path, *, clock=time.time):
+    """Última .jpg/.jpeg de ``folder``: sin symlinks, sin archivos recién escritos y con caché ~2 s."""
+    lock = threading.Lock()
+    cache: dict[str, Any] = {"at": None, "value": None}
+
+    def scan(now: float) -> Path | None:
+        best: tuple[float, Path] | None = None
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not entry.name.lower().endswith((".jpg", ".jpeg")):
+                    continue
+                if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                    continue
+                mtime = entry.stat(follow_symlinks=False).st_mtime
+                if now - mtime < PHOTO_MIN_AGE_S:
+                    continue
+                if best is None or mtime > best[0]:
+                    best = (mtime, Path(entry.path))
+        return best[1] if best else None
+
+    def latest() -> Path | None:
+        with lock:
+            now = clock()
+            if cache["at"] is not None and 0 <= now - cache["at"] < PROVIDER_CACHE_TTL_S:
+                return cache["value"]
+            try:
+                value = scan(now)
+            except OSError:
+                value = None
+            cache["at"], cache["value"] = now, value
+            return value
+    return latest
+
+
+def _recent_incidents_provider(path: Path, limit: int = 10, *, clock=time.monotonic):
+    """Incidencias recientes con caché por (mtime, size) y TTL ~2 s; registros enormes se rechazan."""
+    lock = threading.Lock()
+    cache: dict[str, Any] = {"at": None, "sig": None, "value": []}
+
+    def recent() -> list[dict]:
+        from robotica.incident_log import IncidentLog
+
+        with lock:
+            now = clock()
+            if cache["at"] is not None and 0 <= now - cache["at"] < PROVIDER_CACHE_TTL_S:
+                return cache["value"]
+            try:
+                info = path.stat()
+            except FileNotFoundError:
+                info = None
+            sig = (info.st_mtime_ns, info.st_size) if info else None
+            if info is not None and info.st_size > MAX_INCIDENT_LOG_BYTES:
+                raise ValueError("registro de incidencias demasiado grande")
+            if sig is None or sig != cache["sig"]:
+                cache["value"] = [item.to_dict() for item in IncidentLog(path).load().incidents[-limit:]]
+                cache["sig"] = sig
+            cache["at"] = now
+            return cache["value"]
+    return recent
+
+
 def _station_extras(args: argparse.Namespace) -> dict:
     """Registro de incidencias y preparación (sin envío) del informe externo."""
     from datetime import timedelta
@@ -377,7 +444,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         _log(f"AVISO: sin supervisor externo (autorizado por {args.sin_supervisor_autorizado_por.strip()}): "
              "la parada depende solo de este proceso y del interruptor de la HAT")
     panel = build_panel(bus, host=args.panel_host, port=args.panel_puerto,
-                        token=os.environ[TOKEN_ENV].strip(), on_heartbeat=panel_beat)
+                        token=os.environ[TOKEN_ENV].strip(), on_heartbeat=panel_beat,
+                        latest_photo=_latest_photo_provider(args.fotos_dir),
+                        recent_incidents=_recent_incidents_provider(args.incidencias))
     runner = MissionRunner(
         config=MissionConfig(drive_s=args.duracion_s, require_supervisor=not _without_supervisor(args),
                              require_station=args.modo == "linea"),

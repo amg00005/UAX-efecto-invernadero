@@ -294,7 +294,20 @@ La web nunca envía órdenes de motor: solo deposita intenciones (`INICIO`, `PAR
 
 **Enlace perdido y API caída:** la página envía un latido cada 250 ms y pide el estado cada 500 ms. Si no logra contactar con el robot durante más de 1 s, muestra en grande «ENLACE PERDIDO — el robot se habrá detenido» con la hora del último dato. Es distinto de `API_NO_DISPONIBLE`, que aparece en su propio recuadro cuando falla la API externa y el enlace local sigue vivo.
 
+**Última inspección e incidencias:** el panel muestra la foto de la última inspección (la más reciente de `--fotos-dir`; el móvil no elige archivo) y las 10 últimas incidencias de `--incidencias`. Ambas rutas (`GET /api/foto`, `GET /api/incidencias`) exigen el token; la foto se limita a `.jpg`/`.jpeg` de hasta 3 MB, sin seguir enlaces simbólicos, y se pide solo cuando cambia la inspección (si falla, reintenta cada 10 s). Probado con pruebas automáticas, no en un móvil real.
+
 **Límites:** la PARADA del panel es una parada **lógica**, dentro del proceso de control; la que no depende de ese proceso es el supervisor externo y la física, el interruptor de la HAT. Cuerpos de más de 1 KB se rechazan (413). Sin cifrado ni cuentas de usuario: solo en una red local de confianza.
+
+## Registrar mediciones de los ensayos
+
+`scripts/mediciones.sh` (o `python3 tools/mediciones.py`) apunta a mano en un CSV las mediciones de los ensayos con el robot, sin tocar hardware: latencias de parada (tecla, móvil, botón USR, pérdida de enlace), B1–B3 (SI = los motores se paran), margen de frenado, reanudación, línea perdida y polaridad del botón USR. Cada fila guarda fecha, persona, commit, batería, vídeo y notas; nunca sobrescribe.
+
+```sh
+sh scripts/mediciones.sh nuevo --ensayo perdida_enlace --persona NOMBRE --bateria-v 7.9   # pide las repeticiones
+sh scripts/mediciones.sh anotar --ensayo latencia_tecla --persona NOMBRE --valor 180 --video v03.mp4
+sh scripts/mediciones.sh resumen      # n, media, mín, máx y objetivos no cumplidos
+sh scripts/mediciones.sh markdown     # tabla para pegar en docs/pruebas.md del repo de clase
+```
 
 ## Supervisor de parada independiente (H3)
 

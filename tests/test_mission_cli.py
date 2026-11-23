@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -104,6 +105,112 @@ class SystemdNotifierTests(unittest.TestCase):
                 self.assertEqual(server.recv(64), b"READY=1")
             finally:
                 server.close()
+
+
+class PanelProvidersTests(unittest.TestCase):
+    def test_latest_photo_picks_newest_jpg_only(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, new, other = root / "a.jpg", root / "b.jpg", root / "c.png"
+            for item in (old, new, other):
+                item.write_bytes(b"x")
+            os.utime(old, (1000, 1000))
+            os.utime(new, (2000, 2000))
+            os.utime(other, (3000, 3000))
+            self.assertEqual(mission_cli._latest_photo_provider(root)(), new)
+
+    def test_latest_photo_missing_dir_or_empty_is_none(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(mission_cli._latest_photo_provider(Path(tmp))())
+            self.assertIsNone(mission_cli._latest_photo_provider(Path(tmp) / "no")())
+
+    def test_recent_incidents_missing_log_is_empty(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(mission_cli._recent_incidents_provider(Path(tmp) / "x.jsonl")(), [])
+
+    def test_latest_photo_accepts_jpeg_and_ignores_recent_files(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, fresh = root / "a.jpeg", root / "b.jpg"
+            old.write_bytes(b"x")
+            fresh.write_bytes(b"x")
+            os.utime(old, (1000, 1000))
+            self.assertEqual(mission_cli._latest_photo_provider(root)(), old)
+            os.utime(fresh, (time.time() - 5, time.time() - 5))
+            self.assertEqual(mission_cli._latest_photo_provider(root)(), fresh)
+
+    def test_latest_photo_ignores_symlink(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "real.jpg"
+            target.write_bytes(b"x")
+            os.utime(target, (1000, 1000))
+            link = root / "link.jpg"
+            try:
+                link.symlink_to(target)
+            except (OSError, NotImplementedError):
+                self.skipTest("el SO no permite crear symlinks")
+            os.utime(target, (1000, 1000))
+            self.assertEqual(mission_cli._latest_photo_provider(root)(), target)
+
+    def test_latest_photo_is_cached(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = root / "a.jpg"
+            first.write_bytes(b"x")
+            os.utime(first, (1000, 1000))
+            now = [100000.0]
+            provider = mission_cli._latest_photo_provider(root, clock=lambda: now[0])
+            self.assertEqual(provider(), first)
+            second = root / "b.jpg"
+            second.write_bytes(b"x")
+            os.utime(second, (2000, 2000))
+            self.assertEqual(provider(), first)  # dentro del TTL
+            now[0] += 3
+            self.assertEqual(provider(), second)
+
+    def test_recent_incidents_cached_by_signature_and_ttl(self):
+        from pathlib import Path
+        from unittest.mock import patch as mock_patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.jsonl"
+            path.write_text("", encoding="utf-8")
+            now = [0.0]
+            provider = mission_cli._recent_incidents_provider(path, clock=lambda: now[0])
+            with mock_patch("robotica.incident_log.IncidentLog.load") as load:
+                load.return_value.incidents = []
+                provider()
+                provider()
+                self.assertEqual(load.call_count, 1)
+                now[0] += 3  # TTL vencido, mismo (mtime, size): sin recarga
+                provider()
+                self.assertEqual(load.call_count, 1)
+                path.write_text("{}\n", encoding="utf-8")
+                now[0] += 3
+                provider()
+                self.assertEqual(load.call_count, 2)
+
+    def test_recent_incidents_rejects_huge_log(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.jsonl"
+            path.write_bytes(b"x" * (mission_cli.MAX_INCIDENT_LOG_BYTES + 1))
+            with self.assertRaises(ValueError):
+                mission_cli._recent_incidents_provider(path)()
 
 
 if __name__ == "__main__":

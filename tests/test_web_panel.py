@@ -2,7 +2,9 @@
 
 import json
 import re
+import tempfile
 import unittest
+from pathlib import Path
 import urllib.error
 import urllib.request
 
@@ -176,6 +178,127 @@ class WebPanelTests(unittest.TestCase):
             WebPanelServer(self.bus, host="127.0.0.1", port=0, token="  ")
 
 
+class MediaRoutesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.photo: Path | None = None
+        self.incidents: list = []
+        self.boom = False
+        self.arbiter = StopArbiter()
+        self.bus = ControlBus(arbiter=self.arbiter)
+        self.server = build_panel(self.bus, host="127.0.0.1", port=0, token=TOKEN,
+                                  latest_photo=lambda: self.photo, recent_incidents=self._incidents)
+        self.server.start()
+        host, port = self.server.address
+        self.base = f"http://{host}:{port}"
+
+    def tearDown(self) -> None:
+        self.server.stop()
+        self.tmp.cleanup()
+
+    def _incidents(self):
+        if self.boom:
+            raise RuntimeError("C:/secreto/ruta")
+        return self.incidents
+
+    def get(self, path, token=TOKEN):
+        req = urllib.request.Request(self.base + path, method="GET")
+        if token is not None:
+            req.add_header("X-Panel-Token", token)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, resp.read(), resp.headers
+        except urllib.error.HTTPError as error:
+            payload = error.read()
+            error.close()
+            return error.code, payload, error.headers
+
+    def _write(self, name: str, size: int = 10) -> Path:
+        path = self.root / name
+        path.write_bytes(b"\xff\xd8" + b"a" * (size - 2))
+        return path
+
+    def test_token_required(self) -> None:
+        self.photo = self._write("a.jpg")
+        self.assertEqual(self.get("/api/foto", token=None)[0], 403)
+        self.assertEqual(self.get("/api/foto", token="mal")[0], 403)
+        self.assertEqual(self.get("/api/incidencias", token=None)[0], 403)
+
+    def test_no_photo_is_404(self) -> None:
+        self.assertEqual(self.get("/api/foto")[0], 404)
+
+    def test_default_providers_absent(self) -> None:
+        bare = build_panel(ControlBus(arbiter=StopArbiter()), host="127.0.0.1", port=0, token=TOKEN)
+        self.addCleanup(bare._httpd.server_close)
+        self.assertEqual(bare.photo_bytes()[0], 404)
+        self.assertEqual(bare.incidents_payload(), {"incidencias": []})
+
+    def test_returns_photo_bytes(self) -> None:
+        self.photo = self._write("a.jpg", 100)
+        status, body, headers = self.get("/api/foto")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, self.photo.read_bytes())
+        self.assertEqual(headers["Content-Type"], "image/jpeg")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+
+    def test_client_cannot_choose_path(self) -> None:
+        self.photo = self._write("a.jpg")
+        status, body, _ = self.get("/api/foto?ruta=../../etc/passwd")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, self.photo.read_bytes())
+
+    def test_rejects_big_photo(self) -> None:
+        self.photo = self._write("a.jpg", 3 * 1024 * 1024 + 1)
+        self.assertIn(self.get("/api/foto")[0], (404, 413))
+
+    def test_accepts_photo_at_limit(self) -> None:
+        self.photo = self._write("a.jpg", 3 * 1024 * 1024)
+        self.assertEqual(self.get("/api/foto")[0], 200)
+
+    def test_rejects_bad_extension(self) -> None:
+        self.photo = self._write("a.png")
+        self.assertEqual(self.get("/api/foto")[0], 404)
+
+    def test_missing_file_is_404(self) -> None:
+        self.photo = self.root / "no.jpg"
+        self.assertEqual(self.get("/api/foto")[0], 404)
+
+    def test_incidents_limited_and_sanitized(self) -> None:
+        self.incidents = [
+            {"incident_id": f"id{i}", "created_at": f"2026-01-01T00:00:{i:02d}", "station_id": "E1",
+             "category": "fuga", "confidence": 0.9, "status": "PENDIENTE", "photo": "C:/x/f.jpg",
+             "photo_sha256": "a" * 64, "model_sha256": "b" * 64, "reason": "r", "note": "n"}
+            for i in range(15)
+        ]
+        status, body, _ = self.get("/api/incidencias")
+        data = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["incidencias"]), 10)
+        self.assertEqual(data["incidencias"][0]["id"], "id14")
+        self.assertEqual(set(data["incidencias"][0]),
+                         {"id", "hora", "estacion", "categoria", "confianza", "estado"})
+        text = body.decode()
+        self.assertNotIn("C:", text)
+        self.assertNotIn("a" * 64, text)
+
+    def test_incident_provider_error_gives_empty_list(self) -> None:
+        self.boom = True
+        status, body, _ = self.get("/api/incidencias")
+        data = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["incidencias"], [])
+        self.assertIn("error", data)
+        self.assertNotIn("secreto", body.decode())
+        self.assertEqual(self.get("/api/estado")[0], 200)
+
+    def test_stop_without_token_still_works(self) -> None:
+        req = urllib.request.Request(self.base + "/api/parada", data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+        self.assertEqual(self.arbiter.latched.source, StopSource.PANEL)
+
+
 class PageContentTests(unittest.TestCase):
     def test_page_does_not_use_inner_html(self) -> None:
         self.assertNotIn("innerHTML", PAGE_HTML)
@@ -193,9 +316,26 @@ class PageContentTests(unittest.TestCase):
         self.assertIn("setInterval(beat, HEARTBEAT_MS)", PAGE_HTML)
         self.assertIn("setInterval(poll, POLL_MS)", PAGE_HTML)
 
+    def test_page_has_photo_and_incidents(self) -> None:
+        for text in ("/api/foto", "/api/incidencias", "revokeObjectURL", "createObjectURL"):
+            self.assertIn(text, PAGE_HTML)
+
     def test_page_texts(self) -> None:
         for text in ("ENLACE PERDIDO", "API_NO_DISPONIBLE", "Zona despejada y persona junto al robot"):
             self.assertIn(text, PAGE_HTML)
+
+    def test_photo_key_is_stable_and_transient_errors_retry(self) -> None:
+        key_line = re.search(r"function photoKeyOf.*?return [^;]*;", PAGE_HTML, re.S).group(0)
+        self.assertNotIn("recorded_at", key_line)
+        self.assertIn("PHOTO_RETRY_MS", PAGE_HTML)
+        self.assertIn("r.status === 404", PAGE_HTML)
+
+    def test_token_ok_false_for_none(self) -> None:
+        panel = build_panel(ControlBus(arbiter=StopArbiter()), host="127.0.0.1", port=0, token="t" * 20)
+        try:
+            self.assertFalse(panel.token_ok(None))
+        finally:
+            panel._httpd.server_close()
 
 
 if __name__ == "__main__":
