@@ -89,13 +89,16 @@ function renderDistance(s) {
 
 function renderApi(s) {
   var down = s.api_state === "UNAVAILABLE" || s.api_state === "API_NO_DISPONIBLE";
-  put("api", down ? "API_NO_DISPONIBLE" : s.api_state);
-  var r = s.api_report, txt = "";
-  if (r && typeof r === "object") {
-    txt = "Observaci\\u00f3n: " + (r.observacion || "-") + " | Riesgo: " + (r.riesgo || "-") + " | Recomendaci\\u00f3n: " + (r.recomendacion || "-");
+  var r = (s.api_report && typeof s.api_report === "object") ? s.api_report : null, txt = "";
+  var ms = (r && typeof r.latency_ms === "number") ? " | " + r.latency_ms.toFixed(0) + " ms" : "";
+  put("api", down ? "API_NO_DISPONIBLE (" + ((r && r.reason) || "-") + ")" : s.api_state);
+  if (down) {
+    txt = "Motivo: " + ((r && r.reason) || "-") + ms;
+  } else if (r) {
+    txt = "Riesgo: " + (r.riesgo || "-") + " | Observaci\\u00f3n: " + (r.observacion || "-") + " | Recomendaci\\u00f3n: " + (r.recomendacion || "-") + " | Motivo: " + (r.reason || "-") + ms;
   }
   put("api_det", txt);
-  mark("c_api", down ? "mal" : (s.api_state ? "ok" : "aviso"));
+  mark("c_api", down ? "mal" : (s.api_state === "AVAILABLE" ? "ok" : "aviso"));
 }
 
 function render(s) {

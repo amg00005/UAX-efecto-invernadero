@@ -78,6 +78,10 @@ class MissionHooks:
     station_id: str = "BAHIA-1"
     log_incident: Callable[..., Any] | None = None
     prepare_report: Callable[..., Any] | None = None
+    # Envío del informe a la API externa (en segundo plano, con el robot parado):
+    # recibe la ExternalReportRequest y devuelve un objeto tipo ApiCallResult.
+    send_report: Callable[[Any], Any] | None = None
+    log_api: Callable[..., Any] | None = None
     notify_watchdog: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda message: None
 
@@ -133,6 +137,9 @@ class MissionRunner:
         self._policy_factory = policy_factory or (lambda: AutonomyPolicy(autonomy))
         self._state = SupervisedMissionState(clock=wall_clock)
         self._live = _Live()
+        self._api_lock = threading.Lock()
+        self._api_state = ApiReportState.NOT_REQUESTED
+        self._api_report: dict[str, Any] | None = None
 
     # --- ciclo de vida -----------------------------------------------------
     def run(self) -> str:
@@ -360,6 +367,7 @@ class MissionRunner:
         inspection = self._live.inspection
         if self._hooks.capture_photo is None or self._hooks.classify is None:
             inspection.reason = "LOCAL_AI_NOT_CONFIGURED"
+            self._start_api_report(None, "LOCAL_AI_NOT_CONFIGURED")
             return
         from robotica.station_inspection import inspect_station
 
@@ -375,7 +383,44 @@ class MissionRunner:
         inspection.incident_logged = result.incident_logged
         inspection.report_prepared = result.report_prepared
         self._apply_result(inspection, result)
+        self._start_api_report(getattr(result, "report_request", None),
+                               getattr(result, "report_reason", None))
         self._publish()
+
+    # --- informe externo (segundo plano) -------------------------------------
+    def _set_api(self, state: ApiReportState, report: dict[str, Any] | None) -> None:
+        with self._api_lock:
+            self._api_state, self._api_report = state, report
+
+    def _start_api_report(self, request: Any, reason: Any) -> None:
+        if self._hooks.send_report is None:
+            return
+        if request is None:
+            self._set_api(ApiReportState.UNAVAILABLE,
+                          {"reason": str(reason or "NO_REPORT_REQUEST")[:200], "latency_ms": None})
+            return
+        self._set_api(ApiReportState.PENDING, None)
+        threading.Thread(target=self._api_worker, args=(request,), daemon=True).start()
+
+    def _api_worker(self, request: Any) -> None:
+        # Solo informa: no toca motores, dirección, árbitro ni el estado de la misión.
+        try:
+            result = self._hooks.send_report(request)
+            state, report = _api_view(result)
+        except Exception as error:
+            self._hooks.log(f"envío del informe fallido: {type(error).__name__}")
+            result, state = None, ApiReportState.UNAVAILABLE
+            report = {"reason": "CLIENT_ERROR", "latency_ms": None}
+        self._set_api(state, report)
+        if result is not None and self._hooks.log_api is not None:
+            try:
+                self._hooks.log_api(request, result, now=self._wall_clock())
+            except Exception as error:
+                self._hooks.log(f"registro del informe API fallido: {type(error).__name__}")
+        try:
+            self._publish()
+        except Exception as error:
+            self._hooks.log(f"publicación tras el informe API fallida: {type(error).__name__}")
 
     def _apply_result(self, inspection: _Inspection, result: Any) -> None:
         """Copia el resultado (StationInspection o LocalInferenceResult) sin confiar en él."""
@@ -420,6 +465,8 @@ class MissionRunner:
         status = self._state.status()
         latched = self._arbiter.latched
         live = self._live
+        with self._api_lock:
+            api_state, api_report = self._api_state, self._api_report
         data: dict[str, Any] = {
             "recorded_at": now.isoformat(),
             "mission_phase": status.phase.value,
@@ -441,8 +488,8 @@ class MissionRunner:
             "local_reason": live.inspection.reason,
             "local_photos": live.inspection.photos,
             "incident_logged": live.inspection.incident_logged,
-            "api_state": ApiReportState.NOT_REQUESTED.value,
-            "api_report": None,
+            "api_state": api_state.value,
+            "api_report": dict(api_report) if api_report else None,
             "last_event": live.last_event,
         }
         data.update(self._distance_fields(status, now))
@@ -492,6 +539,22 @@ class MissionRunner:
 
 def _finite(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(float(value))
+
+
+def _api_view(result: Any) -> tuple[ApiReportState, dict[str, Any]]:
+    """Convierte un ApiCallResult en (estado, dict para el panel) sin confiar en él."""
+    state = str(getattr(result, "state", ""))
+    reason = str(getattr(result, "reason", "") or "INVALID_RESPONSE")[:60]
+    latency = _number_or_none(getattr(result, "latency_ms", None))
+    report = getattr(result, "report", None)
+    if state.rsplit(".", 1)[-1].upper() != "AVAILABLE" or report is None:
+        return ApiReportState.UNAVAILABLE, {"reason": reason, "latency_ms": latency}
+    return ApiReportState.AVAILABLE, {
+        "observacion": str(getattr(report, "observacion", ""))[:500],
+        "riesgo": str(getattr(report, "riesgo", ""))[:100],
+        "recomendacion": str(getattr(report, "recomendacion", ""))[:500],
+        "reason": reason, "latency_ms": latency,
+    }
 
 
 def _number_or_none(value: object) -> float | None:

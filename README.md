@@ -470,7 +470,7 @@ Sus pruebas (`tests/test_camera_validation.py`) se ejecutan con el resto mediant
 
 ## Preparar el informe externo
 
-`src/robotica/external_report.py` prepara para H3 la consulta multimodal que exige el reto y comprueba la respuesta. **No envía nada:** no abre conexiones, no elige proveedor y no lee credenciales. Según la arquitectura, el cliente que haga la llamada HTTPS sigue desactivado hasta que el equipo apruebe la salida de datos y haya credenciales del docente.
+`src/robotica/external_report.py` prepara para H3 la consulta multimodal que exige el reto y comprueba la respuesta. No abre conexiones: el envío lo hace `external_client.py` (ver [enviar el informe a la API externa](#enviar-el-informe-a-la-api-externa)).
 
 Antes de usar ese constructor desde un flujo de misión, `inspection_evidence.py` exige un `MissionStatus` en `SAFE_STOPPED`; con `ACTIVE` o `IDLE` devuelve `MISSION_NOT_LOGICALLY_STOPPED` sin preparar informe. Esta puerta es lógica: no demuestra inmovilidad, corte físico ni seguridad de la zona, y tampoco activa la red.
 
@@ -500,6 +500,34 @@ if not resultado.ok:
 ```
 
 Pruebas: `tests/test_external_report.py`, con el resto mediante `sh scripts/test.sh` o solas con `PYTHONPATH=src python3 -m unittest tests.test_external_report -v`. Usan JPEG sintéticos y horas fijas, sin red.
+
+## Enviar el informe a la API externa
+
+`external_client.py` envía la foto de la cámara y el texto con la distancia medida a un modelo multimodal externo y valida la respuesta con `parse_report`. Es genérico porque aún no sabemos qué API dará la universidad: `openai` (formato *chat completions*, que también aceptan muchos proveedores compatibles) o `anthropic`. Solo biblioteca estándar, HTTPS (HTTP solo para `localhost`), **timeout de 10 s**, respuesta de 1 MB como máximo y sin seguir redirecciones (la clave no se reenvía a otro servidor).
+
+La configuración va en variables de entorno, **nunca en el repositorio**:
+
+```sh
+export UAX_API_PROVIDER=openai        # u anthropic
+export UAX_API_MODEL=<modelo>         # el que indique la universidad
+export UAX_API_KEY=<clave>            # no se imprime ni se registra
+export UAX_API_URL=<url-base>         # opcional; por defecto la del proveedor
+```
+
+**Prueba suelta** (evidencia de H3: imagen real + distancia real, respuesta y latencia):
+
+```sh
+sh scripts/external_report.sh --foto fotos/ultima.jpg --distancia-cm 32.5 --decision INCIDENCIA --confianza 0.84
+sh scripts/external_report.sh --foto fotos/ultima.jpg --distancia-cm 32.5 --timeout-s 0.01   # fuerza TIMEOUT
+```
+
+Imprime `state` (`AVAILABLE`/`UNAVAILABLE`), `reason` (`OK`, `TIMEOUT`, `HTTP_<código>`, `NETWORK_ERROR`, `INVALID_RESPONSE`), `latency_ms` y el informe. Cada llamada se añade a `datos/informes_api.jsonl` con la huella SHA-256 de la imagen, sin la imagen ni la clave. Códigos de salida: 0 informe recibido, 1 API no disponible, 2 sin configuración, 3 foto o distancia no válidas.
+
+**En la misión:** con `--api-externa` (requiere `--modelo-dir` y la configuración anterior; si falta, la misión no arranca: `API_NOT_CONFIGURED` / `API_CONFIG_INVALID`), tras la inspección el informe se envía **en segundo plano** con el robot ya parado. El panel muestra `PENDING`, después el riesgo, la observación, la recomendación y la latencia, o `API_NO_DISPONIBLE (<motivo>)`. El envío no toca motores, dirección ni paradas, y la decisión local OK/INCIDENCIA no depende de él. Registro: `--registro-api` (por defecto `datos/informes_api.jsonl`).
+
+Se envía la foto completa del suelo de la bahía: la cámara debe apuntar al suelo y no debe haber personas en el encuadre. El registro se crea solo legible por el usuario del robot y no usa proxies del sistema. Cada ejecución de la misión hace un único envío.
+
+Probado con pruebas automáticas y un servidor falso local; **sin probar aún contra la API real** (faltan credenciales).
 
 ## Validar la IA con fotos reales y registrar incidencias (H3, Amaia)
 

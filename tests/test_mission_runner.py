@@ -3,6 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+import threading
+import time
 import unittest
 
 from robotica.autonomy import AutonomyConfig, DriveMode
@@ -468,6 +471,101 @@ class MissionRunnerTests(unittest.TestCase):
         world.exit_at = 2.0
         runner.run()
         self.assertEqual(seen["distance"].value, 150.0)
+
+    # --- informe externo en segundo plano ---------------------------------
+    def _api_runner(self, world, send, *, request=True, log_api=None):
+        runner = build(world, drive_s=1.0)
+        runner._hooks.prepare_report = lambda photo, **kw: SimpleNamespace(
+            ok=request, request=object() if request else None, reason=None if request else "NO_DISTANCE")
+        runner._hooks.send_report = send
+        runner._hooks.log_api = log_api
+        start_at(world, 0.2)
+        world.exit_at = 2.0
+        return runner
+
+    @staticmethod
+    def _wait_until(cond, timeout=3.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and not cond():
+            time.sleep(0.01)
+
+    def test_api_report_available_in_snapshot_and_logged(self):
+        world, logged = World(), []
+        result = SimpleNamespace(state="AVAILABLE", reason="OK", latency_ms=812.4, report=SimpleNamespace(
+            observacion="obs", riesgo="BAJO", recomendacion="rec"))
+        runner = self._api_runner(world, lambda req: result, log_api=lambda *a, **k: logged.append(k))
+        runner.run()
+        self._wait_until(lambda: runner.snapshot()["api_state"] == "AVAILABLE")
+        snap = runner.snapshot()
+        self.assertEqual(snap["api_state"], "AVAILABLE")
+        self.assertEqual(snap["api_report"], {"observacion": "obs", "riesgo": "BAJO", "recomendacion": "rec",
+                                              "reason": "OK", "latency_ms": 812.4})
+        self._wait_until(lambda: logged)
+        self.assertEqual(len(logged), 1)
+
+    def test_slow_send_does_not_delay_safe_stopped_and_is_pending(self):
+        world, gate = World(), threading.Event()
+        runner = self._api_runner(world, lambda req: gate.wait(5) and None)
+        seen = []
+        world.script.append((1.9, lambda: seen.append(world.bus.latest())))
+        started = time.monotonic()
+        runner.run()
+        elapsed = time.monotonic() - started
+        try:
+            self.assertLess(elapsed, 2.0)
+            self.assertEqual(seen[0]["mission_phase"], "SAFE_STOPPED")
+            self.assertEqual(seen[0]["api_state"], "PENDING")
+            self.assertIsNone(seen[0]["api_report"])
+            events_before = list(world.events)
+            gate.set()
+            self._wait_until(lambda: runner.snapshot()["api_state"] != "PENDING")
+            self.assertEqual(world.events, events_before)
+            self.assertEqual(world.bus.latest()["mission_phase"], "SAFE_STOPPED")
+        finally:
+            gate.set()
+
+    def test_send_exception_becomes_client_error(self):
+        world = World()
+
+        def boom(request):
+            raise RuntimeError("fallo")
+
+        runner = self._api_runner(world, boom)
+        runner.run()
+        self._wait_until(lambda: runner.snapshot()["api_state"] == "UNAVAILABLE")
+        snap = runner.snapshot()
+        self.assertEqual(snap["api_report"]["reason"], "CLIENT_ERROR")
+        self.assertEqual(snap["mission_phase"], "SAFE_STOPPED")
+
+    def test_log_failure_does_not_break_report(self):
+        world = World()
+        result = SimpleNamespace(state="UNAVAILABLE", reason="TIMEOUT", latency_ms=10000.0, report=None)
+
+        def bad_log(*a, **k):
+            raise OSError("disco")
+
+        runner = self._api_runner(world, lambda req: result, log_api=bad_log)
+        runner.run()
+        self._wait_until(lambda: runner.snapshot()["api_state"] == "UNAVAILABLE")
+        self.assertEqual(runner.snapshot()["api_report"], {"reason": "TIMEOUT", "latency_ms": 10000.0})
+
+    def test_no_report_request_is_unavailable_and_never_sends(self):
+        world, calls = World(), []
+        runner = self._api_runner(world, calls.append, request=False)
+        runner.run()
+        snap = world.bus.latest()
+        self.assertEqual(snap["api_state"], "UNAVAILABLE")
+        self.assertIn("reason", snap["api_report"])
+        self.assertEqual(calls, [])
+
+    def test_api_not_requested_without_send_hook(self):
+        world = World()
+        runner = build(world, drive_s=1.0)
+        start_at(world, 0.2)
+        world.exit_at = 2.0
+        runner.run()
+        snap = world.bus.latest()
+        self.assertEqual((snap["api_state"], snap["api_report"]), ("NOT_REQUESTED", None))
 
     def test_config_validation(self):
         for kwargs in ({"drive_s": 0.5}, {"drive_s": 120}, {"drive_s": 5, "tick_s": 1.0},

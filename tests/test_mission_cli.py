@@ -74,6 +74,31 @@ class MissionCliValidationTests(unittest.TestCase):
             run_main([*CONFIRMED], token=None)
         hooks.assert_not_called()
 
+    def test_api_externa_requires_local_model(self):
+        code, out = run_main([*CONFIRMED, "--api-externa"])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "API_REQUIRES_LOCAL_MODEL"))
+
+    def test_api_externa_without_config_is_rejected_before_hardware(self):
+        with tempfile.TemporaryDirectory() as model, \
+                patch.object(mission_cli, "_load_api_config", return_value=None), \
+                patch.object(mission_cli, "_build_hooks") as hooks:
+            code, out = run_main([*CONFIRMED, "--api-externa", "--modelo-dir", model])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "API_NOT_CONFIGURED"))
+        hooks.assert_not_called()
+
+    def test_api_externa_with_invalid_config_is_rejected(self):
+        with tempfile.TemporaryDirectory() as model, \
+                patch.object(mission_cli, "_load_api_config", side_effect=ValueError("x")), \
+                patch.dict(os.environ, {"API_KEY_FAKE": "secreto-no-imprimir"}):
+            code, out = run_main([*CONFIRMED, "--api-externa", "--modelo-dir", model])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "API_CONFIG_INVALID"))
+        self.assertNotIn("secreto-no-imprimir", out)
+
+    def test_api_externa_is_off_by_default(self):
+        args = mission_cli._parser().parse_args(CONFIRMED)
+        self.assertFalse(args.api_externa)
+        self.assertEqual(args.registro_api, mission_cli.Path("datos/informes_api.jsonl"))
+
     def test_missing_model_is_detected_before_start(self):
         with tempfile.TemporaryDirectory() as empty:
             code, out = run_main([*CONFIRMED, "--modelo-dir", empty])

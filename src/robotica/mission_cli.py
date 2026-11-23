@@ -99,6 +99,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--estacion", default="BAHIA-1", help="identificador de la bahía para el registro")
     p.add_argument("--incidencias", type=Path, default=Path("datos/incidencias.jsonl"),
                    help="registro de incidencias (JSON Lines; datos/ no se sube a Git)")
+    p.add_argument("--api-externa", action="store_true",
+                   help="tras la inspección envía el informe a la API multimodal externa en segundo plano "
+                        "(configuración y clave por variables de entorno; desactivada por defecto)")
+    p.add_argument("--registro-api", type=Path, default=Path("datos/informes_api.jsonl"),
+                   help="registro de informes de la API (JSON Lines; datos/ no se sube a Git)")
     p.add_argument("--run-dir", type=Path, help="directorio de latidos (por defecto UAX_RUN_DIR o /run/uax-robot)")
     p.add_argument("--sin-supervisor-autorizado-por", metavar="NOMBRE",
                    help="no exige el supervisor externo (la parada dependerá solo de este proceso y del "
@@ -139,9 +144,46 @@ def _validate(args: argparse.Namespace) -> str | None:
         _autonomy(args)
     except ValueError:
         return "INCOHERENT_THRESHOLDS"
+    if args.api_externa:
+        if args.modelo_dir is None:
+            return "API_REQUIRES_LOCAL_MODEL"  # el informe sale de la foto de la inspección
+        problem = _check_api_config()
+        if problem:
+            return problem
     if args.modelo_dir is not None:
         return _check_model(args.modelo_dir)
     return None
+
+
+def _load_api_config():
+    """ApiConfig del entorno; ValueError si es inválida, None si falta."""
+    from robotica.external_client import load_api_config
+
+    return load_api_config()
+
+
+def _check_api_config() -> str | None:
+    try:
+        config = _load_api_config()
+    except ValueError:
+        return "API_CONFIG_INVALID"
+    except ImportError:
+        return "API_NOT_CONFIGURED"
+    return None if config is not None else "API_NOT_CONFIGURED"
+
+
+def _api_hooks(args: argparse.Namespace) -> dict:
+    """send_report y log_api; la clave vive solo dentro de ApiConfig, nunca se imprime."""
+    from functools import partial
+
+    from robotica.external_client import ApiReportLog, send_report
+
+    config = _load_api_config()
+    log = ApiReportLog(args.registro_api)
+    return {
+        "send_report": partial(send_report, config=config),
+        "log_api": partial(log.record, provider=config.provider, model=config.model),
+    }
 
 
 def _check_model(model_dir: Path) -> str | None:
@@ -280,6 +322,7 @@ def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[
         station_photos=args.fotos_estacion, min_confidence=args.confianza_minima, station_id=args.estacion,
         read_grayscale=_gray_reader(args) if args.modo == "linea" else None,
         **(_station_extras(args) if args.modelo_dir else {}),
+        **(_api_hooks(args) if args.api_externa and args.modelo_dir else {}),
         notify_watchdog=lambda: notifier.send("WATCHDOG=1"), log=_log,
     )
     return hooks, panel_beat.beat

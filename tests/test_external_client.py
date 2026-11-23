@@ -1,0 +1,225 @@
+"""Cliente de API externa probado contra un servidor HTTP local (sin red externa)."""
+
+import contextlib
+import io
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from robotica import external_client
+from robotica.contracts import ObservationQuality, SensorObservation
+from robotica.external_client import ApiConfig, ApiReportLog, load_api_config, send_report
+from robotica.external_report import build_report_request
+from robotica.sensor_ids import ULTRASONIC_FRONT
+
+NOW = datetime.now(timezone.utc)
+SECRET = "sk-super-secreta-123"
+REPORT = {"observacion": "Una botella en el suelo", "riesgo": "medio", "recomendacion": "Retirarla"}
+
+
+def segment(marker, payload):
+    return bytes([0xFF, marker]) + (len(payload) + 2).to_bytes(2, "big") + payload
+
+
+def jpeg():
+    sof = segment(0xC0, bytes([8]) + (480).to_bytes(2, "big") + (640).to_bytes(2, "big") + bytes([1, 1, 0x11, 0]))
+    sos = segment(0xDA, bytes([1, 1, 0x00, 0, 63, 0]))
+    return (b"\xff\xd8" + segment(0xE0, b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00") + sof + sos
+            + b"\x55" * 2048 + b"\xff\xd9")
+
+
+class Handler(BaseHTTPRequestHandler):
+    mode = "openai"
+    seen = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        type(self).seen.append({"path": self.path, "headers": dict(self.headers), "body": json.loads(body)})
+        mode = type(self).mode
+        if mode == "slow":
+            time.sleep(1.0)
+        if mode == "http500":
+            payload, status = {"error": f"fallo interno, clave {SECRET}"}, 500
+        elif mode == "invalid":
+            payload, status = {"choices": [{"message": {"content": "no es JSON"}}]}, 200
+        elif mode == "anthropic":
+            payload, status = {"content": [{"type": "text", "text": json.dumps(REPORT)}]}, 200
+        else:
+            payload, status = {"choices": [{"message": {"content": json.dumps(REPORT)}}]}, 200
+        data = json.dumps(payload).encode()
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:
+            pass
+
+
+class ClientTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.server.daemon_threads = True
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}/v1"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        Handler.seen = []
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.photo = Path(self._dir.name) / "foto.jpg"
+        self.photo.write_bytes(jpeg())
+        distance = SensorObservation(ULTRASONIC_FRONT, 37.5, "cm", NOW, ObservationQuality.VALID)
+        built = build_report_request(
+            self.photo, distance=distance, mission_state="INSPECCION", local_decision="INCIDENCIA",
+            local_confidence=0.9, station_id="BAHIA-1", now=NOW, max_distance_age=timedelta(seconds=5))
+        self.assertTrue(built.ok, built.reason)
+        self.request = built.request
+
+    def config(self, provider="openai", **kw):
+        return ApiConfig(provider, self.url, "modelo-x", SECRET, **kw)
+
+    def test_openai_valid(self):
+        Handler.mode = "openai"
+        result = send_report(self.request, self.config())
+        self.assertEqual((result.state, result.reason), ("AVAILABLE", "OK"))
+        self.assertEqual(result.report.riesgo, "medio")
+        self.assertGreater(result.latency_ms, 0)
+        seen = Handler.seen[0]
+        self.assertEqual(seen["path"], "/v1/chat/completions")
+        self.assertEqual(seen["headers"]["Authorization"], f"Bearer {SECRET}")
+        content = seen["body"]["messages"][0]["content"]
+        self.assertIn("37.5 cm", content[0]["text"])
+        self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+        self.assertIn(self.request.image_base64, content[1]["image_url"]["url"])
+        self.assertEqual(seen["body"]["max_tokens"], 400)
+
+    def test_anthropic_valid(self):
+        Handler.mode = "anthropic"
+        result = send_report(self.request, self.config("anthropic"))
+        self.assertEqual(result.state, "AVAILABLE")
+        seen = Handler.seen[0]
+        self.assertEqual(seen["path"], "/v1/messages")
+        self.assertEqual({k.lower(): v for k, v in seen["headers"].items()}["x-api-key"], SECRET)
+        self.assertEqual({k.lower(): v for k, v in seen["headers"].items()}["anthropic-version"], "2023-06-01")
+        blocks = seen["body"]["messages"][0]["content"]
+        self.assertEqual(blocks[0]["source"]["data"], self.request.image_base64)
+        self.assertIn("37.5 cm", blocks[1]["text"])
+
+    def test_invalid_response(self):
+        Handler.mode = "invalid"
+        result = send_report(self.request, self.config())
+        self.assertEqual((result.state, result.reason), ("UNAVAILABLE", "INVALID_RESPONSE"))
+        self.assertIsNone(result.report)
+
+    def test_http_500_hides_key_and_limits_excerpt(self):
+        Handler.mode = "http500"
+        result = send_report(self.request, self.config())
+        self.assertEqual(result.reason, "HTTP_500")
+        self.assertNotIn(SECRET, result.raw_excerpt)
+        self.assertLessEqual(len(result.raw_excerpt), 300)
+
+    def test_slow_response_times_out(self):
+        Handler.mode = "slow"
+        result = send_report(self.request, self.config(timeout_s=0.1))
+        self.assertEqual((result.state, result.reason), ("UNAVAILABLE", "TIMEOUT"))
+
+    def test_network_error_never_raises(self):
+        def refuse(http_request, timeout):
+            raise urllib.error.URLError(ConnectionRefusedError("rechazada"))
+
+        result = send_report(self.request, self.config(), opener=refuse)
+        self.assertEqual(result.reason, "NETWORK_ERROR")
+
+    def test_latency_uses_injected_clock(self):
+        Handler.mode = "openai"
+        ticks = iter([10.0, 10.25])
+        result = send_report(self.request, self.config(), clock=lambda: next(ticks))
+        self.assertAlmostEqual(result.latency_ms, 250.0)
+
+    def test_log_has_no_image_or_key(self):
+        Handler.mode = "openai"
+        result = send_report(self.request, self.config())
+        path = Path(self._dir.name) / "sub" / "log.jsonl"
+        ApiReportLog(path).record(self.request, result, now=NOW, provider="openai", model="modelo-x")
+        text = path.read_text(encoding="utf-8")
+        self.assertNotIn(self.request.image_base64, text)
+        self.assertNotIn(SECRET, text)
+        entry = json.loads(text.splitlines()[0])
+        self.assertEqual(entry["state"], "AVAILABLE")
+        self.assertEqual(entry["image_sha256"], self.request.image_sha256)
+        self.assertEqual(entry["provider"], "openai")
+
+    def test_repr_hides_key(self):
+        self.assertNotIn(SECRET, repr(self.config()))
+
+
+class ConfigTests(unittest.TestCase):
+    def test_empty_is_none(self):
+        self.assertIsNone(load_api_config({}))
+
+    def test_incomplete_raises_without_key(self):
+        with self.assertRaises(ValueError) as ctx:
+            load_api_config({"UAX_API_PROVIDER": "openai", "UAX_API_KEY": SECRET})
+        self.assertNotIn(SECRET, str(ctx.exception))
+
+    def test_defaults_and_timeout(self):
+        env = {"UAX_API_PROVIDER": "anthropic", "UAX_API_MODEL": "m", "UAX_API_KEY": SECRET,
+               "UAX_API_TIMEOUT_S": "2.5"}
+        config = load_api_config(env)
+        self.assertEqual(config.base_url, "https://api.anthropic.com/v1")
+        self.assertEqual(config.timeout_s, 2.5)
+
+    def test_rejects_bad_values(self):
+        base = {"UAX_API_PROVIDER": "openai", "UAX_API_MODEL": "m", "UAX_API_KEY": SECRET}
+        for extra in ({"UAX_API_URL": "http://example.com/v1"}, {"UAX_API_TIMEOUT_S": "100"},
+                      {"UAX_API_TIMEOUT_S": "abc"}, {"UAX_API_PROVIDER": "otro"}):
+            with self.assertRaises(ValueError, msg=str(extra)) as ctx:
+                load_api_config({**base, **extra})
+            self.assertNotIn(SECRET, str(ctx.exception))
+
+    def test_local_http_allowed(self):
+        env = {"UAX_API_PROVIDER": "openai", "UAX_API_MODEL": "m", "UAX_API_KEY": "k",
+               "UAX_API_URL": "http://localhost:11434/v1/"}
+        self.assertEqual(load_api_config(env).base_url, "http://localhost:11434/v1")
+
+
+class CliTests(unittest.TestCase):
+    def test_without_config_returns_2(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("UAX_API_")}
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(err):
+            code = external_client.main(["--foto", "x.jpg", "--distancia-cm", "20"])
+        self.assertEqual(code, 2)
+        self.assertIn("API no configurada", err.getvalue())
+
+
+class ExcerptMaskingTests(unittest.TestCase):
+    def test_masks_key_variants_and_control_chars(self):
+        from robotica.external_client import _excerpt
+        text = "error Bearer sk-abcdef123456 x-api-key: zzzzzz999999 clave-propia\x1b[31m"
+        out = _excerpt(text, "clave-propia")
+        for secret in ("sk-abcdef123456", "zzzzzz999999", "clave-propia", "\x1b"):
+            self.assertNotIn(secret, out)
+
+
+if __name__ == "__main__":
+    unittest.main()
