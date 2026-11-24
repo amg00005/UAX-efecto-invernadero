@@ -287,24 +287,51 @@ Sirven para saber si el supervisor puede parar el robot aunque el programa se cu
 
   Si no funciona, `sudo reboot` (después hay que volver a conectarse y rearmar).
 
-### 6.6 Fotos reales para mejorar la IA (si hay tiempo)
+### 6.6 Fotos reales para la IA (tareas 5 y 11, Amaia)
 
-- [ ] Con el robot parado y la cámara mirando el suelo, 20 fotos de cada caso (cambiad la posición del objeto entre fotos; el `--grupo` es un nombre corto distinto para cada objeto):
+Se hacen **dos tandas de fotos en carpetas distintas**:
+- `validacion_real/` sirve para **medir** el modelo;
+- `dataset/` sirve para **reentrenar** la v2 (tarea 11).
+
+**No se mezclan:** si se mide el modelo con las mismas fotos con las que se reentrena, la v2 parecerá mejor de lo que es.
+
+Normas para las dos tandas:
+- Robot parado, cámara mirando el suelo y sin personas en el encuadre.
+- Entre foto y foto, mover un poco el objeto: posición, giro o distancia de 20 a 40 cm.
+- El `--grupo` es un nombre corto y **distinto para cada objeto**, en minúsculas y sin espacios.
+
+- [ ] **6.6.1 Fotos para medir:** **2 objetos distintos por clase**, 10 fotos de cada uno. Con un solo objeto no se sabe si el modelo reconoce el material o solo esa botella.
 
   ```sh
-  sh scripts/capture_dataset.sh --clase sin_residuo --grupo suelo-aula --n 20 --pausa 4
-  sh scripts/capture_dataset.sh --clase plastico --grupo botella-01 --n 20 --pausa 4
-  sh scripts/capture_dataset.sh --clase metal --grupo lata-01 --n 20 --pausa 4
-  sh scripts/capture_dataset.sh --clase carton_papel --grupo folio-01 --n 20 --pausa 4
-  sh scripts/capture_dataset.sh --clase textil --grupo trapo-01 --n 20 --pausa 4
+  sh scripts/capture_dataset.sh --dataset validacion_real --clase sin_residuo --grupo suelo-aula-1 --n 10 --pausa 4
+  sh scripts/capture_dataset.sh --dataset validacion_real --clase sin_residuo --grupo suelo-aula-2 --n 10 --pausa 4
+  sh scripts/capture_dataset.sh --dataset validacion_real --clase plastico --grupo botella-a --n 10 --pausa 4
+  sh scripts/capture_dataset.sh --dataset validacion_real --clase plastico --grupo bolsa-a --n 10 --pausa 4
+  sh scripts/capture_dataset.sh --dataset validacion_real --clase metal --grupo lata-a --n 10 --pausa 4
+  sh scripts/capture_dataset.sh --dataset validacion_real --clase metal --grupo lata-b --n 10 --pausa 4
+  sh scripts/capture_dataset.sh --dataset validacion_real --clase carton_papel --grupo folio-a --n 10 --pausa 4
+  sh scripts/capture_dataset.sh --dataset validacion_real --clase carton_papel --grupo carton-a --n 10 --pausa 4
+  sh scripts/capture_dataset.sh --dataset validacion_real --clase textil --grupo trapo-a --n 10 --pausa 4
+  sh scripts/capture_dataset.sh --dataset validacion_real --clase textil --grupo calcetin-a --n 10 --pausa 4
   ```
-- [ ] Medir qué tal acierta con esas fotos:
+
+  Para `sin_residuo`, `suelo-aula-2` es **otra zona** del suelo o la misma con otra luz. Si solo hay un objeto de alguna clase, haced esa clase con uno y apuntadlo en el grupo.
+- [ ] **6.6.2 Medir el modelo** con esas fotos:
 
   ```sh
-  sh scripts/evaluate_real_photos.sh --fotos dataset
+  sh scripts/evaluate_real_photos.sh --fotos validacion_real --modelo models
   ```
 
-  📸 Captura de la tabla de resultados.
+  📸 Captura de la tabla. Lo más importante es la línea **Falsos OK**: residuos que el robot daría por limpios, y tiene que ser 0. También importa la tabla **Efecto del umbral**. Los resultados quedan en `datos/evaluacion_real/`. Si sale mal, **no pasa nada**: es un resultado real y es justo lo que mejora la tarea 11.
+- [ ] **6.6.3 Fotos para reentrenar** (si sobra tiempo): **otros objetos distintos** a los de 6.6.1, en la carpeta normal `dataset/`, por ejemplo 20 fotos por objeto:
+
+  ```sh
+  sh scripts/capture_dataset.sh --clase sin_residuo --grupo suelo-pasillo-1 --n 20 --pausa 4
+  sh scripts/capture_dataset.sh --clase plastico --grupo botella-c --n 20 --pausa 4
+  sh scripts/capture_dataset.sh --clase metal --grupo lata-c --n 20 --pausa 4
+  ```
+
+  Nunca reutilicéis en `dataset/` un objeto que ya esté en `validacion_real/`.
 
 ## 7. Al suelo: preparar la zona
 
@@ -412,9 +439,11 @@ Los tres **iguales**: misma salida (100 cm), misma caja, mismo comando, misma pe
 
   Al final imprime el comando para traerlo al portátil.
 - [ ] **11.2** En el **portátil**, ejecutar ese comando `scp ...` (algo como `scp admin@raspberrypi.local:/home/admin/UAX-efecto-invernadero/evidencias/sesion-26nov-....tar.gz .`).
-- [ ] **11.3** Si hicisteis el 6.6, traed también las fotos:
+- [ ] **11.3** Si hicisteis el 6.6, traed también las fotos y la evaluación. Son dos carpetas de fotos **distintas**; no las juntéis:
 
   ```sh
+  scp -r admin@raspberrypi.local:UAX-efecto-invernadero/validacion_real .
+  scp -r admin@raspberrypi.local:UAX-efecto-invernadero/datos/evaluacion_real .
   scp -r admin@raspberrypi.local:UAX-efecto-invernadero/dataset .
   ```
 - [ ] **11.4** Subid el `.tar.gz`, las fotos y **todos los vídeos y capturas** a la carpeta compartida de Drive y avisad en el grupo. Lorenzo se encarga de pasarlo a la documentación (`docs/pruebas.md`, `docs/ia.md`, `docs/iot.md`, `docs/hitos/H3.md`) y al repo de clase.
@@ -439,4 +468,5 @@ Los tres **iguales**: misma salida (100 cm), misma caja, mismo comando, misma pe
 | `INICIO` no hace nada | El robot espera 2 s con la vía libre (más de 60 cm delante) |
 | Las ruedas no paran con nada | **Interruptor de la HAT**. Apuntadlo y no sigáis con ese bloque |
 | La IA da siempre lo mismo o falla | Apuntadlo tal cual con capturas: es un resultado real |
+| `evaluate_real_photos.sh` avisa de «evidencia insuficiente» | Esa clase tiene un solo objeto. Si hay tiempo, haced otro objeto con un `--grupo` nuevo (6.6.1); si no, apuntadlo |
 | Un comando dice `Permission denied` | Si el paso lleva `sudo`, comprobad que lo habéis escrito |
