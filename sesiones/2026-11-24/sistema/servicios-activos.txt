@@ -1,0 +1,4 @@
+$ f_servicios
+inactive
+inactive
+[FALLO: código de salida 4]

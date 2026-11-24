@@ -1,0 +1,16 @@
+$ robot_hat info
+
+==================================================
+  Robot HAT Device Info
+==================================================
+
+                Name: Robot HAT
+          HAT EEPROM: not found (Robot HAT V4)
+     Library Version: 2.5.8
+    Firmware Version: 2.1.1
+     Battery Voltage: 8.03 V
+             Speaker: disabled
+          Sound Card: hw:2,0
+
+==================================================
+

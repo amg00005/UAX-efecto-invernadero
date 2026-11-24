@@ -1,0 +1,4 @@
+$ pinctrl get 5,25,26
+ 5: no    pu | -- // GPIO5 = none
+25: no    pd | -- // GPIO25 = none
+26: no    pd | -- // GPIO26 = none

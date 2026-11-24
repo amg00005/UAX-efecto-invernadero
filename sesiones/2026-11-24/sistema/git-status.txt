@@ -1,0 +1,1 @@
+$ git -C /home/admin/UAX-efecto-invernadero status --short

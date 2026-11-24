@@ -1,0 +1,17 @@
+INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+[18:47:44.304] fuentes de parada adicionales: ['KeyboardStopSource', 'HatButtonStopSource']
+[18:47:44.305] panel en http://<IP-de-la-Pi>:8080/?clave=<UAX_PANEL_TOKEN> · ESPACIO, P o S paran el robot · Ctrl+C para salir
+Panel web: error en una petición de 10.150.9.52
+[18:48:31.988] START_ACCEPTED:iiyvthkqm6bq2b5bmuhan790t
+[18:48:40.102] STATION_REACHED
+[18:48:45.053] LOCAL_DECISION:INCIDENCIA
+[18:48:45.053] SAFE_STOPPED:MISSION_COMPLETE
+Panel web: error en una petición de 10.150.9.52
+Panel web: error en una petición de 10.150.9.52
+Panel web: error en una petición de 10.150.9.52
+no se puede escribir el latido /run/uax-robot/ctl/panel.hb: [Errno 2] No such file or directory: '/run/uax-robot/ctl/.panel.hb.72800.tmp' -> '/run/uax-robot/ctl/panel.hb'
+Panel web: error en una petición de 10.150.9.52
+Panel web: error en una petición de 10.150.9.52
+Panel web: error en una petición de 10.150.9.52
+Panel web: error en una petición de 10.150.9.52
+{"tool": "mission", "outcome": "ROUTE_COMPLETED", "final": {"recorded_at": "2026-11-24T18:50:09.441411+00:00", "mission_phase": "SAFE_STOPPED", "mission_reason": "STOP_REQUESTED", "link_connected": true, "panel_heartbeat_age_s": 0.42, "motion_state": "HOLD", "speed": 0.0, "steer_deg": 0.0, "motion_reason": "MOTORS_STOPPED", "elapsed_s": 8.09, "stop_latched": false, "stop_source": null, "stop_reason": null, "local_decision": "INCIDENCIA", "local_category": "carton_papel", "local_confidence": 0.867, "local_latency_ms": 146.728, "local_reason": "WASTE_DETECTED", "local_photos": 3, "incident_logged": true, "api_state": "NOT_REQUESTED", "api_report": null, "last_event": "SAFE_STOPPED:MISSION_COMPLETE", "distance_cm": null, "distance_state": "STALE", "distance_observed_at": "2026-11-24T18:48:39.999710+00:00"}}

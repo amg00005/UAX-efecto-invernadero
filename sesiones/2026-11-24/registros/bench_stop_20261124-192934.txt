@@ -1,0 +1,49 @@
+Registro de ensayos de banco de parada - 2026-11-24 19:29:34 - archivo: ./bench_stop_20261124-192934.txt
+  > Nombre de quien realiza el ensayo: amaiayrodrigo
+  > Notas (versión de HAT, alimentación, batería): HAT V4, batería, ruedas elevadas; B1 ya hecho en el registro 192226 (no paran)
+--- Comprobaciones previas de seguridad ---
+  confirmado: Las ruedas están ELEVADAS (robot sin tocar el suelo)
+  confirmado: Hay una persona con la mano en el interruptor de la HAT
+  confirmado: Entiende que el reset del MCU puede mover servos o dejarlos en posición indeterminada
+Estado de GPIO5 (reset MCU) y GPIO25 (botón USR):
+ 5: no    pu | -- // GPIO5 = none
+25: no    pd | -- // GPIO25 = none
+
+=== B1: kill -9 del proceso de control con los motores girando ===
+Pregunta: ¿siguen girando los motores tras matar Python?
+En OTRA terminal, desde la carpeta del proyecto, lance (los motores girarán 3 s por tramo):
+  sh scripts/terminal_drive.sh --ultrasonido D2:D3 --umbral-obstaculo-cm 25 --recorrido-s 3 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado
+Siga las preguntas de ese programa. Cuando las ruedas giren, vuelva aquí.
+Busque el PID en otra terminal con: pgrep -f robotica.terminal_drive_cli
+  > PID del proceso de control (vacío = omitir B1): 
+B1 omitido.
+
+=== B2: pulso de reset de 10 ms en GPIO5 con los motores girando ===
+Pregunta: ¿paran los motores con un reset corto del MCU?
+En OTRA terminal, desde la carpeta del proyecto, lance (los motores girarán 3 s por tramo):
+  sh scripts/terminal_drive.sh --ultrasonido D2:D3 --umbral-obstaculo-cm 25 --recorrido-s 3 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado
+Siga las preguntas de ese programa. Cuando las ruedas giren, vuelva aquí.
+  confirmado: Los motores están GIRANDO ahora (el proceso de control sigue vivo)
+B2 pulso ejecutado t0=1795545117.248144705 t1=1795545117.264845243
+  > ¿Pararon los motores? (si/no) y cuánto tardaron (s): si
+  > ¿Se movieron servos (dirección/cámara)? ¿Volvieron a girar los motores solos? no se movieron servos; no volvieron a girar
+
+=== B3: GPIO5 mantenido en bajo y después intentar mover ===
+Pregunta: con el MCU en reset sostenido, ¿queda el robot parado aunque Python ordene mover?
+  confirmado: Ruedas elevadas y mano en el interruptor
+B3 GPIO5 bajo desde t0=1795545180.414163427
+Estado de GPIO5 (reset MCU) y GPIO25 (botón USR):
+ 5: op dl pu | lo // GPIO5 = output
+25: no    pd | -- // GPIO25 = none
+En OTRA terminal, desde la carpeta del proyecto, lance (los motores girarán 3 s por tramo):
+  sh scripts/terminal_drive.sh --ultrasonido D2:D3 --umbral-obstaculo-cm 25 --recorrido-s 3 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado
+Siga las preguntas de ese programa. Cuando las ruedas giren, vuelva aquí.
+Intente mover mientras el reset está sostenido. Nota: el SDK robot-hat puede pulsar el reset por su cuenta al iniciar; anote si los motores giran.
+  > ¿Giraron los motores durante el reset sostenido? (si/no). Observaciones: nos e han movido
+B3 GPIO5 liberado en 1795545231.819291285
+Estado de GPIO5 (reset MCU) y GPIO25 (botón USR):
+ 5: op dh pu | hi // GPIO5 = output
+25: no    pd | -- // GPIO25 = none
+
+Ensayos terminados. Registro guardado en ./bench_stop_20261124-192934.txt
+Criterio: solo si B2/B3 paran los motores de forma fiable puede considerarse eficaz el reset del MCU como parada.

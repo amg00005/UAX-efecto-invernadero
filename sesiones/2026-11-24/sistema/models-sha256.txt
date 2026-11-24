@@ -1,0 +1,2 @@
+$ f_modelos_sha
+1540eb0eaacf03c9d12eafe3f336b4556c78487c80a26cdd37528454964369d9  /home/admin/UAX-efecto-invernadero/models/model.tflite

@@ -1,0 +1,4 @@
+$ free -h
+               total       usado       libre  compartido   búf/caché  disponible
+Mem:           7,9Gi       548Mi       6,7Gi        34Mi       752Mi       7,3Gi
+Inter:         2,0Gi          0B       2,0Gi

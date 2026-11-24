@@ -1,0 +1,8 @@
+$ f_modelos_ls
+total 2708
+drwxrwxr-x  2 admin admin    4096 nov 17 14:27 .
+drwxrwxr-x 14 admin admin    4096 nov 24 19:00 ..
+-rw-------  1 admin admin      86 nov 17 14:27 labels.txt
+-rw-------  1 admin admin   11803 nov 17 14:27 metadata.json
+-rw-------  1 admin admin 2740968 nov 17 14:27 model.tflite
+-rw-rw-r--  1 admin admin    3191 nov 17 14:23 README.md

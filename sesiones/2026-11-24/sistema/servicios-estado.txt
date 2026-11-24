@@ -1,0 +1,3 @@
+$ f_estado
+Unit uax-supervisor.service could not be found.
+Unit uax-mcu-hold.service could not be found.
