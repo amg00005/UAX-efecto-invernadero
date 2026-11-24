@@ -38,7 +38,7 @@ Guía paso a paso para hacer **con el robot** todo lo que pide el Hito 3. Está 
 
 ## 0. Antes de la sesión
 
-- [ ] **0.1 (Lorenzo)** Pasar a quien lleve el portátil el modelo de IA: los archivos `model_int8.tflite`, `labels.txt` y `metadata.json` de la carpeta `datos/models_v1`.
+- [ ] **0.1** Descargar en el **portátil** el modelo de IA desde la Release [modelo-v1](https://github.com/amg00005/UAX-efecto-invernadero/releases/tag/modelo-v1) del GitHub del robot (hay que tener sesión iniciada en GitHub): `model_int8.tflite`, `labels.txt` y `metadata.json`. Guardadlos en una misma carpeta.
 - [ ] **0.2** Portátil con cargador; el móvil y el portátil en la **misma Wi-Fi** que usará el robot.
 - [ ] **0.3** Material: cinta métrica, una **caja** que no se mueva (obstáculo), cinta aislante negra (línea) y un folio blanco o cinta de otro color (marca de la bahía), y **residuos limpios** para fotografiar: un papel o cartón, una botella de plástico, una lata, un trapo. Nada de vidrio roto ni comida.
 - [ ] **0.4** Batería del robot cargada (según el procedimiento acordado en `docs/hardware.md` del repo de clase).
@@ -95,7 +95,7 @@ Guía paso a paso para hacer **con el robot** todo lo que pide el Hito 3. Está 
   python3 -m venv --system-site-packages ~/uax-venv
   ~/uax-venv/bin/pip install ai-edge-litert numpy Pillow
   ```
-- [ ] **3.2** Copiar el modelo desde el **portátil** (en una terminal del portátil, NO dentro de la Pi, en la carpeta donde estén los archivos del paso 0.1):
+- [ ] **3.2** Copiar el modelo desde el **portátil** (en una terminal del portátil, NO dentro de la Pi, situada en la carpeta donde descargasteis los archivos del paso 0.1):
 
   ```sh
   scp model_int8.tflite admin@raspberrypi.local:UAX-efecto-invernadero/models/model.tflite
@@ -111,6 +111,14 @@ Guía paso a paso para hacer **con el robot** todo lo que pide el Hito 3. Está 
   ```
 
   Debe haber `model.tflite` (unos 2,7 MB) y 8 clases, empezando por `sin_residuo`.
+
+  Comprobar que el modelo no se ha corrompido al copiarlo:
+
+  ```sh
+  sha256sum models/model.tflite
+  ```
+
+  Debe salir `1540eb0eaacf03c9d12eafe3f336b4556c78487c80a26cdd37528454964369d9`. Si sale otra cosa, repetid la descarga y el `scp`.
 - [ ] **3.4** Activar la IA para esta sesión (repetir en **cada** terminal nueva):
 
   ```sh
