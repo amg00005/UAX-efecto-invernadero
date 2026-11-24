@@ -46,3 +46,4 @@ desktop.ini
 
 # Calibración local de los grises (depende de la luz y del suelo)
 calibracion_grises.json
+evidencias/

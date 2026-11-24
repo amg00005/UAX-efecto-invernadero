@@ -1,0 +1,210 @@
+#!/bin/sh
+# Recoge las evidencias de la sesión con el robot en un solo archivo.
+# Solo lee: no mueve motores ni servos y no usa sudo por sí mismo.
+set -eu
+
+REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+
+ayuda() {
+    cat <<'AYUDA'
+recoger_evidencias.sh - recoge las evidencias de la sesión con el robot.
+
+Uso:
+  sh scripts/recoger_evidencias.sh sistema    [--salida CARPETA]
+  sh scripts/recoger_evidencias.sh empaquetar [--salida CARPETA] [--nombre NOMBRE]
+  sh scripts/recoger_evidencias.sh --help
+
+Modos:
+  sistema     Crea CARPETA/AAAAMMDD-HHMMSS-sistema/ con un .txt por comando
+              (versión del sistema, modelo de Pi, temperatura, red, disco,
+              servicios, git, modelos...) y un RESUMEN.txt con OK/FALLO por
+              comando. Si un comando falla o no existe, lo anota y sigue.
+  empaquetar  Crea CARPETA/NOMBRE-AAAAMMDD-HHMMSS.tar.gz con: las carpetas
+              previas de CARPETA, datos/, mediciones_*.csv,
+              calibracion_grises.json, los registros bench_stop_*.txt y las
+              fotos de misión (capturas/mision). Imprime la ruta, el tamaño y
+              el comando scp.
+
+Opciones:
+  --salida CARPETA  Dónde guardar (por defecto: evidencias). Si es relativa,
+                    se cuenta desde la carpeta del repositorio.
+  --nombre NOMBRE   Prefijo del paquete (por defecto: sesion-26nov).
+
+Seguridad y tamaño:
+  - Nunca se incluye /etc/default/uax-robot. Si un archivo a empaquetar
+    contiene UAX_PANEL_TOKEN= o UAX_API_KEY=, se EXCLUYE y se avisa.
+  - Se excluyen models/*.tflite y dataset/ por tamaño: las fotos de dataset/
+    se pasan aparte.
+  - Variables útiles: UAX_PYTHON (intérprete de Python) y BENCH_LOG_DIR
+    (carpeta de los registros de bench_stop_tests.sh).
+AYUDA
+}
+
+error() { printf 'Error: %s\n' "$*" >&2; exit 2; }
+
+MODO=
+SALIDA=evidencias
+NOMBRE=sesion-26nov
+while [ $# -gt 0 ]; do
+    case $1 in
+        -h|--help|ayuda) ayuda; exit 0 ;;
+        sistema|empaquetar)
+            [ -z "$MODO" ] || error "solo se admite un modo"
+            MODO=$1 ;;
+        --salida)
+            [ $# -ge 2 ] && [ -n "$2" ] || error "--salida necesita un valor"
+            SALIDA=$2; shift ;;
+        --nombre)
+            [ $# -ge 2 ] && [ -n "$2" ] || error "--nombre necesita un valor"
+            NOMBRE=$2; shift ;;
+        *) error "argumento desconocido: $1 (pruebe --help)" ;;
+    esac
+    shift
+done
+[ -n "$MODO" ] || { ayuda >&2; exit 2; }
+case $NOMBRE in */*|*..*) error "--nombre no puede contener / ni .." ;; esac
+case $SALIDA in /*) ;; *) SALIDA=$REPO/$SALIDA ;; esac
+SELLO=$(date '+%Y%m%d-%H%M%S')
+
+# ---------------------------------------------------------------- sistema
+DEST=
+RESUMEN=
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# run ARCHIVO comando args... : guarda "$ comando" y la salida en ARCHIVO.txt.
+run() {
+    nombre=$1; shift
+    fichero=$DEST/$nombre.txt
+    printf '$ %s\n' "$*" > "$fichero"
+    if "$@" >> "$fichero" 2>&1; then
+        printf 'OK     %s\n' "$nombre" >> "$RESUMEN"
+    else
+        rc=$?
+        printf '[FALLO: código de salida %s]\n' "$rc" >> "$fichero"
+        printf 'FALLO  %s (código %s)\n' "$nombre" "$rc" >> "$RESUMEN"
+    fi
+}
+
+omitir() { printf 'OMITIDO %s (%s no existe)\n' "$1" "$2" >> "$RESUMEN"; }
+# run_si COMANDO ARCHIVO comando args... : solo si COMANDO existe.
+run_si() {
+    req=$1; shift
+    if have "$req"; then run "$@"; else omitir "$1" "$req"; fi
+}
+
+f_modelo() { tr -d '\0' < /proc/device-tree/model; echo; }
+f_versiones() {
+    "${UAX_PYTHON:-python3}" -c '
+import importlib
+for m in ("ai_edge_litert", "numpy", "PIL"):
+    try:
+        x = importlib.import_module(m)
+        print(m, getattr(x, "__version__", "(sin __version__)"))
+    except Exception as e:
+        print(m, "no disponible:", e)
+'
+}
+f_servicios() { systemctl is-active uax-supervisor.service uax-mcu-hold.service; }
+f_estado() {
+    tmp=$DEST/.estado.tmp
+    systemctl status --no-pager uax-supervisor.service uax-mcu-hold.service > "$tmp" 2>&1 || true
+    head -20 "$tmp"; rm -f "$tmp"
+}
+f_modelos_ls() { ls -la "$REPO/models"; }
+f_modelos_sha() { sha256sum "$REPO"/models/*.tflite; }
+f_run_ls() { ls -la /run/uax-robot /run/uax-robot/ctl; }
+
+modo_sistema() {
+    DEST=$SALIDA/$SELLO-sistema
+    mkdir -p "$DEST"
+    RESUMEN=$DEST/RESUMEN.txt
+    : > "$RESUMEN"
+    run os-release cat /etc/os-release
+    run issue cat /boot/firmware/issue.txt
+    run uname uname -a
+    run modelo-pi f_modelo
+    run python-version python3 --version
+    run_si robot_hat robot-hat-info robot_hat info
+    run versiones-python f_versiones
+    run git-commit git -C "$REPO" rev-parse HEAD
+    run git-status git -C "$REPO" status --short
+    run_si vcgencmd temperatura vcgencmd measure_temp
+    run_si vcgencmd throttled vcgencmd get_throttled
+    run ip-direcciones hostname -I
+    run ip-ruta ip route show default
+    run disco df -h /
+    run memoria free -h
+    if [ -d "$REPO/models" ]; then
+        run models-ls f_modelos_ls
+        if ls "$REPO"/models/*.tflite >/dev/null 2>&1; then
+            run models-sha256 f_modelos_sha
+        else
+            omitir models-sha256 "models/*.tflite"
+        fi
+    else
+        omitir models-ls "$REPO/models"
+    fi
+    run_si systemctl servicios-activos f_servicios
+    run_si systemctl servicios-estado f_estado
+    if [ -d /run/uax-robot ]; then
+        run run-uax-robot f_run_ls
+    else
+        omitir run-uax-robot /run/uax-robot
+    fi
+    run_si pinctrl pinctrl-lectura pinctrl get 5,25,26
+    printf 'Evidencias del sistema guardadas en: %s\n' "$DEST"
+    printf 'Resumen (%s):\n' "$RESUMEN"
+    cat "$RESUMEN"
+}
+
+# -------------------------------------------------------------- empaquetar
+LISTA=
+
+# anadir_archivo RUTA: la apunta en LISTA salvo .tflite o secretos.
+anadir_archivo() {
+    [ -f "$1" ] || return 0
+    case $1 in
+        *.tflite) return 0 ;;
+    esac
+    if grep -qIE 'UAX_(PANEL_TOKEN|API_KEY)=' "$1" 2>/dev/null; then
+        printf 'AVISO: se EXCLUYE %s (contiene UAX_PANEL_TOKEN/UAX_API_KEY)\n' "$1" >&2
+        return 0
+    fi
+    printf '%s\n' "$1" >> "$LISTA"
+}
+
+anadir_arbol() {
+    [ -d "$1" ] || return 0
+    find "$1" -type f | while IFS= read -r f; do anadir_archivo "$f"; done
+}
+
+modo_empaquetar() {
+    mkdir -p "$SALIDA"
+    cd "$REPO"
+    LISTA=$(mktemp "${TMPDIR:-/tmp}/evidencias.XXXXXX")
+    trap 'rm -f "$LISTA"' EXIT
+    for d in "$SALIDA"/*/; do anadir_arbol "${d%/}"; done
+    anadir_arbol datos
+    for f in mediciones_*.csv calibracion_grises.json; do anadir_archivo "$f"; done
+    for f in "${BENCH_LOG_DIR:-.}"/bench_stop_*.txt; do anadir_archivo "$f"; done
+    anadir_arbol capturas/mision
+    if [ ! -s "$LISTA" ]; then
+        echo "No hay nada que empaquetar (¿ejecutó antes el modo sistema o las mediciones?)." >&2
+        exit 1
+    fi
+    PAQUETE=$SALIDA/$NOMBRE-$SELLO.tar.gz
+    tar -czf "$PAQUETE" -T "$LISTA"
+    TAM=$(du -h "$PAQUETE" | cut -f1)
+    printf 'Archivos incluidos: %s\n' "$(wc -l < "$LISTA" | tr -d ' ')"
+    printf 'Paquete: %s\n' "$PAQUETE"
+    printf 'Tamaño: %s\n' "$TAM"
+    echo 'No incluidos por tamaño: models/*.tflite y dataset/ (las fotos de dataset/ se pasan aparte).'
+    echo 'Para traerlo a su portátil, ejecute EN EL PORTÁTIL:'
+    printf '  scp admin@raspberrypi.local:%s .\n' "$PAQUETE"
+}
+
+case $MODO in
+    sistema) modo_sistema ;;
+    empaquetar) modo_empaquetar ;;
+esac

@@ -4,6 +4,8 @@ Repositorio de código del PiCar-X: [UAX-efecto-invernadero](https://github.com/
 
 La documentación, la arquitectura, el inventario y las evidencias evaluables están en el [repositorio de clase](https://github.com/EuropeanValley/robotic-and-automation-proyecto-final-group-3). Allí se incorpora el código una vez revisado y probado. Este repositorio no publica nada en el de clase automáticamente.
 
+> **Sesión con el robot (H3):** guía paso a paso en [SESION_ROBOT_H3.md](SESION_ROBOT_H3.md).
+
 ## Alcance y límites
 
 Desde el 18 de noviembre de 2026 la aplicación del equipo es la **inspección ambiental de residuos** en una zona delimitada (antes, inspección de plantas en un invernadero; el nombre del repositorio se conserva). El robot recorre una ruta conocida, se detiene en una bahía, toma una foto y una medida, y la IA local decide si la bahía está limpia (`sin_residuo` → `OK`) o hay un residuo de algún material (→ `INCIDENCIA`). El reto académico, la decisión y sus requisitos están en el repositorio de clase.
@@ -297,6 +299,18 @@ La web nunca envía órdenes de motor: solo deposita intenciones (`INICIO`, `PAR
 **Última inspección e incidencias:** el panel muestra la foto de la última inspección (la más reciente de `--fotos-dir`; el móvil no elige archivo) y las 10 últimas incidencias de `--incidencias`. Ambas rutas (`GET /api/foto`, `GET /api/incidencias`) exigen el token; la foto se limita a `.jpg`/`.jpeg` de hasta 3 MB, sin seguir enlaces simbólicos, y se pide solo cuando cambia la inspección (si falla, reintenta cada 10 s). Probado con pruebas automáticas, no en un móvil real.
 
 **Límites:** la PARADA del panel es una parada **lógica**, dentro del proceso de control; la que no depende de ese proceso es el supervisor externo y la física, el interruptor de la HAT. Cuerpos de más de 1 KB se rechazan (413). Sin cifrado ni cuentas de usuario: solo en una red local de confianza.
+
+## Comprobar el servo de dirección en banco
+
+`scripts/check_steering.sh` guía la verificación del servo con las ruedas elevadas: mueve el canal elegido a 0°, ±10° y ±25°, pregunta en cada paso qué se movió (dirección o cámara) y hacia dónde, permite ajustar el centrado (`--ajustar-centro`) y termina con el comando sugerido para la misión (`--servo-direccion … --offset-direccion … --servo-verificado`) o con «NO usar --servo-verificado todavía». Siempre centra al salir. Guarda las respuestas en `datos/verificacion_servo.json`.
+
+```sh
+sh scripts/check_steering.sh --canal P2 --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE
+```
+
+## Recoger las evidencias de una sesión
+
+`scripts/recoger_evidencias.sh sistema` guarda en `evidencias/` (solo lectura) la versión del sistema, Python, robot-hat, temperatura, red, modelo y estado de los servicios. `scripts/recoger_evidencias.sh empaquetar --nombre sesion-26nov` junta en un `.tar.gz` las evidencias, `datos/`, las mediciones, la calibración, los registros de B1–B3 y las fotos de la misión (sin modelos ni `dataset/`, y excluyendo cualquier archivo con una clave) e imprime el `scp` para traerlo al portátil.
 
 ## Registrar mediciones de los ensayos
 
