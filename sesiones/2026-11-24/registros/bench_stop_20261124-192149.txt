@@ -1,0 +1,2 @@
+Registro de ensayos de banco de parada - 2026-11-24 19:21:49 - archivo: ./bench_stop_20261124-192149.txt
+  > Nombre de quien realiza el ensayo: amaia

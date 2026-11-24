@@ -1,0 +1,14 @@
+INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+[18:50:16.299] fuentes de parada adicionales: ['KeyboardStopSource', 'HatButtonStopSource']
+[18:50:16.299] panel en http://<IP-de-la-Pi>:8080/?clave=<UAX_PANEL_TOKEN> · ESPACIO, P o S paran el robot · Ctrl+C para salir
+Panel web: error en una petición de 10.150.9.52
+Panel web: error en una petición de 10.150.9.52
+Panel web: error en una petición de 10.150.9.52
+Panel web: error en una petición de 10.150.9.52
+[18:51:09.491] START_ACCEPTED:i38kg2x67224mvaqm3dy7l97l
+[18:51:15.876] SAFE_STOPPED:STOPPED:LINK_LOST
+Panel web: error en una petición de 10.150.9.52
+Panel web: error en una petición de 10.150.9.52
+Panel web: error en una petición de 10.150.9.52
+Panel web: error en una petición de 10.150.9.52
+{"tool": "mission", "outcome": "STOPPED:LINK_LOST", "final": {"recorded_at": "2026-11-24T18:52:25.932366+00:00", "mission_phase": "SAFE_STOPPED", "mission_reason": "STOP_REQUESTED", "link_connected": false, "panel_heartbeat_age_s": 0.0, "motion_state": "HOLD", "speed": 0.0, "steer_deg": 0.0, "motion_reason": "MOTORS_STOPPED", "elapsed_s": 6.36, "stop_latched": true, "stop_source": "LINK_LOST", "stop_reason": "PANEL_HEARTBEAT_AGE:1.012972035999951", "local_decision": "UNKNOWN", "local_category": null, "local_confidence": null, "local_latency_ms": null, "local_reason": null, "local_photos": 0, "incident_logged": null, "api_state": "NOT_REQUESTED", "api_report": null, "last_event": "SAFE_STOPPED:STOPPED:LINK_LOST", "distance_cm": null, "distance_state": "STALE", "distance_observed_at": "2026-11-24T18:51:15.773489+00:00"}}

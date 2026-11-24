@@ -1,0 +1,4 @@
+$ f_versiones
+ai_edge_litert no disponible: No module named 'ai_edge_litert'
+numpy 2.2.4
+PIL 11.1.0

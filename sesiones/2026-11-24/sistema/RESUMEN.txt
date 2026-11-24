@@ -1,0 +1,21 @@
+OK     os-release
+OK     issue
+OK     uname
+OK     modelo-pi
+OK     python-version
+OK     robot-hat-info
+OK     versiones-python
+OK     git-commit
+OK     git-status
+OK     temperatura
+OK     throttled
+OK     ip-direcciones
+OK     ip-ruta
+OK     disco
+OK     memoria
+OK     models-ls
+OK     models-sha256
+FALLO  servicios-activos (código 4)
+OK     servicios-estado
+OMITIDO run-uax-robot (/run/uax-robot no existe)
+OK     pinctrl-lectura

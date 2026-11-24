@@ -1,0 +1,5 @@
+INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+[18:55:27.289] fuentes de parada adicionales: ['KeyboardStopSource', 'HatButtonStopSource']
+[18:55:27.289] panel en http://<IP-de-la-Pi>:8080/?clave=<UAX_PANEL_TOKEN> · ESPACIO, P o S paran el robot · Ctrl+C para salir
+[18:55:51.730] START_REJECTED:iwrgst5fvyv5k9p5qoubiew4t:LINK_NOT_ALIVE
+{"tool": "mission", "outcome": "EXITED_BEFORE_START", "final": {"recorded_at": "2026-11-24T18:58:21.702496+00:00", "mission_phase": "IDLE", "mission_reason": "IDLE", "link_connected": true, "panel_heartbeat_age_s": 0.07, "motion_state": "HOLD", "speed": 0.0, "steer_deg": 0.0, "motion_reason": "MOTORS_STOPPED", "elapsed_s": null, "stop_latched": true, "stop_source": "OPERATOR_SIGNAL", "stop_reason": "SIGINT", "local_decision": "UNKNOWN", "local_category": null, "local_confidence": null, "local_latency_ms": null, "local_reason": null, "local_photos": 0, "incident_logged": null, "api_state": "NOT_REQUESTED", "api_report": null, "last_event": "START_REJECTED:iwrgst5fvyv5k9p5qoubiew4t:LINK_NOT_ALIVE", "distance_cm": null, "distance_state": "UNKNOWN", "distance_observed_at": null}}

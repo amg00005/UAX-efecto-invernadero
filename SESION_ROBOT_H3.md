@@ -63,6 +63,15 @@ Guía paso a paso para hacer **con el robot** todo lo que pide el Hito 3. Está 
   ```
 
   📸 Captura de la salida de `git log` (es el commit con el que se ha hecho todo).
+
+  Si `git pull` pide `Enter passphrase for key ... id_ed25519_github_robot` y después falla con `Permission denied (publickey)`, la clave de GitHub de la Pi no sirve: pedid la contraseña a Lorenzo. Mientras tanto se puede actualizar con un *bundle* generado en un ordenador con acceso al repositorio (así se hizo el 24 nov; ver [`sesiones/2026-11-24/`](sesiones/2026-11-24/README.md)).
+- [ ] **1.3b Comprobar la hora** (la Pi no guarda la hora al apagarse y las evidencias llevan fecha):
+
+  ```sh
+  date
+  ```
+
+  Si no es la fecha y hora de hoy: `sudo timedatectl set-ntp true`, esperad 20 s y repetid `date`. Si sigue mal, ponedla a mano: `sudo date -s "AAAA-MM-DD HH:MM:SS"`.
 - [ ] **1.4** Anotar la IP del robot (hace falta para el móvil):
 
   ```sh
@@ -147,14 +156,23 @@ Robot **sobre una caja con las ruedas en el aire**. Mano en el interruptor de la
   sh scripts/check_steering.sh --canal P2 --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE
   ```
 
-  El programa mueve el servo poco a poco y en cada paso pregunta **qué se ha movido** (dirección o cámara) y **hacia dónde** giran las ruedas. Contestad mirando las ruedas delanteras. 🎥 Grabad las ruedas delanteras durante toda la prueba.
+  El programa mueve el servo poco a poco y en cada paso pregunta **qué se ha movido** (dirección o cámara) y **hacia dónde** giran las ruedas. Contestad mirando las ruedas delanteras desde arriba, con el robot mirando hacia delante, y con **una sola letra**. 🎥 Grabad las ruedas delanteras durante toda la prueba.
+
+  > Resultado del 24 nov: en este robot **P2 y P0 mueven la cámara** y la dirección está en **P1, invertida**. El comando validado fue `--canal P1 --invertir` → `--servo-direccion P1 --invertir-direccion --offset-direccion 0 --servo-verificado`. Repetid la comprobación con esos valores para confirmarlo.
 - [ ] **4.2.2** Si al final dice que **la cámara se movió** en vez de la dirección, repetid con `--canal P1` y después con `--canal P0`, hasta encontrar el canal correcto.
 - [ ] **4.2.3** Si las ruedas no quedan rectas en el centro, repetid añadiendo `--ajustar-centro` y usad `+`/`-` hasta que estén rectas; `g` guarda.
 - [ ] **4.2.4** Al final imprime el **comando sugerido** (por ejemplo `--servo-direccion P2 --offset-direccion 3 --servo-verificado`). 📸 Captura y anotadlo en el grupo. Si dice **«NO usar --servo-verificado todavía»**, se sigue sin servo (solo modo recto, que es lo que pide H3).
 
 ### 4.3 Ensayos B1–B3: ¿se paran los motores sin Python?
 
-Sirven para saber si el supervisor puede parar el robot aunque el programa se cuelgue. Se usan **las dos terminales**.
+Sirven para saber si el supervisor puede parar el robot aunque el programa se cuelgue. Las ruedas giran como mucho 15 s, así que conviene usar **tres terminales** (todas con `ssh` y `cd ~/UAX-efecto-invernadero`) y este orden:
+
+1. **Terminal 2:** `sudo sh scripts/bench_stop_tests.sh` y contestad hasta que pida el PID. Dejadlo esperando.
+2. **Terminal 1:** lanzad `terminal_drive.sh` (4.3.1) y **parad en `[2/3] Enter para AVANZAR` sin pulsar Enter**.
+3. **Terminal 3:** `pgrep -f robotica.terminal_drive_cli` y escribid ese número en la terminal 2.
+4. Cuando la terminal 2 pregunte si los motores están girando: Enter en la terminal 1 y, enseguida, `SI` y Enter en la terminal 2.
+
+El ultrasonido necesita **un objeto a tiro y a más de 25 cm** (una caja plana a unos 40–50 cm). Sin nada delante da `INVALID` y el avance se para solo. Para B2 y B3, el script vuelve a empezar por B1: dejad el PID vacío si ya está hecho.
 
 - [ ] **4.3.1** En la **terminal 1**, mover los motores (ruedas en el aire):
 
@@ -187,9 +205,10 @@ Sirven para saber si el supervisor puede parar el robot aunque el programa se cu
 
 ### 4.4 Botón USR de la HAT
 
-- [ ] **4.4.1** Sin pulsar el botón:
+- [ ] **4.4.1** Tras arrancar, GPIO25 queda sin configurar (`none`). Configuradlo como entrada con pull-up y leed sin pulsar el botón:
 
   ```sh
+  sudo pinctrl set 25 ip pu
   pinctrl get 25
   ```
 
@@ -215,12 +234,18 @@ Sirven para saber si el supervisor puede parar el robot aunque el programa se cu
   systemctl is-active uax-mcu-hold.service uax-supervisor.service
   ```
 
-  Deben salir los dos `active`.
-- [ ] **4.5.3** Rearmar (hay que hacerlo **cada vez** que se enciende el robot o tras una parada del supervisor):
+  Deben salir los dos `active`. Después, configurad otra vez el botón USR (se pierde en cada arranque):
 
   ```sh
-  sudo /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE
+  sudo pinctrl set 25 ip pu
   ```
+- [ ] **4.5.3** Rearmar (hay que hacerlo **cada vez** que se enciende el robot, tras una parada del supervisor y antes de cada misión):
+
+  ```sh
+  sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE
+  ```
+
+  El `env UAX_RUN_GROUP=admin` es necesario: lanzado a mano, el rearme no lee `/etc/default/uax-robot`. Sin él avisa `UAX_RUN_GROUP ausente o inválido` y la misión no podrá moverse. Comprobad con `ls -ld /run/uax-robot/ctl`: el grupo debe ser `admin`.
 
 ## 5. Panel en el móvil y paradas (ruedas todavía elevadas)
 
@@ -230,7 +255,7 @@ Sirven para saber si el supervisor puede parar el robot aunque el programa se cu
   export UAX_PANEL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"
   echo "$UAX_PANEL_TOKEN"
   ```
-- [ ] **5.2** Lanzar la misión en modo recto, corta, **con las ruedas elevadas** y el ultrasonido apuntando a espacio libre (más de 60 cm):
+- [ ] **5.2** Lanzar la misión en modo recto, corta, **con las ruedas elevadas**. INICIO solo arranca si el ultrasonido ve **más de 60 cm libres durante 2 s**, y sin nada a tiro da `INVALID`: poned una caja plana **a unos 75 cm**, a la altura del sensor. Comprobad antes que el botón USR está configurado (`pinctrl get 25` debe dar `ip pu | hi`; si no, `sudo pinctrl set 25 ip pu`) y que habéis rearmado (4.5.3):
 
   ```sh
   sh scripts/mission.sh --ultrasonido D2:D3 --modo esperar --duracion-s 8 --modelo-dir models --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado --parada-boton-hat --nivel-activo-boton-hat lo 2>&1 | tee -i datos/mision_banco_1.log
@@ -238,8 +263,8 @@ Sirven para saber si el supervisor puede parar el robot aunque el programa se cu
 
   - Cambiad `lo` por lo que salió en 4.4 con el botón pulsado.
   - **Si no se instaló el supervisor** (4.3.4), añadid `--sin-supervisor-autorizado-por NOMBRE` solo si el profesor lo ha autorizado.
-- [ ] **5.3** En el móvil, abrir `http://<IP-del-paso-1.4>:8080/?clave=<clave-del-5.1>`. 📸 Captura del panel **antes** de iniciar: debe verse estado, hora, distancia, IA local y API.
-- [ ] **5.4** Pulsar **INICIO** en el móvil y confirmar. El robot espera 2 s con la vía libre y las ruedas empiezan a girar. Cuando termina, se para, hace 3 fotos y muestra **OK** o **INCIDENCIA**. 📸 Captura del panel con la decisión. 🎥 Grabad móvil + ruedas.
+- [ ] **5.3** **Solo en el móvil** (cerrad el panel en el portátil), abrir `http://<IP-del-paso-1.4>:8080/?clave=<clave-del-5.1>`. 📸 Captura del panel **antes** de iniciar: debe verse estado, hora, distancia, IA local y API.
+- [ ] **5.4** Con el panel **en primer plano** en el móvil (sin cambiar de app ni bloquear la pantalla) y **CONECTADO**, pulsar **INICIO** y confirmar. El panel envía un latido cada 250 ms y el robot rechaza el inicio (`START_REJECTED:…:LINK_NOT_ALIVE`) si el último tiene más de 1 s: los navegadores frenan las páginas en segundo plano. **Cada vez que relancéis la misión, recargad el panel.** El robot espera 2 s con la vía libre y las ruedas empiezan a girar. Cuando termina, se para, hace 3 fotos y muestra **OK** o **INCIDENCIA**. 📸 Captura del panel con la decisión. 🎥 Grabad móvil + ruedas.
 - [ ] **5.5** Al terminar, salir con **Ctrl+C** en la terminal (el robot ya está parado). Pulsad Ctrl+C **una sola vez**. Se imprime un resumen JSON; queda guardado en `datos/mision_banco_1.log`.
 
 **Medir las paradas** (cada una 5 veces; ruedas en el aire; antes de cada repetición, rearmar con 4.5.3 si hay supervisor y volver a lanzar 5.2 cambiando el número del log):
@@ -444,7 +469,12 @@ Los tres **iguales**: misma salida (100 cm), misma caja, mismo comando, misma pe
 | La misión no arranca y sale un JSON con `"reason"` | Copiad el motivo al grupo. Los más comunes: `SUPERVISOR_NOT_READY` (rearmar, 4.5.3), `LOCAL_MODEL_NOT_LOADABLE` (repetir 3.2–3.4), falta un `--...` de confirmación |
 | El panel no carga en el móvil | Misma Wi-Fi que el robot; IP y clave bien copiadas; la misión tiene que estar en marcha |
 | El panel dice «ENLACE PERDIDO» y el robot se para | Es lo esperado si se cortó la conexión; volver a lanzar la misión |
-| `INICIO` no hace nada | El robot espera 2 s con la vía libre (más de 60 cm delante) |
+| `INICIO` no hace nada | El robot espera 2 s con la vía libre: el panel debe mostrar una distancia de más de 60 cm (caja a unos 75 cm, no espacio vacío) |
+| `START_REJECTED:…:LINK_NOT_ALIVE` | El panel no está enviando latidos: recargadlo, usadlo solo en el móvil y en primer plano, y esperad a CONECTADO |
+| La misión dice `botón HAT desactivado` | `sudo pinctrl set 25 ip pu`, rearmar y volver a lanzar |
+| El rearme avisa `UAX_RUN_GROUP ausente o inválido` | Rearmad con `sudo env UAX_RUN_GROUP=admin …` (4.5.3) |
+| El ultrasonido da `INVALID: NON_POSITIVE_DISTANCE` | No tiene nada a tiro: poned una caja plana delante, a la altura del sensor |
+| `git pull` pide contraseña de la clave y falla | Ver 1.3 |
 | Las ruedas no paran con nada | **Interruptor de la HAT**. Apuntadlo y no sigáis con ese bloque |
 | La IA da siempre lo mismo o falla | Apuntadlo tal cual con capturas: es un resultado real |
 | Un comando dice `Permission denied` | Si el paso lleva `sudo`, comprobad que lo habéis escrito |

@@ -1,0 +1,2 @@
+$ git -C /home/admin/UAX-efecto-invernadero rev-parse HEAD
+43aee9f8a02e5ed9084014ac5d73e8163f4f4b97

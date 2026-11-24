@@ -1,0 +1,222 @@
+[
+  {
+    "fecha_utc": "2026-11-24T18:06:19.989945+00:00",
+    "persona": "Amaia",
+    "canal": "P2",
+    "offset": 0.0,
+    "invertir": false,
+    "estado": "completa",
+    "pasos": [
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": 10.0,
+        "se_movio": "nada",
+        "ruedas": null
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": -10.0,
+        "se_movio": "direccion",
+        "ruedas": "derecha"
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": 25.0,
+        "se_movio": "nada",
+        "ruedas": null
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": -25.0,
+        "se_movio": "camara",
+        "ruedas": null
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "desviadas"
+      }
+    ],
+    "conclusion": {
+      "canal_correcto": false,
+      "signo": "INCONSISTENTE",
+      "invertir_sugerido": null,
+      "centro_recto": false,
+      "ok": false,
+      "comando_sugerido": null,
+      "problemas": [
+        "se movió la cámara: el canal NO es la dirección",
+        "en algún paso no se movió nada",
+        "las ruedas no quedan rectas en el centro: ajusta con --ajustar-centro"
+      ]
+    }
+  },
+  {
+    "fecha_utc": "2026-11-24T18:08:45.770860+00:00",
+    "persona": "Amaia",
+    "canal": "P0",
+    "offset": 0.0,
+    "invertir": false,
+    "estado": "abortada",
+    "pasos": [
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": 10.0,
+        "se_movio": "camara",
+        "ruedas": null
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "desviadas"
+      }
+    ],
+    "conclusion": {
+      "canal_correcto": false,
+      "signo": "INCONSISTENTE",
+      "invertir_sugerido": null,
+      "centro_recto": false,
+      "ok": false,
+      "comando_sugerido": null,
+      "problemas": [
+        "verificación abortada",
+        "se movió la cámara: el canal NO es la dirección",
+        "secuencia incompleta",
+        "las ruedas no quedan rectas en el centro: ajusta con --ajustar-centro"
+      ]
+    }
+  },
+  {
+    "fecha_utc": "2026-11-24T18:12:37.819411+00:00",
+    "persona": "Amaia",
+    "canal": "P1",
+    "offset": 0.0,
+    "invertir": false,
+    "estado": "completa",
+    "pasos": [
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": 10.0,
+        "se_movio": "direccion",
+        "ruedas": "izquierda"
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": -10.0,
+        "se_movio": "direccion",
+        "ruedas": "derecha"
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": 25.0,
+        "se_movio": "direccion",
+        "ruedas": "izquierda"
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": -25.0,
+        "se_movio": "direccion",
+        "ruedas": "derecha"
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      }
+    ],
+    "conclusion": {
+      "canal_correcto": true,
+      "signo": "positivo=izquierda (hay que invertir)",
+      "invertir_sugerido": true,
+      "centro_recto": true,
+      "ok": false,
+      "comando_sugerido": null,
+      "problemas": [
+        "el signo está al revés con el ajuste probado: repite con --invertir"
+      ]
+    }
+  },
+  {
+    "fecha_utc": "2026-11-24T18:14:59.752024+00:00",
+    "persona": "Amaia",
+    "canal": "P1",
+    "offset": 0.0,
+    "invertir": true,
+    "estado": "completa",
+    "pasos": [
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": 10.0,
+        "se_movio": "direccion",
+        "ruedas": "derecha"
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": -10.0,
+        "se_movio": "direccion",
+        "ruedas": "izquierda"
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": 25.0,
+        "se_movio": "direccion",
+        "ruedas": "derecha"
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      },
+      {
+        "angulo_deg": -25.0,
+        "se_movio": "direccion",
+        "ruedas": "izquierda"
+      },
+      {
+        "angulo_deg": 0.0,
+        "centro": "si"
+      }
+    ],
+    "conclusion": {
+      "canal_correcto": true,
+      "signo": "positivo=derecha",
+      "invertir_sugerido": true,
+      "centro_recto": true,
+      "ok": true,
+      "comando_sugerido": "--servo-direccion P1 --invertir-direccion --offset-direccion 0 --servo-verificado",
+      "problemas": []
+    }
+  }
+]

@@ -1,0 +1,5 @@
+﻿fecha_hora_utc,ensayo,repeticion,valor,unidad,persona,commit,bateria_v,video,notas
+2026-11-24T18:34:26Z,b1_python_muerto,1,NO,SI/NO,amaiayrodrigo,43aee9f,,h3_4_b1_1.mp4,"kill -9: ruedas siguen al 30%, parado con interruptor HAT"
+2026-11-24T18:34:26Z,b2_reset_mcu,1,SI,SI/NO,amaiayrodrigo,43aee9f,,h3_4_b2_1.mp4,pulso 10 ms en GPIO5: ruedas paran
+2026-11-24T18:34:26Z,b3_reset_mantenido,1,SI,SI/NO,amaiayrodrigo,43aee9f,,h3_4_b3_1.mp4,GPIO5 bajo: ruedas no giran al ordenar avance
+2026-11-24T18:37:33Z,polaridad_usr,1,lo,lo/hi,amaiayrodrigo,43aee9f,,,"con pull-up: suelto hi, pulsado lo; con pull-down siempre lo"
