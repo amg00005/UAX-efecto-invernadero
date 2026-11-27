@@ -64,7 +64,15 @@ Guía paso a paso para hacer **con el robot** todo lo que pide el Hito 3. Está 
 
   📸 Captura de la salida de `git log` (es el commit con el que se ha hecho todo).
 
-  Si `git pull` pide `Enter passphrase for key ... id_ed25519_github_robot` y después falla con `Permission denied (publickey)`, la clave de GitHub de la Pi no sirve: pedid la contraseña a Lorenzo. Mientras tanto se puede actualizar con un *bundle* generado en un ordenador con acceso al repositorio (así se hizo el 24 nov; ver [`sesiones/2026-11-24/`](sesiones/2026-11-24/README.md)).
+  Si `git pull` pide `Enter passphrase for key ... id_ed25519_github_robot` y después falla con `Permission denied (publickey)`, la clave de GitHub de la Pi no sirve. Solución definitiva (Amaia, el repo es suyo): crear una clave nueva en la Pi con `ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_robot_nueva -C pi-robot`, añadir el contenido de `~/.ssh/id_ed25519_robot_nueva.pub` en GitHub → Settings → Deploy keys (sin permiso de escritura) y ejecutar `git config core.sshCommand "ssh -i ~/.ssh/id_ed25519_robot_nueva -o IdentitiesOnly=yes"`. Mientras tanto se puede actualizar con un *bundle* generado en un ordenador con acceso al repositorio (así se hizo el 24 nov; ver [`sesiones/2026-11-24/`](sesiones/2026-11-24/README.md)).
+- [ ] **1.3a Solo la primera vez tras actualizar a partir del 27 nov:** reinstalar los servicios del supervisor para que se apliquen los arreglos del 24 nov (lee el grupo de `/etc/default/uax-robot` al rearmar y deja el botón USR con pull-up al arrancar). Después de reiniciar, conectaos de nuevo (1.2):
+
+  ```sh
+  sudo sh scripts/install_services.sh --confirmo --grupo admin
+  sudo reboot
+  ```
+
+  Los pasos manuales de 4.5.3 (`env UAX_RUN_GROUP=admin`) y `sudo pinctrl set 25 ip pu` siguen funcionando igual; tras esto ya no hacen falta, pero no molestan.
 - [ ] **1.3b Comprobar la hora** (la Pi no guarda la hora al apagarse y las evidencias llevan fecha):
 
   ```sh
@@ -368,7 +376,7 @@ Normas para las dos tandas:
 
 ## 7. Al suelo: preparar la zona
 
-- [ ] **7.1** Zona despejada de al menos 2,5 m en línea recta. Caja fija como obstáculo al final.
+- [ ] **7.1** Zona despejada de al menos 2,5 m en línea recta. Caja fija como obstáculo al final y **una pared u otro objeto grande a menos de 2 m detrás de la caja**: sin nada a tiro, el ultrasonido da `INVALID` y el robot se queda esperando (por seguridad).
 - [ ] **7.2** Marcar con cinta en el suelo la **posición de salida**: la parte delantera del robot a **100 cm** de la caja (medidos con cinta métrica). Siempre se sale de ahí.
 - [ ] **7.3** Robot en el suelo, apagado el movimiento, mano en el interruptor de la HAT.
 
@@ -385,7 +393,7 @@ Los tres **iguales**: misma salida (100 cm), misma caja, mismo comando, misma pe
 
 - [ ] **8.3** 🎥 Empezar a grabar (robot, caja y móvil del panel a la vez). Decir en voz alta «ensayo 1».
 - [ ] **8.4** **INICIO** en el móvil. El robot avanza, **se para al llegar a ~25 cm de la caja**, espera, y al acabar el tiempo se para, hace 3 fotos y muestra OK/INCIDENCIA.
-  - **Prueba de reanudación** (en el ensayo 1): cuando esté parado frente a la caja, retirad la caja **de lado** y apartaos 60 cm: debe volver a avanzar a los 2 s. Volved a poner la caja en su sitio para los ensayos 2 y 3.
+  - **Prueba de reanudación** (en el ensayo 1): cuando esté parado frente a la caja, retirad la caja **de lado** y apartaos 60 cm: debe volver a avanzar a los 2 s **si el ultrasonido ve la pared del fondo a más de 60 cm** (si no ve nada, se queda esperando: apuntadlo así). Volved a poner la caja en su sitio para los ensayos 2 y 3.
 - [ ] **8.5** Cuando pare frente a la caja, **medid con la cinta** la distancia del frontal del robot a la caja. 📸 Foto de la cinta métrica.
 - [ ] **8.6** 📸 Captura del panel con la decisión final. Ctrl+C en la terminal para salir.
 - [ ] **8.7** Apuntar el margen de frenado = distancia medida − 25 (ejemplo: medís 37 cm → valor 12; el objetivo es ≥10 cm de margen):
