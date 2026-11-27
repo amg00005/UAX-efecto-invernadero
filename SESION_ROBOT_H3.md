@@ -416,18 +416,21 @@ Los tres **iguales**: misma salida (100 cm), misma caja, mismo comando, misma pe
   sh scripts/mediciones.sh markdown
   ```
 
-## 9. API externa (solo si el profesor ha dado credenciales)
+## 9. API externa (Gemini gratuito de Google)
 
-- [ ] **9.1** Configurar (en la terminal de la Pi; **nunca** en un archivo del repo):
+El profesor no ha dado credenciales: usamos la **API gratuita de Gemini** (Google AI Studio). Lorenzo pasa la clave **por privado**; no la escribáis en el grupo, en GitHub ni en ningún archivo del repo. Probado desde el portátil el 27 nov: `gemini-3.5-flash-lite` respondió en ~1,3 s con un informe válido. A veces Gemini devuelve `HTTP_503` (saturado): esperad un minuto y repetid.
+
+- [ ] **9.1** Configurar (en la terminal de la Pi, **cada vez** que abráis una terminal nueva):
 
   ```sh
   export UAX_API_PROVIDER=openai
-  export UAX_API_MODEL=<modelo que diga el profesor>
-  export UAX_API_KEY=<clave>
-  export UAX_API_URL=<URL que diga el profesor>
+  export UAX_API_URL=https://generativelanguage.googleapis.com/v1beta/openai
+  export UAX_API_MODEL=gemini-3.5-flash-lite
+  export UAX_API_KEY=<la clave que os pase Lorenzo>
+  sh scripts/external_report.sh --listar-modelos | grep flash-lite
   ```
 
-  (`UAX_API_PROVIDER=anthropic` si es una API de Anthropic; `UAX_API_URL` puede omitirse si es la oficial del proveedor.)
+  El último comando comprueba que la clave funciona desde la Pi: debe listar `gemini-3.5-flash-lite`. No defináis `UAX_API_REASONING_EFFORT` (con este modelo da `HTTP_400`).
 - [ ] **9.2** Llamada real con una foto de la misión y la distancia medida en 8.5:
 
   ```sh
@@ -445,7 +448,7 @@ Los tres **iguales**: misma salida (100 cm), misma caja, mismo comando, misma pe
   Debe salir `"state": "UNAVAILABLE"` y `"reason": "TIMEOUT"`. 📸 Captura.
 - [ ] **9.4** Misión completa con la API: repetid el paso 8.2 añadiendo `--api-externa`. Tras la parada, el panel pasa por `PENDING` y muestra el informe. 📸 Captura del panel con el informe. El robot sigue parado pase lo que pase con la API.
 
-**Si no hay credenciales:** saltad este bloque y apuntad en el grupo «API sin credenciales a <fecha>».
+**Si la API falla siempre** (sin Internet, cuota agotada, `HTTP_4xx`): apuntad el motivo y la captura; también es una evidencia válida del caso «fallo de la API → robot seguro».
 
 ## 10. Seguir una línea (opcional: es de H4; solo si sobra tiempo y el servo salió bien en 4.2)
 

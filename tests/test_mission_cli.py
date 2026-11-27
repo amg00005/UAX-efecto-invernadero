@@ -58,6 +58,15 @@ class MissionCliValidationTests(unittest.TestCase):
         args = mission_cli._parser().parse_args([*CONFIRMED, "--servo-verificado"])
         self.assertIsInstance(mission_cli._steering(args), RobotHatV4SteeringBackend)
 
+    def test_steering_defaults_p1_inverted(self):
+        args = mission_cli._parser().parse_args(CONFIRMED)
+        self.assertEqual((args.servo_direccion, args.invertir_direccion, args.offset_direccion), ("P1", True, 0.0))
+        self.assertFalse(args.servo_verificado)
+        args = mission_cli._parser().parse_args([*CONFIRMED, "--no-invertir-direccion"])
+        self.assertFalse(args.invertir_direccion)
+        args = mission_cli._parser().parse_args([*CONFIRMED, "--invertir-direccion"])
+        self.assertTrue(args.invertir_direccion)
+
     def test_incoherent_thresholds_rejected(self):
         code, out = run_main([*CONFIRMED, "--umbral-parada-cm", "50", "--umbral-esquiva-cm", "40"])
         self.assertEqual((code, json.loads(out)["reason"]), (2, "INCOHERENT_THRESHOLDS"))

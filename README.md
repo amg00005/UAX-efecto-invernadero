@@ -231,7 +231,7 @@ Ante una lectura inválida, antigua o congelada, dos laterales bloqueados o una 
 3. Al terminar el recorrido (o al llegar a la bahía en `--modo linea`) **se detiene** e inspecciona con la **IA local** (`--modelo-dir`, que se carga y comprueba antes de arrancar): toma `--fotos-estacion` fotos (3 por defecto) y vota de forma conservadora (ver [inspección en la bahía](#inspección-en-la-bahía)). La decisión `OK`/`INCIDENCIA` se muestra en el panel y el robot sigue parado.
 4. **Paradas enclavadas:** `PARADA` del panel, **pérdida del latido del móvil durante más de 1 s**, Ctrl+C/SIGTERM/SIGHUP en la Pi, **tecla espacio/P/S** en la terminal, **botón USR de la HAT** (opcional), supervisor no listo (se comprueba en cada ciclo), esquiva bloqueada o error interno. Todas detienen los motores, centran la dirección, se piden también al supervisor externo (`ctl/stop.request`) y dejan `SAFE_STOPPED`. **Una parada enclavada nunca se reanuda sola**: para otra misión se rearma el supervisor a mano y se vuelve a lanzar el programa. La única reanudación automática es la espera por obstáculo o por sensor del punto 2 (en `--modo linea`, también una lectura de grises inválida aislada: para ese ciclo y sigue; si dura más de 0,5 s, se bloquea).
 
-La dirección usa el **servo de dirección** (`steering_backend.py`, canal `P2` por defecto, limitado a ±25° también después de la corrección de centrado), no giro diferencial: las ruedas delanteras del PiCar-X no giran con los motores traseros. **Por defecto no se usa**: solo con `--servo-verificado`, después de comprobar en banco que `P2` mueve la dirección (y no la cámara), que un ángulo positivo gira a la derecha (si no, `--invertir-direccion`), medir la corrección de centrado (`--offset-direccion`) y anotar los topes mecánicos. Sin esa opción solo se admite `--modo esperar`.
+La dirección usa el **servo de dirección** (`steering_backend.py`; en la misión, canal `P1` invertido por defecto, medido en el robot el 24-11-2026, donde `P2` y `P0` mueven la cámara; limitado a ±25° también después de la corrección de centrado), no giro diferencial: las ruedas delanteras del PiCar-X no giran con los motores traseros. **Por defecto no se usa**: solo con `--servo-verificado`, después de comprobar en banco con `scripts/check_steering.sh` qué canal mueve la dirección (y no la cámara) y su signo (`--servo-direccion`, `--invertir-direccion` / `--no-invertir-direccion`), medir la corrección de centrado (`--offset-direccion`) y anotar los topes mecánicos. Sin esa opción solo se admite `--modo esperar`.
 
 ```sh
 export UAX_PANEL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"   # ≥16 caracteres; no se sube a git
@@ -305,7 +305,7 @@ La web nunca envía órdenes de motor: solo deposita intenciones (`INICIO`, `PAR
 `scripts/check_steering.sh` guía la verificación del servo con las ruedas elevadas: mueve el canal elegido a 0°, ±10° y ±25°, pregunta en cada paso qué se movió (dirección o cámara) y hacia dónde, permite ajustar el centrado (`--ajustar-centro`) y termina con el comando sugerido para la misión (`--servo-direccion … --offset-direccion … --servo-verificado`) o con «NO usar --servo-verificado todavía». Siempre centra al salir. Guarda las respuestas en `datos/verificacion_servo.json`.
 
 ```sh
-sh scripts/check_steering.sh --canal P2 --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE
+sh scripts/check_steering.sh --canal P1 --invertir --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE
 ```
 
 ## Recoger las evidencias de una sesión

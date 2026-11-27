@@ -15,7 +15,10 @@ en los fragmentos de respuesta guardados. No se siguen redirecciones (para no
 reenviar la clave a otro host). Solo biblioteca estándar.
 
 Variables: UAX_API_PROVIDER, UAX_API_URL (opcional), UAX_API_MODEL,
-UAX_API_KEY, UAX_API_TIMEOUT_S (opcional, 0.01 a 30 s).
+UAX_API_KEY, UAX_API_TIMEOUT_S (opcional, 0.01 a 30 s), UAX_API_MAX_TOKENS
+(opcional, 64 a 8192; por defecto 2048 para que los modelos con razonamiento
+no agoten los tokens), UAX_API_REASONING_EFFORT (opcional: none|low|medium|high;
+solo openai), UAX_API_JSON_MODE (opcional 1/0; solo openai: response_format json_object).
 """
 
 from __future__ import annotations
@@ -56,7 +59,13 @@ DEFAULT_LOG_PATH = "datos/informes_api.jsonl"
 STATE_AVAILABLE = "AVAILABLE"
 STATE_UNAVAILABLE = "UNAVAILABLE"
 MISSING_CONFIG_MESSAGE = "API no configurada: define UAX_API_PROVIDER, UAX_API_MODEL y UAX_API_KEY"
-_ENV_NAMES = ("UAX_API_PROVIDER", "UAX_API_URL", "UAX_API_MODEL", "UAX_API_KEY", "UAX_API_TIMEOUT_S")
+MIN_MAX_TOKENS = 64
+MAX_MAX_TOKENS = 8192
+DEFAULT_MAX_TOKENS = 2048
+REASONING_EFFORTS = ("none", "low", "medium", "high")
+TRUNCATED_MESSAGE = "respuesta cortada (max_tokens)"
+_ENV_NAMES = ("UAX_API_PROVIDER", "UAX_API_URL", "UAX_API_MODEL", "UAX_API_KEY", "UAX_API_TIMEOUT_S",
+              "UAX_API_MAX_TOKENS", "UAX_API_REASONING_EFFORT", "UAX_API_JSON_MODE")
 
 
 @dataclass(frozen=True)
@@ -66,7 +75,9 @@ class ApiConfig:
     model: str
     api_key: str = field(repr=False)
     timeout_s: float = DEFAULT_TIMEOUT_S
-    max_tokens: int = 400
+    max_tokens: int = DEFAULT_MAX_TOKENS
+    reasoning_effort: str | None = None  # solo openai; None = no se envía
+    json_mode: bool = False  # solo openai: response_format json_object
 
 
 @dataclass(frozen=True)
@@ -114,6 +125,29 @@ def _parse_timeout(raw: str) -> float:
     return value
 
 
+def _parse_max_tokens(raw: str) -> int:
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError("UAX_API_MAX_TOKENS debe ser un entero") from None
+    if not MIN_MAX_TOKENS <= value <= MAX_MAX_TOKENS:
+        raise ValueError(f"UAX_API_MAX_TOKENS debe estar entre {MIN_MAX_TOKENS} y {MAX_MAX_TOKENS}")
+    return value
+
+
+def _parse_reasoning_effort(raw: str) -> str:
+    value = raw.lower()
+    if value not in REASONING_EFFORTS:
+        raise ValueError(f"UAX_API_REASONING_EFFORT debe ser uno de: {', '.join(REASONING_EFFORTS)}")
+    return value
+
+
+def _parse_json_mode(raw: str) -> bool:
+    if raw not in ("0", "1"):
+        raise ValueError("UAX_API_JSON_MODE debe ser 1 o 0")
+    return raw == "1"
+
+
 def load_api_config(environ: Mapping[str, str] = os.environ) -> ApiConfig | None:
     """Lee la configuración del entorno: None si no hay nada; ValueError (sin la clave) si es inválida."""
     values = {name: (environ.get(name) or "").strip() for name in _ENV_NAMES}
@@ -129,8 +163,14 @@ def load_api_config(environ: Mapping[str, str] = os.environ) -> ApiConfig | None
     if not _valid_url(base_url):
         raise ValueError("UAX_API_URL debe ser https:// (http solo para localhost o 127.0.0.1) y sin credenciales")
     timeout_s = _parse_timeout(values["UAX_API_TIMEOUT_S"]) if values["UAX_API_TIMEOUT_S"] else DEFAULT_TIMEOUT_S
+    raw_tokens, raw_effort, raw_json = (values["UAX_API_MAX_TOKENS"], values["UAX_API_REASONING_EFFORT"],
+                                        values["UAX_API_JSON_MODE"])
+    max_tokens = _parse_max_tokens(raw_tokens) if raw_tokens else DEFAULT_MAX_TOKENS
+    effort = _parse_reasoning_effort(raw_effort) if raw_effort else None
+    json_mode = _parse_json_mode(raw_json) if raw_json else False
     return ApiConfig(provider=provider, base_url=base_url, model=values["UAX_API_MODEL"],
-                     api_key=values["UAX_API_KEY"], timeout_s=timeout_s)
+                     api_key=values["UAX_API_KEY"], timeout_s=timeout_s, max_tokens=max_tokens,
+                     reasoning_effort=effort, json_mode=json_mode)
 
 
 def _build_http_request(request: ExternalReportRequest, config: ApiConfig) -> urllib.request.Request:
@@ -147,6 +187,10 @@ def _build_http_request(request: ExternalReportRequest, config: ApiConfig) -> ur
                 {"type": "image_url", "image_url": {"url": data_url}},
             ]}],
         }
+        if config.reasoning_effort:
+            body["reasoning_effort"] = config.reasoning_effort
+        if config.json_mode:
+            body["response_format"] = {"type": "json_object"}
     else:
         url = f"{config.base_url}/messages"
         headers["x-api-key"] = config.api_key
@@ -180,6 +224,16 @@ def _extract_text(provider: str, payload: object) -> str | None:
     if not texts or not all(isinstance(t, str) for t in texts):
         return None
     return "".join(texts)
+
+
+def _finish_reason(provider: str, payload: object) -> str | None:
+    if provider != "openai" or not isinstance(payload, dict):
+        return None
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return None
+    reason = choices[0].get("finish_reason")
+    return reason if isinstance(reason, str) else None
 
 
 # Formatos habituales de clave o cabecera que un proxy podría devolver en un error.
@@ -244,16 +298,19 @@ def send_report(request: ExternalReportRequest, config: ApiConfig, *, opener=Non
     if len(raw) > MAX_RESPONSE_BYTES:
         return fail("INVALID_RESPONSE", "respuesta mayor de 1 MB")
     text_raw = raw.decode("utf-8", "replace")
+    truncated = False
     try:
-        text = _extract_text(config.provider, json.loads(text_raw))
+        payload = json.loads(text_raw)
+        text = _extract_text(config.provider, payload)
+        truncated = _finish_reason(config.provider, payload) == "length"
     except (ValueError, RecursionError):
         text = None
-    if text is None:
-        return fail("INVALID_RESPONSE", _excerpt(text_raw, config.api_key))
-    parsed = parse_report(text)
-    if not parsed.ok or parsed.report is None:
-        return fail("INVALID_RESPONSE", _excerpt(text, config.api_key))
-    return done(STATE_AVAILABLE, "OK", parsed.report)
+    parsed = parse_report(text) if text is not None else None
+    if parsed is not None and parsed.ok and parsed.report is not None:
+        return done(STATE_AVAILABLE, "OK", parsed.report)
+    if truncated:
+        return fail("INVALID_RESPONSE", TRUNCATED_MESSAGE)
+    return fail("INVALID_RESPONSE", _excerpt(text if text is not None else text_raw, config.api_key))
 
 
 class ApiReportLog:
@@ -276,6 +333,41 @@ class ApiReportLog:
             handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
 
 
+def _models_request(config: ApiConfig) -> urllib.request.Request:
+    headers = {"Accept": "application/json"}
+    if config.provider == "openai":
+        headers["Authorization"] = f"Bearer {config.api_key}"
+    else:
+        headers["x-api-key"] = config.api_key
+        headers["anthropic-version"] = ANTHROPIC_VERSION
+    return urllib.request.Request(f"{config.base_url}/models", headers=headers, method="GET")
+
+
+def list_models(config: ApiConfig, *, opener=None) -> tuple[list[str] | None, str]:
+    """GET {base_url}/models: (ids, "OK") o (None, motivo) sin lanzar ni exponer la clave."""
+    open_url = opener or _default_opener
+    try:
+        with open_url(_models_request(config), config.timeout_s) as response:
+            raw = _read_limited(response)
+    except urllib.error.HTTPError as error:
+        error.close()
+        return None, f"HTTP_{error.code}"
+    except Exception as error:  # noqa: BLE001 - no puede lanzar
+        return None, "TIMEOUT" if _is_timeout(error) else "NETWORK_ERROR"
+    if len(raw) > MAX_RESPONSE_BYTES:
+        return None, "INVALID_RESPONSE"
+    try:
+        payload = json.loads(raw.decode("utf-8", "replace"))
+    except (ValueError, RecursionError):
+        return None, "INVALID_RESPONSE"
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list):
+        return None, "INVALID_RESPONSE"
+    ids = [_CONTROL_CHARS.sub(" ", item["id"]).removeprefix("models/")
+           for item in data if isinstance(item, dict) and isinstance(item.get("id"), str)]
+    return ids, "OK"
+
+
 def _timeout_arg(raw: str) -> float:
     try:
         return _parse_timeout(raw)
@@ -286,8 +378,10 @@ def _timeout_arg(raw: str) -> float:
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m robotica.external_client",
                                 description="Envía una foto y la distancia al modelo externo y registra el informe.")
-    p.add_argument("--foto", required=True, help="ruta de la foto JPEG")
-    p.add_argument("--distancia-cm", required=True, type=float, help="distancia medida (cm)")
+    p.add_argument("--foto", default=None, help="ruta de la foto JPEG (obligatoria salvo --listar-modelos)")
+    p.add_argument("--distancia-cm", default=None, type=float,
+                   help="distancia medida (cm) (obligatoria salvo --listar-modelos)")
+    p.add_argument("--listar-modelos", action="store_true", help="imprime los id de modelo disponibles y sale")
     p.add_argument("--decision", choices=("OK", "INCIDENCIA"), default="INCIDENCIA")
     p.add_argument("--confianza", type=float, default=0.9)
     p.add_argument("--categoria", default=None, help="clase de residuo del modelo local")
@@ -309,6 +403,18 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.timeout_s is not None:
         config = replace(config, timeout_s=args.timeout_s)
+
+    if args.listar_modelos:
+        ids, reason = list_models(config)
+        if ids is None:
+            print(f"No se pudo listar modelos: {reason}", file=sys.stderr)
+            return 1
+        for model_id in ids:
+            print(model_id)
+        return 0
+    if args.foto is None or args.distancia_cm is None:
+        print("Faltan --foto y --distancia-cm", file=sys.stderr)
+        return 3
 
     now = datetime.now(timezone.utc)
     try:

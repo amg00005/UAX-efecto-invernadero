@@ -83,9 +83,13 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--umbral-libre-cm", type=_bounded(15, 300), default=60.0)
     p.add_argument("--lado-esquiva", choices=("izquierda", "derecha"), default="izquierda")
     p.add_argument("--angulo-esquiva", type=_bounded(5, 25), default=20.0)
-    p.add_argument("--servo-direccion", default="P2", help="canal del servo de dirección (verificar en banco)")
+    p.add_argument("--servo-direccion", default="P1",
+                   help="canal del servo de dirección (medido el 24 nov: P1; P0 y P2 mueven la cámara)")
     p.add_argument("--offset-direccion", type=_bounded(-15, 15), default=0.0)
-    p.add_argument("--invertir-direccion", action="store_true")
+    p.add_argument("--invertir-direccion", dest="invertir_direccion", action="store_true", default=True,
+                   help="dirección invertida (por defecto, medido en el robot); aceptado por compatibilidad")
+    p.add_argument("--no-invertir-direccion", dest="invertir_direccion", action="store_false",
+                   help="desactiva la inversión de la dirección")
     p.add_argument("--servo-verificado", action="store_true",
                    help="declara que canal, signo y centrado del servo de dirección se midieron en banco; "
                         "sin esta opción la dirección no se usa y solo se admite --modo esperar")

@@ -26,12 +26,16 @@ h1{font-size:20px;margin:4px 0 8px}
 #parada:active{background:#800}
 #foto{display:block;max-width:100%;height:auto;border-radius:4px}
 #lista_inc{margin:0;padding-left:20px}
+#oculta{display:none;border:4px solid #fc0;background:#850;color:#fff;padding:12px;font-size:28px;font-weight:bold;text-align:center;border-radius:8px;margin:8px 0}
+#inicio:disabled{background:#333;border-color:#666;color:#aaa}
+#inicio_motivo{min-height:1.4em;font-size:16px;color:#fc0}
 #msg{min-height:1.4em;font-size:16px;color:#ff0}
 </style>
 </head>
 <body>
 <h1>Panel PiCar-X (H3)</h1>
 <div id="enlace" role="alert">ENLACE PERDIDO &mdash; la parada autom&aacute;tica est&aacute; prevista pero no confirmada. Use el interruptor de la HAT.<div class="peq" id="ultimo"></div></div>
+<div id="oculta" role="alert"></div>
 <button id="parada" type="button">PARADA</button>
 <div id="msg" aria-live="polite"></div>
 <div class="caja" id="c_parada"><h2>Estado de parada</h2><div class="valor" id="parada_estado">-</div><div class="peq" id="parada_det"></div></div>
@@ -42,13 +46,15 @@ h1{font-size:20px;margin:4px 0 8px}
 <div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div></div>
 <div class="caja"><h2>&Uacute;ltima inspecci&oacute;n</h2><img id="foto" alt="Foto de la &uacute;ltima inspecci&oacute;n" hidden><div class="peq" id="foto_txt">Sin foto</div></div>
 <div class="caja"><h2>Incidencias</h2><ol id="lista_inc"></ol><div class="peq" id="inc_txt">Sin incidencias</div></div>
-<button id="inicio" type="button">INICIO</button>
+<button id="inicio" type="button" disabled>INICIO</button>
+<div id="inicio_motivo" aria-live="polite">Esperando enlace con el robot...</div>
 <script>
 "use strict";
-var HEARTBEAT_MS = 250, POLL_MS = 500, LOST_MS = 1000, TIMEOUT_MS = 800;
+var HEARTBEAT_MS = 250, POLL_MS = 500, LOST_MS = 1000, TIMEOUT_MS = 800, HIDDEN_NOTE_MS = 5000;
 var token = new URLSearchParams(location.search).get("clave") || "";
 if (token && window.history && history.replaceState) { history.replaceState(null, "", location.pathname); }
 var lastOk = Date.now(), lastDataTime = "sin datos", lost = false;
+var beatOkAt = 0, stateOkAt = 0, instanceId = null, noteTimer = null;
 
 function $(id) { return document.getElementById(id); }
 function put(id, text) { $(id).textContent = (text === undefined || text === null || text === "") ? "-" : String(text); }
@@ -162,6 +168,7 @@ function renderIncidents(list) {
 }
 
 function pollIncidents() {
+  if (document.hidden) { return; }
   fetch("/api/incidencias", { headers: { "X-Panel-Token": token }, cache: "no-store" }).then(function (r) {
     return r.json().then(function (j) {
       if (r.status === 200 && j && Array.isArray(j.incidencias)) {
@@ -172,22 +179,74 @@ function pollIncidents() {
   }).catch(function () {});
 }
 
+function resetView() {
+  render({}); renderIncidents([]); photoKey = null; showPhoto(null);
+}
+
+function onInstance(id) {
+  if (typeof id !== "string" || id === "") { return; }
+  if (instanceId !== null && id !== instanceId) {
+    resetView();
+    put("msg", "Nueva misi\\u00f3n conectada");
+  }
+  instanceId = id;
+}
+
+function startBlockReason() {
+  var now = Date.now();
+  if (document.hidden) { return "Pesta\\u00f1a en segundo plano: vuelva a esta pesta\\u00f1a."; }
+  if (now - beatOkAt >= LOST_MS) { return "Sin latidos aceptados por el robot en el \\u00faltimo segundo."; }
+  if (now - stateOkAt >= LOST_MS) { return "Sin estado reciente del robot (m\\u00e1s de 1 s)."; }
+  return "";
+}
+
+function updateStart() {
+  var why = startBlockReason();
+  $("inicio").disabled = why !== "";
+  $("inicio_motivo").textContent = why;
+}
+
+var REJECT_HELP = {
+  LINK_NOT_ALIVE: "El robot no ve latidos recientes de esta pesta\\u00f1a. Mantenga esta pesta\\u00f1a visible, espere a que el enlace est\\u00e9 vivo y pulse INICIO otra vez.",
+  STOP_LATCHED: "Hay una parada enclavada. Rev\\u00edsela y rearme antes de iniciar."
+};
+
+function rejectText(reason) {
+  var help = REJECT_HELP[reason] || "El robot no ha aceptado el inicio. Compruebe el estado y reint\\u00e9ntelo.";
+  return "INICIO RECHAZADO (" + reason + "): " + help;
+}
+
+function onVisibility() {
+  var note = $("oculta");
+  if (document.hidden) { return; }
+  note.textContent = "PESTA\\u00d1A EN SEGUNDO PLANO: el robot se parar\\u00e1";
+  note.style.display = "block";
+  if (noteTimer) { clearTimeout(noteTimer); }
+  noteTimer = setTimeout(function () { note.style.display = "none"; }, HIDDEN_NOTE_MS);
+  beat(); poll(); updateStart();
+}
+
 function checkLink() {
   var gap = Date.now() - lastOk;
   lost = gap > LOST_MS;
   $("enlace").style.display = lost ? "block" : "none";
+  updateStart();
   put("ultimo", "\\u00daltimo dato: " + lastDataTime);
 }
 
 function poll() {
+  if (document.hidden) { return; }
   call("GET", "/api/estado").then(function (r) {
-    if (r.status === 200) { lastOk = Date.now(); lastDataTime = r.data.server_time || new Date().toISOString(); render(r.data); maybePhoto(r.data); }
+    if (r.status === 200) {
+      if (lost) { put("msg", "Contacto recuperado: latidos y sondeo reanudados."); }
+      onInstance(r.data.instance_id);
+      lastOk = stateOkAt = Date.now(); lastDataTime = r.data.server_time || new Date().toISOString(); render(r.data); maybePhoto(r.data); updateStart(); }
     else { put("msg", "Acceso denegado (token) o error " + r.status); }
   }, function () {});
 }
 
 function beat() {
-  call("POST", "/api/latido", {}).then(function (r) { if (r.status === 200) { lastOk = Date.now(); } }, function () {});
+  call("POST", "/api/latido", {}).then(function (r) { if (r.status === 200) { lastOk = Date.now(); if (r.data && r.data.accepted === true) { beatOkAt = lastOk; } } }, function () {});
 }
 
 $("parada").addEventListener("click", function () {
@@ -200,10 +259,12 @@ $("parada").addEventListener("click", function () {
 $("inicio").addEventListener("click", function () {
   if (!window.confirm("\\u00bfZona despejada y persona junto al robot?")) { return; }
   call("POST", "/api/inicio", { id: randomId() }).then(function (r) {
-    put("msg", "INICIO: " + (r.data.reason || r.status));
+    var ok = r.data && r.data.accepted === true, reason = (r.data && r.data.reason) || r.status;
+    put("msg", ok ? "INICIO: " + reason : rejectText(reason));
   }, function () { put("msg", "No se pudo enviar INICIO."); });
 });
 
+document.addEventListener("visibilitychange", onVisibility);
 setInterval(beat, HEARTBEAT_MS);
 setInterval(poll, POLL_MS);
 setInterval(checkLink, 250);

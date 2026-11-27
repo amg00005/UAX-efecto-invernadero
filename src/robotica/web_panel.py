@@ -20,6 +20,7 @@ import hmac
 import json
 import logging
 import os
+import secrets
 import stat
 from pathlib import Path
 import threading
@@ -98,6 +99,8 @@ class WebPanelServer:
         self._token = token.encode("utf-8")
         self._on_heartbeat = on_heartbeat
         self._clock = clock
+        # Aleatorio por arranque: la página detecta así una misión/servidor nuevo.
+        self._instance_id = secrets.token_hex(8)
         self._latest_photo = latest_photo
         self._recent_incidents = recent_incidents
         self._httpd = _BoundedThreadingServer((host, port), _make_handler(self))
@@ -130,9 +133,14 @@ class WebPanelServer:
             return False
         return hmac.compare_digest(supplied.encode("utf-8", "replace"), self._token)
 
+    @property
+    def instance_id(self) -> str:
+        return self._instance_id
+
     def state_payload(self) -> dict[str, Any]:
         payload = dict(self._bus.latest())
         payload["server_time"] = self._clock().astimezone().isoformat()
+        payload["instance_id"] = self._instance_id
         return payload
 
     def photo_bytes(self) -> tuple[int, bytes]:

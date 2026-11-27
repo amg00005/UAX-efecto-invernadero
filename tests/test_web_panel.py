@@ -63,6 +63,22 @@ class WebPanelTests(unittest.TestCase):
         self.assertEqual(data["mission_phase"], "RUNNING")
         self.assertRegex(data["server_time"], r"^\d{4}-\d\d-\d\dT.*([+-]\d\d:\d\d|Z)$")
 
+    def test_instance_id_present_stable_and_distinct(self) -> None:
+        first = json.loads(self.request("GET", "/api/estado")[1])["instance_id"]
+        second = json.loads(self.request("GET", "/api/estado")[1])["instance_id"]
+        self.assertTrue(first)
+        self.assertEqual(first, second)
+        other = build_panel(ControlBus(arbiter=StopArbiter()), host="127.0.0.1", port=0, token=TOKEN)
+        try:
+            self.assertNotEqual(first, other.instance_id)
+        finally:
+            other._httpd.server_close()
+
+    def test_stop_works_without_instance_or_link(self) -> None:
+        status, body = self.request("POST", "/api/parada", body={})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["accepted"])
+
     def test_state_rejects_bad_or_missing_token(self) -> None:
         self.assertEqual(self.request("GET", "/api/estado", token="mal")[0], 403)
         self.assertEqual(self.request("GET", "/api/estado", token=None)[0], 403)
@@ -329,6 +345,19 @@ class PageContentTests(unittest.TestCase):
         self.assertNotIn("recorded_at", key_line)
         self.assertIn("PHOTO_RETRY_MS", PAGE_HTML)
         self.assertIn("r.status === 404", PAGE_HTML)
+
+    def test_page_visibility_and_start_gating(self) -> None:
+        for text in ("visibilitychange", "document.hidden", "updateStart", "startBlockReason",
+                     "PESTA\\u00d1A EN SEGUNDO PLANO", "Nueva misi\\u00f3n conectada", "instance_id",
+                     "LINK_NOT_ALIVE", "rejectText"):
+            self.assertIn(text, PAGE_HTML)
+
+    def test_stop_button_never_disabled_by_page_logic(self) -> None:
+        self.assertNotIn('id="parada" type="button" disabled', PAGE_HTML)
+        self.assertNotIn('$("parada").disabled', PAGE_HTML)
+        parada = re.search(r'\$\("parada"\)\.addEventListener.*?\n\}\);', PAGE_HTML, re.S).group(0)
+        for gate in ("document.hidden", "startBlockReason", "lost"):
+            self.assertNotIn(gate, parada)
 
     def test_token_ok_false_for_none(self) -> None:
         panel = build_panel(ControlBus(arbiter=StopArbiter()), host="127.0.0.1", port=0, token="t" * 20)

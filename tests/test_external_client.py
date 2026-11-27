@@ -53,6 +53,8 @@ class Handler(BaseHTTPRequestHandler):
             payload, status = {"error": f"fallo interno, clave {SECRET}"}, 500
         elif mode == "invalid":
             payload, status = {"choices": [{"message": {"content": "no es JSON"}}]}, 200
+        elif mode == "length":
+            payload, status = {"choices": [{"finish_reason": "length", "message": {"content": '{"observacion": "Una bo'}}]}, 200
         elif mode == "anthropic":
             payload, status = {"content": [{"type": "text", "text": json.dumps(REPORT)}]}, 200
         else:
@@ -66,6 +68,20 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         except OSError:
             pass
+
+
+    def do_GET(self):
+        type(self).seen.append({"path": self.path, "headers": dict(self.headers), "body": None})
+        if type(self).mode == "models_error":
+            payload, status = {"error": f"clave {SECRET}"}, 403
+        else:
+            payload, status = {"data": [{"id": "models/gemini-a"}, {"id": "gemini-b"}, {"x": 1}]}, 200
+        data = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
 
 class ClientTests(unittest.TestCase):
@@ -110,7 +126,51 @@ class ClientTests(unittest.TestCase):
         self.assertIn("37.5 cm", content[0]["text"])
         self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
         self.assertIn(self.request.image_base64, content[1]["image_url"]["url"])
-        self.assertEqual(seen["body"]["max_tokens"], 400)
+        self.assertEqual(seen["body"]["max_tokens"], 2048)
+        self.assertNotIn("reasoning_effort", seen["body"])
+        self.assertNotIn("response_format", seen["body"])
+
+    def test_openai_optional_fields_sent_when_configured(self):
+        Handler.mode = "openai"
+        send_report(self.request, self.config(max_tokens=512, reasoning_effort="low", json_mode=True))
+        body = Handler.seen[0]["body"]
+        self.assertEqual(body["max_tokens"], 512)
+        self.assertEqual(body["reasoning_effort"], "low")
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+
+    def test_anthropic_ignores_openai_only_fields(self):
+        Handler.mode = "anthropic"
+        send_report(self.request, self.config("anthropic", max_tokens=700, reasoning_effort="low", json_mode=True))
+        body = Handler.seen[0]["body"]
+        self.assertEqual(body["max_tokens"], 700)
+        self.assertNotIn("reasoning_effort", body)
+        self.assertNotIn("response_format", body)
+
+    def test_finish_reason_length_reports_truncation(self):
+        Handler.mode = "length"
+        result = send_report(self.request, self.config())
+        self.assertEqual((result.state, result.reason), ("UNAVAILABLE", "INVALID_RESPONSE"))
+        self.assertIn("respuesta cortada (max_tokens)", result.raw_excerpt)
+
+    def test_list_models_ok_and_error(self):
+        Handler.mode = "openai"
+        ids, reason = external_client.list_models(self.config())
+        self.assertEqual((ids, reason), (["gemini-a", "gemini-b"], "OK"))
+        self.assertEqual(Handler.seen[0]["path"], "/v1/models")
+        self.assertEqual(Handler.seen[0]["headers"]["Authorization"], f"Bearer {SECRET}")
+        Handler.mode = "models_error"
+        self.assertEqual(external_client.list_models(self.config()), (None, "HTTP_403"))
+
+    def test_cli_listar_modelos(self):
+        env = {"UAX_API_PROVIDER": "openai", "UAX_API_MODEL": "m", "UAX_API_KEY": SECRET, "UAX_API_URL": self.url}
+        for mode, code, expected in (("openai", 0, "gemini-a\ngemini-b\n"), ("models_error", 1, "")):
+            Handler.mode = mode
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                result = external_client.main(["--listar-modelos"])
+            self.assertEqual((result, out.getvalue()), (code, expected))
+            self.assertNotIn(SECRET, out.getvalue() + err.getvalue())
 
     def test_anthropic_valid(self):
         Handler.mode = "anthropic"
@@ -192,6 +252,22 @@ class ConfigTests(unittest.TestCase):
         base = {"UAX_API_PROVIDER": "openai", "UAX_API_MODEL": "m", "UAX_API_KEY": SECRET}
         for extra in ({"UAX_API_URL": "http://example.com/v1"}, {"UAX_API_TIMEOUT_S": "100"},
                       {"UAX_API_TIMEOUT_S": "abc"}, {"UAX_API_PROVIDER": "otro"}):
+            with self.assertRaises(ValueError, msg=str(extra)) as ctx:
+                load_api_config({**base, **extra})
+            self.assertNotIn(SECRET, str(ctx.exception))
+
+    def test_new_options_parsed_and_defaults(self):
+        base = {"UAX_API_PROVIDER": "openai", "UAX_API_MODEL": "m", "UAX_API_KEY": SECRET}
+        config = load_api_config(base)
+        self.assertEqual((config.max_tokens, config.reasoning_effort, config.json_mode), (2048, None, False))
+        config = load_api_config({**base, "UAX_API_MAX_TOKENS": "4096", "UAX_API_REASONING_EFFORT": "None",
+                                  "UAX_API_JSON_MODE": "1"})
+        self.assertEqual((config.max_tokens, config.reasoning_effort, config.json_mode), (4096, "none", True))
+
+    def test_rejects_bad_new_options(self):
+        base = {"UAX_API_PROVIDER": "openai", "UAX_API_MODEL": "m", "UAX_API_KEY": SECRET}
+        for extra in ({"UAX_API_MAX_TOKENS": "63"}, {"UAX_API_MAX_TOKENS": "8193"}, {"UAX_API_MAX_TOKENS": "x"},
+                      {"UAX_API_REASONING_EFFORT": "extreme"}, {"UAX_API_JSON_MODE": "yes"}):
             with self.assertRaises(ValueError, msg=str(extra)) as ctx:
                 load_api_config({**base, **extra})
             self.assertNotIn(SECRET, str(ctx.exception))
