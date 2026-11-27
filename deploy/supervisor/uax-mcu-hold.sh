@@ -37,6 +37,11 @@ if ! "$PINCTRL" set "$RESET_PIN" op dl; then
     echo "uax-mcu-hold: pinctrl no pudo poner GPIO$RESET_PIN en bajo" >&2
     status=1
 fi
+# Botón USR de la HAT: tras arrancar, GPIO25 queda sin configurar (flotante).
+# Con pull-up se lee "hi" suelto y "lo" pulsado (medido el 24-11-2026).
+if ! "$PINCTRL" set "${USR_PIN:-25}" ip pu; then
+    echo "uax-mcu-hold: aviso: no se pudo poner pull-up en GPIO${USR_PIN:-25} (botón USR)" >&2
+fi
 
 # Subdirectorio del control.
 if [ -L "$CTL_DIR" ] || { [ -e "$CTL_DIR" ] && [ ! -d "$CTL_DIR" ]; }; then

@@ -235,7 +235,8 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
 
         def log_error(self, format: str, *args: Any) -> None:  # noqa: A002
             # No se registra la línea de petición: podría contener ?clave=<token>.
-            LOGGER.warning("Panel web: error en una petición de %s", self.client_address[0])
+            code = args[0] if args and isinstance(args[0], int) else "?"
+            LOGGER.warning("Panel web: error %s en una petición de %s", code, self.client_address[0])
 
         # --- respuestas ---
         def _send(self, status: int, body: bytes, content_type: str) -> None:

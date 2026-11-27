@@ -67,7 +67,8 @@ ENSAYOS: Mapping[str, Ensayo] = {
         "num", ("ms",), {"ms": (0, 600000)}, {"ms": ("<=", 2000)}, 5, "Tiempo hasta parar al perder el panel (objetivo <=2000 ms)"
     ),
     "b1_python_muerto": Ensayo(
-        "sino", (UNIDAD_SINO,), {}, {UNIDAD_SINO: ("=", "SI")}, 5, "B1 Python muerto: SI = los motores se paran"
+        "sino", (UNIDAD_SINO,), {}, {}, 5,
+        "B1 Python muerto: SI = los motores se paran (lo esperado es NO: por eso existe el supervisor)"
     ),
     "b2_reset_mcu": Ensayo(
         "sino", (UNIDAD_SINO,), {}, {UNIDAD_SINO: ("=", "SI")}, 5, "B2 reset del MCU: SI = los motores se paran"

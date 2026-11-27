@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import tempfile
 import time
 from pathlib import Path
 from typing import Callable
@@ -59,9 +60,15 @@ def default_control_dir() -> Path:
 
 
 def _atomic_write(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    # Nombre temporal único por escritura: el panel atiende peticiones en varios
+    # hilos y con un nombre fijo por proceso dos latidos simultáneos se pisaban
+    # (ENOENT en os.replace, visto en el robot el 24-11-2026).
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
     try:
-        tmp.write_text(text, encoding="ascii")
+        with os.fdopen(fd, "w", encoding="ascii") as handle:
+            handle.write(text)
+        os.chmod(tmp, 0o644)
         os.replace(tmp, path)
     except OSError:
         try:

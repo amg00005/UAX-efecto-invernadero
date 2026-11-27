@@ -112,6 +112,12 @@ class MedicionesTests(unittest.TestCase):
         self.assertIn("OBJETIVO NO CUMPLIDO", lineas["perdida_enlace"])
         self.assertIn("OBJETIVO NO CUMPLIDO", lineas["distancia_frenado"])
 
+    def test_b1_no_parar_no_es_incumplimiento(self):
+        self.anotar("b1_python_muerto", "NO")
+        _, out, _ = self.run_cli("resumen", "--archivo", str(self.csv))
+        b1 = [l for l in out.splitlines() if l.startswith("b1")][0]
+        self.assertNotIn("NO CUMPLIDO", b1)
+
     def test_objetivo_cumplido_y_recuento_sino(self):
         for _ in range(5):
             self.anotar("b2_reset_mcu", "si")

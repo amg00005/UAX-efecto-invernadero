@@ -416,6 +416,18 @@ for _cmd in timeout head stat basename "$MKTEMP"; do
     command -v "$_cmd" >/dev/null 2>&1 || die "falta el comando requerido: $_cmd" 2
 done
 
+# Lanzado a mano (p. ej. --rearmar con sudo) no hereda el EnvironmentFile del
+# servicio: se lee solo la línea UAX_RUN_GROUP del fichero de valores (no se
+# hace "source": ese fichero también guarda el token del panel).
+UAX_DEFAULTS_FILE=${UAX_DEFAULTS_FILE:-/etc/default/uax-robot}
+if [ -z "${UAX_RUN_GROUP:-}" ] && [ -r "$UAX_DEFAULTS_FILE" ]; then
+    _grp=$(sed -n 's/^UAX_RUN_GROUP=//p' "$UAX_DEFAULTS_FILE" | tail -n 1 | tr -d "\"' ")
+    case $_grp in
+        ''|*[!A-Za-z0-9_.-]*) ;;  # vacío o con caracteres raros: se ignora (fallo seguro)
+        *) UAX_RUN_GROUP=$_grp ;;
+    esac
+fi
+
 prepare_run_dir
 
 case $mode in

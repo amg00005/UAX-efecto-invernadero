@@ -103,5 +103,31 @@ class HeartbeatTests(unittest.TestCase):
         self.assertGreaterEqual(boot_clock(), first)
 
 
+
+class ConcurrentBeatTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "os.replace concurrente no es atómico en Windows; el robot es Linux")
+    def test_simultaneous_beats_do_not_collide(self):
+        import tempfile
+        import threading
+        from robotica.heartbeat import HeartbeatWriter
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "ctl").mkdir()
+            writer = HeartbeatWriter("panel", run_dir=Path(tmp))
+            results = []
+
+            def beat_many():
+                for _ in range(200):
+                    results.append(writer.beat())
+
+            threads = [threading.Thread(target=beat_many) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertTrue(all(results))
+            leftovers = [p.name for p in (Path(tmp) / "ctl").iterdir() if p.name.endswith(".tmp")]
+            self.assertEqual(leftovers, [])
+
+
 if __name__ == "__main__":
     unittest.main()

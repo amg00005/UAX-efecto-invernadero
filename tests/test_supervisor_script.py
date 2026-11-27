@@ -284,6 +284,20 @@ class SupervisorScriptTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.ctl.stat().st_mode), 0o1770)
         self.assertEqual(stat.S_IMODE(self.run_dir.stat().st_mode), 0o755)
 
+    def test_group_is_read_from_defaults_file_when_missing(self):
+        shutil.rmtree(self.ctl)
+        defaults = self.tmp / "uax-robot.defaults"
+        defaults.write_text("UAX_PANEL_TOKEN=secreto\n" f'UAX_RUN_GROUP="{self.own_group()}"\n')
+        self.extra_env.pop("UAX_RUN_GROUP", None)
+        self.extra_env["UAX_DEFAULTS_FILE"] = str(defaults)
+        result = self.run_script("--una-vuelta")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stat.S_IMODE(self.ctl.stat().st_mode), 0o1770)
+
+    def test_mcu_hold_sets_usr_button_pull_up(self):
+        subprocess.run(["sh", str(HOLD)], env=self.hold_env(), capture_output=True, text=True, timeout=30)
+        self.assertIn("pinctrl set 25 ip pu", self.calls_text().splitlines())
+
     def test_supervisor_without_group_never_makes_anything_world_writable(self):
         shutil.rmtree(self.ctl)
         self.run_script("--una-vuelta")
