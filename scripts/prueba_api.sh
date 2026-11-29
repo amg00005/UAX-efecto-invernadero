@@ -90,18 +90,30 @@ llamar() { # etiqueta [args extra]
     "$PYTHON_BIN" -c '
 import json, sys
 etq, ruta = sys.argv[1], sys.argv[2]
+
+
+def corto(texto):
+    return " ".join(str(texto).split()).replace("|", "/")[:80]
+
+
+def primera_linea_err():
+    try:
+        with open(ruta + ".err", encoding="utf-8", errors="replace") as fh:
+            return (fh.read().strip().splitlines() or [""])[0]
+    except OSError:
+        return ""
+
+
 try:
     with open(ruta, encoding="utf-8") as fh:
         d = json.load(fh)
     rep = d.get("report") or {}
-    print("| %s | %s | %s | %s | %s |" % (etq, d.get("state", "-"), d.get("reason", "-"), d.get("latency_ms", "-"), rep.get("riesgo", "-")))
+    causa = d.get("reason") or d.get("error") or d.get("message") or primera_linea_err() or "-"
+    if isinstance(causa, dict):
+        causa = causa.get("message") or causa.get("code") or json.dumps(causa)
+    print("| %s | %s | %s | %s | %s |" % (etq, d.get("state", "ERROR"), corto(causa), d.get("latency_ms", "-"), rep.get("riesgo", "-")))
 except (OSError, ValueError, AttributeError):
-    try:
-        with open(ruta + ".err", encoding="utf-8", errors="replace") as fh:
-            motivo = (fh.read().strip().splitlines() or ["sin salida"])[0][:80]
-    except OSError:
-        motivo = "sin salida"
-    print("| %s | SIN_INFORME | %s | - | - |" % (etq, motivo.replace("|", "/")))
+    print("| %s | SIN_INFORME | %s | - | - |" % (etq, corto(primera_linea_err() or "sin salida")))
 ' "$etiqueta" "$salida"
 }
 

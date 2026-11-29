@@ -51,6 +51,8 @@ Es un ensayo de la lógica, no de la física: no simula inercia, deslizamiento n
   ```
 
   Si `git pull` pide contraseña o falla: ver el paso 1.3 de la guía larga (clave nueva de GitHub). **Sin el código nuevo no funciona nada de esta guía.**
+
+  **Reglas para toda la sesión:** (1) lanzad siempre la misión con `ensayo_mision.sh` (carga la configuración y el Python de la IA); (2) nunca uséis la cámara en dos terminales a la vez; (3) en el móvil, usad la dirección con **IP** que da A3, no `raspberrypi.local`.
 - [ ] **A2** Solo la **primera vez** tras actualizar (aplica los arreglos del 24 nov):
 
   ```sh
@@ -256,4 +258,10 @@ Total ≈ 5 min 25 s. Subidlo al campus → «Proyecto final» → «Evidencia H
 | Se para ante la caja pero no inspecciona | Esperad 3 s quieto delante; si la caja está a menos de 25 cm desde el principio, no avanza: alejadla |
 | La IA se equivoca | Apuntadlo tal cual: es un resultado real |
 | `HTTP_503` en la API | Gemini saturado: esperad 1 min y repetid |
+| La API da error de certificado o `NETWORK_ERROR` con Internet | La hora de la Pi está mal: `preparar_sesion.sh` ofrece ponerla a mano (o `sudo timedatectl set-ntp false && sudo timedatectl set-time "AAAA-MM-DD HH:MM:00"`) |
+| `CAPTURE_ERROR` con «busy» o «in use» | Otra terminal está usando la cámara (`infer_image`, `rpicam-hello`, P04): cerradla. Nunca dos cosas con cámara a la vez |
+| La IA da `MODEL_ERROR` o `LOCAL_MODEL_NOT_LOADABLE` | Usad siempre `ensayo_mision.sh` (carga el Python del venv). En una terminal nueva a mano: `export UAX_PYTHON=~/uax-venv/bin/python` |
+| `raspberrypi.local` no conecta en el móvil | La Wi-Fi del campus suele bloquear `.local`: usad la dirección con IP que muestra A3 |
+| `PUERTO 8080 OCUPADO` | Quedó una misión abierta: `pkill -f mission_cli` y volved a lanzar |
+| `TECLADO NO ACTIVO` | Lanzad la misión desde una terminal SSH normal (no en segundo plano) |
 | Las ruedas no paran con nada | **Interruptor de la HAT**. No sigáis con ese bloque y avisad |

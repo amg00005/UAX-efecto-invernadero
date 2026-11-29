@@ -26,6 +26,7 @@ import socket
 import sys
 import tempfile
 import threading
+import warnings
 import time
 from typing import Any, Sequence
 
@@ -220,11 +221,21 @@ def _load_api_config():
 def _check_api_config() -> str | None:
     try:
         config = _load_api_config()
-    except ValueError:
+    except ValueError as error:
+        # Los mensajes de load_api_config nunca contienen la clave.
+        print(f"--api-externa: configuración inválida: {str(error)[:200]}. Revisa UAX_API_PROVIDER, "
+              "UAX_API_MODEL y UAX_API_KEY (y UAX_API_URL si la usas)", file=sys.stderr, flush=True)
         return "API_CONFIG_INVALID"
     except ImportError:
+        print("--api-externa: no se pudo cargar el cliente de la API", file=sys.stderr, flush=True)
         return "API_NOT_CONFIGURED"
-    return None if config is not None else "API_NOT_CONFIGURED"
+    if config is None:
+        missing = [name for name in ("UAX_API_PROVIDER", "UAX_API_MODEL", "UAX_API_KEY")
+                   if not os.environ.get(name, "").strip()]
+        print(f"--api-externa necesita UAX_API_PROVIDER, UAX_API_MODEL y UAX_API_KEY "
+              f"(falta: {', '.join(missing) or 'configuración'})", file=sys.stderr, flush=True)
+        return "API_NOT_CONFIGURED"
+    return None
 
 
 def _api_hooks(args: argparse.Namespace) -> dict:
@@ -249,7 +260,10 @@ def _check_model(model_dir: Path) -> str | None:
     try:
         load_classifier(model_dir)
     except Exception as error:
-        return f"LOCAL_MODEL_NOT_LOADABLE:{type(error).__name__}"
+        detail = f"{type(error).__name__}: {str(error)[:80]}"
+        print(f"Modelo no cargable: {detail} (¿UAX_PYTHON=~/uax-venv/bin/python? ¿models/model.tflite?)",
+              file=sys.stderr, flush=True)
+        return f"LOCAL_MODEL_NOT_LOADABLE:{detail}"
     return None
 
 
@@ -385,7 +399,11 @@ def _battery_reader(log=_log):
 
         def call() -> None:
             try:
-                box["value"] = float(state["fn"]())
+                # robot-hat 2.5.x marca get_battery_voltage como obsoleta (DeprecationWarning):
+                # funciona igual; se silencia para no confundir en la terminal.
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", DeprecationWarning)
+                    box["value"] = float(state["fn"]())
             except Exception as error:  # noqa: BLE001 - se informa una vez
                 box["error"] = error
 
@@ -562,16 +580,16 @@ def _steering(args: argparse.Namespace):
 
 
 def _photo_capturer(folder: Path):
-    from robotica.dataset_capture import CaptureError, capture_jpeg
+    from robotica.dataset_capture import capture_jpeg
 
     def capture() -> Path | None:
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / f"mision-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}.jpg"
         try:
             capture_jpeg(target, *MISSION_PHOTO_RESOLUTION)
-        except CaptureError as error:
-            _log(f"captura fallida: {error}")
-            return None
+        except Exception as error:  # noqa: BLE001 - la inspección anota CAPTURE_ERROR:<tipo>: <causa>
+            _log(f"captura fallida: {type(error).__name__}: {str(error)[:80]}")
+            raise
         return target
     return capture
 
@@ -686,6 +704,25 @@ def _print_round(number: int, total: int, outcome: str, snapshot: dict[str, Any]
                       "final": snapshot}, ensure_ascii=False, default=str), flush=True)
 
 
+KEYBOARD_INACTIVE_WARNING = (
+    "TECLADO NO ACTIVO: ESPACIO/P/S, R y A no funcionan. Ejecuta la misión desde una terminal SSH "
+    "normal (no con nohup, cron ni tuberías de entrada)"
+)
+
+
+RONDAS_KEYBOARD_EXPLANATION = (
+    "Con --rondas mayor que 1 hace falta el teclado (tecla R confirma cada ronda nueva) y no está activo "
+    "(quitaste --sin-parada-teclado o la terminal no es un TTY); no se arranca la misión"
+)
+
+
+def _panel_port_error(port: int, error: OSError) -> int:
+    print(f"PUERTO {port} OCUPADO: otra misión sigue abierta (pkill -f mission_cli) o usa --panel-puerto "
+          f"({type(error).__name__}: {str(error)[:80]})", file=sys.stderr, flush=True)
+    print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": "PANEL_PORT_IN_USE"}))
+    return 2
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -704,6 +741,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
     problem = _validate(args)
     if problem:
+        if problem == "RONDAS_REQUIRE_KEYBOARD":
+            print(RONDAS_KEYBOARD_EXPLANATION, file=sys.stderr, flush=True)
         print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": problem}))
         return 2
     from robotica.web_panel import build_panel
@@ -721,10 +760,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if _without_supervisor(args) and not args.simulado:
         _log(f"AVISO: sin supervisor externo (autorizado por {args.sin_supervisor_autorizado_por.strip()}): "
              "la parada depende solo de este proceso y del interruptor de la HAT")
-    panel = build_panel(bus, host=args.panel_host, port=args.panel_puerto,
-                        token=os.environ[TOKEN_ENV].strip(), on_heartbeat=panel_beat,
-                        latest_photo=_latest_photo_provider(args.fotos_dir),
-                        recent_incidents=_recent_incidents_provider(args.incidencias))
+    try:
+        panel = build_panel(bus, host=args.panel_host, port=args.panel_puerto,
+                            token=os.environ[TOKEN_ENV].strip(), on_heartbeat=panel_beat,
+                            latest_photo=_latest_photo_provider(args.fotos_dir),
+                            recent_incidents=_recent_incidents_provider(args.incidencias))
+    except OSError as error:
+        return _panel_port_error(args.panel_puerto, error)
     recorder = TelemetryRecorder(args.telemetria_dir, bus.latest,
                                  secrets=_telemetry_secrets(), log=_log)
     runner = MissionRunner(
@@ -764,11 +806,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                          "fail_closed": args.parada_boton_hat_estricta},
             log=_log)
         names = [type(source).__name__ for source in sources]
+        if args.parada_teclado and "KeyboardStopSource" not in names:
+            print(KEYBOARD_INACTIVE_WARNING, file=sys.stderr, flush=True)
         if args.rondas > 1 and "KeyboardStopSource" not in names:
+            print(RONDAS_KEYBOARD_EXPLANATION, file=sys.stderr, flush=True)
             print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": "RONDAS_REQUIRE_KEYBOARD"}))
             return 2
         _log(f"fuentes de parada adicionales: {names or 'ninguna (señales, panel y latido)'}")
-        panel.start()
+        try:
+            panel.start()
+        except OSError as error:
+            return _panel_port_error(args.panel_puerto, error)
         notifier.send("READY=1")
         keys = " · ESPACIO, P o S paran el robot" if "KeyboardStopSource" in names else ""
         if "KeyboardStopSource" in names:

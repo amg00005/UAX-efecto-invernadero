@@ -79,7 +79,8 @@ class ScriptsConFalsosTests(unittest.TestCase):
         res = self.ejecutar("ensayo_mision", "--ensayo", "5", "--suelo", "--rondas", "2", "--api",
                             "--persona", "Ana", "--notas", "nota", "--", "--extra",
                             MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
-                            UAX_API_KEY="k", ENTRADA_CONFIRMACION=self.si)
+                            UAX_API_KEY="k", UAX_API_PROVIDER="openai", UAX_API_MODEL="m", UAX_API_URL="u",
+                            ENTRADA_CONFIRMACION=self.si)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         logs = list((self.repo / "datos" / "ensayos").glob("ensayo_5_*.log"))
         self.assertEqual(len(logs), 1)
@@ -110,7 +111,8 @@ class ScriptsConFalsosTests(unittest.TestCase):
         res = self.ejecutar("ensayo_mision", "--ensayo", "11", "--suelo", "--simulado", "--api",
                             "--persona", "Ana", "--notas", "ensayo en casa",
                             MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
-                            UAX_API_KEY="k", ENTRADA_CONFIRMACION=self.si)
+                            UAX_API_KEY="k", UAX_API_PROVIDER="openai", UAX_API_MODEL="m", UAX_API_URL="u",
+                            ENTRADA_CONFIRMACION=self.si)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         log = next((self.repo / "datos" / "ensayos").glob("ensayo_11_*.log"))
         orden = next(l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("ARGS:"))
@@ -184,26 +186,80 @@ class ScriptsConFalsosTests(unittest.TestCase):
         self.assertNotIn("terminó con código", res.stdout)
         self.assertIn("ROUTE_COMPLETED", (self.repo / "datos" / "ensayos.csv").read_text(encoding="utf-8-sig"))
 
+    def test_ensayo_api_sin_configurar_explica_que_falta(self):
+        marca = self.tmp / "lanzada"
+        mision = escribir_ejecutable(self.fakes / "m.sh", f'touch "{marca}"\n')
+        res = self.ejecutar("ensayo_mision", "--ensayo", "14", "--api", "--persona", "Ana",
+                            MISSION_SH=mision, UAX_API_KEY="k",
+                            ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("UAX_API_PROVIDER", res.stderr)
+        self.assertIn("UAX_API_MODEL", res.stderr)
+        self.assertIn("nano datos/sesion.env", res.stderr)
+        self.assertNotIn("API_NOT_CONFIGURED", res.stderr)
+        self.assertFalse(marca.exists())
+
+    def test_ensayo_avisa_boton_desactivado_y_sin_terminal(self):
+        (self.repo / "datos" / "sesion.env").write_text("UAX_PANEL_TOKEN=tok\nBOTON_ARGS=\n", encoding="utf-8")
+        res = self.ejecutar("ensayo_mision", "--ensayo", "15", "--persona", "Ana",
+                            MISSION_SH=self.mision_falsa(), ENTRADA_CONFIRMACION=self.tmp / "no_existe")
+        self.assertIn("BOTÓN USR DESACTIVADO", res.stderr)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("no hay terminal interactiva", res.stderr)
+        self.assertNotIn("no se confirmó", res.stderr)
+
+    def test_ensayo_sin_resumen_muestra_cola_del_log_y_explica_causas(self):
+        mision = escribir_ejecutable(
+            self.fakes / "m.sh",
+            "echo 'RONDAS_REQUIRE_KEYBOARD'\necho 'OSError: Address already in use'\n"
+            "echo 'LOCAL_MODEL_NOT_LOADABLE'\necho 'SUPERVISOR_NOT_READY'\nexit 4\n")
+        res = self.ejecutar("ensayo_mision", "--ensayo", "16", "--persona", "Ana",
+                            MISSION_SH=mision, HOSTNAME_CMD="echo 10.0.0.9", ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 4)
+        self.assertIn("La misión no dejó resumen: revisa el log", res.stderr)
+        self.assertIn("(últimas 15 líneas:)", res.stderr)
+        for esperado in ("SSH en una terminal normal", "pkill -f mission_cli", "pasos 3.2-3.4", "preparar_sesion.sh"):
+            self.assertIn(esperado, res.stderr)
+        self.assertIn("SIN_RESUMEN", (self.repo / "datos" / "ensayos.csv").read_text(encoding="utf-8-sig"))
+
+    def test_ensayo_exporta_uax_python(self):
+        (self.repo / "datos" / "sesion.env").write_text(
+            "UAX_PANEL_TOKEN=tok\nBOTON_ARGS=x\nUAX_PYTHON=/venv/py\n", encoding="utf-8")
+        mision = escribir_ejecutable(self.fakes / "m.sh", f"echo \"PY=$UAX_PYTHON\"\necho '{MISSION_JSON}'\n")
+        res = self.ejecutar("ensayo_mision", "--ensayo", "17", "--persona", "Ana",
+                            MISSION_SH=mision, HOSTNAME_CMD="echo 10.0.0.9", ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("PY=/venv/py", res.stdout)
+
     def test_ensayo_sin_numero_falla(self):
         res = self.ejecutar("ensayo_mision", "--banco", "--persona", "Ana")
         self.assertEqual(res.returncode, 2)
 
     # ---- p04
-    def falsos_p04(self, infer_ok=True, del_ok=True):
-        ip = escribir_ejecutable(self.fakes / "ip", f"""
+    def falsos_p04(self, infer_ok=True, del_ok=True, ping_siempre=False):
+        borrar = f'touch "{self.tmp}/borrada"; exit 0' if del_ok else "exit 1"
+        ip =escribir_ejecutable(self.fakes / "ip", f"""
 registro="{self.tmp}/ip.log"
 echo "$*" >> "$registro"
 case "$*" in
-  "route show default") echo "default via 192.168.1.1 dev wlan0 metric 600" ;;
+  "route show default")
+    if [ -e "{self.tmp}/borrada" ] && [ -n "$REPONE" ] && [ ! -e "{self.tmp}/repuesta" ]; then
+      touch "{self.tmp}/repuesta"; rm -f "{self.tmp}/borrada"
+    fi
+    [ -e "{self.tmp}/borrada" ] || echo "default via 192.168.1.1 dev wlan0 metric 600" ;;
+  "-6 route show default") [ -n "$V6" ] && [ ! -e "{self.tmp}/borrada6" ] && echo "default via fe80::1 dev wlan0 proto ra metric 600 expires 1500sec pref medium" ;;
+  "-6 route del default"*) touch "{self.tmp}/borrada6" ;;
+  "-6 route add default"*) touch "{self.tmp}/restaurada6"; rm -f "{self.tmp}/borrada6" ;;
   "-4 addr") echo "    inet 192.168.1.50/24 brd 192.168.1.255 scope global wlan0" ;;
   "route show 10.0.0.0/8") [ -n "$EXISTE_10" ] && echo "10.0.0.0/8 via 1.1.1.1 dev eth0" ;;
   "route show "*) ;;
   "route get "*) echo "$3 via 192.168.1.1 dev wlan0" ;;
-  "route del default"*) {'exit 0' if del_ok else 'exit 1'} ;;
-  "route add default"*) touch "{self.tmp}/restaurada" ;;
+  "route del default"*) {borrar} ;;
+  "route add default"*) touch "{self.tmp}/restaurada"; rm -f "{self.tmp}/borrada" ;;
 esac
 """)
-        ping = escribir_ejecutable(self.fakes / "ping", f'[ -e "{self.tmp}/restaurada" ]\n')
+        ping = escribir_ejecutable(
+            self.fakes / "ping", "exit 0\n" if ping_siempre else f'[ -e "{self.tmp}/restaurada" ]\n')
         infer = escribir_ejecutable(
             self.fakes / "infer.sh", f"echo '{INFER_JSON}'\n" + ("" if infer_ok else "exit 1\n"))
         return {"SUDO": "env", "IP_CMD": ip, "PING_CMD": ping, "INFER_SH": infer,
@@ -253,10 +309,39 @@ esac
         self.assertIn("route get 10.150.9.52", llamadas)
         self.assertIn("route del 172.16.0.0/12 via 192.168.1.1 dev wlan0", llamadas)
 
+    def test_p04_vuelve_a_quitar_la_ruta_repuesta_por_networkmanager(self):
+        res = self.ejecutar("p04_sin_internet", entrada="s\n\n\nn\n", REPONE="1", **self.falsos_p04())
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        borrados = [l for l in self.llamadas_ip() if l.startswith("route del default")]
+        self.assertGreaterEqual(len(borrados), 2)
+        self.assertIn("la quito otra vez", res.stderr)
+        self.assertIn("| caso1 | INCIDENCIA |", res.stdout)
+        self.assertNotIn("NO_VALIDO", res.stdout)
+        self.assertTrue((self.tmp / "restaurada").exists())
+
+    def test_p04_quita_y_restaura_la_ruta_ipv6(self):
+        res = self.ejecutar("p04_sin_internet", entrada="s\n\n\nn\n", V6="1", **self.falsos_p04())
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        llamadas = self.llamadas_ip()
+        self.assertIn("-6 route del default via fe80::1 dev wlan0 proto ra metric 600 pref medium", llamadas)
+        self.assertIn("-6 route add default via fe80::1 dev wlan0 proto ra metric 600 pref medium", llamadas)
+        self.assertTrue((self.tmp / "restaurada6").exists())
+
+    def test_p04_con_internet_persistente_marca_no_valido_y_restaura(self):
+        res = self.ejecutar("p04_sin_internet", entrada="s\n\n\nn\n", **self.falsos_p04(ping_siempre=True))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("| caso1 | NO_VALIDO", res.stdout)
+        self.assertEqual(list((self.repo / "datos" / "p04").glob("caso*_*.json")), [])
+        resumen = (self.repo / "datos" / "p04" / "resumen.md").read_text(encoding="utf-8")
+        self.assertIn("NO_VALIDO", resumen)
+        self.assertIn("Había Internet", resumen)
+        self.assertTrue((self.tmp / "restaurada").exists())
+
     def test_p04_cancelado_no_toca_nada(self):
         res = self.ejecutar("p04_sin_internet", entrada="n\n", **self.falsos_p04())
         self.assertEqual(res.returncode, 1)
-        self.assertEqual(self.llamadas_ip(), ["route show default"])
+        self.assertNotIn("route del default via 192.168.1.1 dev wlan0 metric 600", self.llamadas_ip())
+        self.assertFalse(any(l.startswith(("route add", "route del", "-6 route del")) for l in self.llamadas_ip()))
 
 
     # ---- prueba_api
@@ -294,7 +379,41 @@ esac
         self.assertIn("31.5", res.stdout)
         self.assertEqual(len(list((datos / "api").glob("*.json"))), 2)
 
+    def test_prueba_api_muestra_la_causa_del_fallo(self):
+        externo = escribir_ejecutable(
+            self.fakes / "ext.sh", 'echo \'{"state": "UNAVAILABLE", "reason": "HTTP_401 clave rechazada"}\'\n')
+        capturas = self.repo / "capturas" / "mision"
+        capturas.mkdir(parents=True)
+        (capturas / "f.jpg").write_bytes(b"x")
+        (self.repo / "datos" / "sesion.env").write_text(
+            "UAX_API_PROVIDER=openai\nUAX_API_MODEL=m\nUAX_API_KEY=secreta\n", encoding="utf-8")
+        res = self.ejecutar("prueba_api", "--distancia-cm", "20", EXTERNAL_SH=externo,
+                            PYTHON_BIN=shutil.which("python3") or "python3")
+        self.assertIn("| real | UNAVAILABLE | HTTP_401 clave rechazada |", res.stdout)
+
     # ---- preparar_sesion
+    def test_preparar_sesion_hora_a_mano_git_roto_python_y_aviso_camara(self):
+        ordenes = self.tmp / "td.log"
+        td = escribir_ejecutable(
+            self.fakes / "td", f'echo "$*" >> "{ordenes}"\n[ "$1" = show ] && echo no\nexit 0\n')
+        git = escribir_ejecutable(
+            self.fakes / "git", 'case "$*" in *status*) echo "fatal: repo roto" >&2; exit 128 ;; esac\nexit 0\n')
+        res = self.ejecutar(
+            "preparar_sesion", entrada="s\ns\n09:30\n2026-12-03\n", GIT_CMD=git, TIMEDATECTL_CMD=td,
+            SUDO="env", NTP_ESPERA_S=1, PINCTRL_CMD="no-existe-2", VCGENCMD_CMD="no-existe-3",
+            QRENCODE_CMD="no-existe-4", HOSTNAME_CMD="echo", SYSTEMCTL_CMD="false",
+            SENSORS_SH=self.tmp / "no.sh", RUN_DIR=self.tmp / "run", VENV_PY=self.tmp / "nopy",
+            MODEL_FILE=self.tmp / "nomodel", EXTERNAL_SH=self.fakes / "no.sh")
+        texto = ordenes.read_text(encoding="utf-8")
+        self.assertIn("set-ntp true", texto)
+        self.assertIn("set-ntp false", texto)
+        self.assertIn("set-time 2026-12-03 09:30:00", texto)
+        self.assertIn("TLS", res.stdout)
+        self.assertIn("✘ git status falla", res.stdout)
+        self.assertIn("fatal: repo roto", res.stdout)
+        self.assertIn("no importa ai_edge_litert", res.stdout)
+        self.assertIn("rpicam-still falla con 'busy'", res.stdout)
+
     def test_preparar_sesion_clave_api_vacia_es_no_configurada(self):
         for linea in ("UAX_API_KEY=", 'UAX_API_KEY=""'):
             (self.repo / "datos" / "sesion.env").write_text(

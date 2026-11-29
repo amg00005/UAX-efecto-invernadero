@@ -4,7 +4,7 @@
 # Los pasos que necesitan sudo preguntan antes [s/N].
 # Variables inyectables (pruebas): SUDO, GIT_CMD, TIMEDATECTL_CMD, SYSTEMCTL_CMD, PINCTRL_CMD,
 # VCGENCMD_CMD, HOSTNAME_CMD, QRENCODE_CMD, SENSORS_SH, EXTERNAL_SH, SHA256_CMD, SESION_ENV,
-# SESION_ENV_EXAMPLE, RUN_DIR, SUPERVISOR_SH, VENV_PY, MODEL_FILE.
+# SESION_ENV_EXAMPLE, RUN_DIR, SUPERVISOR_SH, VENV_PY, MODEL_FILE, NTP_ESPERA_S.
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 
@@ -27,6 +27,7 @@ VENV_PY=${VENV_PY:-$HOME/uax-venv/bin/python}
 MODEL_FILE=${MODEL_FILE:-$project_dir/models/model.tflite}
 MODEL_SHA=1540eb0eaacf03c9d12eafe3f336b4556c78487c80a26cdd37528454964369d9
 PUERTO_PANEL=${PUERTO_PANEL:-8080}
+NTP_ESPERA_S=${NTP_ESPERA_S:-8}
 
 persona=""
 while [ $# -gt 0 ]; do
@@ -86,6 +87,29 @@ if [ ! -f "$SESION_ENV" ]; then
 fi
 chmod 600 "$SESION_ENV"
 
+# Hora a mano: la API (TLS) falla con la hora mal.
+poner_hora_a_mano() {
+    echo "     Con la hora mal la API externa (TLS) falla: certificados 'aún no válidos' o 'caducados'."
+    preguntar "¿Poner la hora a mano?" || return 0
+    hoy=$(date +%Y-%m-%d)
+    printf '     Hora actual (HH:MM): '; hora=""; read -r hora || hora=""
+    case $hora in
+        [0-1][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) ;;
+        *) aviso "Hora no válida ('$hora'): no se cambia nada"; return 0 ;;
+    esac
+    printf '     Fecha de hoy (AAAA-MM-DD, Enter = %s): ' "$hoy"; fecha_man=""; read -r fecha_man || fecha_man=""
+    fecha_man=${fecha_man:-$hoy}
+    case $fecha_man in
+        [0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]) ;;
+        *) aviso "Fecha no válida ('$fecha_man'): no se cambia nada"; return 0 ;;
+    esac
+    if $SUDO $TIMEDATECTL_CMD set-ntp false && $SUDO $TIMEDATECTL_CMD set-time "$fecha_man $hora:00"; then
+        ok "Hora puesta a mano: $fecha_man $hora"
+    else
+        mal "No se pudo poner la hora a mano (sudo timedatectl set-time \"$fecha_man $hora:00\")"
+    fi
+}
+
 # (a) reloj
 titulo "a) Fecha y hora"
 printf '  Ahora: %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
@@ -97,8 +121,22 @@ if tiene "${TIMEDATECTL_CMD%% *}"; then
         mal "Reloj NO sincronizado: los registros saldrían con fecha falsa"
         echo "     Comando: sudo timedatectl set-ntp true"
         if preguntar "¿Ejecutar 'sudo timedatectl set-ntp true' ahora?"; then
-            $SUDO $TIMEDATECTL_CMD set-ntp true && echo "     Hecho. Espera unos segundos y vuelve a lanzar este script." \
-                || aviso "No se pudo activar NTP"
+            if $SUDO $TIMEDATECTL_CMD set-ntp true; then
+                espera=0; sync=no
+                while [ "$espera" -lt "$NTP_ESPERA_S" ]; do
+                    sync=$($TIMEDATECTL_CMD show -p NTPSynchronized --value 2>/dev/null || echo no)
+                    [ "$sync" = yes ] && break
+                    sleep 1; espera=$((espera + 1))
+                done
+                if [ "$sync" = yes ]; then
+                    ok "Reloj sincronizado (NTP)"
+                else
+                    aviso "Sigue sin sincronizar (¿sin Internet?)"
+                    poner_hora_a_mano
+                fi
+            else
+                aviso "No se pudo activar NTP"
+            fi
         fi
     fi
 else
@@ -109,8 +147,10 @@ fi
 titulo "b) Código (git)"
 if tiene "${GIT_CMD%% *}" && $GIT_CMD -C "$project_dir" rev-parse --short HEAD >/dev/null 2>&1; then
     ok "Commit actual: $($GIT_CMD -C "$project_dir" rev-parse --short HEAD)"
-    cambios=$($GIT_CMD -C "$project_dir" status --short 2>/dev/null || true)
-    if [ -n "$cambios" ]; then
+    if ! cambios=$($GIT_CMD -C "$project_dir" status --short 2>&1); then
+        mal "git status falla (¿repositorio roto?): $(printf '%s' "$cambios" | head -n 1)"
+        cambios=""
+    elif [ -n "$cambios" ]; then
         aviso "Hay cambios sin subir/sin guardar (git status --short):"
         printf '%s\n' "$cambios" | head -n 10 | sed 's/^/       /'
     else
@@ -138,6 +178,12 @@ if [ -x "$VENV_PY" ]; then
     fi
 else
     mal "No existe $VENV_PY (venv ~/uax-venv)"
+fi
+uax_python=$(set -a; . "$SESION_ENV" >/dev/null 2>&1; printf '%s' "${UAX_PYTHON:-}")
+if [ -n "$uax_python" ] && [ -x "$uax_python" ] && "$uax_python" -I -c 'import ai_edge_litert' >/dev/null 2>&1; then
+    ok "UAX_PYTHON ($uax_python) importa ai_edge_litert"
+else
+    mal "UAX_PYTHON='${uax_python:-vacío}' no importa ai_edge_litert: pon UAX_PYTHON=$HOME/uax-venv/bin/python en datos/sesion.env (nano datos/sesion.env) y repite los pasos del venv (3.2-3.4)"
 fi
 
 # (d) modelo
@@ -279,6 +325,8 @@ fi
 printf '\nResumen: %s correctos, %s fallos, %s avisos.\n' "$n_ok" "$n_mal" "$n_aviso"
 if [ "$n_mal" -gt 0 ]; then
     echo "Hay fallos: corrígelos antes de mover el robot."
+    echo "No abras la cámara en otra terminal (infer_image, rpicam-hello) mientras corre una misión o P04: rpicam-still falla con 'busy'."
     exit 1
 fi
 echo "Todo listo."
+echo "No abras la cámara en otra terminal (infer_image, rpicam-hello) mientras corre una misión o P04: rpicam-still falla con 'busy'."

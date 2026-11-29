@@ -5,7 +5,8 @@
 # Variables inyectables (pruebas): SUDO, IP_CMD, PING_CMD, INFER_SH, PYTHON_BIN, DATOS_P04, SESION_ENV.
 # AVISO: no la ejecutes por SSH sobre Wi-Fi si la ruta por defecto es la de tu conexión: perderías la sesión
 # hasta que se restaure (se restaura sola al terminar). Mejor desde la pantalla/teclado de la Raspberry.
-# Se añaden antes rutas 10/8, 172.16/12 y 192.168/16 por la pasarela para mantener LAN y campus.
+# Antes de cada caso se comprueba que sigue sin ruta por defecto IPv4/IPv6 y sin ping (NetworkManager puede
+# volver a ponerla); si no se logra, el caso se marca NO_VALIDO. Se añaden antes rutas 10/8, 172.16/12 y 192.168/16 por la pasarela para mantener LAN y campus.
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 SUDO=${SUDO:-sudo}
@@ -53,6 +54,12 @@ if [ ! -s "$ruta_file" ]; then
 fi
 echo "Ruta(s) por defecto guardada(s) en $ruta_file:"
 sed 's/^/  /' "$ruta_file"
+ruta6_file="$DATOS_P04/ruta_default_ipv6.txt"
+$IP_CMD -6 route show default 2>/dev/null | sed 's/ expires [^ ]*//' > "$ruta6_file" || true
+if [ -s "$ruta6_file" ]; then
+    echo "Ruta(s) por defecto IPv6 guardada(s) en $ruta6_file:"
+    sed 's/^/  /' "$ruta6_file"
+fi
 
 printf 'Voy a quitar la ruta por defecto con sudo (se restaura sola al terminar). ¿Seguir? [s/N] '
 resp=""; read -r resp || resp=""
@@ -74,18 +81,76 @@ anadidas="$DATOS_P04/rutas_añadidas.txt"
 
 quitada=0
 activo=1
+
+# Restaura las rutas por defecto guardadas en un fichero (familia -4 o -6).
+restaurar_rutas() {
+    [ -s "$1" ] || return 0
+    fam=""; [ "$2" = -6 ] && fam=-6
+    while IFS= read -r linea; do
+        [ -n "$linea" ] || continue
+        # La línea guardada se pasa en palabras a propósito.
+        # shellcheck disable=SC2086
+        if ! $SUDO $IP_CMD $fam route add $linea; then
+            # Si ya existe (p. ej. la repuso NetworkManager) no es un fallo.
+            actuales=$($IP_CMD $fam route show default 2>/dev/null || true)
+            printf '%s\n' "$actuales" | grep -qxF -- "$linea" \
+                || echo "AVISO: no se pudo restaurar '$linea'. Hazlo a mano: sudo ip $fam route add $linea" >&2
+        fi
+    done < "$1"
+}
+
+# Anota en el fichero las líneas de ruta por defecto (familia $2) que aún no estén guardadas.
+guardar_nuevas() {
+    printf '%s\n' "$3" | while IFS= read -r linea; do
+        [ -n "$linea" ] || continue
+        grep -qxF -- "$linea" "$1" 2>/dev/null || printf '%s\n' "$linea" >> "$1"
+    done
+}
+
+# Borra todas las rutas por defecto de una familia (-4/-6) y anota las que no estuvieran guardadas.
+quitar_defecto() {
+    if [ "$1" = -6 ]; then
+        vistas=$($IP_CMD -6 route show default 2>/dev/null | sed 's/ expires [^ ]*//' || true); guardado=$ruta6_file
+    else
+        vistas=$($IP_CMD route show default 2>/dev/null || true); guardado=$ruta_file
+    fi
+    [ -n "$vistas" ] || return 0
+    guardar_nuevas "$guardado" "$1" "$vistas"
+    printf '%s\n' "$vistas" | while IFS= read -r linea; do
+        [ -n "$linea" ] || continue
+        # shellcheck disable=SC2086
+        if [ "$1" = -6 ]; then $SUDO $IP_CMD -6 route del $linea || echo "AVISO: no se pudo quitar '$linea' (IPv6)." >&2
+        else $SUDO $IP_CMD route del $linea || echo "AVISO: no se pudo quitar '$linea'." >&2; fi
+    done
+}
+
+# Comprueba que no hay ruta por defecto (IPv4/IPv6) ni ping; si NetworkManager la repuso, la vuelve a quitar.
+# Devuelve 0 si la prueba es válida, 1 si aun así hay Internet.
+asegurar_sin_internet() {
+    intento=0
+    while [ "$intento" -lt 3 ]; do
+        v4=$($IP_CMD route show default 2>/dev/null || true)
+        v6=$($IP_CMD -6 route show default 2>/dev/null || true)
+        if [ -z "$v4" ] && [ -z "$v6" ] && ! $PING_CMD -c1 -W2 8.8.8.8 >/dev/null 2>&1; then
+            return 0
+        fi
+        intento=$((intento + 1))
+        [ "$intento" -lt 3 ] || break
+        echo "  ! Vuelve a haber ruta por defecto o ping (¿NetworkManager?): la quito otra vez (intento $intento)." >&2
+        quitar_defecto -4
+        quitar_defecto -6
+        sleep 1
+    done
+    return 1
+}
 restaurar() {
     [ "$activo" -eq 1 ] || return 0
     activo=0
     echo
     echo "Restaurando la red..."
     if [ "$quitada" -eq 1 ]; then
-        while IFS= read -r linea; do
-            [ -n "$linea" ] || continue
-            # La línea guardada se pasa en palabras a propósito.
-            # shellcheck disable=SC2086
-            $SUDO $IP_CMD route add $linea || echo "AVISO: no se pudo restaurar '$linea'. Hazlo a mano: sudo ip route add $linea" >&2
-        done < "$ruta_file"
+        restaurar_rutas "$ruta_file" -4
+        restaurar_rutas "$ruta6_file" -6
     fi
     # Solo se borran las rutas que añadió este script.
     while IFS= read -r red; do
@@ -123,6 +188,7 @@ while IFS= read -r linea; do
     # shellcheck disable=SC2086
     $SUDO $IP_CMD route del $linea || { echo "Error: no se pudo quitar '$linea'." >&2; exit 1; }
 done < "$ruta_file"
+quitar_defecto -6
 
 if [ -n "${SSH_CONNECTION:-}" ]; then
     cliente=${SSH_CONNECTION%% *}
@@ -150,10 +216,17 @@ fi
 
 # caso etiqueta archivo
 casos=""
+invalidos=""
 medir() {
     nombre=$1; etiqueta=$2; mensaje=$3
     printf '\n%s y pulsa Enter... ' "$mensaje"
     read -r _ || true
+    if ! asegurar_sin_internet; then
+        echo "  ✘ $nombre NO_VALIDO: sigue habiendo Internet (ruta por defecto o ping 8.8.8.8) aunque se quitó de nuevo; no se hace la inferencia." >&2
+        casos="$casos $nombre=NO_VALIDO"
+        invalidos="$invalidos $nombre"
+        return 0
+    fi
     salida="$DATOS_P04/${nombre}_${etiqueta}_${fecha}.json"
     if sh "$INFER_SH" --capturar --repeticiones 20 --calentamiento 3 --json > "$salida"; then
         echo "  ✔ $salida"
@@ -173,6 +246,9 @@ import json, sys
 filas = ["| caso | decisión | clase | confianza | latencia mediana ms | latencia p95 ms |", "|---|---|---|---|---|---|"]
 for par in sys.argv[1:]:
     caso, _, ruta = par.partition("=")
+    if ruta == "NO_VALIDO":
+        filas.append("| %s | NO_VALIDO (había Internet) | - | - | - | - |" % caso)
+        continue
     try:
         with open(ruta, encoding="utf-8") as fh:
             res = json.load(fh)
@@ -193,5 +269,9 @@ echo "$tabla"
     printf '\n## P04 sin Internet - %s - %s\n\n' "$fecha" "$persona"
     printf -- '- ping 8.8.8.8 sin ruta: %s\n- LAN: %s\n\n' "$estado_ping" "$estado_lan"
     printf '%s\n' "$tabla"
+    if [ -n "$invalidos" ]; then
+        printf '\nATENCIÓN: caso(s) NO_VALIDO:%s. Había Internet (ruta por defecto repuesta, p. ej. por NetworkManager, o ping 8.8.8.8 respondía): la prueba sin Internet NO vale para ese caso; repítela.\n' "$invalidos"
+    fi
 } >> "$resumen"
+[ -z "$invalidos" ] || echo "ATENCIÓN: caso(s) NO_VALIDO:$invalidos (había Internet); repite la prueba."
 echo "Resumen añadido a $resumen"

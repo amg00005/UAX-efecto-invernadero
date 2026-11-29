@@ -51,6 +51,7 @@ from robotica.telemetry import ApiReportState, LocalDecision, build_telemetry
 START_TTL = timedelta(seconds=5)
 STOP_ATTEMPTS = 3
 MAX_DISTANCE_AGE = timedelta(milliseconds=500)
+SENSOR_WARN_INTERVAL_S = 5.0  # repetición máxima del aviso de ultrasonido sin lectura
 API_JOIN_MARGIN_S = 2.0
 API_JOIN_MAX_S = 35.0
 API_JOIN_POLL_S = 0.2
@@ -226,6 +227,8 @@ class MissionRunner:
         self._battery_at: float | None = None
         self._battery_v: float | None = None
         self._battery_low = False
+        self._sensor_warning: str | None = None
+        self._sensor_warned_at: float | None = None
         # Un INICIO anterior a este instante es viejo (ronda 1: anterior al arranque).
         self._ready_since = monotonic()
         self._confirm_lock = threading.Lock()
@@ -632,16 +635,37 @@ class MissionRunner:
         try:
             observation = self._hooks.read_distance()
         except Exception as error:
-            self._hooks.log(f"lectura del ultrasonido fallida: {type(error).__name__}")
+            self._sensor_unavailable(f"fallo {type(error).__name__}: {str(error)[:60]}")
             return None
         self._live.observation = observation
         if observation.quality is ObservationQuality.VALID and observation.value is not None:
             self._live.last_valid_observation = observation
         if observation.quality is not ObservationQuality.VALID or observation.value is None:
+            self._sensor_unavailable(f"calidad {observation.quality.value}")
             return None
         if not observation.is_fresh(max_age=MAX_DISTANCE_AGE, now=self._wall_clock()):
+            self._sensor_unavailable("lectura caducada")
             return None
+        self._sensor_recovered()
         return float(observation.value)
+
+    def _sensor_unavailable(self, reason: str) -> None:
+        """Avisa de «sin lectura válida» al empezar y como mucho cada SENSOR_WARN_INTERVAL_S."""
+        text = (
+            f"ULTRASONIDO SIN LECTURA VÁLIDA ({reason}): ¿cableado D2:D3? "
+            "¿nada delante a menos de 4 m? El robot espera parado"
+        )
+        self._sensor_warning = text
+        now = self._monotonic()
+        if self._sensor_warned_at is None or now - self._sensor_warned_at >= SENSOR_WARN_INTERVAL_S:
+            self._sensor_warned_at = now
+            self._hooks.log(text)
+
+    def _sensor_recovered(self) -> None:
+        if self._sensor_warned_at is not None:
+            self._hooks.log("ultrasonido OK")
+        self._sensor_warning = None
+        self._sensor_warned_at = None
 
     # --- cierre e inspección -----------------------------------------------
     def _finish(self, outcome: str) -> str:
@@ -956,6 +980,8 @@ class MissionRunner:
             "phase_label": self._phase_label(status),
             "battery_v": battery_v,
             "battery_low": battery_low,
+            "sensor_warning": self._sensor_warning,
+            "telemetry_ok": getattr(self._recorder, "ok", True) is not False,
         }
         data.update(self._distance_fields(status, now))
         return data

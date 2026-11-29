@@ -69,7 +69,11 @@ class ResumenEnsayosTests(unittest.TestCase):
 
     def test_log_sin_json_da_sin_resumen(self):
         ruta = self.log("c.log", ["Traceback...", "{no es json", '{"tool": "otra"}'])
-        self.assertEqual(self.anotar(ruta), 1)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(self.anotar(ruta), 1)
+        self.assertIn("no dejó resumen", err.getvalue())
+        self.assertIn(str(ruta), err.getvalue())
         fila = self.filas()[0]
         self.assertEqual(fila["outcome"], "SIN_RESUMEN")
         self.assertEqual(fila["elapsed_s"], "")

@@ -266,6 +266,11 @@ class TelemetryRecorder:
         self._ended_at: float | None = None
         self._full = False
 
+    @property
+    def ok(self) -> bool:
+        """False cuando la escritura falló y el registro se desactivó."""
+        return not self._failed
+
     # --- ciclo de vida (lo llama la misión; nunca espera a disco) ---
     def start_round(self, number: int) -> None:
         with self._lock:
@@ -351,7 +356,8 @@ class TelemetryRecorder:
     def _fail(self, error: Exception) -> None:
         if not self._failed:
             self._failed = True
-            self._log(f"registro de telemetría desactivado: {type(error).__name__}")
+            reason = f"{type(error).__name__}: {' '.join(str(error).split())[:60]}".rstrip(": ")
+            self._log(f"AVISO: la telemetría ha dejado de guardarse ({reason}); la misión sigue")
 
     def _close_file(self) -> None:
         """Con ``_lock``: encola el resumen y deja el registro en reposo."""

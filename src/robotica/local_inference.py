@@ -13,6 +13,7 @@ motivo y el robot debe permanecer detenido. Funciona sin Internet.
 
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -71,7 +72,8 @@ class LocalInferenceResult:
 
     @property
     def description(self) -> str:
-        return REASON_DESCRIPTIONS.get(self.reason, self.reason)
+        return REASON_DESCRIPTIONS.get(self.reason) or REASON_DESCRIPTIONS.get(
+            self.reason.split(":", 1)[0], self.reason)
 
     def to_dict(self) -> dict:
         return {
@@ -209,6 +211,20 @@ def load_classifier(
         return cached
 
 
+_logged_model_errors: set[str] = set()
+
+
+def _model_error_reason(error: BaseException) -> str:
+    """``MODEL_ERROR:<Tipo>: <mensaje ≤80>``; el detalle se registra una sola vez por causa."""
+    detail = f"{type(error).__name__}: {' '.join(str(error).split())[:80]}".rstrip(": ")
+    with _cache_lock:
+        first = detail not in _logged_model_errors
+        _logged_model_errors.add(detail)
+    if first:
+        logging.getLogger(__name__).warning("modelo local no utilizable: %s", detail)
+    return f"{REASON_MODEL_ERROR}:{detail}"
+
+
 def classify_photo(
     model_dir: str | Path,
     image_path: str | Path,
@@ -222,10 +238,10 @@ def classify_photo(
         classifier = load_classifier(model_dir, classifier_factory=classifier_factory)
     except ModelLabelsError:
         return failure_result(REASON_LABELS_INVALID)
-    except ModelDependencyError:
-        return failure_result(REASON_MODEL_ERROR)
+    except ModelDependencyError as error:
+        return failure_result(_model_error_reason(error))
     except ModelUnavailableError:
         return failure_result(REASON_MODEL_MISSING)
-    except Exception:
-        return failure_result(REASON_MODEL_ERROR)
+    except Exception as error:
+        return failure_result(_model_error_reason(error))
     return run_local_inference(classifier, image_path, min_confidence=min_confidence, timeout_s=timeout_s)

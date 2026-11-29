@@ -1478,5 +1478,51 @@ class TelemetryRecorderTests(unittest.TestCase):
         self.assertLessEqual(samples, 300)  # las muestras respetan max_bytes sea cual sea su tamaño
 
 
+class SensorWarningTests(unittest.TestCase):
+    def _run(self, distances, *, until=12.0):
+        world = World(distances)
+        runner = build(world, drive_s=30.0)
+        start_at(world, 0.2)
+        world.exit_at = until
+        runner.run()
+        return world, runner
+
+    def test_missing_reading_warns_once_then_every_5_s_and_recovers(self):
+        world, runner = self._run(lambda t: None if 1.0 <= t < 12.0 else 150.0, until=14.0)
+        warnings = [line for line in runner.logs if line.startswith("ULTRASONIDO SIN LECTURA VÁLIDA")]
+        self.assertIn("(calidad INVALID)", warnings[0])
+        self.assertIn("¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado", warnings[0])
+        self.assertTrue(2 <= len(warnings) <= 3, warnings)  # ~11 s sin lectura: 1 + una cada 5 s
+        self.assertEqual(runner.logs.count("ultrasonido OK"), 1)
+        self.assertIsNone(world.bus.latest()["sensor_warning"])
+
+    def test_snapshot_shows_sensor_warning_while_it_lasts(self):
+        world, runner = self._run(lambda t: None if t >= 1.0 else 150.0, until=3.0)
+        self.assertIn("ULTRASONIDO SIN LECTURA VÁLIDA", world.bus.latest()["sensor_warning"])
+
+    def test_exception_does_not_flood_the_log(self):
+        world = World()
+        runner = build(world, drive_s=3.0)
+
+        def boom():
+            raise OSError("i2c caído")
+
+        runner._hooks.read_distance = boom
+        start_at(world, 0.2)
+        world.exit_at = 4.0
+        runner.run()
+        warnings = [line for line in runner.logs if "ULTRASONIDO SIN LECTURA" in line]
+        self.assertIn("OSError: i2c caído", warnings[0])
+        self.assertLessEqual(len(warnings), 2)
+        self.assertEqual(world.bus.latest()["telemetry_ok"], True)
+
+    def test_telemetry_ok_false_when_recorder_failed(self):
+        world = World()
+        runner = build(world)
+        runner._recorder = SimpleNamespace(ok=False, start_round=lambda n: None, end_round=lambda: None)
+        runner._publish()
+        self.assertFalse(world.bus.latest()["telemetry_ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -83,9 +83,30 @@ if [ -z "${UAX_PANEL_TOKEN:-}" ]; then
     echo "Error: UAX_PANEL_TOKEN vacío en $SESION_ENV. Ejecuta: sh scripts/preparar_sesion.sh" >&2
     exit 1
 fi
-if [ "$api" -eq 1 ] && [ -z "${UAX_API_KEY:-}" ]; then
-    echo "Error: --api necesita UAX_API_KEY en datos/sesion.env (edítalo con: nano datos/sesion.env)." >&2
-    exit 1
+# La IA local solo funciona con el python del venv: se exporta para la misión y sus hijos.
+if [ -n "${UAX_PYTHON:-}" ]; then
+    export UAX_PYTHON
+else
+    echo "AVISO: UAX_PYTHON vacío en $SESION_ENV: la IA local no funcionará (pon UAX_PYTHON=~/uax-venv/bin/python)." >&2
+fi
+if [ "$simulado" -ne 1 ] && [ -z "${BOTON_ARGS:-}" ]; then
+    echo "AVISO: BOTÓN USR DESACTIVADO (BOTON_ARGS vacío en datos/sesion.env): sin parada por botón." >&2
+fi
+if [ "$api" -eq 1 ]; then
+    faltan=""
+    for var in UAX_API_PROVIDER UAX_API_MODEL UAX_API_KEY; do
+        eval "valor=\${$var:-}"
+        [ -n "$valor" ] || faltan="$faltan $var"
+    done
+    if [ -n "$faltan" ]; then
+        echo "Error: --api necesita en $SESION_ENV estas variables, que están vacías o sin definir:$faltan" >&2
+        echo "Ponlas con: nano datos/sesion.env (quita el # de las líneas UAX_API_*, rellénalas, guarda con Ctrl+O y sal con Ctrl+X)." >&2
+        echo "Ejemplo: UAX_API_PROVIDER=openai, UAX_API_MODEL=gemini-3.5-flash-lite, UAX_API_KEY=<tu clave>." >&2
+        exit 1
+    fi
+    if [ "${UAX_API_PROVIDER}" = openai ] && [ -z "${UAX_API_URL:-}" ]; then
+        echo "AVISO: UAX_API_URL vacío con UAX_API_PROVIDER=openai: se usará la URL de OpenAI. Para Gemini pon UAX_API_URL=https://generativelanguage.googleapis.com/v1beta/openai" >&2
+    fi
 fi
 
 if [ "$sin_supervisor" -eq 1 ]; then
@@ -113,6 +134,11 @@ if [ -n "$rondas" ] && [ "$rondas" -gt 1 ]; then
 fi
 printf 'Escribe s para confirmar y lanzar la misión (cualquier otra cosa aborta): '
 resp=""
+if ! ( : < "$ENTRADA_CONFIRMACION" ) 2>/dev/null; then
+    echo >&2
+    echo "Abortado: no hay terminal interactiva ($ENTRADA_CONFIRMACION no se puede leer): ejecuta por SSH en una terminal normal. No se ha lanzado nada." >&2
+    exit 2
+fi
 { read -r resp; } 2>/dev/null < "$ENTRADA_CONFIRMACION" || resp=""
 if [ "$resp" != s ]; then
     echo >&2
@@ -173,6 +199,26 @@ if [ "$interrumpido" -eq 1 ]; then
 else
     echo "La misión terminó con código $codigo."
 fi
+
+diagnosticar_log() {
+    if ! grep -q '"tool": *"mission"' "$log" 2>/dev/null; then
+        echo "La misión no dejó resumen: revisa el log $log (últimas 15 líneas:)" >&2
+        tail -n 15 "$log" >&2 || true
+    fi
+    if grep -q 'RONDAS_REQUIRE_KEYBOARD' "$log" 2>/dev/null; then
+        echo "EXPLICACIÓN: con varias rondas la misión necesita leer R del teclado. Ejecuta el ensayo por SSH en una terminal normal, no con pipe ni redirección de entrada." >&2
+    fi
+    if grep -q 'Address already in use\|PANEL_PORT_IN_USE' "$log" 2>/dev/null; then
+        echo "EXPLICACIÓN: el puerto del panel ($PUERTO_PANEL) está ocupado por otra misión. Ejecuta: pkill -f mission_cli (o espera unos segundos) y repite." >&2
+    fi
+    if grep -q 'LOCAL_MODEL_NOT_LOADABLE' "$log" 2>/dev/null; then
+        echo "EXPLICACIÓN: no se pudo cargar el modelo local. Repite los pasos 3.2-3.4 de la guía (venv y modelo) y comprueba UAX_PYTHON en datos/sesion.env." >&2
+    fi
+    if grep -q 'SUPERVISOR_NOT_READY' "$log" 2>/dev/null; then
+        echo "EXPLICACIÓN: el supervisor no está listo. Ejecuta sh scripts/preparar_sesion.sh y rearma si hay stop.latch." >&2
+    fi
+}
+diagnosticar_log
 
 if "$PYTHON_BIN" "$RESUMEN_PY" anotar --log "$log" --ensayo "$ensayo" --tipo "$tipo" \
     --persona="$persona" --notas="$notas"; then

@@ -175,5 +175,24 @@ class TelemetryRecorderIoTests(unittest.TestCase):
         self.assertIn('"resumen"', text.splitlines()[-1])
 
 
+class TelemetryFailureWarningTests(unittest.TestCase):
+    def test_write_failure_warns_visibly_and_reports_not_ok(self):
+        logs = []
+        with tempfile.TemporaryDirectory() as tmp:
+            blocker = Path(tmp) / "ocupado"
+            blocker.write_text("x")  # un archivo donde debería haber carpeta: mkdir falla
+            recorder = TelemetryRecorder(blocker / "sub", lambda: {"a": 1}, interval_s=0.02, log=logs.append)
+            self.assertTrue(recorder.ok)
+            recorder.start_round(1)
+            deadline = time.monotonic() + 3
+            while recorder.ok and time.monotonic() < deadline:
+                time.sleep(0.02)
+            recorder.close()
+        self.assertFalse(recorder.ok)
+        warnings = [line for line in logs if line.startswith("AVISO: la telemetría ha dejado de guardarse (")]
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].endswith("); la misión sigue"))
+
+
 if __name__ == "__main__":
     unittest.main()

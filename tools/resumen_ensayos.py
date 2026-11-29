@@ -122,6 +122,8 @@ def anotar(archivo: Path, log: Path, ensayo: str, tipo: str, persona: str, notas
     if not log.is_file():
         raise ErrorEnsayo(f"No existe el log {log}.")
     rondas = leer_rondas(log)
+    if not rondas:
+        print(f"AVISO: la misión no dejó resumen (SIN_RESUMEN): revisa el log {log}", file=sys.stderr)
     filas = [fila_de_ronda(d, base, i) for i, d in enumerate(rondas, 1)] or [
         fila_de_ronda({"outcome": OUTCOME_SIN_RESUMEN}, base, 1)
     ]

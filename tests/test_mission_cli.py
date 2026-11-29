@@ -7,7 +7,7 @@ import socket
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -656,6 +656,91 @@ class SimulationGuardTests(unittest.TestCase):
         self.assertEqual(mission_cli._simulation_guard(args), "SIMULATION_CANNOT_USE_HAT_BUTTON")
         args = parser.parse_args(["--simulado"])
         self.assertIsNone(mission_cli._simulation_guard(args))
+
+
+class SilentFailureMessagesTests(unittest.TestCase):
+    def run_err(self, argv, **patches):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code, out = run_main(argv)
+        return code, out, err.getvalue()
+
+    def test_rondas_keyboard_abort_explains_in_stderr(self):
+        code, out, err = self.run_err([*CONFIRMED, "--rondas", "2", "--sin-parada-teclado"])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "RONDAS_REQUIRE_KEYBOARD"))
+        self.assertIn("hace falta el teclado", err)
+
+    def test_inactive_keyboard_prints_visible_warning_and_rondas_explanation(self):
+        class Panel:
+            address = ("0.0.0.0", 1)
+
+            def start(self):
+                raise AssertionError("no debe arrancar")
+
+            def stop(self):
+                pass
+
+        with patch.object(mission_cli, "_build_hooks", return_value=(object(), lambda: None)),                 patch.object(mission_cli, "MissionRunner", lambda **kw: object()),                 patch.object(mission_cli, "start_stop_sources", return_value=[]),                 patch("robotica.web_panel.build_panel", return_value=Panel()):
+            code, out, err = self.run_err([*CONFIRMED, "--rondas", "2"])
+        self.assertEqual(code, 2)
+        self.assertIn("TECLADO NO ACTIVO: ESPACIO/P/S, R y A no funcionan. Ejecuta la misión desde una "
+                      "terminal SSH normal (no con nohup, cron ni tuberías de entrada)", err)
+        self.assertIn("hace falta el teclado", err)
+
+    def test_port_in_use_exits_2_without_traceback(self):
+        with socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen(1)
+            port = busy.getsockname()[1]
+            with patch.object(mission_cli, "_build_hooks", return_value=(object(), lambda: None)):
+                code, out, err = self.run_err([*CONFIRMED, "--panel-host", "127.0.0.1",
+                                               "--panel-puerto", str(port), "--sin-parada-teclado",
+                                               "--sin-supervisor-autorizado-por", "Profe"])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "PANEL_PORT_IN_USE"))
+        self.assertIn(f"PUERTO {port} OCUPADO: otra misión sigue abierta (pkill -f mission_cli) "
+                      "o usa --panel-puerto", err)
+
+    def test_api_config_missing_names_the_variables_without_key(self):
+        env = {"UAX_API_KEY": "clave-secreta-123"}
+        with patch.dict(os.environ, env, clear=False):
+            for name in ("UAX_API_PROVIDER", "UAX_API_MODEL"):
+                os.environ.pop(name, None)
+            err = io.StringIO()
+            with redirect_stderr(err):
+                reason = mission_cli._check_api_config()
+        self.assertEqual(reason, "API_CONFIG_INVALID")
+        self.assertIn("UAX_API_PROVIDER", err.getvalue())
+        self.assertNotIn("clave-secreta-123", err.getvalue())
+
+    def test_api_not_configured_lists_all_missing(self):
+        with patch.dict(os.environ, {}, clear=False):
+            for name in ("UAX_API_PROVIDER", "UAX_API_MODEL", "UAX_API_KEY"):
+                os.environ.pop(name, None)
+            err = io.StringIO()
+            with redirect_stderr(err):
+                reason = mission_cli._check_api_config()
+        self.assertEqual(reason, "API_NOT_CONFIGURED")
+        self.assertIn("--api-externa necesita UAX_API_PROVIDER, UAX_API_MODEL y UAX_API_KEY "
+                      "(falta: UAX_API_PROVIDER, UAX_API_MODEL, UAX_API_KEY)", err.getvalue())
+
+    def test_model_not_loadable_reason_and_hint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            err = io.StringIO()
+            with redirect_stderr(err):
+                reason = mission_cli._check_model(Path(tmp))
+        self.assertTrue(reason.startswith("LOCAL_MODEL_NOT_LOADABLE:ModelUnavailableError: "), reason)
+        self.assertIn("Modelo no cargable: ModelUnavailableError", err.getvalue())
+        self.assertIn("UAX_PYTHON=~/uax-venv/bin/python", err.getvalue())
+
+    def test_photo_capturer_raises_with_cause_so_inspection_records_it(self):
+        from robotica.dataset_capture import CaptureError
+
+        with tempfile.TemporaryDirectory() as tmp,                 patch("robotica.dataset_capture.capture_jpeg", side_effect=CaptureError("Pipeline handler in use")):
+            capture = mission_cli._photo_capturer(Path(tmp))
+            err = io.StringIO()
+            with redirect_stderr(err), self.assertRaises(CaptureError):
+                capture()
+        self.assertIn("captura fallida: CaptureError: Pipeline handler in use", err.getvalue())
 
 
 if __name__ == "__main__":

@@ -306,7 +306,10 @@ class HatButtonStopSource:
 
     def _disable(self, detail: str, *, stop_reason: str | None = None) -> None:
         self._active = False
-        self._log(f"botón HAT desactivado ({detail})")
+        lost = " (HAT_BUTTON_LOST)" if stop_reason == "HAT_BUTTON_LOST" else ""
+        self._log(f"botón HAT desactivado ({detail}){lost}")
+        self._log("AVISO: el botón USR de la HAT NO para el robot ahora. "
+                  f"Solución: ejecuta `sudo pinctrl set {HAT_USR_PIN} ip pu` y relanza la misión")
         if stop_reason is None and self._fail_closed:
             stop_reason = "HAT_BUTTON_UNREADABLE"
         if stop_reason is not None:

@@ -274,6 +274,23 @@ class HatButtonStopSourceTests(unittest.TestCase):
         self.assertFalse(self.arbiter())
         self.assertTrue(any("desactivado" in line for line in self.logs))
 
+    def test_start_failure_prints_visible_fix(self) -> None:
+        source = self.make([FileNotFoundError("pinctrl")])
+        self.assertFalse(source.start())
+        self.assertTrue(any("sudo pinctrl set 25 ip pu" in line for line in self.logs))
+
+    def test_lost_button_prints_visible_fix(self) -> None:
+        source = self.make([])
+
+        def boom() -> str:
+            raise RuntimeError("fallo")
+
+        source._reader = boom
+        for _ in range(5):
+            source.poll_once()
+        self.assertTrue(any("HAT_BUTTON_LOST" in line for line in self.logs))
+        self.assertTrue(any("sudo pinctrl set 25 ip pu" in line for line in self.logs))
+
     def test_fail_closed_requests_stop_when_unreadable(self) -> None:
         source = self.make([RuntimeError("x")], fail_closed=True)
         self.assertFalse(source.start())

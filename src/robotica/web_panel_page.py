@@ -36,7 +36,7 @@ h1{font-size:20px;margin:4px 0 8px}
 #revisada{display:block;width:100%;min-height:64px;margin-top:8px;font-size:20px;font-weight:bold;background:#a00;color:#fff;border:3px solid #fff;border-radius:8px}
 #lista_ev{margin:0;padding-left:20px}
 #frec.ok{color:#0f0}#frec.mal{color:#f66}
-#bateria_baja{color:#fc0;font-weight:bold}
+#bateria_baja,#avisos{color:#fc0;font-weight:bold}
 #sim{border:4px dashed #fc0;background:#850;color:#fff;padding:8px;font-size:22px;font-weight:bold;text-align:center;border-radius:8px;margin:8px 0}
 #msg{min-height:1.4em;font-size:16px;color:#ff0}
 </style>
@@ -56,7 +56,7 @@ h1{font-size:20px;margin:4px 0 8px}
 <div class="caja" id="c_dist"><h2>Distancia</h2><div class="valor" id="dist">-</div><div class="peq" id="dist_det"></div></div>
 <div class="caja"><h2>Decisi&oacute;n local</h2><div class="valor" id="dec">-</div><div class="peq" id="dec_det"></div></div>
 <div class="caja" id="c_api"><h2>API externa</h2><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
-<div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="frec">Frecuencia: esperando datos...</div></div>
+<div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="frec">Frecuencia: esperando datos...</div></div>
 <div class="caja"><h2>Historial de eventos</h2><ol id="lista_ev"></ol><div class="peq" id="ev_txt">Sin eventos</div></div>
 <div class="caja"><h2>&Uacute;ltima inspecci&oacute;n</h2><img id="foto" alt="Foto de la &uacute;ltima inspecci&oacute;n" hidden><div class="peq" id="foto_txt">Sin foto</div><div class="peq" id="foto_hora"></div></div>
 <div class="caja"><h2>Incidencias</h2><ol id="lista_inc"></ol><div class="peq" id="inc_txt">Sin incidencias</div></div>
@@ -184,6 +184,10 @@ function renderBattery(s) {
   var v = (typeof s.battery_v === "number") ? s.battery_v : null;
   put("bateria", v !== null ? "Bater\\u00eda " + v.toFixed(2).replace(".", ",") + " V" : "");
   put("bateria_baja", v !== null && s.battery_low === true ? "BATER\\u00cdA BAJA" : "");
+  var avisos = [];
+  if (typeof s.sensor_warning === "string" && s.sensor_warning) { avisos.push(s.sensor_warning); }
+  if (s.telemetry_ok === false) { avisos.push("AVISO: la telemetr\\u00eda ha dejado de guardarse; la misi\\u00f3n sigue"); }
+  put("avisos", avisos.join(" | "));
 }
 
 function renderFreq() {

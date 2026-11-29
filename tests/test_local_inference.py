@@ -193,7 +193,23 @@ class ClassifyPhotoTests(unittest.TestCase):
 
         self.assertEqual(li.classify_photo(self.dir, self.image, classifier_factory=labels_bad).reason,
                          "LABELS_INVALID")
-        self.assertEqual(li.classify_photo(self.dir, self.image, classifier_factory=boom).reason, "MODEL_ERROR")
+        self.assertEqual(li.classify_photo(self.dir, self.image, classifier_factory=boom).reason,
+                         "MODEL_ERROR:RuntimeError: x")
+
+    def test_model_error_reason_is_truncated_and_logged_once(self):
+        (self.dir / "model.tflite").write_bytes(b"x")
+        (self.dir / "labels.txt").write_text("ok\nincidencia\n")
+        li._logged_model_errors.clear()
+
+        def boom(m, l):
+            raise RuntimeError("y" * 300)
+
+        with self.assertLogs("robotica.local_inference", level="WARNING") as captured:
+            first = li.classify_photo(self.dir, self.image, classifier_factory=boom)
+            li.classify_photo(self.dir, self.image, classifier_factory=boom)
+        self.assertEqual(first.reason, "MODEL_ERROR:RuntimeError: " + "y" * 80)
+        self.assertEqual(first.description, "sin decisión: error del modelo")
+        self.assertEqual(len(captured.records), 1)
 
 
 if __name__ == "__main__":

@@ -52,6 +52,7 @@ MIN_VALID_PHOTOS = 2
 DEFAULT_PAUSE_S = 0.3
 MAX_PAUSE_S = 5.0
 DEFAULT_MIN_CONFIDENCE = 0.7
+MAX_CAUSE_CHARS = 80
 
 _LEGACY_OK = "ok"
 _CLASSIFIER_FAILURE_REASONS = frozenset({
@@ -157,7 +158,7 @@ def _vote_from_result(index: int, path: str, result: object, min_confidence: flo
         return PhotoVote(index, kind, cat, conf, reason, path, latency, can_ok, sha)
 
     if decision not in (DECISION_OK, DECISION_INCIDENCIA) or confidence is None \
-            or not 0.0 <= confidence <= 1.0 or reason in _CLASSIFIER_FAILURE_REASONS:
+            or not 0.0 <= confidence <= 1.0 or reason.split(":", 1)[0] in _CLASSIFIER_FAILURE_REASONS:
         return vote(KIND_ERROR, None, 0.0)
     if category is not None and category not in WASTE_CLASSES:
         return vote(KIND_ERROR, None, 0.0)
@@ -177,7 +178,7 @@ def _take_photo(index: int, capture: Callable[[], Any], classify: Callable[[Any]
     try:
         photo = capture()
     except Exception as error:
-        return _failed_vote(index, KIND_CAPTURE_FAILED, f"CAPTURE_ERROR:{type(error).__name__}", None)
+        return _failed_vote(index, KIND_CAPTURE_FAILED, f"CAPTURE_ERROR:{_cause(error)}", None)
     if photo is None:
         return _failed_vote(index, KIND_CAPTURE_FAILED, REASON_CAPTURE_FAILED, None)
     path = str(photo)
@@ -186,6 +187,12 @@ def _take_photo(index: int, capture: Callable[[], Any], classify: Callable[[Any]
     except Exception as error:
         return _failed_vote(index, KIND_ERROR, f"MODEL_ERROR:{type(error).__name__}", path)
     return _vote_from_result(index, path, result, min_confidence)
+
+
+def _cause(error: BaseException) -> str:
+    """«Tipo: mensaje» con el mensaje acortado (sin saltos de línea) para el motivo."""
+    message = " ".join(str(error).split())[:MAX_CAUSE_CHARS]
+    return f"{type(error).__name__}: {message}" if message else type(error).__name__
 
 
 # --- votación -------------------------------------------------------------------
@@ -236,7 +243,8 @@ def _aggregate(votes: tuple[PhotoVote, ...], required_valid: int) -> tuple[str, 
     elif any(v.kind == KIND_UNCERTAIN for v in valid):
         reason, category, confidence = REASON_UNCERTAIN, None, _mean([v.confidence for v in valid])
     elif any(v.kind == KIND_CAPTURE_FAILED for v in votes):
-        reason, category, confidence = REASON_CAPTURE_FAILED, None, _mean([v.confidence for v in valid])
+        failed = next(v for v in votes if v.kind == KIND_CAPTURE_FAILED)
+        reason, category, confidence = failed.reason, None, _mean([v.confidence for v in valid])
     elif any(v.kind == KIND_ERROR for v in votes):
         reason, category, confidence = REASON_MODEL_ERROR, None, _mean([v.confidence for v in valid])
     elif not all(v.can_report_ok for v in cleans):

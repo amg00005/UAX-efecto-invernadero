@@ -140,6 +140,26 @@ class StationInspectionTests(unittest.TestCase):
         self.assertEqual("INCIDENCIA", result.decision)
         self.assertTrue(result.votes[0].reason.startswith("CAPTURE_ERROR:OSError"))
 
+    def test_capture_error_includes_shortened_cause(self):
+        def boom():
+            raise RuntimeError("Pipeline handler in use\n" + "x" * 200)
+        result = self.rig([]).run(capture=boom)
+        reason = result.votes[0].reason
+        self.assertTrue(reason.startswith("CAPTURE_ERROR:RuntimeError: Pipeline handler in use x"))
+        self.assertLessEqual(len(reason) - len("CAPTURE_ERROR:RuntimeError: "), 80)
+
+    def test_capture_error_cause_reaches_final_reason_when_photos_suffice(self):
+        calls = {"n": 0}
+        rig = self.rig([clean(), clean()])
+
+        def flaky():
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise OSError("camara ocupada")
+            return rig.capture()
+        result = rig.run(capture=flaky)
+        self.assertEqual("CAPTURE_ERROR:OSError: camara ocupada", result.reason)
+
     def test_classifier_exception_is_model_error(self):
         result = self.rig([clean(), RuntimeError("x"), clean()]).run()
         self.assertEqual(("INCIDENCIA", "MODEL_ERROR"), (result.decision, result.reason))
