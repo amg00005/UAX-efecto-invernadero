@@ -305,6 +305,25 @@ class GrayscaleTests(unittest.TestCase):
         last = drive_with_policy(world, clock, policy, 60.0, gray=True)
         self.assertEqual(last.state, MotionState.STATION, last)
 
+    def test_start_offset_and_noise_options_default_to_the_previous_behaviour(self):
+        world, _ = make_world()
+        self.assertEqual((world._rear_y, world._theta), (0.0, 0.0))
+        self.assertEqual(SimConfig().adc_noise_std, 25.0)
+
+    def test_start_offset_moves_the_robot_and_zero_noise_is_noiseless(self):
+        world, _ = make_world(start_lateral_cm=1.0, start_heading_deg=3.0, adc_noise_std=0.0)
+        self.assertAlmostEqual(world._rear_y, 1.0)
+        self.assertAlmostEqual(world.heading_deg, 3.0)
+        world.reset()
+        self.assertAlmostEqual(world._rear_y, 1.0)
+        self.assertEqual(world.read_grayscale(), world.read_grayscale())
+
+    def test_invalid_start_and_noise_options_are_rejected(self):
+        for kwargs in ({"start_lateral_cm": 25.0}, {"start_heading_deg": 60.0}, {"adc_noise_std": -1.0},
+                       {"start_lateral_cm": float("nan")}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                SimConfig(**kwargs)
+
     def test_track_distance_is_zero_on_the_line_and_grows_off_it(self):
         track = Track()
         self.assertAlmostEqual(track.distance(30.0, 0.0), 0.0)

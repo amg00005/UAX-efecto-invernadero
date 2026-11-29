@@ -17,6 +17,21 @@ en ese ciclo. El tiempo sin ver la línea lo cuenta esta clase aparte, y solo se
 reinicia cuando la línea se vuelve a ver de verdad: ni las lecturas inválidas ni las
 esperas por obstáculo lo ponen a cero, así que parpadeos del sensor fuera de la línea
 no pueden alargar el avance a ciegas más allá de ``max_lost_s``. Sin marcha atrás. Es lógica pura: no lee sensores ni mueve motores.
+
+Recuperación de línea (OPCIONAL, ``recover_line_s`` > 0; desactivada por defecto): al
+agotarse ``max_lost_s`` sin ver la línea, en vez de bloquear avanza a velocidad mínima
+girando hacia el último lado en que se vio la línea, como máximo ``recover_line_s``
+(<= 3 s) y SOLO con ultrasonido válido y libre (más allá de ``avoid_cm``); si no, para
+ese ciclo. El obstáculo sigue teniendo prioridad y el tiempo de espera cuenta. Si no la
+recupera a tiempo (o no se sabe a qué lado giró) -> BLOQUEO enclavado como sin recuperación.
+Nunca marcha atrás. Al volver a verla, el seguimiento normal continúa (como mucho
+``MAX_RECOVERIES`` veces por recorrido).
+
+Durante la recuperación la línea solo se da por recuperada tras ``RECOVERY_CONFIRM_S``
+(0,2 s) CONTINUOS en seguimiento: una marca falsa de un ciclo no la termina ni reinicia
+su tiempo. Además, el tiempo ACUMULADO sin línea real por recorrido (pérdidas + recuperaciones,
+sin contar esperas por obstáculo) no puede superar ``blind_budget_s`` (4 s por defecto, solo
+por constructor): al superarlo, BLOQUEO enclavado ``LINE_BLIND_BUDGET_EXHAUSTED``.
 """
 
 from __future__ import annotations
@@ -30,13 +45,26 @@ from robotica.line_follow import LineFollowPolicy, LineState
 
 GrayReadings = tuple[float | None, float | None, float | None]
 
+MAX_RECOVER_LINE_S = 3.0
+MAX_RECOVERIES = 3  # recuperaciones por recorrido: evita un bucle perder/recuperar sin fin
+RECOVERY_CONFIRM_S = 0.2  # seguimiento continuo exigido para dar por recuperada la línea
+MAX_BLIND_S = 4.0  # tope acumulado por recorrido de tiempo sin línea real (con recuperación activa)
+SIDE_MIN_ERROR = 0.1  # |error| mínimo para recordar el lado en que se veía la línea
+
 
 class LineDrivePolicy:
-    def __init__(self, autonomy: AutonomyConfig, line: LineFollowPolicy) -> None:
+    def __init__(self, autonomy: AutonomyConfig, line: LineFollowPolicy, recover_line_s: float = 0.0,
+                 blind_budget_s: float = MAX_BLIND_S) -> None:
         if not isinstance(autonomy, AutonomyConfig):
             raise ValueError("autonomy debe ser AutonomyConfig")
         if not isinstance(line, LineFollowPolicy):
             raise ValueError("line debe ser LineFollowPolicy")
+        if (isinstance(recover_line_s, bool) or not isinstance(recover_line_s, (int, float))
+                or not 0.0 <= recover_line_s <= MAX_RECOVER_LINE_S):
+            raise ValueError(f"recover_line_s debe estar en [0, {MAX_RECOVER_LINE_S:g}] (0 = desactivada)")
+        if (isinstance(blind_budget_s, bool) or not isinstance(blind_budget_s, (int, float))
+                or not 0.0 < blind_budget_s <= MAX_BLIND_S):
+            raise ValueError(f"blind_budget_s debe estar en (0, {MAX_BLIND_S:g}]")
         # La espera ante obstáculo usa siempre ESPERAR: en la pista no se esquiva.
         self._obstacle = AutonomyPolicy(replace(autonomy, mode=DriveMode.ESPERAR))
         self._line = line
@@ -47,6 +75,15 @@ class LineDrivePolicy:
         self._station_reason: str | None = None
         self._max_unseen_s = line.config.max_lost_s
         self._unseen_since_s: float | None = None
+        self._recover_s = float(recover_line_s)
+        self._avoid_cm = autonomy.avoid_cm
+        self._recover_since_s: float | None = None
+        self._recoveries = 0
+        self._blind_budget_s = float(blind_budget_s)
+        self._blind_total_s = 0.0
+        self._last_now_s: float | None = None
+        self._follow_since_s: float | None = None  # inicio del seguimiento continuo durante la recuperación
+        self._last_side = 0  # +1 línea vista a la derecha, -1 a la izquierda, 0 desconocido
 
     def step(self, distance_cm: float | None, now_s: float, gray: GrayReadings | None = None) -> DriveCommand:
         if self._blocked_reason is not None:
@@ -56,16 +93,78 @@ class LineDrivePolicy:
         obstacle = self._obstacle.step(distance_cm, now_s)
         if obstacle.speed <= 0:
             self._was_stopped = True
+            self._last_now_s = None  # parado por obstáculo: no cuenta como tiempo sin línea
             return DriveCommand(0.0, 0.0, obstacle.state, obstacle.reason)
         if self._was_stopped:
             self._line.reset()
             self._was_stopped = False
         left, center, right = gray if gray is not None else (None, None, None)
+        recovering = self._recover_since_s is not None
+        if recovering:
+            self._line.reset()  # sin enclavar: se decide aquí si se sigue buscando
         line = self._line.step(left, center, right, now_s)
-        if self._line_unseen_too_long(line, now_s):
-            self._blocked_reason = "LINE_NOT_SEEN_TIMEOUT"
-            return DriveCommand(0.0, 0.0, MotionState.BLOCKED, self._blocked_reason)
+        if self._recover_s > 0 and self._blind_budget_exhausted(line, recovering, now_s):
+            return self._block("LINE_BLIND_BUDGET_EXHAUSTED", line)
+        if recovering:
+            return self._recovery_step(line, distance_cm, now_s)
+        self._note_side(line)
+        lost_for_good = line.state is LineState.LINE_LOST and line.speed_factor <= 0
+        unseen_too_long = self._line_unseen_too_long(line, now_s)
+        if unseen_too_long or lost_for_good:
+            if self._can_recover(line, distance_cm):
+                self._recover_since_s, self._unseen_since_s = now_s, None
+                self._recoveries += 1
+                self._line.reset()
+                return self._recovery_command()
+            return self._block("LINE_NOT_SEEN_TIMEOUT" if unseen_too_long else None, line)
         return self._from_line(line)
+
+    def _blind_budget_exhausted(self, line, recovering: bool, now_s: float) -> bool:
+        previous, self._last_now_s = self._last_now_s, now_s
+        if previous is not None and now_s > previous and (recovering or line.state is not LineState.FOLLOWING):
+            self._blind_total_s += now_s - previous
+        return self._blind_total_s > self._blind_budget_s
+
+    def _note_side(self, line) -> None:
+        if line.state is LineState.FOLLOWING and line.error is not None and abs(line.error) >= SIDE_MIN_ERROR:
+            self._last_side = 1 if line.error > 0 else -1
+
+    def _block(self, reason: str | None, line) -> DriveCommand:
+        self._blocked_reason = reason or line.reason or "LINE_LOST"
+        return DriveCommand(0.0, 0.0, MotionState.BLOCKED, self._blocked_reason)
+
+    def _is_free(self, distance_cm: float | None) -> bool:
+        return (isinstance(distance_cm, (int, float)) and not isinstance(distance_cm, bool)
+                and distance_cm == distance_cm and distance_cm > self._avoid_cm)
+
+    def _can_recover(self, line, distance_cm: float | None) -> bool:
+        return (self._recover_s > 0 and line.state is LineState.LINE_LOST and self._last_side != 0
+                and self._recoveries < MAX_RECOVERIES and self._is_free(distance_cm))
+
+    def _recovery_command(self) -> DriveCommand:
+        steer = self._last_side * self._line.config.max_steer_deg
+        return DriveCommand(MIN_SPEED, steer, MotionState.CRUISE, "LINE_RECOVERING")
+
+    def _recovery_step(self, line, distance_cm: float | None, now_s: float) -> DriveCommand:
+        if line.state is LineState.STATION:
+            self._recover_since_s = self._unseen_since_s = self._follow_since_s = None
+            return self._from_line(line)
+        if line.state is LineState.FOLLOWING:
+            if self._follow_since_s is None:
+                self._follow_since_s = now_s
+            if now_s - self._follow_since_s >= RECOVERY_CONFIRM_S:
+                self._recover_since_s = self._unseen_since_s = self._follow_since_s = None
+                self._note_side(line)
+                return self._from_line(line)
+        else:
+            self._follow_since_s = None
+        if now_s - self._recover_since_s > self._recover_s:
+            return self._block("LINE_RECOVERY_EXHAUSTED", line)
+        if line.state not in (LineState.LINE_LOST, LineState.FOLLOWING):
+            return DriveCommand(0.0, 0.0, MotionState.HOLD, line.reason or "GRAYSCALE_INVALID")
+        if not self._is_free(distance_cm):
+            return DriveCommand(0.0, 0.0, MotionState.HOLD, "RECOVERY_NEEDS_CLEAR_ULTRASOUND")
+        return self._recovery_command()
 
     def _line_unseen_too_long(self, line, now_s: float) -> bool:
         if line.state is LineState.FOLLOWING:
@@ -81,8 +180,7 @@ class LineDrivePolicy:
             return DriveCommand(0.0, 0.0, MotionState.STATION, self._station_reason)
         if line.speed_factor <= 0:
             if line.state is LineState.LINE_LOST:
-                self._blocked_reason = line.reason or "LINE_LOST"
-                return DriveCommand(0.0, 0.0, MotionState.BLOCKED, self._blocked_reason)
+                return self._block(None, line)
             return DriveCommand(0.0, 0.0, MotionState.HOLD, line.reason or "GRAYSCALE_INVALID")
         # Por debajo de MIN_SPEED los motores no vencen la carga: no se baja de ahí.
         speed = max(MIN_SPEED, self._cruise * line.speed_factor)

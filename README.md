@@ -263,6 +263,21 @@ Módulos: `stop_arbiter.py` (parada enclavada con fuente y motivo, rearme nomina
 
 `--simulado` ejecuta la misión real (política, panel, IA, rondas, estados finales, API, telemetría) con un mundo simulado en `simulation.py`: movimiento a partir de las órdenes reales, caja y pared con un ultrasonido simulado (ruido ±0,5 cm), retirada de la caja (`--sim-retirar-caja-s`), cámara que genera JPEG válidos (o copia de `--sim-fotos`), IA simulada (`--sim-ia ok|incidencia|alterna`) o la real si hay modelo, pista con curva y bahía para el modo línea y batería. No importa `robot_hat` ni toca GPIO; el panel muestra «SIMULACIÓN — no hay robot». En simulación la tecla R devuelve el robot a la salida. Lanzador para el portátil: `sh scripts/simular_mision.sh [--linea]`. No simula inercia, deslizamiento, eco ni luz reales.
 
+### H4: reto final con seguimiento de línea
+
+Flujo del reto (pista de 2–2,5 m con curva, bloque en la pista, bahía marcada):
+
+1. Calibrar sobre la pista: `sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --muestras 20 --cableado-verificado --sobrescribir`.
+2. Comprobar sin motores, moviendo el robot con la mano: `sh scripts/probar_linea.sh --calibracion calibracion_grises.json --cableado-verificado`.
+3. Intento: `sh scripts/ensayo_mision.sh --linea --intento 1 --api --persona NOMBRE` (modo línea con `--servo-verificado`, `--exigir-estacion` y 45 s; comprueba antes la calibración y el servo). Cada intento queda en `datos/ensayos.csv` con tipo `linea`.
+4. Comparar con los ensayos de H3: `python3 tools/comparar_ensayos.py --salida comparacion.md`.
+
+**Ajuste:** `--linea-kp` (1–100), `--linea-kd` (0–20) y `--linea-velocidad` (0,20–0,30). `python tools/ajustar_linea_sim.py` barre kp/kd/velocidad en simulación sobre pistas con curvas de 40–100 cm: los valores por defecto (kp 22, kd 1,5) llegan al 100 % sin saturar la dirección; kp 34 reduce un 22 % el error lateral pero satura. **Solo simulación: falta validarlo en pista.**
+
+**Duración:** máximo 30 s en recta; hasta 60 s solo en `--modo linea` (la línea acota el recorrido: sin línea más de 0,5 s, el robot se bloquea).
+
+**Recuperación de línea (`--recuperar-linea`, experimental, desactivada por defecto):** al perder la línea avanza a velocidad mínima girando hacia el último lado visto, como mucho `--recuperar-linea-s` (máx. 3 s), solo con el ultrasonido válido y libre, con tres recuperaciones como máximo y un tope total de tiempo sin línea; si no la recupera, bloqueo enclavado. **No usar en pista hasta medir la velocidad al 20 %, el radio de giro y la frenada, y con al menos 1 m libre a los lados** (revisión de seguridad física).
+
 ### Scripts de la sesión
 
 | Script | Qué hace |

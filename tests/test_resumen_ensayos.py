@@ -159,5 +159,12 @@ class ResumenEnsayosTests(unittest.TestCase):
             self.assertEqual(res.main(["tabla", "--archivo", str(self.dir / "no.csv")]), 2)
 
 
+
+class TipoLineaTests(unittest.TestCase):
+    def test_tipo_linea_aceptado(self):
+        import resumen_ensayos
+        self.assertIn("linea", resumen_ensayos.TIPOS)
+
+
 if __name__ == "__main__":
     unittest.main()

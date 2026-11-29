@@ -1,7 +1,8 @@
 #!/bin/sh
 # Lanza un ensayo de la misión, guarda todo el texto en datos/ensayos/ y lo anota en datos/ensayos.csv.
-# Uso: sh scripts/ensayo_mision.sh --ensayo N [--banco|--suelo] [--rondas K] [--api] [--simulado]
+# Uso: sh scripts/ensayo_mision.sh --ensayo N [--banco|--suelo|--linea] [--rondas K] [--api] [--simulado]
 #                                  [--persona NOMBRE] [--notas TEXTO] [-- args extra para mission.sh]
+# --linea lanza el modo línea del reto (H4); --intento N es un alias de --ensayo N.
 # Con --simulado la misión se lanza con --simulado (ensayo de la guía en el portátil, sin robot).
 # Lee datos/sesion.env (UAX_PANEL_TOKEN, UAX_PYTHON, SERVO_ARGS, BOTON_ARGS, UAX_API_*).
 # Ctrl+C detiene la misión; el log no se pierde (tee -i) y el ensayo se anota igualmente.
@@ -20,10 +21,13 @@ ENTRADA_CONFIRMACION=${ENTRADA_CONFIRMACION:-/dev/tty}
 
 uso() {
     cat <<'EOF'
-Uso: sh scripts/ensayo_mision.sh --ensayo N [--banco|--suelo] [--rondas K] [--api] [--simulado]
+Uso: sh scripts/ensayo_mision.sh --ensayo N [--banco|--suelo|--linea] [--rondas K] [--api] [--simulado]
                                  [--persona NOMBRE] [--notas TEXTO] [-- args extra para mission.sh]
   --banco   ruedas elevadas, caja a ~75 cm, 8 s, sin estación (por defecto)
   --suelo   salida a 100 cm de la caja con pared detrás, 20 s, estación de 3 s ante la caja
+  --linea   modo línea del reto (H4): sigue la línea con los grises, 45 s, exige llegar a la bahía.
+            Necesita calibracion_grises.json y SERVO_ARGS en datos/sesion.env
+  --intento N  alias de --ensayo N (intento del reto)
   --api     añade --api-externa (necesita UAX_API_* en datos/sesion.env)
   --simulado  ensaya la guía en el portátil SIN robot: lanza la misión con --simulado (mundo
             simulado; no pasa --ultrasonido, SERVO_ARGS, BOTON_ARGS ni las confirmaciones
@@ -36,15 +40,16 @@ EOF
 ensayo=""; tipo=banco; rondas=""; api=0; simulado=0; sin_supervisor=0; persona=${USER:-}; notas=""
 while [ $# -gt 0 ]; do
     case $1 in
-        --ensayo|--rondas|--persona|--notas)
+        --ensayo|--intento|--rondas|--persona|--notas)
             [ $# -ge 2 ] || { echo "Falta el valor tras $1." >&2; exit 2; }
             case $1 in
-                --ensayo) ensayo=$2 ;; --rondas) rondas=$2 ;;
+                --ensayo|--intento) ensayo=$2 ;; --rondas) rondas=$2 ;;
                 --persona) persona=$2 ;; --notas) notas=$2 ;;
             esac
             shift 2 ;;
         --banco) tipo=banco; shift ;;
         --suelo) tipo=suelo; shift ;;
+        --linea) tipo=linea; shift ;;
         --api) api=1; shift ;;
         --simulado) simulado=1; shift ;;
         --sin-supervisor-confirmado) sin_supervisor=1; shift ;;
@@ -55,7 +60,7 @@ while [ $# -gt 0 ]; do
 done
 
 case $ensayo in
-    ''|*[!A-Za-z0-9_-]*) echo "Error: --ensayo N es obligatorio (letras, cifras, - y _)." >&2; exit 2 ;;
+    ''|*[!A-Za-z0-9_-]*) echo "Error: --ensayo N (o --intento N) es obligatorio (letras, cifras, - y _)." >&2; exit 2 ;;
 esac
 case $rondas in
     '') ;;
@@ -88,6 +93,17 @@ if [ -n "${UAX_PYTHON:-}" ]; then
     export UAX_PYTHON
 else
     echo "AVISO: UAX_PYTHON vacío en $SESION_ENV: la IA local no funcionará (pon UAX_PYTHON=~/uax-venv/bin/python)." >&2
+fi
+CALIBRACION_JSON=${CALIBRACION_JSON:-calibracion_grises.json}
+if [ "$tipo" = linea ] && [ "$simulado" -ne 1 ]; then
+    if [ ! -f "$CALIBRACION_JSON" ]; then
+        echo "Error: falta $CALIBRACION_JSON. Calibra primero: sh scripts/calibrate_grayscale.sh … --con-marca --sobrescribir" >&2
+        exit 1
+    fi
+    if [ -z "${SERVO_ARGS:-}" ]; then
+        echo "Error: SERVO_ARGS vacío en $SESION_ENV: el modo línea necesita la dirección verificada en banco (--servo-direccion...)." >&2
+        exit 1
+    fi
 fi
 if [ "$simulado" -ne 1 ] && [ -z "${BOTON_ARGS:-}" ]; then
     echo "AVISO: BOTÓN USR DESACTIVADO (BOTON_ARGS vacío en datos/sesion.env): sin parada por botón." >&2
@@ -123,7 +139,9 @@ else
     echo "LISTA DE COMPROBACIÓN DE SEGURIDAD (antes de mover el robot):"
     echo "  [ ] Zona despejada, sin personas delante del robot."
     echo "  [ ] Mano en el interruptor de la HAT (parada de emergencia a mano)."
-    if [ "$tipo" = suelo ]; then
+    if [ "$tipo" = linea ]; then
+        echo "  [ ] LÍNEA: pista despejada, bloque en la pista, bahía marcada, sin personas en la pista."
+    elif [ "$tipo" = suelo ]; then
         echo "  [ ] SUELO: robot en la marca de salida a 100 cm de la caja, con pared detrás de la caja."
     else
         echo "  [ ] BANCO: ruedas ELEVADAS (que no toquen la mesa), caja a ~75 cm del sensor."
@@ -161,25 +179,31 @@ echo "Log: $log"
 trap ':' INT
 api_arg=""
 [ "$api" -eq 1 ] && api_arg="--api-externa"
-if [ "$tipo" = suelo ]; then
-    duracion="--duracion-s 20 --estacion-por-obstaculo 3"
+case $tipo in
+    linea) duracion="--duracion-s 45 --exigir-estacion"; sim_caja=0 ;;
+    suelo) duracion="--duracion-s 20 --estacion-por-obstaculo 3"; sim_caja=100 ;;
+    *) duracion="--duracion-s 8"; sim_caja=75 ;;
+esac
+if [ "$tipo" = linea ]; then
+    modo_args="--modo linea"
+    linea_hw="--calibracion-grises $CALIBRACION_JSON --grises A0,A1,A2"
+    servo_ok="--servo-verificado"
 else
-    duracion="--duracion-s 8"
+    modo_args="--modo esperar"; linea_hw=""; servo_ok=""
 fi
-if [ "$tipo" = suelo ]; then sim_caja=100; else sim_caja=75; fi
 [ "$simulado" -eq 1 ] && notas="[SIMULADO] $notas"
 # SERVO_ARGS, BOTON_ARGS y $duracion se separan en palabras a propósito.
 # shellcheck disable=SC2086
 {
     if [ "$simulado" -eq 1 ]; then
         # Sin hardware: ni ultrasonido, ni servo, ni botón, ni confirmaciones físicas.
-        sh "$MISSION_SH" --simulado --modo esperar $duracion --sim-caja-cm "$sim_caja" \
+        sh "$MISSION_SH" --simulado $modo_args $servo_ok $duracion --sim-caja-cm "$sim_caja" \
             ${rondas:+--rondas "$rondas"} $api_arg "$@" \
             && echo 0 > "$estado" || echo $? > "$estado"
     else
-        sh "$MISSION_SH" --ultrasonido D2:D3 --modo esperar $duracion --modelo-dir models \
+        sh "$MISSION_SH" --ultrasonido D2:D3 $modo_args $linea_hw $duracion --modelo-dir models \
             --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible \
-            --avance-fisico-supervisado ${SERVO_ARGS:-} ${BOTON_ARGS:-} \
+            --avance-fisico-supervisado ${SERVO_ARGS:-} $servo_ok ${BOTON_ARGS:-} \
             ${rondas:+--rondas "$rondas"} $api_arg "$@" \
             && echo 0 > "$estado" || echo $? > "$estado"
     fi

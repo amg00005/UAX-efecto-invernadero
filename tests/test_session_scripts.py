@@ -1,6 +1,8 @@
 """Pruebas de los scripts de sesión con comandos falsos inyectados (solo POSIX)."""
 
+import json
 import os
+import random
 import shutil
 import stat
 import subprocess
@@ -235,6 +237,60 @@ class ScriptsConFalsosTests(unittest.TestCase):
         res = self.ejecutar("ensayo_mision", "--banco", "--persona", "Ana")
         self.assertEqual(res.returncode, 2)
 
+    # ---- modo línea (H4)
+    def test_ensayo_linea_arma_la_orden_del_reto(self):
+        (self.repo / "calibracion_grises.json").write_text("{}", encoding="utf-8")
+        res = self.ejecutar("ensayo_mision", "--intento", "3", "--linea", "--api", "--persona", "Ana",
+                            "--", "--linea-kp", "0.8",
+                            MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
+                            UAX_API_KEY="k", UAX_API_PROVIDER="openai", UAX_API_MODEL="m", UAX_API_URL="u",
+                            ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        log = next((self.repo / "datos" / "ensayos").glob("ensayo_3_*.log"))
+        orden = next(l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("ARGS:"))
+        for esperado in ("--modo linea", "--calibracion-grises calibracion_grises.json", "--grises A0,A1,A2",
+                         "--servo-falso", "--servo-verificado", "--duracion-s 45", "--exigir-estacion",
+                         "--api-externa", "--linea-kp 0.8", "--ultrasonido D2:D3", "--boton-falso x"):
+            self.assertIn(esperado, orden)
+        for ausente in ("--modo esperar", "--estacion-por-obstaculo"):
+            self.assertNotIn(ausente, orden)
+        self.assertIn("pista despejada, bloque en la pista, bahía marcada, sin personas en la pista", res.stdout)
+
+    def test_ensayo_linea_sin_calibracion_o_sin_servo_aborta(self):
+        marca = self.tmp / "lanzada"
+        mision = escribir_ejecutable(self.fakes / "m.sh", f'touch "{marca}"\n')
+        res = self.ejecutar("ensayo_mision", "--ensayo", "4", "--linea", "--persona", "Ana",
+                            MISSION_SH=mision, ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("Calibra primero: sh scripts/calibrate_grayscale.sh", res.stderr)
+        self.assertIn("--con-marca --sobrescribir", res.stderr)
+        (self.repo / "calibracion_grises.json").write_text("{}", encoding="utf-8")
+        (self.repo / "datos" / "sesion.env").write_text("UAX_PANEL_TOKEN=tok\nBOTON_ARGS=x\nSERVO_ARGS=\n",
+                                                        encoding="utf-8")
+        res = self.ejecutar("ensayo_mision", "--ensayo", "4", "--linea", "--persona", "Ana",
+                            MISSION_SH=mision, ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("SERVO_ARGS vacío", res.stderr)
+        self.assertFalse(marca.exists())
+
+    def test_ensayo_linea_simulado_no_exige_calibracion_ni_hardware(self):
+        res = self.ejecutar("ensayo_mision", "--ensayo", "5", "--linea", "--simulado", "--persona", "Ana",
+                            MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
+                            ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        log = next((self.repo / "datos" / "ensayos").glob("ensayo_5_*.log"))
+        orden = next(l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("ARGS:"))
+        for esperado in ("--simulado", "--modo linea", "--servo-verificado", "--duracion-s 45"):
+            self.assertIn(esperado, orden)
+        self.assertNotIn("--ultrasonido", orden)
+
+    def test_ensayo_intento_es_alias_de_ensayo(self):
+        res = self.ejecutar("ensayo_mision", "--intento", "7", "--banco", "--persona", "Ana",
+                            MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
+                            ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(len(list((self.repo / "datos" / "ensayos").glob("ensayo_7_*.log"))), 1)
+
     # ---- p04
     def falsos_p04(self, infer_ok=True, del_ok=True, ping_siempre=False):
         borrar = f'touch "{self.tmp}/borrada"; exit 0' if del_ok else "exit 1"
@@ -426,6 +482,46 @@ esac
                     VENV_PY=self.tmp / "nopy", MODEL_FILE=self.tmp / "nomodel",
                     EXTERNAL_SH=self.fakes / "no_debe_llamarse.sh")
                 self.assertIn("Sin UAX_API_KEY", res.stdout)
+
+    def calibracion_valida(self, destino):
+        from robotica import grayscale_calibration as gc
+        medias = {"SUELO": (1200.0, 1300.0, 400.0), "LINEA": (400.0, 450.0, 1300.0)}
+        rng = random.Random(1)
+        estado = {}
+
+        def prompt(superficie):
+            estado["s"] = superficie
+
+        def lector():
+            return {n: rng.gauss(m, 4.0) for n, m in zip(("izquierdo", "central", "derecho"), medias[estado["s"]])}
+
+        cal = gc.calibrate(lector, {"izquierdo": "A0", "central": "A1", "derecho": "A2"}, samples=20,
+                           interval_s=0.0, prompt=prompt, sleep=lambda s: None)
+        gc.save_calibration(destino, cal)
+
+    def preparar_calibracion(self, calibracion):
+        shutil.copytree(ROOT / "src", self.repo / "src", ignore=shutil.ignore_patterns("__pycache__"),
+                        dirs_exist_ok=True)
+        return self.ejecutar(
+            "preparar_sesion", GIT_CMD="false", TIMEDATECTL_CMD="no-existe-1", PINCTRL_CMD="no-existe-2",
+            VCGENCMD_CMD="no-existe-3", QRENCODE_CMD="no-existe-4", HOSTNAME_CMD="echo",
+            SYSTEMCTL_CMD="false", SENSORS_SH=self.tmp / "no.sh", RUN_DIR=self.tmp / "run",
+            VENV_PY=self.tmp / "nopy", MODEL_FILE=self.tmp / "nomodel", EXTERNAL_SH=self.fakes / "no.sh",
+            CALIBRACION_JSON=calibracion, PYTHON_BIN=shutil.which("python3") or shutil.which("python") or "python3")
+
+    def test_preparar_sesion_calibracion_ausente_valida_e_invalida(self):
+        calibracion = self.repo / "calibracion_grises.json"
+        res = self.preparar_calibracion(calibracion)
+        self.assertIn("✘ Falta", res.stdout)
+        self.assertIn("necesaria para el modo línea (H4)", res.stdout)
+        calibracion.write_text("{no es json", encoding="utf-8")
+        res = self.preparar_calibracion(calibracion)
+        self.assertIn("no es válida", res.stdout)
+        self.calibracion_valida(calibracion)
+        res = self.preparar_calibracion(calibracion)
+        self.assertIn("válida (A0,A1,A2), creada: 20", res.stdout)
+        self.assertNotIn("no es válida", res.stdout)
+        self.assertEqual(json.loads(calibracion.read_text(encoding="utf-8"))["version"], 1)
 
     def test_prueba_api_sin_clave_explica(self):
         res = self.ejecutar("prueba_api")

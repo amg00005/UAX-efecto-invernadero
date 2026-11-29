@@ -40,6 +40,13 @@ AVISO: ``kp`` y ``kd`` por defecto se ajustaron en una simulación cinemática
 sencilla (tests/test_line_follow.py). En el robot hay que reajustarlos: dependen
 de la velocidad real, el retardo de la dirección, la altura de los sensores y el
 ancho de la línea.
+
+Barrido del 29 nov 2026 (tools/ajustar_linea_sim.py: kp 12-34, kd 0-3, velocidad
+0,20-0,30; curvas de radio 40/60/100 cm, pistas de 2-2,5 m, con y sin ruido, salida
+centrada o desviada): kp>=22 llega a la bahía en el 100 % de las pistas y kp=12 falla
+en ~2/3; kp=34 baja el error medio solo un ~22 % (0,29 frente a 0,37 cm) a costa de
+saturar la dirección, y kd apenas influye. Mejora insuficiente: se conservan
+kp=22 y kd=1,5. Pendiente de validar en pista real.
 """
 
 from __future__ import annotations

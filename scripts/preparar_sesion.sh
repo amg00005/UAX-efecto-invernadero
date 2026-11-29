@@ -4,7 +4,7 @@
 # Los pasos que necesitan sudo preguntan antes [s/N].
 # Variables inyectables (pruebas): SUDO, GIT_CMD, TIMEDATECTL_CMD, SYSTEMCTL_CMD, PINCTRL_CMD,
 # VCGENCMD_CMD, HOSTNAME_CMD, QRENCODE_CMD, SENSORS_SH, EXTERNAL_SH, SHA256_CMD, SESION_ENV,
-# SESION_ENV_EXAMPLE, RUN_DIR, SUPERVISOR_SH, VENV_PY, MODEL_FILE, NTP_ESPERA_S.
+# SESION_ENV_EXAMPLE, RUN_DIR, SUPERVISOR_SH, VENV_PY, MODEL_FILE, NTP_ESPERA_S, CALIBRACION_JSON, PYTHON_BIN.
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 
@@ -28,6 +28,8 @@ MODEL_FILE=${MODEL_FILE:-$project_dir/models/model.tflite}
 MODEL_SHA=1540eb0eaacf03c9d12eafe3f336b4556c78487c80a26cdd37528454964369d9
 PUERTO_PANEL=${PUERTO_PANEL:-8080}
 NTP_ESPERA_S=${NTP_ESPERA_S:-8}
+CALIBRACION_JSON=${CALIBRACION_JSON:-$project_dir/calibracion_grises.json}
+PYTHON_BIN=${PYTHON_BIN:-python3}
 
 persona=""
 while [ $# -gt 0 ]; do
@@ -308,6 +310,28 @@ if [ -n "$ip" ]; then
     fi
 else
     mal "Sin IP (hostname -I vacío): ¿Wi-Fi conectado?"
+fi
+
+# (l) calibración de grises (modo línea)
+titulo "l) Calibración de grises (modo línea, H4)"
+if [ -f "$CALIBRACION_JSON" ]; then
+    if info=$(PYTHONPATH="$project_dir/src${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON_BIN" -B - "$CALIBRACION_JSON" 2>&1 <<'PYEOF'
+import json, sys
+from robotica.grayscale_calibration import load_calibration
+cal = load_calibration(sys.argv[1])
+canales = ",".join(c.channel for c in cal.channels)
+if canales != "A0,A1,A2":
+    raise SystemExit("canales %s (se esperaba A0,A1,A2)" % canales)
+with open(sys.argv[1], encoding="utf-8") as fh:
+    print(json.load(fh).get("creado", "fecha desconocida"))
+PYEOF
+    ); then
+        ok "$CALIBRACION_JSON válida (A0,A1,A2), creada: $info"
+    else
+        mal "$CALIBRACION_JSON no es válida: $(printf '%s' "$info" | tail -n 1)"
+    fi
+else
+    mal "Falta $CALIBRACION_JSON: necesaria para el modo línea (H4). Calibra con: sh scripts/calibrate_grayscale.sh … --con-marca --sobrescribir"
 fi
 
 # (k) API

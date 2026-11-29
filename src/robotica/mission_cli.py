@@ -30,7 +30,7 @@ import warnings
 import time
 from typing import Any, Sequence
 
-from robotica.autonomy import AutonomyConfig, DriveMode, MAX_SPEED
+from robotica.autonomy import AutonomyConfig, DriveMode, MAX_SPEED, MIN_SPEED
 from robotica.control_bus import ControlBus
 from robotica.mission_runner import MissionConfig, MissionHooks, MissionRunner
 from robotica.stop_arbiter import StopArbiter, StopSource
@@ -79,8 +79,9 @@ def _parser() -> argparse.ArgumentParser:
                    help="JSON de scripts/calibrate_grayscale.sh (modo linea)")
     p.add_argument("--grises", default="A0,A1,A2", metavar="IZQ,CEN,DER",
                    help="canales ADC de los grises izquierdo, central y derecho (orientación verificada en banco)")
-    p.add_argument("--duracion-s", type=_bounded(1, 30), default=8.0,
-                   help="tiempo de recorrido (1-30 s); a ~7 cm/s, 30 s son ~2 m: debe caber en la zona despejada")
+    p.add_argument("--duracion-s", type=_bounded(1, MAX_DURATION_LINE_S), default=8.0,
+                   help=f"tiempo de recorrido (1-{MAX_DURATION_S:g} s; hasta {MAX_DURATION_LINE_S:g} s solo en "
+                        "--modo linea, donde la pista acota el recorrido); a ~7 cm/s, 30 s son ~2 m")
     p.add_argument("--estacion-por-obstaculo", type=_bounded(1, 30), default=None, metavar="SEGUNDOS",
                    help="solo --modo esperar: si el robot espera ante un obstáculo (dentro del umbral de parada, "
                         "con sensor válido) SEGUNDOS seguidos (1-30), se da por alcanzada la bahía e inspecciona")
@@ -141,11 +142,52 @@ def _parser() -> argparse.ArgumentParser:
                    help="nivel del botón USR al pulsarlo (sin verificar en banco: comprobar con pinctrl get 25)")
     p.add_argument("--parada-boton-hat-estricta", action="store_true",
                    help="si el botón no se puede leer, el robot no se mueve (fail_closed)")
+    _add_line_tuning_options(p)
     _add_simulation_options(p)
     for flag in ("--cableado-verificado", "--zona-despejada-confirmada",
                  "--interruptor-hat-accesible", "--avance-fisico-supervisado"):
         p.add_argument(flag, action="store_true")
     return p
+
+
+LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
+                       ("linea_velocidad", "--linea-velocidad"), ("recuperar_linea", "--recuperar-linea"),
+                       ("recuperar_linea_s", "--recuperar-linea-s"))
+DEFAULT_RECOVER_LINE_S = 1.5
+MAX_RECOVER_LINE_ARG_S = 3.0
+
+
+def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("ajuste del modo línea", "solo válidas con --modo linea; sin ellas se usan los valores por defecto")
+    g.add_argument("--linea-kp", type=_bounded(1, 100), default=None, metavar="GRADOS",
+                   help="ganancia proporcional de la dirección (1-100; por defecto la de LineFollowConfig)")
+    g.add_argument("--linea-kd", type=_bounded(0, 20), default=None, metavar="GRADOS_S",
+                   help="ganancia derivativa de la dirección (0-20; por defecto la de LineFollowConfig)")
+    g.add_argument("--linea-velocidad", type=_bounded(MIN_SPEED, MAX_SPEED), default=None, metavar="FRACCION",
+                   help=f"velocidad de crucero en la línea ({MIN_SPEED:g}-{MAX_SPEED:g}); sustituye a --velocidad")
+    g.add_argument("--recuperar-linea", action="store_true",
+                   help="al perder la línea, avanzar despacio girando hacia el último lado en que se vio (solo con "
+                        "ultrasonido válido y libre) antes de bloquear; nunca marcha atrás; desactivada por defecto; "
+                        "experimental: no usar en pista hasta medir velocidad al 20 %%, radio de giro y frenado; "
+                        "necesita >=1 m libre a los lados; no admite --duracion-s > 30")
+    g.add_argument("--recuperar-linea-s", type=_bounded(0.1, MAX_RECOVER_LINE_ARG_S), default=None, metavar="S",
+                   help=f"tiempo máximo de recuperación (0,1-{MAX_RECOVER_LINE_ARG_S:g}; por defecto "
+                        f"{DEFAULT_RECOVER_LINE_S:g}); exige --recuperar-linea")
+
+
+def _check_line_tuning(args: argparse.Namespace) -> str | None:
+    used = [flag for attribute, flag in LINE_TUNING_OPTIONS
+            if getattr(args, attribute) is not None and getattr(args, attribute) is not False]
+    if used and args.modo != "linea":
+        print(f"{', '.join(used)} solo se admiten con --modo linea", file=sys.stderr, flush=True)
+        return "LINE_TUNING_REQUIRES_LINE_MODE"
+    if args.recuperar_linea_s is not None and not args.recuperar_linea:
+        print("--recuperar-linea-s exige --recuperar-linea", file=sys.stderr, flush=True)
+        return "RECOVER_LINE_S_REQUIRES_RECOVER_LINE"
+    if args.recuperar_linea and args.duracion_s > MAX_DURATION_S:
+        print(f"--recuperar-linea no admite --duracion-s > {MAX_DURATION_S:g}", file=sys.stderr, flush=True)
+        return f"RECOVER_LINE_MAX_DURATION_{MAX_DURATION_S:g}_S"
+    return None
 
 
 def _add_simulation_options(p: argparse.ArgumentParser) -> None:
@@ -172,10 +214,19 @@ def _add_simulation_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--sim-semilla", type=int, default=1, help="semilla del ruido simulado")
 
 
+# Límite de recorrido: 30 s (≈2 m a ~7 cm/s) en recta; en modo línea la pista del reto
+# (2–2,5 m con curva y paradas ante el bloque) necesita más, y la propia línea acota el
+# recorrido (sin línea >0,5 s el robot se bloquea).
+MAX_DURATION_S = 30.0
+MAX_DURATION_LINE_S = 60.0
+
+
 def _validate(args: argparse.Namespace) -> str | None:
     if not args.simulado and not all((args.cableado_verificado, args.zona_despejada_confirmada,
                                       args.interruptor_hat_accesible, args.avance_fisico_supervisado)):
         return "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED"
+    if args.duracion_s > MAX_DURATION_S and args.modo != "linea":
+        return f"DURATION_MAX_{MAX_DURATION_S:g}_S_EXCEPT_LINE_MODE"
     if args.modo in ("sortear", "linea") and not args.servo_verificado:
         return f"{args.modo.upper()}_REQUIRES_VERIFIED_STEERING_SERVO"
     if args.estacion_por_obstaculo is not None and args.modo != "esperar":
@@ -184,6 +235,9 @@ def _validate(args: argparse.Namespace) -> str | None:
         return "REQUIRE_STATION_NEEDS_STATION_SOURCE"
     if args.rondas > 1 and not args.parada_teclado:
         return "RONDAS_REQUIRE_KEYBOARD"  # la confirmación de cada ronda nueva es la tecla R
+    problem = _check_line_tuning(args)
+    if problem:
+        return problem
     if args.modo == "linea":
         problem = _check_line_setup(args)
         if problem:
@@ -301,7 +355,19 @@ def _line_policy_factory(args: argparse.Namespace):
 
     calibration = load_calibration(args.calibracion_grises)
     autonomy = _autonomy(args)
-    return lambda: LineDrivePolicy(autonomy, LineFollowPolicy(calibration))
+    config = _line_follow_config(args)
+    recover_s = (args.recuperar_linea_s or DEFAULT_RECOVER_LINE_S) if args.recuperar_linea else 0.0
+    return lambda: LineDrivePolicy(autonomy, LineFollowPolicy(calibration, config), recover_s)
+
+
+def _line_follow_config(args: argparse.Namespace):
+    from dataclasses import replace
+
+    from robotica.line_follow import LineFollowConfig
+
+    changes = {name: value for name, value in (("kp_deg", args.linea_kp), ("kd_deg_s", args.linea_kd))
+               if value is not None}
+    return replace(LineFollowConfig(), **changes)
 
 
 def _gray_reader(args: argparse.Namespace):
@@ -331,10 +397,12 @@ def _without_supervisor(args: argparse.Namespace) -> bool:
 
 
 def _autonomy(args: argparse.Namespace) -> AutonomyConfig:
+    line_speed = getattr(args, "linea_velocidad", None) if args.modo == "linea" else None
+    cruise = line_speed if line_speed is not None else args.velocidad
     return AutonomyConfig(
         mode={"sortear": DriveMode.SORTEAR, "linea": DriveMode.LINEA}.get(args.modo, DriveMode.ESPERAR),
         stop_cm=args.umbral_parada_cm, avoid_cm=args.umbral_esquiva_cm, clear_cm=args.umbral_libre_cm,
-        cruise_speed=args.velocidad, avoid_speed=args.velocidad,
+        cruise_speed=cruise, avoid_speed=args.velocidad,
         avoid_side="LEFT" if args.lado_esquiva == "izquierda" else "RIGHT",
         avoid_steer_deg=args.angulo_esquiva,
     )

@@ -607,6 +607,57 @@ class SimulatedModeTests(unittest.TestCase):
         self.assertIn("calibracion_grises_sim.json", captured["files"])
         self.assertTrue(captured["has_mark"])
 
+    def test_line_tuning_options_reach_the_policy_and_the_autonomy(self):
+        def check(captured):
+            policy = captured["policy_factory"]()
+            captured["kp"] = policy._line.config.kp_deg
+            captured["kd"] = policy._line.config.kd_deg_s
+            captured["cruise"] = captured["autonomy"].cruise_speed
+            captured["recover"] = policy._recover_s
+
+        extra = ["--modo", "linea", "--sim-caja-cm", "0", "--linea-kp", "30", "--linea-kd", "0",
+                 "--linea-velocidad", "0.22", "--recuperar-linea", "--recuperar-linea-s", "2"]
+        code, out, captured = self.run_simulated(extra, runner_run=check)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((captured["kp"], captured["kd"], captured["cruise"], captured["recover"]),
+                         (30.0, 0.0, 0.22, 2.0))
+
+    def test_line_tuning_defaults_keep_current_behaviour(self):
+        def check(captured):
+            policy = captured["policy_factory"]()
+            captured["values"] = (policy._line.config.kp_deg, captured["autonomy"].cruise_speed, policy._recover_s)
+
+        code, out, captured = self.run_simulated(["--modo", "linea", "--sim-caja-cm", "0", "--recuperar-linea"],
+                                                 runner_run=check)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(captured["values"], (22.0, 0.30, 1.5))
+        code, out, captured = self.run_simulated(["--modo", "linea", "--sim-caja-cm", "0"], runner_run=check)
+        self.assertEqual(captured["values"], (22.0, 0.30, 0.0))
+
+    def test_line_tuning_options_require_line_mode(self):
+        for extra in (["--linea-kp", "20"], ["--linea-kd", "0"], ["--linea-velocidad", "0.25"],
+                      ["--recuperar-linea"]):
+            with self.subTest(extra=extra), patch("sys.stderr", io.StringIO()):
+                code, out, _ = self.run_simulated(extra)
+                self.assertEqual((code, json.loads(out)["reason"]), (2, "LINE_TUNING_REQUIRES_LINE_MODE"))
+
+    def test_recover_seconds_need_recover_option(self):
+        with patch("sys.stderr", io.StringIO()):
+            code, out, _ = self.run_simulated(["--modo", "linea", "--recuperar-linea-s", "2"])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "RECOVER_LINE_S_REQUIRES_RECOVER_LINE"))
+
+    def test_recover_line_rejects_duration_over_30_s(self):
+        with patch("sys.stderr", io.StringIO()):
+            code, out, _ = self.run_simulated(["--modo", "linea", "--recuperar-linea", "--duracion-s", "31"])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "RECOVER_LINE_MAX_DURATION_30_S"))
+
+    def test_line_tuning_ranges_are_validated(self):
+        for extra in (["--linea-kp", "0"], ["--linea-kp", "101"], ["--linea-kd", "-1"], ["--linea-kd", "21"],
+                      ["--linea-velocidad", "0.1"], ["--linea-velocidad", "0.5"], ["--linea-kp", "nan"],
+                      ["--recuperar-linea-s", "3.1"], ["--recuperar-linea-s", "0"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit), patch("sys.stderr", io.StringIO()):
+                mission_cli.main(["--simulado", "--modo", "linea", *extra])
+
     def test_simulated_options_are_validated(self):
         for extra in (["--sim-acelerar", "11"], ["--sim-cm-s", "0"], ["--sim-ia", "siempre"],
                       ["--sim-retirar-caja-s", "-1"]):
@@ -741,6 +792,19 @@ class SilentFailureMessagesTests(unittest.TestCase):
             with redirect_stderr(err), self.assertRaises(CaptureError):
                 capture()
         self.assertIn("captura fallida: CaptureError: Pipeline handler in use", err.getvalue())
+
+
+
+class DurationLimitTests(unittest.TestCase):
+    def test_more_than_30_s_only_in_line_mode(self):
+        parser = mission_cli._parser()
+        args = parser.parse_args(["--simulado", "--duracion-s", "45"])
+        self.assertEqual(mission_cli._validate(args), "DURATION_MAX_30_S_EXCEPT_LINE_MODE")
+        args = parser.parse_args(["--simulado", "--duracion-s", "30"])
+        self.assertNotEqual(mission_cli._validate(args), "DURATION_MAX_30_S_EXCEPT_LINE_MODE")
+        with self.assertRaises(SystemExit):
+            with patch("sys.stderr"):
+                parser.parse_args(["--simulado", "--duracion-s", "61"])
 
 
 if __name__ == "__main__":

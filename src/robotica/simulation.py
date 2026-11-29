@@ -84,10 +84,20 @@ class SimConfig:
     remove_box_s: float | None = None
     accelerate: float = 1.0
     seed: int = 1
+    # Opcionales para ajustar el seguimiento de línea (los valores por defecto no cambian nada):
+    start_lateral_cm: float = 0.0  # desvío inicial del eje trasero (+: izquierda de la línea)
+    start_heading_deg: float = 0.0  # ángulo inicial (+: hacia la izquierda)
+    adc_noise_std: float = ADC_NOISE_STD  # ruido gaussiano de los grises (0 = sin ruido)
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.cm_s) and self.cm_s > 0):
             raise ValueError("cm_s debe ser positivo")
+        if not (math.isfinite(self.start_lateral_cm) and abs(self.start_lateral_cm) <= 20.0):
+            raise ValueError("start_lateral_cm debe estar entre -20 y 20")
+        if not (math.isfinite(self.start_heading_deg) and abs(self.start_heading_deg) <= 45.0):
+            raise ValueError("start_heading_deg debe estar entre -45 y 45")
+        if not (math.isfinite(self.adc_noise_std) and 0.0 <= self.adc_noise_std <= 500.0):
+            raise ValueError("adc_noise_std debe estar entre 0 y 500")
         if not (math.isfinite(self.accelerate) and 1.0 <= self.accelerate <= 10.0):
             raise ValueError("accelerate debe estar entre 1 y 10")
         if self.box_cm < 0 or self.wall_cm < 0:
@@ -179,7 +189,8 @@ class SimWorld:
         with self._lock:
             self._ultra_rng = random.Random(self.config.seed)
             self._adc_rng = random.Random(self.config.seed + 1)
-            self._rear_x, self._rear_y, self._theta = -SENSOR_AHEAD_CM, 0.0, 0.0
+            self._rear_x, self._rear_y = -SENSOR_AHEAD_CM, self.config.start_lateral_cm
+            self._theta = math.radians(self.config.start_heading_deg)
             self._speed_cmd = 0.0
             self._steer_cmd = 0.0
             self._steer_actual = 0.0
@@ -336,7 +347,7 @@ class SimWorld:
                     z = (self.track.distance(x, y) - LINE_HALF_WIDTH_CM) / SENSOR_BLUR_CM
                     coverage = 0.0 if z > 40 else 1.0 / (1.0 + math.exp(z))
                     base = GRAY_FLOOR[index] + coverage * (GRAY_LINE[index] - GRAY_FLOOR[index])
-                noisy = base + self._adc_rng.gauss(0.0, ADC_NOISE_STD)
+                noisy = base + self._adc_rng.gauss(0.0, self.config.adc_noise_std)
                 values.append(round(min(ADC_MAX, max(0.0, noisy)), 1))
             return values[0], values[1], values[2]
 

@@ -33,7 +33,7 @@ CABECERA = (
 )
 OUTCOME_SIN_RESUMEN = "SIN_RESUMEN"
 EXITOS = ("ROUTE_COMPLETED", "MISSION_COMPLETE")
-TIPOS = ("banco", "suelo")
+TIPOS = ("banco", "suelo", "linea")  # linea: intentos del reto (H4)
 MAX_LINEA_LOG = 1_000_000
 MARCAS_MISION = ('{"tool": "mission"', '{"tool":"mission"')
 

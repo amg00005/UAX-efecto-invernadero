@@ -52,6 +52,10 @@ def policy(**config):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_tuned_defaults_are_kept_after_the_simulation_sweep(self):
+        config = LineFollowConfig()
+        self.assertEqual((config.kp_deg, config.kd_deg_s), (22.0, 1.5))
+
     def test_defaults_are_valid(self):
         config = LineFollowConfig()
         self.assertLessEqual(config.max_steer_deg, MAX_STEER_DEG)
