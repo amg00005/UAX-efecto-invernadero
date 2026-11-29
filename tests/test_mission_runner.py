@@ -808,6 +808,19 @@ class RoundConfirmationTests(unittest.TestCase):
         self.assertEqual(runner.rounds_started, 2)
         self.assertTrue(any("START_REJECTED:inicio-3:ROUND_NOT_CONFIRMED" in m for m in runner.logs))
 
+    def test_r_before_incident_ack_is_ignored_with_message(self):
+        world = World()
+        runner = build(world, drive_s=1.5, rounds=2, classify=INCIDENT)
+        start_at(world, 0.3, "inicio-1")
+        confirm_at(world, runner, 5.0)  # R antes de revisar la incidencia: no cuenta
+        world.script.append((6.0, lambda: world.bus.post_ack(world.t)))
+        start_at(world, 7.0, "inicio-2")
+        world.exit_at = 14.0
+        runner.run()
+        self.assertEqual(runner.rounds_started, 1)
+        self.assertTrue(any("R ignorada" in m for m in runner.logs))
+        self.assertTrue(any("START_REJECTED:inicio-2:ROUND_NOT_CONFIRMED" in m for m in runner.logs))
+
     def test_r_in_round_one_or_while_driving_has_no_effect(self):
         world = World()
         runner = build(world, drive_s=3.0, rounds=2)

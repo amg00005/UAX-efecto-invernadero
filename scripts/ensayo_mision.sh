@@ -1,7 +1,8 @@
 #!/bin/sh
 # Lanza un ensayo de la misión, guarda todo el texto en datos/ensayos/ y lo anota en datos/ensayos.csv.
-# Uso: sh scripts/ensayo_mision.sh --ensayo N [--banco|--suelo] [--rondas K] [--api]
+# Uso: sh scripts/ensayo_mision.sh --ensayo N [--banco|--suelo] [--rondas K] [--api] [--simulado]
 #                                  [--persona NOMBRE] [--notas TEXTO] [-- args extra para mission.sh]
+# Con --simulado la misión se lanza con --simulado (ensayo de la guía en el portátil, sin robot).
 # Lee datos/sesion.env (UAX_PANEL_TOKEN, UAX_PYTHON, SERVO_ARGS, BOTON_ARGS, UAX_API_*).
 # Ctrl+C detiene la misión; el log no se pierde (tee -i) y el ensayo se anota igualmente.
 # Antes de lanzar exige escribir `s` en la terminal tras una lista de comprobación de seguridad.
@@ -19,16 +20,20 @@ ENTRADA_CONFIRMACION=${ENTRADA_CONFIRMACION:-/dev/tty}
 
 uso() {
     cat <<'EOF'
-Uso: sh scripts/ensayo_mision.sh --ensayo N [--banco|--suelo] [--rondas K] [--api]
+Uso: sh scripts/ensayo_mision.sh --ensayo N [--banco|--suelo] [--rondas K] [--api] [--simulado]
                                  [--persona NOMBRE] [--notas TEXTO] [-- args extra para mission.sh]
   --banco   ruedas elevadas, caja a ~75 cm, 8 s, sin estación (por defecto)
   --suelo   salida a 100 cm de la caja con pared detrás, 20 s, estación de 3 s ante la caja
   --api     añade --api-externa (necesita UAX_API_* en datos/sesion.env)
+  --simulado  ensaya la guía en el portátil SIN robot: lanza la misión con --simulado (mundo
+            simulado; no pasa --ultrasonido, SERVO_ARGS, BOTON_ARGS ni las confirmaciones
+            físicas de hardware). Mantiene la lista de comprobación y la confirmación «s»;
+            las notas del ensayo se marcan con [SIMULADO]
   --sin-supervisor-confirmado  imprescindible para pasar --sin-supervisor-autorizado-por en los args extra
 EOF
 }
 
-ensayo=""; tipo=banco; rondas=""; api=0; sin_supervisor=0; persona=${USER:-}; notas=""
+ensayo=""; tipo=banco; rondas=""; api=0; simulado=0; sin_supervisor=0; persona=${USER:-}; notas=""
 while [ $# -gt 0 ]; do
     case $1 in
         --ensayo|--rondas|--persona|--notas)
@@ -41,6 +46,7 @@ while [ $# -gt 0 ]; do
         --banco) tipo=banco; shift ;;
         --suelo) tipo=suelo; shift ;;
         --api) api=1; shift ;;
+        --simulado) simulado=1; shift ;;
         --sin-supervisor-confirmado) sin_supervisor=1; shift ;;
         -h|--help) uso; exit 0 ;;
         --) shift; break ;;
@@ -88,13 +94,19 @@ if [ "$sin_supervisor" -eq 1 ]; then
     echo "# Solo con autorización expresa; el robot se mueve sin vigilancia.   #"
     echo "######################################################################"
 fi
-echo "LISTA DE COMPROBACIÓN DE SEGURIDAD (antes de mover el robot):"
-echo "  [ ] Zona despejada, sin personas delante del robot."
-echo "  [ ] Mano en el interruptor de la HAT (parada de emergencia a mano)."
-if [ "$tipo" = suelo ]; then
-    echo "  [ ] SUELO: robot en la marca de salida a 100 cm de la caja, con pared detrás de la caja."
+if [ "$simulado" -eq 1 ]; then
+    echo "LISTA DE COMPROBACIÓN DE SIMULACIÓN (no hay robot: no se mueve nada):"
+    echo "  [ ] SIMULACIÓN: se ensaya la lógica y el flujo en este portátil, no el robot."
+    echo "  [ ] Panel abierto en el navegador con la clave; INICIO cuando lo pida la guía."
 else
-    echo "  [ ] BANCO: ruedas ELEVADAS (que no toquen la mesa), caja a ~75 cm del sensor."
+    echo "LISTA DE COMPROBACIÓN DE SEGURIDAD (antes de mover el robot):"
+    echo "  [ ] Zona despejada, sin personas delante del robot."
+    echo "  [ ] Mano en el interruptor de la HAT (parada de emergencia a mano)."
+    if [ "$tipo" = suelo ]; then
+        echo "  [ ] SUELO: robot en la marca de salida a 100 cm de la caja, con pared detrás de la caja."
+    else
+        echo "  [ ] BANCO: ruedas ELEVADAS (que no toquen la mesa), caja a ~75 cm del sensor."
+    fi
 fi
 if [ -n "$rondas" ] && [ "$rondas" -gt 1 ]; then
     echo "Tras cada ronda: coloca el robot en la salida y pulsa R en ESTA terminal; después INICIO en el móvil."
@@ -128,14 +140,23 @@ if [ "$tipo" = suelo ]; then
 else
     duracion="--duracion-s 8"
 fi
+if [ "$tipo" = suelo ]; then sim_caja=100; else sim_caja=75; fi
+[ "$simulado" -eq 1 ] && notas="[SIMULADO] $notas"
 # SERVO_ARGS, BOTON_ARGS y $duracion se separan en palabras a propósito.
 # shellcheck disable=SC2086
 {
-    sh "$MISSION_SH" --ultrasonido D2:D3 --modo esperar $duracion --modelo-dir models \
-        --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible \
-        --avance-fisico-supervisado ${SERVO_ARGS:-} ${BOTON_ARGS:-} \
-        ${rondas:+--rondas "$rondas"} $api_arg "$@" \
-        && echo 0 > "$estado" || echo $? > "$estado"
+    if [ "$simulado" -eq 1 ]; then
+        # Sin hardware: ni ultrasonido, ni servo, ni botón, ni confirmaciones físicas.
+        sh "$MISSION_SH" --simulado --modo esperar $duracion --sim-caja-cm "$sim_caja" \
+            ${rondas:+--rondas "$rondas"} $api_arg "$@" \
+            && echo 0 > "$estado" || echo $? > "$estado"
+    else
+        sh "$MISSION_SH" --ultrasonido D2:D3 --modo esperar $duracion --modelo-dir models \
+            --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible \
+            --avance-fisico-supervisado ${SERVO_ARGS:-} ${BOTON_ARGS:-} \
+            ${rondas:+--rondas "$rondas"} $api_arg "$@" \
+            && echo 0 > "$estado" || echo $? > "$estado"
+    fi
 } 2>&1 | tee -i "$log"
 # Sin fichero de estado el grupo murió por SIGINT (Ctrl+C): se trata como interrumpido.
 if [ -f "$estado" ]; then
@@ -158,6 +179,10 @@ if "$PYTHON_BIN" "$RESUMEN_PY" anotar --log "$log" --ensayo "$ensayo" --tipo "$t
     echo "Anotado en datos/ensayos.csv."
 else
     echo "AVISO: no se pudo anotar el ensayo; el log sigue en $log." >&2
+fi
+if [ "$simulado" -eq 1 ]; then
+    echo "Ensayo SIMULADO: no hay robot, así que no hay distancia de frenado que medir."
+    exit "$codigo"
 fi
 cat <<EOF
 

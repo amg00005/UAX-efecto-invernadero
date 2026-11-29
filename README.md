@@ -259,6 +259,10 @@ Módulos: `stop_arbiter.py` (parada enclavada con fuente y motivo, rearme nomina
 - **Fase y historial:** `phase_label` (ESPERA, DESPLAZAMIENTO, OBSTÁCULO, INSPECCIÓN, PARADA, BAHÍA LIMPIA, INCIDENCIA ABIERTA/REVISADA) y los últimos 12 eventos con su hora.
 - **Batería:** tensión leída de la HAT cada 2 s (si la librería lo permite) y aviso bajo `--bateria-baja-v` (7,0 V); solo avisa, no para.
 
+### Modo simulación (sin robot)
+
+`--simulado` ejecuta la misión real (política, panel, IA, rondas, estados finales, API, telemetría) con un mundo simulado en `simulation.py`: movimiento a partir de las órdenes reales, caja y pared con un ultrasonido simulado (ruido ±0,5 cm), retirada de la caja (`--sim-retirar-caja-s`), cámara que genera JPEG válidos (o copia de `--sim-fotos`), IA simulada (`--sim-ia ok|incidencia|alterna`) o la real si hay modelo, pista con curva y bahía para el modo línea y batería. No importa `robot_hat` ni toca GPIO; el panel muestra «SIMULACIÓN — no hay robot». En simulación la tecla R devuelve el robot a la salida. Lanzador para el portátil: `sh scripts/simular_mision.sh [--linea]`. No simula inercia, deslizamiento, eco ni luz reales.
+
 ### Scripts de la sesión
 
 | Script | Qué hace |

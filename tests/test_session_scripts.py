@@ -106,6 +106,47 @@ class ScriptsConFalsosTests(unittest.TestCase):
         self.assertNotIn("--estacion-por-obstaculo", texto)
         self.assertTrue((self.repo / "datos" / "ensayos.csv").exists())
 
+    def test_ensayo_simulado_lanza_la_mision_simulada_sin_hardware(self):
+        res = self.ejecutar("ensayo_mision", "--ensayo", "11", "--suelo", "--simulado", "--api",
+                            "--persona", "Ana", "--notas", "ensayo en casa",
+                            MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
+                            UAX_API_KEY="k", ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        log = next((self.repo / "datos" / "ensayos").glob("ensayo_11_*.log"))
+        orden = next(l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("ARGS:"))
+        for esperado in ("--simulado", "--modo esperar", "--duracion-s 20", "--estacion-por-obstaculo 3",
+                         "--sim-caja-cm 100", "--api-externa"):
+            self.assertIn(esperado, orden)
+        for ausente in ("--ultrasonido", "--cableado-verificado", "--zona-despejada-confirmada",
+                        "--interruptor-hat-accesible", "--avance-fisico-supervisado", "--boton-falso",
+                        "--servo-falso", "--modelo-dir"):
+            self.assertNotIn(ausente, orden)
+        # Mantiene la lista y la confirmación «s», con texto de simulación.
+        self.assertIn("SIMULACIÓN", res.stdout)
+        self.assertNotIn("Mano en el interruptor de la HAT", res.stdout)
+        self.assertIn("Escribe s para confirmar", res.stdout)
+        csv_texto = (self.repo / "datos" / "ensayos.csv").read_text(encoding="utf-8-sig")
+        self.assertIn("[SIMULADO] ensayo en casa", csv_texto)
+        # Sin la «s» sigue sin lanzar nada.
+        marca = self.tmp / "lanzada"
+        mision = escribir_ejecutable(self.fakes / "m2.sh", f'touch "{marca}"\n')
+        no = self.tmp / "no.txt"
+        no.write_text("n\n", encoding="utf-8")
+        res = self.ejecutar("ensayo_mision", "--ensayo", "12", "--simulado", "--persona", "Ana",
+                            MISSION_SH=mision, ENTRADA_CONFIRMACION=no)
+        self.assertEqual(res.returncode, 2)
+        self.assertFalse(marca.exists())
+
+    def test_ensayo_real_no_pasa_simulado(self):
+        res = self.ejecutar("ensayo_mision", "--ensayo", "13", "--banco", "--persona", "Ana",
+                            MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
+                            ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        log = next((self.repo / "datos" / "ensayos").glob("ensayo_13_*.log"))
+        texto = log.read_text(encoding="utf-8")
+        self.assertNotIn("--simulado", texto)
+        self.assertIn("--ultrasonido D2:D3", texto)
+
     def test_ensayo_sin_confirmacion_aborta_sin_lanzar(self):
         marca = self.tmp / "lanzada"
         mision = escribir_ejecutable(self.fakes / "m.sh", f'touch "{marca}"\n')

@@ -24,6 +24,7 @@ import re
 import signal
 import socket
 import sys
+import tempfile
 import threading
 import time
 from typing import Any, Sequence
@@ -68,7 +69,8 @@ def _bounded(minimum: float, maximum: float):
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mission.sh", description="Misión H3 supervisada desde el panel web.")
-    p.add_argument("--ultrasonido", required=True, type=_pins, metavar="TRIGGER:ECHO")
+    p.add_argument("--ultrasonido", default=None, type=_pins, metavar="TRIGGER:ECHO",
+                   help="pines del ultrasonido (obligatorio salvo con --simulado)")
     p.add_argument("--modo", choices=("esperar", "sortear", "linea"), default="esperar",
                    help="esperar: recto, para ante el obstáculo y reanuda al retirarlo; sortear: lo rodea; "
                         "linea: sigue la línea con los grises, espera ante el obstáculo y termina en la bahía")
@@ -138,15 +140,40 @@ def _parser() -> argparse.ArgumentParser:
                    help="nivel del botón USR al pulsarlo (sin verificar en banco: comprobar con pinctrl get 25)")
     p.add_argument("--parada-boton-hat-estricta", action="store_true",
                    help="si el botón no se puede leer, el robot no se mueve (fail_closed)")
+    _add_simulation_options(p)
     for flag in ("--cableado-verificado", "--zona-despejada-confirmada",
                  "--interruptor-hat-accesible", "--avance-fisico-supervisado"):
         p.add_argument(flag, action="store_true")
     return p
 
 
+def _add_simulation_options(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("simulación", "--simulado: ensayo sin robot (no importa robot_hat ni toca GPIO)")
+    g.add_argument("--simulado", action="store_true",
+                   help="usa un mundo simulado en vez del hardware; no exige supervisor ni confirmaciones físicas")
+    g.add_argument("--sim-cm-s", type=_bounded(5, 200), default=25.0, metavar="CM_S",
+                   help="cm/s del robot simulado a velocidad 1,0 (25 => ~7,5 cm/s al 30 %%)")
+    g.add_argument("--sim-caja-cm", type=_bounded(0, 400), default=100.0, metavar="CM",
+                   help="distancia de la caja delante de la salida (0 = sin caja)")
+    g.add_argument("--sim-pared-cm", type=_bounded(0, 400), default=250.0, metavar="CM",
+                   help="distancia de la pared (0 = sin pared)")
+    g.add_argument("--sim-retirar-caja-s", type=_bounded(0, 600), default=None, metavar="S",
+                   help="la caja desaparece S s después de que el robot se pare ante ella")
+    g.add_argument("--sim-acelerar", type=_bounded(1, 10), default=1.0, metavar="F",
+                   help="multiplica la velocidad del robot simulado (1-10); el reloj sigue siendo real")
+    g.add_argument("--sim-fotos", type=Path, metavar="DIR",
+                   help="carpeta con subcarpetas limpio/ y residuo/ con JPEG reales para las fotos")
+    g.add_argument("--sim-residuo", choices=("si", "no"), default="no",
+                   help="la cámara simulada muestra residuo (si) o la bahía limpia (no)")
+    g.add_argument("--sim-ia", choices=("ok", "incidencia", "alterna"), default=None,
+                   help="resultado de la IA simulada (por defecto, según --sim-residuo); "
+                        "alterna: OK, INCIDENCIA, OK... por ronda")
+    g.add_argument("--sim-semilla", type=int, default=1, help="semilla del ruido simulado")
+
+
 def _validate(args: argparse.Namespace) -> str | None:
-    if not all((args.cableado_verificado, args.zona_despejada_confirmada,
-                args.interruptor_hat_accesible, args.avance_fisico_supervisado)):
+    if not args.simulado and not all((args.cableado_verificado, args.zona_despejada_confirmada,
+                                      args.interruptor_hat_accesible, args.avance_fisico_supervisado)):
         return "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED"
     if args.modo in ("sortear", "linea") and not args.servo_verificado:
         return f"{args.modo.upper()}_REQUIRES_VERIFIED_STEERING_SERVO"
@@ -173,12 +200,12 @@ def _validate(args: argparse.Namespace) -> str | None:
     except ValueError:
         return "INCOHERENT_THRESHOLDS"
     if args.api_externa:
-        if args.modelo_dir is None:
+        if args.modelo_dir is None and not args.simulado:
             return "API_REQUIRES_LOCAL_MODEL"  # el informe sale de la foto de la inspección
         problem = _check_api_config()
         if problem:
             return problem
-    if args.modelo_dir is not None:
+    if args.modelo_dir is not None and not args.simulado:  # simulado: si no carga, se usa la IA simulada
         return _check_model(args.modelo_dir)
     return None
 
@@ -377,6 +404,8 @@ def _battery_reader(log=_log):
 
 
 def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[MissionHooks, Any]:
+    if getattr(args, "simulado", False):
+        return _build_simulated_hooks(args, notifier)
     from robotica.heartbeat import HeartbeatWriter, default_run_dir, request_external_stop
     from robotica.supervisor_link import check_supervisor
 
@@ -411,6 +440,98 @@ def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[
         notify_watchdog=lambda: notifier.send("WATCHDOG=1"), log=_log,
     )
     return hooks, panel_beat.beat
+
+
+SIMULATION_AUTHORIZER = "SIMULACION"
+
+
+REAL_RUN_DIR = "/run/uax-robot"
+
+
+def _simulation_guard(args: argparse.Namespace) -> str | None:
+    """La simulación no puede compartir latidos con el robot real ni leer su GPIO."""
+    if args.run_dir is not None:
+        given = Path(args.run_dir)
+        for candidate in (given.as_posix(), given.resolve().as_posix()):
+            if candidate == REAL_RUN_DIR or candidate.startswith(REAL_RUN_DIR + "/"):
+                return "SIMULATION_CANNOT_USE_REAL_RUN_DIR"
+    if getattr(args, "parada_boton_hat", False):
+        return "SIMULATION_CANNOT_USE_HAT_BUTTON"
+    return None
+
+
+def _prepare_simulation(args: argparse.Namespace) -> Path:
+    """Ajusta ``args`` para el modo simulado y crea el directorio de trabajo (latidos, fotos, registros).
+
+    Sin hardware no hay nada que confirmar ni supervisor que exigir; las rutas por defecto
+    (datos/...) se desvían al directorio de la simulación para no mezclar nada con las reales.
+    """
+    parser = _parser()
+    base = Path(args.run_dir) if args.run_dir else Path(tempfile.mkdtemp(prefix="uax-sim-"))
+    (base / "ctl").mkdir(parents=True, exist_ok=True)
+    args.run_dir = base
+    for attribute, name in (("fotos_dir", "fotos"), ("incidencias", "incidencias.jsonl"),
+                            ("registro_api", "informes_api.jsonl"), ("telemetria_dir", "telemetria")):
+        if getattr(args, attribute) == parser.get_default(attribute):
+            setattr(args, attribute, base / name)
+    args.sin_supervisor_autorizado_por = args.sin_supervisor_autorizado_por or SIMULATION_AUTHORIZER
+    args.servo_verificado = True  # la dirección simulada siempre responde
+    if args.modo == "linea" and args.calibracion_grises == parser.get_default("calibracion_grises"):
+        from robotica.simulation import write_sim_calibration
+
+        args.calibracion_grises = base / "calibracion_grises_sim.json"
+        write_sim_calibration(args.calibracion_grises, _gray_channels(args))
+    return base
+
+
+def _simulated_ia_mode(args: argparse.Namespace) -> str:
+    return args.sim_ia or ("incidencia" if args.sim_residuo == "si" else "ok")
+
+
+def _build_simulated_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[MissionHooks, Any]:
+    """Mismos hooks que el modo real pero sobre el mundo simulado; no importa robot_hat."""
+    from robotica.heartbeat import HeartbeatWriter, request_external_stop
+    from robotica.simulation import SimCamera, SimClassifier, SimConfig, SimWorld
+
+    run_dir = args.run_dir
+    control = HeartbeatWriter("control", run_dir=run_dir)
+    panel_beat = HeartbeatWriter("panel", run_dir=run_dir)
+    world = SimWorld(SimConfig(cm_s=args.sim_cm_s, box_cm=args.sim_caja_cm, wall_cm=args.sim_pared_cm,
+                               remove_box_s=args.sim_retirar_caja_s, accelerate=args.sim_acelerar,
+                               seed=args.sim_semilla), clock=time.monotonic)
+    camera = SimCamera(args.fotos_dir, mode=_simulated_ia_mode(args), photos_per_round=args.fotos_estacion,
+                       samples_dir=args.sim_fotos, seed=args.sim_semilla)
+    if args.modelo_dir is not None and _check_model(args.modelo_dir) is None:
+        classify = _classifier(args)
+    else:
+        if args.modelo_dir is not None:
+            _log("simulación: el modelo real no se puede cargar aquí; se usa la IA simulada")
+        classify = SimClassifier(seed=args.sim_semilla)
+
+    def set_armed(armed: bool) -> None:
+        if not (control.arm if armed else control.disarm)():
+            _log(f"aviso: no se pudo {'armar' if armed else 'desarmar'} (directorio de latidos simulado)")
+
+    hooks = MissionHooks(
+        read_distance=world.read_distance, drive=world, steering=world,
+        beat_control=control.beat, set_armed=set_armed, supervisor_ready=lambda: (True, "SIMULADO"),
+        request_external_stop=lambda reason: request_external_stop(reason, run_dir=run_dir),
+        capture_photo=camera.capture, classify=classify,
+        station_photos=args.fotos_estacion, min_confidence=args.confianza_minima, station_id=args.estacion,
+        read_grayscale=world.read_grayscale if args.modo == "linea" else None,
+        **_station_extras(args),
+        **(_api_hooks(args) if args.api_externa else {}),
+        read_battery=world.read_battery,
+        notify_watchdog=lambda: notifier.send("WATCHDOG=1"), log=_log,
+    )
+    return hooks, panel_beat.beat
+
+
+def _mark_simulated(bus: ControlBus) -> None:
+    """Todo snapshot publicado lleva ``simulated: true`` (el panel muestra la banda de simulación)."""
+    publish = bus.publish
+    bus.publish = lambda snapshot: publish({**snapshot, "simulated": True})  # type: ignore[method-assign]
+    bus.publish(bus.latest())
 
 
 def _distance_reader(args: argparse.Namespace):
@@ -566,7 +687,21 @@ def _print_round(number: int, total: int, outcome: str, snapshot: dict[str, Any]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.ultrasonido is None and not args.simulado:
+        parser.error("the following arguments are required: --ultrasonido")
+    if args.simulado:
+        sim_problem = _simulation_guard(args)
+        if sim_problem:
+            print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": sim_problem}))
+            return 2
+        try:
+            sim_dir = _prepare_simulation(args)
+        except (OSError, ValueError) as error:
+            print(json.dumps({"tool": "mission", "outcome": "ERROR",
+                              "reason": f"SIMULATION_SETUP_FAILED:{type(error).__name__}"}))
+            return 2
     problem = _validate(args)
     if problem:
         print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": problem}))
@@ -578,8 +713,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     exit_flag = {"exit": False}
     _install_signals(arbiter, exit_flag)
     notifier = _SystemdNotifier()
+    if args.simulado:
+        _mark_simulated(bus)
+        _log(f"SIMULACIÓN: no hay robot (se ensaya la lógica; no se mueve nada). Datos en {sim_dir}")
     hooks, panel_beat = _build_hooks(args, notifier)
-    if _without_supervisor(args):
+    sim_world = getattr(hooks, "drive", None) if args.simulado else None
+    if _without_supervisor(args) and not args.simulado:
         _log(f"AVISO: sin supervisor externo (autorizado por {args.sin_supervisor_autorizado_por.strip()}): "
              "la parada depende solo de este proceso y del interruptor de la HAT")
     panel = build_panel(bus, host=args.panel_host, port=args.panel_puerto,
@@ -601,6 +740,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         on_round_end=lambda number, result, snap: _print_round(number, args.rondas, result, snap),
         recorder=recorder,
     )
+    def confirm_round() -> bool:
+        accepted = runner.confirm_next_round()
+        if accepted and sim_world is not None:
+            sim_world.reset()  # «robot colocado en la salida»: el robot simulado vuelve a la salida
+            _log("SIMULACIÓN: robot y caja repuestos en la salida")
+        return accepted
+
     def ack_incident() -> bool:
         reply = bus.post_ack(time.monotonic())
         _log(f"INCIDENT_ACK:{'ACEPTADO' if reply.accepted else reply.reason}")
@@ -612,7 +758,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             arbiter, keyboard=args.parada_teclado,
             hat_button=args.parada_boton_hat or args.parada_boton_hat_estricta,
             keyboard_options={"action_keys": {
-                "r": runner.confirm_next_round, "R": runner.confirm_next_round,
+                "r": confirm_round, "R": confirm_round,
                 "a": ack_incident, "A": ack_incident}},
             hat_options={"active_level": args.nivel_activo_boton_hat,
                          "fail_closed": args.parada_boton_hat_estricta},

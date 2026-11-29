@@ -37,11 +37,13 @@ h1{font-size:20px;margin:4px 0 8px}
 #lista_ev{margin:0;padding-left:20px}
 #frec.ok{color:#0f0}#frec.mal{color:#f66}
 #bateria_baja{color:#fc0;font-weight:bold}
+#sim{border:4px dashed #fc0;background:#850;color:#fff;padding:8px;font-size:22px;font-weight:bold;text-align:center;border-radius:8px;margin:8px 0}
 #msg{min-height:1.4em;font-size:16px;color:#ff0}
 </style>
 </head>
 <body>
 <h1>Panel PiCar-X (H3)</h1>
+<div id="sim" role="status" hidden>SIMULACI&Oacute;N &mdash; no hay robot</div>
 <div id="enlace" role="alert">ENLACE PERDIDO &mdash; la parada autom&aacute;tica est&aacute; prevista pero no confirmada. Use el interruptor de la HAT.<div class="peq" id="ultimo"></div></div>
 <div id="oculta" role="alert"></div>
 <button id="parada" type="button">PARADA</button>
@@ -198,6 +200,7 @@ function renderFreq() {
 }
 
 function render(s) {
+  show("sim", s.simulated === true);
   renderHeader(s); renderEvents(s); renderAck(s); renderStopInfo(s); renderBattery(s);
   put("fase", s.mission_phase);
   put("motivo", s.mission_reason);

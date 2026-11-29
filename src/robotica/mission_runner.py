@@ -236,6 +236,9 @@ class MissionRunner:
         """«Robot colocado en la salida» (tecla R). Solo cuenta mientras se espera la ronda k>1."""
         with self._confirm_lock:
             if not self._awaiting_confirmation or self._round_confirmed:
+                if self._incident_unacked:
+                    self._hooks.log("R ignorada: primero «Incidencia revisada» (panel o tecla A), "
+                                    "después colocad el robot y pulsad R")
                 return False
             self._round_confirmed = True
         self._hooks.log(f"ROUND_CONFIRMED:{self._round}")
@@ -290,7 +293,9 @@ class MissionRunner:
             if number == self._config.rounds or outcome != "ROUTE_COMPLETED" or self._arbiter():
                 break
             self._report_round(number, outcome)
-            # Una incidencia abierta bloquea la ronda siguiente hasta reconocerla.
+            # Una incidencia abierta bloquea la ronda siguiente hasta reconocerla. La R
+            # solo vale después (orden: revisar → colocar el robot → R → INICIO), para
+            # que una R pulsada por costumbre con el robot aún en la bahía no cuente.
             if not self._wait_incident_ack():
                 break
             self._begin_round(number + 1)

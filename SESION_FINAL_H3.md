@@ -18,6 +18,22 @@
 
 ---
 
+## Esta noche: ensayo en el portátil, sin robot (opcional, 15 min)
+
+El **modo simulación** ejecuta la misión real (panel, IA, rondas, R/A, estados, API) con un robot, una caja y una cámara simulados. Sirve para que quien lleve el móvil y la terminal practique el flujo de D antes de llegar. No necesita la Pi.
+
+- [ ] **S1** En el portátil, con Git Bash (Windows) o Terminal, en la carpeta del repo del robot (`git pull` antes):
+
+  ```sh
+  sh scripts/simular_mision.sh
+  ```
+
+  Muestra la dirección del panel: abridla en el móvil (misma Wi-Fi que el portátil). Arriba sale la banda **«SIMULACIÓN — no hay robot»**.
+- [ ] **S2** Practicad D1–D5: INICIO → el robot simulado avanza, se para ante la caja, inspecciona y da OK o INCIDENCIA (alterna) → «Incidencia revisada» → **R** en la terminal (en simulación también lo devuelve a la salida) → INICIO. Ctrl+C para salir.
+- [ ] **S3** (Opcional) Modo línea del H4: `sh scripts/simular_mision.sh --linea` (pista con curva y bahía simuladas).
+
+Es un ensayo de la lógica, no de la física: no simula inercia, deslizamiento ni luz.
+
 ## Antes de empezar (2 min)
 
 - [ ] Una persona con la **mano junto al interruptor de la HAT** siempre que haya motores. Nunca encima de una mesa.
@@ -49,7 +65,7 @@
   sh scripts/preparar_sesion.sh --persona NOMBRE
   ```
 
-  Revisa hora, código, IA, modelo, supervisor, botón USR, rearme, ultrasonido, temperatura y la API, y **muestra la dirección del panel para el móvil** (y un QR si la Pi tiene `qrencode`). Si pregunta algo con `[s/N]`, contestad `s`. Todo debe salir ✔ salvo, como mucho, la API. 📸 Captura del resumen final.
+  Revisa hora, código, IA, modelo, supervisor, botón USR, rearme, ultrasonido, temperatura y la API, y **muestra la dirección del panel para el móvil** (y un QR si la Pi tiene `qrencode`). Si pregunta algo con `[s/N]`, contestad `s`. Todo debe salir ✔ salvo, como mucho, la API (si aún no hay clave o no hay Internet, sale ✘ y el resumen dice «Hay fallos»: es normal). 📸 Captura del resumen final.
 - [ ] **A4** (Solo si vais a hacer el bloque F) Poner la clave de la API que os pasa Lorenzo **por privado**:
 
   ```sh
@@ -73,7 +89,7 @@
 
 ## C. Paradas y pérdida de conexión (20 min, ruedas elevadas) · planos V7 y V8
 
-Antes de cada prueba: lanzad `sh scripts/ensayo_mision.sh --ensayo 0 --banco --persona NOMBRE` y, si el panel muestra parada enclavada, `sh scripts/preparar_sesion.sh --persona NOMBRE` (ofrece rearmar). Grabad **a cámara lenta** con el dedo y las ruedas a la vista.
+Antes de cada prueba: si la misión anterior sigue abierta, **Ctrl+C** en su terminal; si el panel mostraba parada enclavada, `sh scripts/preparar_sesion.sh --persona NOMBRE` (ofrece rearmar; no funciona con una misión abierta); y lanzad `sh scripts/ensayo_mision.sh --ensayo 0 --banco --persona NOMBRE`. Grabad **a cámara lenta** con el dedo y las ruedas a la vista.
 
 - [ ] **C1 PARADA del móvil** (🎥 V8): INICIO y, con las ruedas girando, PARADA en el móvil. ×5
 - [ ] **C2 Tecla espacio** (🎥 V8): igual, pulsando **espacio** en la terminal. ×5
@@ -87,7 +103,7 @@ Antes de cada prueba: lanzad `sh scripts/ensayo_mision.sh --ensayo 0 --banco --p
   ```
 
   Ensayos: `latencia_parada_movil`, `latencia_tecla`, `latencia_boton_usr`, `perdida_enlace`. Si no da tiempo a contar fotogramas, se puede hacer en casa con los vídeos: lo importante es **grabarlos**.
-- [ ] **C7** (Si sobra tiempo) Repetir B1–B3 de la guía larga (paso 4.3) hasta tener 5 de cada uno.
+- [ ] **C7** (Si sobra tiempo) Repetir los ensayos de banco **B1–B3 de la guía larga** (`SESION_ROBOT_H3.md`, paso 4.3: `bench_stop_tests.sh`, tres terminales y **sudo**) hasta tener 5 de cada uno. No confundir con los pasos B1–B3 de esta guía.
 
 ## D. Los 3 ensayos en el suelo (30 min) · planos V2 y V3 — **lo más importante**
 
@@ -104,7 +120,7 @@ Preparación (igual en los tres):
   sh scripts/ensayo_mision.sh --ensayo 1 --suelo --rondas 3 --persona NOMBRE --notas "salida 100 cm, lata delante"
   ```
 
-  Con `--rondas 3` se hacen **los 3 ensayos sin relanzar**. **Entre ronda y ronda:** colocad el robot en la marca de salida, pulsad **R** en la terminal del portátil (confirma que está colocado; sin R el robot rechaza INICIO con `ROUND_NOT_CONFIRMED`) y después INICIO en el móvil. La primera ronda no necesita R.
+  Con `--rondas 3` se hacen **los 3 ensayos sin relanzar**. **Entre ronda y ronda, en este orden:** 1º si hubo incidencia, «Incidencia revisada» en el panel (o **A**); 2º colocad el robot en la marca de salida; 3º **R** en la terminal del portátil (confirma que está colocado; sin R el robot rechaza INICIO con `ROUND_NOT_CONFIRMED`); 4º INICIO en el móvil. La primera ronda no necesita R. En la tabla de resultados, los tres ensayos aparecen como `ensayo 1`, rondas 1, 2 y 3 (y los de banco como `ensayo 0`).
 - [ ] **D2** 🎥 **V2** (ensayo 1, el más completo): INICIO en el móvil → el robot avanza (**desplazamiento**) → se para a ~25 cm de la caja (**obstáculo**) → espera 3 s (**espera**) → hace 3 fotos y la IA decide (**inspección**) → **INCIDENCIA ABIERTA** en rojo en el panel (**estado final decidido por la IA**). La fase en grande del panel va cambiando: DESPLAZAMIENTO → OBSTÁCULO → INSPECCIÓN → INCIDENCIA ABIERTA, y el historial muestra cada cambio con su hora. Grabad robot y móvil juntos.
 - [ ] **D2b** Pulsad **«Incidencia revisada»** en el panel (o **A** en la terminal): pasa a INCIDENCIA REVISADA. Sin esto el robot **no acepta** la siguiente ronda (`INCIDENT_NOT_ACKNOWLEDGED`). Es el «resultado de la IA que influye en el estado del robot»: grabadlo.
 - [ ] **D3** 📏 Medid con cinta la distancia del frontal a la caja y anotad el margen (distancia − 25):
@@ -128,10 +144,11 @@ Preparación (igual en los tres):
 - [ ] **E1** Robot **parado**, cámara mirando el **suelo**:
 
   ```sh
+  sudo -v
   sh scripts/p04_sin_internet.sh --persona NOMBRE
   ```
 
-  Corta **solo Internet** (la red local, el SSH y el panel siguen), comprueba que `ping` a Internet falla y os guía: suelo limpio → Enter; lata delante → Enter. Al terminar **restaura Internet solo**. Si la sesión SSH se cortara, esperad 1 minuto y volved a conectar.
+  `sudo -v` pide la contraseña al principio para que no la pida a mitad. Contestad `s` a «¿Seguir?»; después corta **solo Internet** (la red local, el SSH y el panel siguen), comprueba que `ping` a Internet falla y os guía: suelo limpio → Enter; lata delante → Enter; a «¿caso 3?» podéis contestar `N`. Al terminar **restaura Internet solo** (si pide la contraseña de sudo, escribidla). Si la sesión SSH se cortara, esperad 1 minuto y volved a conectar.
 - [ ] **E2** 🎥 **V4:** grabad la terminal con el `ping` fallando y los dos resultados (OK y INCIDENCIA, confianza y **latencia**). 📸 Captura de la tabla final (también queda en `datos/p04/resumen.md`).
 - [ ] **E3** El caso que **cambia el estado del robot** ya está en D: OK → **BAHÍA LIMPIA**; INCIDENCIA → **INCIDENCIA ABIERTA**, que bloquea la siguiente ronda hasta revisarla.
 
@@ -143,6 +160,12 @@ Requiere A4.
 
   ```sh
   sh scripts/prueba_api.sh
+  ```
+
+  Necesita una foto de una misión anterior (D o B4). Imprime una tabla (estado, motivo, latencia, riesgo); para ver el informe completo:
+
+  ```sh
+  cat datos/api/real_*.json
   ```
 
   🎥 **V5:** la respuesta (`AVAILABLE`, informe con observación, riesgo y recomendación) y `latency_ms`. 🎥 **V6:** el caso forzado (`UNAVAILABLE`, `TIMEOUT`). 📸 Capturas. Si Gemini responde `HTTP_503` (saturado), esperad 1 minuto y repetid.
@@ -161,7 +184,7 @@ Requiere A4.
 
   El panel muestra `API_NO_DISPONIBLE` y **reintentando** (intento n, próximo en 15 s) y **el robot sigue parado**; la decisión local OK/INCIDENCIA no cambia. Salid con Ctrl+C tras 2 o 3 intentos.
 - [ ] **F4 (el mejor plano para V6, como en el reto final)** «Sin Internet → la API espera → vuelve Internet → se envía sola»:
-  1. Terminal 1: `sh scripts/p04_sin_internet.sh --persona NOMBRE` y **dejadlo esperando** en la primera pregunta (Internet cortado).
+  1. Terminal 1: `sudo -v` y `sh scripts/p04_sin_internet.sh --persona NOMBRE`; contestad `s` a «¿Seguir?» y **dejadlo esperando** en «Pon la cámara… y pulsa Enter» (Internet ya cortado).
   2. Terminal 2: `sh scripts/ensayo_mision.sh --ensayo 6 --suelo --api --persona NOMBRE --notas "API diferida"` e INICIO. Tras la inspección, el panel muestra la decisión local (funciona sin Internet) y la API **reintentando**.
   3. Terminal 1: Ctrl+C → restaura Internet. En ≤15 s el panel pasa a **AVAILABLE** con el informe de Gemini. 🎥 Grabad el panel durante todo el proceso.
 
@@ -173,7 +196,7 @@ Prepara el reto final (seguir una línea con curva y parar en la bahía) **sin m
 - [ ] **H2** Calibrad sobre esa pista (el programa os pide poner los sensores sobre SUELO, LÍNEA y MARCA):
 
   ```sh
-  sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --muestras 20 --cableado-verificado
+  sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --muestras 20 --cableado-verificado --sobrescribir
   ```
 - [ ] **H3** Moved el robot **con la mano** por la recta, la curva y la bahía mientras corre:
 

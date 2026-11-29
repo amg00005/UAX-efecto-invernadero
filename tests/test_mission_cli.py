@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from robotica import mission_cli
@@ -472,6 +473,167 @@ class TelemetryBatteryApiOptionsTests(unittest.TestCase):
             self.assertTrue(bus.take_ack())
 
 
+class SimulatedModeTests(unittest.TestCase):
+    """--simulado: mismos hooks sobre el mundo simulado, sin robot_hat ni confirmaciones físicas."""
+
+    def run_simulated(self, extra, *, runner_run=None, sources=None):
+        captured = {}
+
+        class FakeRunner:
+            rounds_started = 1
+            rounds_reported = 1
+
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            def confirm_next_round(self):
+                return True
+
+            def run(self):
+                if runner_run is not None:
+                    runner_run(captured)
+                return "ROUTE_COMPLETED"
+
+        class FakePanel:
+            address = ("0.0.0.0", 1)
+
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+        class KeyboardStopSource:
+            pass
+
+        def fake_sources(arbiter, **kwargs):
+            captured["keys"] = kwargs["keyboard_options"]["action_keys"]
+            return [KeyboardStopSource()] if sources is None else sources
+
+        with tempfile.TemporaryDirectory() as tmp,                 patch.dict("sys.modules", {"robot_hat": None, "robot_hat.utils": None}),                 patch.object(mission_cli, "MissionRunner", FakeRunner),                 patch.object(mission_cli, "start_stop_sources", fake_sources),                 patch("robotica.web_panel.build_panel", return_value=FakePanel()) as build_panel:
+            captured["tmp"] = tmp
+            code, out = run_main(["--simulado", "--run-dir", tmp, *extra])
+            captured["panel_call"] = build_panel.call_args
+            captured["files"] = sorted(os.listdir(tmp))
+        return code, out, captured
+
+    def test_builds_hooks_without_importing_robot_hat_or_confirmations(self):
+        from robotica.contracts import ObservationQuality
+
+        def inspect(captured):
+            hooks = captured["hooks"]
+            obs = hooks.read_distance()
+            captured["obs"] = (obs.quality, obs.value)
+            hooks.drive.drive_forward(0.3)
+            hooks.drive.stop()
+            captured["battery"] = hooks.read_battery()
+            photo = hooks.capture_photo()
+            captured["photo_ok"] = photo.is_file() and photo.parent == Path(captured["tmp"]) / "fotos"
+            captured["supervisor"] = hooks.supervisor_ready()
+            captured["armed"] = hooks.set_armed(True)
+
+        code, _, captured = self.run_simulated([], runner_run=inspect)
+        self.assertEqual(code, 0)
+        config = captured["config"]
+        self.assertFalse(config.require_supervisor)
+        self.assertIs(captured["obs"][0], ObservationQuality.VALID)
+        self.assertAlmostEqual(captured["obs"][1], 100.0, delta=0.6)
+        self.assertEqual(captured["battery"], 8.1)
+        self.assertTrue(captured["photo_ok"])
+        self.assertEqual(captured["supervisor"], (True, "SIMULADO"))
+        self.assertIn("ctl", captured["files"])
+
+    def test_snapshots_are_marked_simulated_only_in_simulation(self):
+        code, _, captured = self.run_simulated([])
+        self.assertTrue(captured["bus"].latest()["simulated"])
+        captured["bus"].publish({"mission_phase": "ACTIVE"})
+        self.assertIs(captured["bus"].latest()["simulated"], True)
+
+    def test_real_mode_snapshots_do_not_carry_the_flag(self):
+        captured = {}
+
+        class FakeRunner:
+            rounds_started = rounds_reported = 1
+
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            def confirm_next_round(self):
+                return False
+
+            def run(self):
+                return "ROUTE_COMPLETED"
+
+        class FakePanel:
+            address = ("0.0.0.0", 1)
+
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp,                 patch.object(mission_cli, "_build_hooks", return_value=(object(), lambda: None)),                 patch.object(mission_cli, "MissionRunner", FakeRunner),                 patch.object(mission_cli, "start_stop_sources", return_value=[]),                 patch("robotica.web_panel.build_panel", return_value=FakePanel()):
+            code, _ = run_main([*CONFIRMED, "--telemetria-dir", tmp])
+        self.assertEqual(code, 0)
+        self.assertNotIn("simulated", captured["bus"].latest())
+        self.assertTrue(captured["config"].require_supervisor)
+
+    def test_real_mode_still_requires_ultrasound_and_confirmations(self):
+        with self.assertRaises(SystemExit), patch("sys.stderr", io.StringIO()):
+            mission_cli.main(["--modo", "esperar"])
+        code, out = run_main(["--ultrasonido", "D2:D3"])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED"))
+
+    def test_real_mode_hooks_still_use_the_hat_backends(self):
+        args = mission_cli._parser().parse_args(CONFIRMED)
+        self.assertFalse(args.simulado)
+        with patch.object(mission_cli, "_build_simulated_hooks") as simulated,                 patch("robotica.heartbeat.HeartbeatWriter"), patch.object(mission_cli, "_distance_reader"),                 patch.object(mission_cli, "_motion"), patch.object(mission_cli, "_steering"):
+            mission_cli._build_hooks(args, mission_cli._SystemdNotifier())
+        simulated.assert_not_called()
+
+    def test_line_mode_writes_the_simulated_calibration_and_validates(self):
+        from robotica.grayscale_calibration import load_calibration
+
+        def check(captured):
+            self.assertIsNotNone(captured["hooks"].read_grayscale)
+            self.assertIsNotNone(captured["policy_factory"])
+            captured["policy_factory"]()
+            calibration = Path(captured["tmp"]) / "calibracion_grises_sim.json"
+            captured["has_mark"] = load_calibration(calibration).has_mark
+
+        code, out, captured = self.run_simulated(["--modo", "linea", "--sim-caja-cm", "0"], runner_run=check)
+        self.assertEqual(code, 0, out)
+        self.assertIn("calibracion_grises_sim.json", captured["files"])
+        self.assertTrue(captured["has_mark"])
+
+    def test_simulated_options_are_validated(self):
+        for extra in (["--sim-acelerar", "11"], ["--sim-cm-s", "0"], ["--sim-ia", "siempre"],
+                      ["--sim-retirar-caja-s", "-1"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit), patch("sys.stderr", io.StringIO()):
+                mission_cli.main(["--simulado", *extra])
+
+    def test_station_by_obstacle_rules_still_apply_in_simulation(self):
+        code, out, _ = self.run_simulated(["--modo", "linea", "--estacion-por-obstaculo", "3"])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "STATION_BY_OBSTACLE_REQUIRES_WAIT_MODE"))
+
+    def test_round_confirmation_key_resets_the_simulated_world(self):
+        def move_then_confirm(captured):
+            world = captured["hooks"].drive
+            world.drive_forward(0.3)
+            time.sleep(0.05)
+            world.stop()
+            captured["moved"] = world.travelled_cm
+            captured["confirmed"] = captured["keys"]["r"]()
+            captured["after"] = world.sensor_xy()
+
+        code, _, captured = self.run_simulated(["--rondas", "2"], runner_run=move_then_confirm)
+        self.assertEqual(code, 0)
+        self.assertGreater(captured["moved"], 0.0)
+        self.assertTrue(captured["confirmed"])
+        self.assertEqual(captured["after"], (0.0, 0.0))
+
+
 class TelemetrySecretsTests(unittest.TestCase):
     def test_includes_panel_token_and_api_key(self):
         env = {mission_cli.TOKEN_ENV: " token-del-panel ", "UAX_API_KEY": "clave-api"}
@@ -482,6 +644,18 @@ class TelemetrySecretsTests(unittest.TestCase):
         with patch.dict(os.environ, {mission_cli.TOKEN_ENV: "t"}):
             os.environ.pop("UAX_API_KEY", None)
             self.assertEqual(mission_cli._telemetry_secrets(), ["t"])
+
+
+
+class SimulationGuardTests(unittest.TestCase):
+    def test_simulation_rejects_real_run_dir_and_hat_button(self):
+        parser = mission_cli._parser()
+        args = parser.parse_args(["--simulado", "--run-dir", "/run/uax-robot"])
+        self.assertEqual(mission_cli._simulation_guard(args), "SIMULATION_CANNOT_USE_REAL_RUN_DIR")
+        args = parser.parse_args(["--simulado", "--parada-boton-hat"])
+        self.assertEqual(mission_cli._simulation_guard(args), "SIMULATION_CANNOT_USE_HAT_BUTTON")
+        args = parser.parse_args(["--simulado"])
+        self.assertIsNone(mission_cli._simulation_guard(args))
 
 
 if __name__ == "__main__":
