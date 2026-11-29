@@ -82,7 +82,8 @@ class FakeResult:
 
 
 def build(world, *, drive_s=2.0, mode=DriveMode.ESPERAR, supervisor=(True, "OK"),
-          capture=lambda: Path("foto.jpg"), classify=None, require_supervisor=True):
+          capture=lambda: Path("foto.jpg"), classify=None, require_supervisor=True,
+          on_round_end=None, **config_extra):
     arbiter = StopArbiter(monotonic=world.monotonic)
     bus = ControlBus(arbiter=arbiter, monotonic=world.monotonic)
     world.bus, world.arbiter = bus, arbiter
@@ -95,16 +96,23 @@ def build(world, *, drive_s=2.0, mode=DriveMode.ESPERAR, supervisor=(True, "OK")
         classify=classify or (lambda path: FakeResult("OK", 0.93, 41.0, "CONFIDENT")),
     )
     runner = MissionRunner(
-        config=MissionConfig(drive_s=drive_s, require_supervisor=require_supervisor),
+        config=MissionConfig(drive_s=drive_s, require_supervisor=require_supervisor, **config_extra),
         autonomy=AutonomyConfig(mode=mode, stop_cm=20, avoid_cm=40, clear_cm=60, clear_confirm_s=0.5),
         hooks=hooks, bus=bus, arbiter=arbiter, monotonic=world.monotonic,
         wall_clock=world.wall, wait=world.wait, should_exit=world.should_exit,
+        on_round_end=on_round_end,
     )
+    runner.logs = []
+    hooks.log = runner.logs.append
     return runner
 
 
 def start_at(world, t, intent="inicio-1"):
     world.script.append((t, lambda: world.bus.submit_start(intent)))
+
+
+def confirm_at(world, runner, t):
+    world.script.append((t, runner.confirm_next_round))
 
 
 class MissionRunnerTests(unittest.TestCase):
@@ -572,6 +580,322 @@ class MissionRunnerTests(unittest.TestCase):
                        {"drive_s": 5, "link_timeout_s": 3.0}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 MissionConfig(**kwargs)
+
+
+class StationByObstacleTests(unittest.TestCase):
+    def test_bay_reached_after_seconds_of_obstacle_and_inspected(self):
+        world = World(distances=lambda t: 15.0 if t >= 1.0 else 150.0)
+        runner = build(world, drive_s=20.0, station_by_obstacle_s=2.0)
+        start_at(world, 0.2)
+        world.exit_at = 8.0
+        self.assertEqual(runner.run(), "ROUTE_COMPLETED")
+        snap = world.bus.latest()
+        self.assertIn("STATION_BY_OBSTACLE", runner.logs)
+        self.assertEqual(snap["local_decision"], "OK")
+        self.assertGreaterEqual(snap["station_hold_s"], 2.0)
+        self.assertLess(snap["elapsed_s"], 6.0)
+        self.assertEqual(world.armed_calls, [True, False])
+
+    def test_obstacle_removed_before_limit_resets_counter_and_resumes(self):
+        world = World(distances=lambda t: 15.0 if 1.0 <= t < 2.0 else 150.0)
+        runner = build(world, drive_s=6.0, station_by_obstacle_s=2.0)
+        start_at(world, 0.2)
+        seen = []
+        world.script.append((1.8, lambda: seen.append(world.bus.latest()["station_hold_s"])))
+        world.script.append((3.5, lambda: seen.append(world.bus.latest()["station_hold_s"])))
+        world.exit_at = 9.0
+        runner.run()
+        self.assertNotIn("STATION_BY_OBSTACLE", runner.logs)
+        self.assertGreater(seen[0], 0.0)
+        self.assertIsNone(seen[1])
+
+    def test_invalid_sensor_never_counts_as_bay(self):
+        world = World(distances=lambda t: None if t >= 1.0 else 150.0)
+        runner = build(world, drive_s=6.0, station_by_obstacle_s=1.0)
+        start_at(world, 0.2)
+        world.exit_at = 10.0
+        runner.run()
+        self.assertNotIn("STATION_BY_OBSTACLE", runner.logs)
+        self.assertIsNone(world.bus.latest()["station_hold_s"])
+
+    def test_require_station_without_bay_stops_without_inspection(self):
+        world = World()
+        runner = build(world, drive_s=2.0, station_by_obstacle_s=5.0, require_station=True)
+        start_at(world, 0.2)
+        world.exit_at = 6.0
+        outcome = runner.run()
+        snap = world.bus.latest()
+        self.assertEqual(outcome, "STOPPED:MISSION")
+        self.assertEqual(snap["stop_reason"], "STATION_NOT_REACHED")
+        self.assertEqual(snap["local_photos"], 0)
+        self.assertEqual(snap["local_decision"], "UNKNOWN")
+
+    def test_without_bay_and_not_required_inspects_at_end(self):
+        world = World()
+        runner = build(world, drive_s=2.0, station_by_obstacle_s=5.0)
+        start_at(world, 0.2)
+        world.exit_at = 6.0
+        self.assertEqual(runner.run(), "ROUTE_COMPLETED")
+        self.assertEqual(world.bus.latest()["local_decision"], "OK")
+
+    def test_config_validation(self):
+        for extra in ({"station_by_obstacle_s": 0.5}, {"station_by_obstacle_s": 31},
+                      {"station_by_obstacle_s": float("nan")}, {"rounds": 0}, {"rounds": 11},
+                      {"rounds": True}, {"rounds": 2.0}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                MissionConfig(drive_s=5, **extra)
+
+
+class RoundsTests(unittest.TestCase):
+    def test_three_rounds_need_three_starts(self):
+        world = World()
+        reports = []
+        runner = build(world, drive_s=1.5, rounds=3,
+                       on_round_end=lambda k, o, snap: reports.append((k, o, snap)))
+        for index, t in enumerate((0.3, 6.0, 12.0), start=1):
+            start_at(world, t, f"inicio-{index}")
+        confirm_at(world, runner, 5.0)
+        confirm_at(world, runner, 11.0)
+        world.exit_at = 18.0
+        self.assertEqual(runner.run(), "ROUTE_COMPLETED")
+        self.assertEqual([r[:2] for r in reports], [(1, "ROUTE_COMPLETED"), (2, "ROUTE_COMPLETED")])
+        self.assertEqual(world.armed_calls, [True, False] * 3)
+        self.assertEqual(runner.rounds_started, 3)
+        snap = world.bus.latest()
+        self.assertEqual((snap["ronda"], snap["rondas"]), (3, 3))
+        self.assertEqual(reports[0][2]["ronda"], 1)
+        self.assertEqual(sum(1 for m in runner.logs if m == "LOCAL_DECISION:OK"), 3)
+
+    def test_round_two_does_not_start_without_new_start(self):
+        world = World()
+        runner = build(world, drive_s=1.5, rounds=2)
+        start_at(world, 0.3, "inicio-1")
+        world.exit_at = 12.0
+        runner.run()
+        self.assertEqual(world.armed_calls, [True, False])
+        snap = world.bus.latest()
+        self.assertEqual((snap["mission_phase"], snap["ronda"]), ("IDLE", 2))
+        self.assertEqual(runner.rounds_started, 1)
+
+    def test_start_pressed_during_round_does_not_start_next(self):
+        world = World()
+        runner = build(world, drive_s=2.0, rounds=2)
+        start_at(world, 0.3, "inicio-1")
+        world.script.append((1.0, lambda: world.bus.submit_start("pulsado-de-mas")))
+        world.exit_at = 10.0
+        runner.run()
+        self.assertEqual(world.armed_calls, [True, False])
+
+    def test_reused_start_id_is_rejected(self):
+        world = World()
+        runner = build(world, drive_s=1.5, rounds=2)
+        start_at(world, 0.3, "inicio-1")
+        start_at(world, 6.0, "inicio-1")
+        confirm_at(world, runner, 5.0)
+        world.exit_at = 10.0
+        runner.run()
+        self.assertEqual(world.armed_calls, [True, False])
+        self.assertTrue(any("INTENT_ID_USED" in m for m in runner.logs))
+
+    def test_round_two_requires_live_link(self):
+        world = World()
+        runner = build(world, drive_s=1.5, rounds=2)
+        start_at(world, 0.3, "inicio-1")
+        world.script.append((3.0, lambda: setattr(world, "heartbeat", False)))
+        world.script.append((9.0, lambda: world.bus.submit_start("inicio-2")))
+        confirm_at(world, runner, 8.0)
+        world.exit_at = 12.0
+        runner.run()
+        self.assertEqual(world.armed_calls, [True, False])
+        self.assertTrue(any("LINK_NOT_ALIVE" in m for m in runner.logs))
+
+    def test_round_two_requires_supervisor_ready(self):
+        world = World()
+        state = {"ready": (True, "OK")}
+        runner = build(world, drive_s=1.5, rounds=2)
+        runner._hooks.supervisor_ready = lambda: state["ready"]
+        start_at(world, 0.3, "inicio-1")
+        world.script.append((3.0, lambda: state.update(ready=(False, "STALE"))))
+        world.script.append((6.0, lambda: world.bus.submit_start("inicio-2")))
+        confirm_at(world, runner, 5.0)
+        world.exit_at = 9.0
+        runner.run()
+        self.assertEqual(world.armed_calls, [True, False])
+        self.assertTrue(any("SUPERVISOR_NOT_READY" in m for m in runner.logs))
+
+    def test_latched_stop_in_round_one_means_no_round_two(self):
+        world = World()
+        reports = []
+        runner = build(world, drive_s=10.0, rounds=3,
+                       on_round_end=lambda k, o, snap: reports.append(k))
+        start_at(world, 0.2, "inicio-1")
+        world.script.append((1.0, lambda: world.bus.submit_stop("p1")))
+        world.script.append((3.0, lambda: world.bus.submit_start("inicio-2")))
+        world.exit_at = 8.0
+        self.assertEqual(runner.run(), "STOPPED:PANEL")
+        self.assertEqual(reports, [])
+        self.assertEqual(world.armed_calls, [True, False])
+        snap = world.bus.latest()
+        self.assertEqual((snap["mission_phase"], snap["stop_latched"]), ("SAFE_STOPPED", True))
+
+    def test_latched_stop_while_waiting_round_two_never_moves(self):
+        world = World()
+        runner = build(world, drive_s=1.5, rounds=2)
+        start_at(world, 0.3, "inicio-1")
+        world.script.append((5.0, lambda: world.bus.submit_stop("p2")))
+        world.script.append((6.0, lambda: world.bus.submit_start("inicio-2")))
+        world.exit_at = 9.0
+        runner.run()
+        self.assertEqual(world.armed_calls, [True, False])
+        self.assertTrue(world.bus.latest()["stop_latched"])
+
+    def test_round_two_gets_clean_state_and_station_hold(self):
+        world = World(distances=lambda t: 15.0 if t >= 7.0 else 150.0)
+        runner = build(world, drive_s=3.0, rounds=2, station_by_obstacle_s=1.0)
+        start_at(world, 0.3, "inicio-1")
+        start_at(world, 6.0, "inicio-2")
+        confirm_at(world, runner, 5.0)
+        world.exit_at = 14.0
+        runner.run()
+        snap = world.bus.latest()
+        self.assertEqual(snap["ronda"], 2)
+        self.assertIn("STATION_BY_OBSTACLE", runner.logs)
+        self.assertEqual(world.armed_calls, [True, False, True, False])
+
+    def test_default_single_round_reports_round_one(self):
+        world = World()
+        runner = build(world, drive_s=1.5)
+        start_at(world, 0.3)
+        world.exit_at = 5.0
+        runner.run()
+        snap = world.bus.latest()
+        self.assertEqual((snap["ronda"], snap["rondas"]), (1, 1))
+
+
+class RoundConfirmationTests(unittest.TestCase):
+    def test_round_two_rejected_without_r_and_accepted_after_r_plus_new_start(self):
+        world = World()
+        runner = build(world, drive_s=1.5, rounds=2)
+        start_at(world, 0.3, "inicio-1")
+        start_at(world, 6.0, "inicio-2")  # sin R: rechazado
+        seen = []
+        world.script.append((6.5, lambda: seen.append(world.bus.latest()["waiting_round_confirmation"])))
+        confirm_at(world, runner, 7.0)
+        start_at(world, 8.0, "inicio-3")
+        world.exit_at = 14.0
+        runner.run()
+        self.assertTrue(any("START_REJECTED:inicio-2:ROUND_NOT_CONFIRMED" in m for m in runner.logs))
+        self.assertEqual(seen, [True])
+        self.assertEqual(runner.rounds_started, 2)
+        self.assertEqual(world.armed_calls, [True, False, True, False])
+        self.assertFalse(world.bus.latest()["waiting_round_confirmation"])
+
+    def test_confirmation_is_consumed_when_round_starts(self):
+        world = World()
+        runner = build(world, drive_s=1.5, rounds=3)
+        start_at(world, 0.3, "inicio-1")
+        confirm_at(world, runner, 5.0)
+        start_at(world, 6.0, "inicio-2")
+        start_at(world, 12.0, "inicio-3")  # sin segunda R
+        world.exit_at = 18.0
+        runner.run()
+        self.assertEqual(runner.rounds_started, 2)
+        self.assertTrue(any("START_REJECTED:inicio-3:ROUND_NOT_CONFIRMED" in m for m in runner.logs))
+
+    def test_r_in_round_one_or_while_driving_has_no_effect(self):
+        world = World()
+        runner = build(world, drive_s=3.0, rounds=2)
+        results = []
+        world.script.append((0.1, lambda: results.append(runner.confirm_next_round())))
+        start_at(world, 0.3, "inicio-1")
+        world.script.append((1.0, lambda: results.append(runner.confirm_next_round())))
+        start_at(world, 8.0, "inicio-2")  # las R de antes no valen para la ronda 2
+        world.exit_at = 12.0
+        runner.run()
+        self.assertEqual(results, [False, False])
+        self.assertEqual(runner.rounds_started, 1)
+
+    def test_start_sent_during_inspection_is_not_accepted_in_round_two(self):
+        world = World()
+        runner = build(world, drive_s=1.5, rounds=2,
+                       classify=lambda path: world.bus.submit_start("durante") or FakeResult("OK", 0.9, 1.0, "C"))
+        start_at(world, 0.3, "inicio-1")
+        confirm_at(world, runner, 5.0)
+        world.exit_at = 9.0
+        runner.run()
+        self.assertEqual(runner.rounds_started, 1)
+        self.assertFalse(any("START_ACCEPTED:durante" in m for m in runner.logs))
+
+    def test_start_queued_before_ready_is_rejected_as_stale(self):
+        world = World()
+        runner = build(world, drive_s=1.5, rounds=2)
+        start_at(world, 0.3, "inicio-1")
+        original = runner._begin_round
+
+        def begin_with_old_start(number):
+            world.bus.submit_start("viejo")  # llega antes de quedar lista
+            world.t = round(world.t + 1.0, 6)
+            original(number)
+            runner._set_awaiting_confirmation(False)  # aísla el motivo: solo falta la marca de tiempo
+        runner._begin_round = begin_with_old_start
+        world.exit_at = 9.0
+        runner.run()
+        self.assertTrue(any("START_REJECTED:viejo:STALE_START" in m for m in runner.logs))
+        self.assertEqual(runner.rounds_started, 1)
+
+    def test_intermediate_round_waits_for_api_report(self):
+        world, printed, gate = World(), [], threading.Event()
+        result = SimpleNamespace(state="AVAILABLE", reason="OK", latency_ms=5.0, report=SimpleNamespace(
+            observacion="obs", riesgo="BAJO", recomendacion="rec"))
+
+        def send(request):
+            gate.wait(2.0)
+            return result
+        runner = build(world, drive_s=1.5, rounds=2,
+                       on_round_end=lambda k, o, snap: printed.append(snap["api_state"]))
+        runner._hooks.prepare_report = lambda photo, **kw: SimpleNamespace(ok=True, request=object(), reason=None)
+        runner._hooks.send_report = send
+        world.script.append((1.0, gate.set))
+        start_at(world, 0.3)
+        world.exit_at = 6.0
+        runner.run()
+        self.assertEqual(printed, ["AVAILABLE"])
+
+    def test_intermediate_round_reports_pending_if_api_times_out(self):
+        import robotica.mission_runner as module
+
+        world, printed, gate = World(), [], threading.Event()
+        runner = build(world, drive_s=1.5, rounds=2,
+                       on_round_end=lambda k, o, snap: printed.append(snap["api_state"]))
+        runner._hooks.prepare_report = lambda photo, **kw: SimpleNamespace(ok=True, request=object(), reason=None)
+        runner._hooks.send_report = lambda request: gate.wait(5.0)
+        runner._hooks.api_timeout_s = 0.0
+        original = module.API_JOIN_MARGIN_S
+        module.API_JOIN_MARGIN_S = 0.3
+        try:
+            start_at(world, 0.3)
+            world.exit_at = 6.0
+            runner.run()
+        finally:
+            module.API_JOIN_MARGIN_S = original
+            gate.set()
+        self.assertEqual(printed, ["PENDING"])
+
+    def test_rest_stop_after_clean_round_changes_outcome(self):
+        world = World()
+        runner = build(world, drive_s=1.5)
+        start_at(world, 0.3)
+        world.script.append((5.0, lambda: world.bus.submit_stop("reposo")))
+        world.exit_at = 8.0
+        self.assertEqual(runner.run(), "STOPPED:PANEL")
+
+    def test_signal_after_clean_round_keeps_route_completed(self):
+        world = World()
+        runner = build(world, drive_s=1.5)
+        start_at(world, 0.3)
+        world.script.append((5.0, lambda: world.arbiter.request(StopSource.OPERATOR_SIGNAL, "SIGINT")))
+        world.exit_at = 8.0
+        self.assertEqual(runner.run(), "ROUTE_COMPLETED")
 
 
 if __name__ == "__main__":

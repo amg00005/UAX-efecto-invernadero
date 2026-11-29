@@ -4,7 +4,7 @@ Repositorio de código del PiCar-X: [UAX-efecto-invernadero](https://github.com/
 
 La documentación, la arquitectura, el inventario y las evidencias evaluables están en el [repositorio de clase](https://github.com/EuropeanValley/robotic-and-automation-proyecto-final-group-3). Allí se incorpora el código una vez revisado y probado. Este repositorio no publica nada en el de clase automáticamente.
 
-> **Sesión con el robot (H3):** guía paso a paso en [SESION_ROBOT_H3.md](SESION_ROBOT_H3.md).
+> **Sesión final H3 (30 nov – 1 dic):** guía exprés con un comando por paso y los planos del vídeo en [SESION_FINAL_H3.md](SESION_FINAL_H3.md). Guía detallada de referencia: [SESION_ROBOT_H3.md](SESION_ROBOT_H3.md).
 
 ## Alcance y límites
 
@@ -245,6 +245,22 @@ sh scripts/mission.sh --ultrasonido D2:D3 --modo esperar --duracion-s 8 \
 En el móvil: `http://<IP-de-la-Pi>:8080/?clave=<token>` y pulsar **INICIO**. Al salir se imprime un resumen JSON con el resultado y el último estado. Los umbrales (25/45/60 cm), la velocidad (30 %) y los tiempos son valores de software iniciales, **no distancias de frenado medidas**: hay que medirlos en banco y en suelo antes de fijarlos.
 
 Módulos: `stop_arbiter.py` (parada enclavada con fuente y motivo, rearme nominal), `control_bus.py` (buzón entre panel y misión: `PARADA` se aplica en el acto), `autonomy.py` (política pura), `steering_backend.py`, `mission_runner.py` (bucle de la misión con todo inyectado) y `mission_cli.py`. Pruebas: `test_stop_arbiter_bus.py`, `test_autonomy.py`, `test_mission_runner.py` y `test_mission_cli.py`.
+
+### Bahía por obstáculo y varias rondas
+
+- `--estacion-por-obstaculo S` (solo `--modo esperar`): si el robot está parado por obstáculo (lectura válida dentro del umbral de parada) durante `S` segundos seguidos, se considera que ha llegado a la bahía y hace la inspección en ese momento (evento `STATION_BY_OBSTACLE`). Un sensor inválido o retirar el obstáculo reinicia la cuenta. Con `--exigir-estacion`, si se agota `--duracion-s` sin bahía, para con `STATION_NOT_REACHED` sin inspeccionar.
+- `--rondas N` (1–10): varias misiones en el mismo proceso, cada una con su INICIO. A partir de la segunda hay que pulsar **R** en la terminal («robot colocado en la salida») antes de INICIO; sin R, `ROUND_NOT_CONFIRMED`. Un INICIO pulsado antes de que la ronda esté lista se rechaza (`STALE_START`). Si una ronda acaba con una parada enclavada no hay más rondas. Cada ronda imprime una línea JSON con `ronda` y `rondas`.
+
+### Scripts de la sesión
+
+| Script | Qué hace |
+| --- | --- |
+| `scripts/preparar_sesion.sh` | Comprueba hora, código, IA, modelo (SHA-256), supervisor, botón USR, rearme, ultrasonido, temperatura y API; genera el token del panel en `datos/sesion.env` y muestra la URL (y un QR si hay `qrencode`) |
+| `scripts/ensayo_mision.sh` | Lanza la misión con la configuración de `datos/sesion.env` tras una lista de comprobación (`s` para seguir), guarda el registro en `datos/ensayos/` y una fila por ronda en `datos/ensayos.csv` |
+| `tools/resumen_ensayos.py tabla` | Tabla Markdown de los ensayos con medias, para `docs/pruebas.md` |
+| `scripts/p04_sin_internet.sh` | Corta solo Internet (mantiene la red local), guía los casos de IA y restaura la red al salir |
+| `scripts/prueba_api.sh` | Llamada real a la API con la última foto y distancia, y fallo forzado por timeout |
+| `scripts/copiar_a_clase.sh` | Copia el código al repo de clase para la entrega (`--simular` para ver qué haría) |
 
 ### Paradas sin Ctrl+C
 

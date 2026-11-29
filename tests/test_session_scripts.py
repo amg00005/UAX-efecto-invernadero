@@ -1,0 +1,277 @@
+"""Pruebas de los scripts de sesión con comandos falsos inyectados (solo POSIX)."""
+
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SH = shutil.which("sh")
+POSIX = os.name == "posix" and SH is not None
+SCRIPTS = ("preparar_sesion", "ensayo_mision", "p04_sin_internet", "prueba_api")
+
+MISSION_JSON = (
+    '{"tool": "mission", "ronda": 1, "rondas": 1, "outcome": "ROUTE_COMPLETED", '
+    '"final": {"elapsed_s": 5.5, "distance_cm": 31.5, "local_latency_ms": 90}}'
+)
+INFER_JSON = (
+    '{"resultados": [{"decision": "INCIDENCIA", "categoria": "plastic", "confianza": 0.91, '
+    '"latencia_ms": {"mediana": 80.0, "p95": 95.0}}]}'
+)
+API_JSON = '{"state": "AVAILABLE", "reason": "ok", "latency_ms": 700.0, "report": {"riesgo": "bajo"}}'
+
+
+def escribir_ejecutable(ruta: Path, texto: str) -> Path:
+    ruta.write_text("#!/bin/sh\n" + texto, encoding="utf-8", newline="\n")
+    ruta.chmod(ruta.stat().st_mode | stat.S_IXUSR)
+    return ruta
+
+
+@unittest.skipUnless(POSIX, "requiere sh nativo de POSIX")
+class SintaxisTests(unittest.TestCase):
+    def test_sh_n_y_help(self):
+        for nombre in SCRIPTS:
+            ruta = ROOT / "scripts" / f"{nombre}.sh"
+            with self.subTest(script=nombre):
+                self.assertEqual(subprocess.run([SH, "-n", str(ruta)]).returncode, 0)
+                res = subprocess.run([SH, str(ruta), "--help"], capture_output=True, text=True, timeout=30)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn("Uso", res.stdout)
+
+
+@unittest.skipUnless(POSIX, "requiere sh nativo de POSIX")
+class ScriptsConFalsosTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="sesion")
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.repo = self.tmp / "repo"
+        for sub in ("scripts", "tools", "datos"):
+            (self.repo / sub).mkdir(parents=True)
+        for nombre in SCRIPTS:
+            shutil.copy(ROOT / "scripts" / f"{nombre}.sh", self.repo / "scripts")
+        for nombre in ("resumen_ensayos.py", "mediciones.py"):
+            shutil.copy(ROOT / "tools" / nombre, self.repo / "tools")
+        shutil.copy(ROOT / "sesion.env.example", self.repo)
+        self.fakes = self.tmp / "fakes"
+        self.fakes.mkdir()
+        self.si = self.tmp / "si.txt"
+        self.si.write_text("s\n", encoding="utf-8")
+        (self.repo / "datos" / "sesion.env").write_text(
+            'UAX_PANEL_TOKEN=tok123\nBOTON_ARGS="--boton-falso x"\nSERVO_ARGS="--servo-falso"\n',
+            encoding="utf-8")
+
+    def ejecutar(self, nombre, *args, entrada="", **env):
+        entorno = {**os.environ, **{k: str(v) for k, v in env.items()}}
+        return subprocess.run(
+            [SH, str(self.repo / "scripts" / f"{nombre}.sh"), *args],
+            input=entrada, capture_output=True, text=True, env=entorno, cwd=self.tmp, timeout=60)
+
+    # ---- ensayo_mision
+    def mision_falsa(self, codigo=0):
+        return escribir_ejecutable(
+            self.fakes / "mission.sh", f"echo \"ARGS: $*\"\necho '{MISSION_JSON}'\nexit {codigo}\n")
+
+    def test_ensayo_crea_log_y_fila(self):
+        res = self.ejecutar("ensayo_mision", "--ensayo", "5", "--suelo", "--rondas", "2", "--api",
+                            "--persona", "Ana", "--notas", "nota", "--", "--extra",
+                            MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
+                            UAX_API_KEY="k", ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        logs = list((self.repo / "datos" / "ensayos").glob("ensayo_5_*.log"))
+        self.assertEqual(len(logs), 1)
+        texto = logs[0].read_text(encoding="utf-8")
+        for esperado in ("--estacion-por-obstaculo 3", "--duracion-s 20", "--rondas 2", "--api-externa",
+                         "--boton-falso x", "--servo-falso", "--extra", "--ultrasonido D2:D3"):
+            self.assertIn(esperado, texto)
+        self.assertIn("http://10.0.0.9:8080/?clave=tok123", res.stdout)
+        self.assertIn("distancia_frenado", res.stdout)
+        self.assertIn("Tras cada ronda: coloca el robot en la salida y pulsa R", res.stdout)
+        self.assertIn("Zona despejada", res.stdout)
+        csv_texto = (self.repo / "datos" / "ensayos.csv").read_text(encoding="utf-8-sig")
+        self.assertIn("ROUTE_COMPLETED", csv_texto)
+        self.assertIn(",suelo,Ana,", csv_texto)
+
+    def test_ensayo_banco_sin_estacion_y_error_de_mision_anota_igual(self):
+        res = self.ejecutar("ensayo_mision", "--ensayo", "6", "--banco", "--persona", "Luis",
+                            MISSION_SH=self.mision_falsa(3), HOSTNAME_CMD="echo 10.0.0.9",
+                            ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 3)
+        log = next((self.repo / "datos" / "ensayos").glob("ensayo_6_*.log"))
+        texto = log.read_text(encoding="utf-8")
+        self.assertIn("--duracion-s 8", texto)
+        self.assertNotIn("--estacion-por-obstaculo", texto)
+        self.assertTrue((self.repo / "datos" / "ensayos.csv").exists())
+
+    def test_ensayo_sin_confirmacion_aborta_sin_lanzar(self):
+        marca = self.tmp / "lanzada"
+        mision = escribir_ejecutable(self.fakes / "m.sh", f'touch "{marca}"\n')
+        for respuesta in ("n\n", "\n", "si\n", ""):
+            no = self.tmp / "no.txt"
+            no.write_text(respuesta, encoding="utf-8")
+            with self.subTest(respuesta=respuesta):
+                res = self.ejecutar("ensayo_mision", "--ensayo", "8", "--persona", "Ana",
+                                    MISSION_SH=mision, HOSTNAME_CMD="echo 10.0.0.9", ENTRADA_CONFIRMACION=no)
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertFalse(marca.exists())
+
+    def test_ensayo_rechaza_sin_supervisor_salvo_confirmado(self):
+        marca = self.tmp / "lanzada"
+        mision = escribir_ejecutable(self.fakes / "m.sh", f'touch "{marca}"\n')
+        res = self.ejecutar("ensayo_mision", "--ensayo", "9", "--persona", "Ana", "--",
+                            "--sin-supervisor-autorizado-por", "Pepe",
+                            MISSION_SH=mision, ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 2)
+        self.assertFalse(marca.exists())
+        res = self.ejecutar("ensayo_mision", "--ensayo", "9", "--persona", "Ana",
+                            "--sin-supervisor-confirmado", "--", "--sin-supervisor-autorizado-por", "Pepe",
+                            MISSION_SH=mision, HOSTNAME_CMD="echo 10.0.0.9", ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("SIN SUPERVISOR", res.stdout)
+        self.assertTrue(marca.exists())
+
+    def test_ensayo_ctrl_c_sin_fichero_de_estado(self):
+        mision = escribir_ejecutable(
+            self.fakes / "m.sh", f"echo '{MISSION_JSON}'\nkill -TERM $PPID\nsleep 1\n")
+        res = self.ejecutar("ensayo_mision", "--ensayo", "10", "--persona", "Ana",
+                            MISSION_SH=mision, HOSTNAME_CMD="echo 10.0.0.9", ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 130, res.stdout + res.stderr)
+        self.assertIn("Misión detenida con Ctrl+C: el log y la fila del ensayo se han guardado.", res.stdout)
+        self.assertNotIn("terminó con código", res.stdout)
+        self.assertIn("ROUTE_COMPLETED", (self.repo / "datos" / "ensayos.csv").read_text(encoding="utf-8-sig"))
+
+    def test_ensayo_sin_numero_falla(self):
+        res = self.ejecutar("ensayo_mision", "--banco", "--persona", "Ana")
+        self.assertEqual(res.returncode, 2)
+
+    # ---- p04
+    def falsos_p04(self, infer_ok=True, del_ok=True):
+        ip = escribir_ejecutable(self.fakes / "ip", f"""
+registro="{self.tmp}/ip.log"
+echo "$*" >> "$registro"
+case "$*" in
+  "route show default") echo "default via 192.168.1.1 dev wlan0 metric 600" ;;
+  "-4 addr") echo "    inet 192.168.1.50/24 brd 192.168.1.255 scope global wlan0" ;;
+  "route show 10.0.0.0/8") [ -n "$EXISTE_10" ] && echo "10.0.0.0/8 via 1.1.1.1 dev eth0" ;;
+  "route show "*) ;;
+  "route get "*) echo "$3 via 192.168.1.1 dev wlan0" ;;
+  "route del default"*) {'exit 0' if del_ok else 'exit 1'} ;;
+  "route add default"*) touch "{self.tmp}/restaurada" ;;
+esac
+""")
+        ping = escribir_ejecutable(self.fakes / "ping", f'[ -e "{self.tmp}/restaurada" ]\n')
+        infer = escribir_ejecutable(
+            self.fakes / "infer.sh", f"echo '{INFER_JSON}'\n" + ("" if infer_ok else "exit 1\n"))
+        return {"SUDO": "env", "IP_CMD": ip, "PING_CMD": ping, "INFER_SH": infer,
+                "DATOS_P04": self.repo / "datos" / "p04", "PYTHON_BIN": shutil.which("python3") or "python3"}
+
+    def llamadas_ip(self):
+        return (self.tmp / "ip.log").read_text(encoding="utf-8").splitlines()
+
+    def test_p04_restaura_la_ruta_aunque_falle_la_inferencia(self):
+        res = self.ejecutar("p04_sin_internet", "--persona", "Ana", entrada="s\n\n\nn\n",
+                            **self.falsos_p04(infer_ok=False))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        llamadas = self.llamadas_ip()
+        self.assertIn("route del default via 192.168.1.1 dev wlan0 metric 600", llamadas)
+        redes = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+        pos_del = llamadas.index("route del default via 192.168.1.1 dev wlan0 metric 600")
+        for red in redes:
+            self.assertLess(llamadas.index(f"route add {red} via 192.168.1.1 dev wlan0"), pos_del)
+        pos_add = llamadas.index("route add default via 192.168.1.1 dev wlan0 metric 600")
+        self.assertGreater(pos_add, pos_del)
+        self.assertEqual(llamadas[-3:], [f"route del {r} via 192.168.1.1 dev wlan0" for r in redes])
+        self.assertEqual(
+            (self.repo / "datos" / "p04" / "rutas_añadidas.txt").read_text(encoding="utf-8").split(), list(redes))
+        self.assertTrue((self.tmp / "restaurada").exists())
+        self.assertIn("Internet de vuelta", res.stdout)
+        self.assertIn("caso1", (self.repo / "datos" / "p04" / "resumen.md").read_text(encoding="utf-8"))
+
+    def test_p04_tabla_con_datos_reales_de_json(self):
+        res = self.ejecutar("p04_sin_internet", entrada="s\n\n\nn\n", **self.falsos_p04())
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("| caso1 | INCIDENCIA | plastic | 0.910 | 80.0 | 95.0 |", res.stdout)
+        self.assertEqual(len(list((self.repo / "datos" / "p04").glob("caso*_*.json"))), 2)
+
+    def test_p04_restaura_si_falla_el_borrado(self):
+        res = self.ejecutar("p04_sin_internet", entrada="s\n", **self.falsos_p04(del_ok=False))
+        self.assertEqual(res.returncode, 1)
+        self.assertTrue((self.tmp / "restaurada").exists())
+        self.assertIn("route del 192.168.0.0/16 via 192.168.1.1 dev wlan0", self.llamadas_ip())
+
+    def test_p04_no_borra_rutas_que_ya_existian_y_comprueba_ssh(self):
+        res = self.ejecutar("p04_sin_internet", entrada="s\n\n\nn\n", EXISTE_10="1",
+                            SSH_CONNECTION="10.150.9.52 5000 10.0.0.2 22", **self.falsos_p04())
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        llamadas = self.llamadas_ip()
+        self.assertNotIn("route add 10.0.0.0/8 via 192.168.1.1 dev wlan0", llamadas)
+        self.assertNotIn("route del 10.0.0.0/8 via 192.168.1.1 dev wlan0", llamadas)
+        self.assertIn("route get 10.150.9.52", llamadas)
+        self.assertIn("route del 172.16.0.0/12 via 192.168.1.1 dev wlan0", llamadas)
+
+    def test_p04_cancelado_no_toca_nada(self):
+        res = self.ejecutar("p04_sin_internet", entrada="n\n", **self.falsos_p04())
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(self.llamadas_ip(), ["route show default"])
+
+
+    # ---- prueba_api
+    def test_prueba_api_guarda_dos_salidas(self):
+        externo = escribir_ejecutable(self.fakes / "ext.sh", f"echo '{API_JSON}'\n")
+        capturas = self.repo / "capturas" / "mision"
+        capturas.mkdir(parents=True)
+        (capturas / "f.jpg").write_bytes(b"x")
+        (self.repo / "datos" / "sesion.env").write_text(
+            "UAX_API_PROVIDER=openai\nUAX_API_MODEL=m\nUAX_API_KEY=secreta\n", encoding="utf-8")
+        ensayos = self.repo / "datos" / "ensayos"
+        ensayos.mkdir()
+        (ensayos / "ensayo_1_x.log").write_text(MISSION_JSON + "\n", encoding="utf-8")
+        res = self.ejecutar("prueba_api", EXTERNAL_SH=externo,
+                            PYTHON_BIN=shutil.which("python3") or "python3")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(len(list((self.repo / "datos" / "api").glob("*.json"))), 2)
+        self.assertIn("| real | AVAILABLE | ok | 700.0 | bajo |", res.stdout)
+        self.assertIn("31.5", res.stdout)
+        self.assertNotIn("secreta", res.stdout + res.stderr)
+
+    def test_prueba_api_rutas_con_espacios(self):
+        externo = escribir_ejecutable(self.fakes / "ext.sh", f"echo '{API_JSON}'\n")
+        datos = self.tmp / "mis datos"
+        capturas = self.tmp / "mis capturas"
+        (datos / "ensayos").mkdir(parents=True)
+        capturas.mkdir()
+        (capturas / "f 1.jpg").write_bytes(b"x")
+        (datos / "sesion.env").write_text(
+            "UAX_API_PROVIDER=openai\nUAX_API_MODEL=m\nUAX_API_KEY=secreta\n", encoding="utf-8")
+        (datos / "ensayos" / "ensayo 1 x.log").write_text(MISSION_JSON + "\n", encoding="utf-8")
+        res = self.ejecutar("prueba_api", EXTERNAL_SH=externo, DATOS_DIR=datos, CAPTURAS_DIR=capturas,
+                            PYTHON_BIN=shutil.which("python3") or "python3")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("31.5", res.stdout)
+        self.assertEqual(len(list((datos / "api").glob("*.json"))), 2)
+
+    # ---- preparar_sesion
+    def test_preparar_sesion_clave_api_vacia_es_no_configurada(self):
+        for linea in ("UAX_API_KEY=", 'UAX_API_KEY=""'):
+            (self.repo / "datos" / "sesion.env").write_text(
+                f"UAX_PANEL_TOKEN=tok\n{linea}\n", encoding="utf-8")
+            with self.subTest(linea=linea):
+                res = self.ejecutar(
+                    "preparar_sesion", GIT_CMD="false", TIMEDATECTL_CMD="no-existe-1", PINCTRL_CMD="no-existe-2",
+                    VCGENCMD_CMD="no-existe-3", QRENCODE_CMD="no-existe-4", HOSTNAME_CMD="echo",
+                    SYSTEMCTL_CMD="false", SENSORS_SH=self.tmp / "no.sh", RUN_DIR=self.tmp / "run",
+                    VENV_PY=self.tmp / "nopy", MODEL_FILE=self.tmp / "nomodel",
+                    EXTERNAL_SH=self.fakes / "no_debe_llamarse.sh")
+                self.assertIn("Sin UAX_API_KEY", res.stdout)
+
+    def test_prueba_api_sin_clave_explica(self):
+        res = self.ejecutar("prueba_api")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("nano datos/sesion.env", res.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

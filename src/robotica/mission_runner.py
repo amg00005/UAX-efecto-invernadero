@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from math import isfinite
 from pathlib import Path
 import threading
+import time
 from typing import Any
 
 from robotica.autonomy import AutonomyConfig, AutonomyPolicy, DriveCommand, MotionState
@@ -36,6 +37,9 @@ from robotica.telemetry import ApiReportState, LocalDecision, build_telemetry
 START_TTL = timedelta(seconds=5)
 STOP_ATTEMPTS = 3
 MAX_DISTANCE_AGE = timedelta(milliseconds=500)
+API_JOIN_MARGIN_S = 2.0
+API_JOIN_MAX_S = 35.0
+API_JOIN_POLL_S = 0.2
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,11 @@ class MissionConfig:
     require_supervisor: bool = True
     # Modo LINEA: el recorrido termina al llegar a la bahía; drive_s es el máximo.
     require_station: bool = False
+    # Modo ESPERAR: si el robot espera ante un obstáculo (dentro del umbral de
+    # parada, con lectura válida) este tiempo seguido, se da por alcanzada la bahía.
+    station_by_obstacle_s: float | None = None
+    # Número de rondas; cada una exige su propio INICIO del panel.
+    rounds: int = 1
 
     def __post_init__(self) -> None:
         if not _finite(self.drive_s) or not 1 <= self.drive_s <= 60:
@@ -54,6 +63,11 @@ class MissionConfig:
             raise ValueError("tick_s debe estar entre 0,02 y 0,2 s")
         if not _finite(self.link_timeout_s) or not 0.3 <= self.link_timeout_s <= 1.5:
             raise ValueError("link_timeout_s debe estar entre 0,3 y 1,5 s")
+        if self.station_by_obstacle_s is not None and (
+                not _finite(self.station_by_obstacle_s) or not 1 <= self.station_by_obstacle_s <= 30):
+            raise ValueError("station_by_obstacle_s debe estar entre 1 y 30 s")
+        if isinstance(self.rounds, bool) or not isinstance(self.rounds, int) or not 1 <= self.rounds <= 10:
+            raise ValueError("rounds debe ser un entero entre 1 y 10")
 
 
 @dataclass
@@ -82,6 +96,8 @@ class MissionHooks:
     # recibe la ExternalReportRequest y devuelve un objeto tipo ApiCallResult.
     send_report: Callable[[Any], Any] | None = None
     log_api: Callable[..., Any] | None = None
+    # Timeout del cliente de la API; acota la espera del informe antes de cerrar una ronda intermedia.
+    api_timeout_s: float = 30.0
     notify_watchdog: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda message: None
 
@@ -107,6 +123,9 @@ class _Live:
     drive_started: float | None = None
     drive_ended: float | None = None
     last_event: str = "WAITING_START"
+    hold_since: float | None = None  # inicio de la espera continua ante el obstáculo
+    station_hold_s: float | None = None
+    station_by_obstacle: bool = False
     inspection: _Inspection = field(default_factory=_Inspection)
 
 
@@ -124,6 +143,7 @@ class MissionRunner:
         wait: Callable[[float], None],
         should_exit: Callable[[], bool],
         policy_factory: Callable[[], Any] | None = None,
+        on_round_end: Callable[[int, str, dict[str, Any]], None] | None = None,
     ) -> None:
         self._config = config
         self._autonomy = autonomy
@@ -140,21 +160,113 @@ class MissionRunner:
         self._api_lock = threading.Lock()
         self._api_state = ApiReportState.NOT_REQUESTED
         self._api_report: dict[str, Any] | None = None
+        self._on_round_end = on_round_end
+        self._round = 1  # ronda en curso (o la que espera su INICIO)
+        self._rounds_started = 0
+        self._rounds_reported = 0
+        self._accepted_start_ids: set[str] = set()
+        self._api_thread: threading.Thread | None = None
+        # Un INICIO anterior a este instante es viejo (ronda 1: anterior al arranque).
+        self._ready_since = monotonic()
+        self._confirm_lock = threading.Lock()
+        self._awaiting_confirmation = False  # esperando la ronda k>1 y su confirmación física
+        self._round_confirmed = False
+
+    def confirm_next_round(self) -> bool:
+        """«Robot colocado en la salida» (tecla R). Solo cuenta mientras se espera la ronda k>1."""
+        with self._confirm_lock:
+            if not self._awaiting_confirmation or self._round_confirmed:
+                return False
+            self._round_confirmed = True
+        self._hooks.log(f"ROUND_CONFIRMED:{self._round}")
+        return True
+
+    def _set_awaiting_confirmation(self, awaiting: bool) -> None:
+        with self._confirm_lock:
+            self._awaiting_confirmation = awaiting
+            self._round_confirmed = False
+
+    @property
+    def rounds_started(self) -> int:
+        return self._rounds_started
+
+    @property
+    def rounds_reported(self) -> int:
+        """Última ronda cuyo cierre ya se notificó con ``on_round_end``."""
+        return self._rounds_reported
 
     # --- ciclo de vida -----------------------------------------------------
     def run(self) -> str:
-        """Espera INICIO, ejecuta una misión y mantiene el estado final visible."""
-        started = self._wait_for_start()
-        if not started:
-            # Una PARADA en reposo no cierra el panel: el estado sigue visible.
-            while not self._should_exit():
-                self._idle_tick()
-            self._publish()
-            return "EXITED_BEFORE_START"
-        outcome = self._finish(self._drive_and_stop())
+        """Espera INICIO y ejecuta hasta ``rounds`` rondas; mantiene el estado final visible.
+
+        Una ronda nueva solo empieza tras una parada limpia (sin parada enclavada)
+        y con un INICIO nuevo del panel; todo lo demás deja SAFE_STOPPED.
+        """
+        outcome = "EXITED_BEFORE_START"
+        for number in range(1, self._config.rounds + 1):
+            self._round = number
+            if not self._wait_for_start():
+                # Una PARADA en reposo no cierra el panel: el estado sigue visible.
+                self._idle_until_exit()
+                self._publish()
+                return self._outcome_with_rest_stop(outcome)
+            self._rounds_started = number
+            outcome = self._finish(self._drive_and_stop())
+            if number == self._config.rounds or outcome != "ROUTE_COMPLETED" or self._arbiter():
+                break
+            self._report_round(number, outcome)
+            self._begin_round(number + 1)
+        self._idle_until_exit()
+        return self._outcome_with_rest_stop(outcome)
+
+    def _outcome_with_rest_stop(self, outcome: str) -> str:
+        """Una parada enclavada tras una ronda limpia (PARADA, tecla, botón) sustituye al resultado limpio."""
+        latched = self._arbiter.latched
+        if (outcome == "ROUTE_COMPLETED" and latched is not None
+                and latched.source is not StopSource.OPERATOR_SIGNAL):
+            return f"STOPPED:{latched.source.value}"
+        return outcome
+
+    def _idle_until_exit(self) -> None:
         while not self._should_exit():
             self._idle_tick()
-        return outcome
+
+    def _await_api_report(self) -> None:
+        """Espera acotada al hilo de la API de la ronda; sigue SAFE_STOPPED y sin aceptar INICIO."""
+        thread = self._api_thread
+        if thread is None:
+            return
+        limit = min(max(self._hooks.api_timeout_s, 0.0) + API_JOIN_MARGIN_S, API_JOIN_MAX_S)
+        deadline = time.monotonic() + limit
+        while thread.is_alive() and not self._should_exit():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._hooks.log("informe de la API sin terminar: la ronda se registra con PENDING")
+                return
+            self._hooks.notify_watchdog()
+            thread.join(min(API_JOIN_POLL_S, remaining))
+
+    def _report_round(self, number: int, outcome: str) -> None:
+        self._await_api_report()
+        self._rounds_reported = number
+        if self._on_round_end is None:
+            return
+        try:
+            self._on_round_end(number, outcome, self.snapshot())
+        except Exception as error:
+            self._hooks.log(f"informe de ronda fallido: {type(error).__name__}")
+
+    def _begin_round(self, number: int) -> None:
+        """Estado limpio para la ronda siguiente; no mueve nada ni acepta INICIO por sí sola."""
+        self._round = number
+        self._state = SupervisedMissionState(clock=self._wall_clock)
+        self._live = _Live()
+        self._api_thread = None
+        self._set_api(ApiReportState.NOT_REQUESTED, None)
+        self._ready_since = self._monotonic()
+        self._set_awaiting_confirmation(number > 1)
+        self._hooks.log(f"ROUND_READY:{number}")
+        self._publish()
 
     def _wait_for_start(self) -> bool:
         while not self._should_exit():
@@ -163,12 +275,19 @@ class MissionRunner:
                 self._enter_stopped(latched.reason if latched else "STOP")
                 return False
             for request in self._bus.take_start_requests():
-                if self._try_start(request.intent_id):
+                if self._try_start(request):
                     return True
             self._idle_tick()
         return False
 
-    def _try_start(self, intent_id: str) -> bool:
+    def _try_start(self, request: Any) -> bool:
+        intent_id = request.intent_id
+        if request.received_monotonic < self._ready_since:
+            return self._reject(intent_id, "STALE_START")
+        if self._start_needs_confirmation():
+            return self._reject(intent_id, "ROUND_NOT_CONFIRMED")
+        if intent_id in self._accepted_start_ids:
+            return self._reject(intent_id, "INTENT_ID_USED")
         age = self._bus.heartbeat_age()
         if age is None or age > self._config.link_timeout_s:
             return self._reject(intent_id, "LINK_NOT_ALIVE")
@@ -180,8 +299,14 @@ class MissionRunner:
         result = self._state.submit(intent)
         if not result.accepted:
             return self._reject(intent_id, result.reason)
+        self._accepted_start_ids.add(intent_id)
+        self._set_awaiting_confirmation(False)  # la confirmación se consume al empezar la ronda
         self._event(f"START_ACCEPTED:{intent_id}")
         return True
+
+    def _start_needs_confirmation(self) -> bool:
+        with self._confirm_lock:
+            return self._awaiting_confirmation and not self._round_confirmed
 
     def _reject(self, intent_id: str, reason: str) -> bool:
         self._event(f"START_REJECTED:{intent_id}:{reason}")
@@ -206,6 +331,8 @@ class MissionRunner:
         finally:
             stopped = self._stop_motion()
             self._live.drive_ended = self._monotonic()
+            if not self._live.station_by_obstacle:
+                self._live.station_hold_s = None
             latched = self._arbiter.latched
             if latched is not None:
                 # La parada pasa también por la capa externa (el supervisor enclava).
@@ -256,8 +383,34 @@ class MissionRunner:
             if command.state is MotionState.STATION:
                 self._publish()
                 return "ROUTE_COMPLETED"
+            if self._track_station_hold(command):
+                self._publish()
+                return "ROUTE_COMPLETED"
             self._publish()
             self._wait(self._config.tick_s)
+
+    def _track_station_hold(self, command: DriveCommand) -> bool:
+        """True si la espera continua ante el obstáculo alcanza el tiempo de bahía.
+
+        Solo cuenta HOLD por obstáculo dentro del umbral de parada; un sensor
+        inválido, la reanudación o cualquier otro estado reinician el contador.
+        """
+        limit = self._config.station_by_obstacle_s
+        live = self._live
+        if limit is None:
+            return False
+        if command.state is not MotionState.HOLD or command.reason != "OBSTACLE_STOP_DISTANCE":
+            live.hold_since, live.station_hold_s = None, None
+            return False
+        now = self._monotonic()
+        if live.hold_since is None:
+            live.hold_since = now
+        live.station_hold_s = round(now - live.hold_since, 2)
+        if now - live.hold_since < limit:
+            return False
+        live.station_by_obstacle = True
+        self._event("STATION_BY_OBSTACLE")
+        return True
 
     def _stop_reason(self) -> str | None:
         if self._should_exit():
@@ -338,10 +491,17 @@ class MissionRunner:
             latched = self._arbiter.latched
             if latched is not None:
                 outcome = f"STOPPED:{latched.source.value}"
+            self._discard_stale_starts()
             self._enter_stopped(outcome if latched else "MISSION_COMPLETE")
         else:
+            self._discard_stale_starts()
             self._enter_stopped(outcome)
         return outcome
+
+    def _discard_stale_starts(self) -> None:
+        """Un INICIO pulsado durante la ronda es viejo: no debe arrancar la siguiente."""
+        for request in self._bus.take_start_requests():
+            self._hooks.log(f"START_DISCARDED:{request.intent_id}")
 
     def _inspect(self) -> None:
         # Foto + IA pueden tardar segundos sin pasar por el bucle. El robot ya
@@ -388,8 +548,11 @@ class MissionRunner:
         self._publish()
 
     # --- informe externo (segundo plano) -------------------------------------
-    def _set_api(self, state: ApiReportState, report: dict[str, Any] | None) -> None:
+    def _set_api(self, state: ApiReportState, report: dict[str, Any] | None,
+                 round_id: int | None = None) -> None:
         with self._api_lock:
+            if round_id is not None and round_id != self._round:
+                return  # informe tardío de una ronda anterior: no pisa la actual
             self._api_state, self._api_report = state, report
 
     def _start_api_report(self, request: Any, reason: Any) -> None:
@@ -400,9 +563,10 @@ class MissionRunner:
                           {"reason": str(reason or "NO_REPORT_REQUEST")[:200], "latency_ms": None})
             return
         self._set_api(ApiReportState.PENDING, None)
-        threading.Thread(target=self._api_worker, args=(request,), daemon=True).start()
+        self._api_thread = threading.Thread(target=self._api_worker, args=(request, self._round), daemon=True)
+        self._api_thread.start()
 
-    def _api_worker(self, request: Any) -> None:
+    def _api_worker(self, request: Any, round_id: int) -> None:
         # Solo informa: no toca motores, dirección, árbitro ni el estado de la misión.
         try:
             result = self._hooks.send_report(request)
@@ -411,7 +575,7 @@ class MissionRunner:
             self._hooks.log(f"envío del informe fallido: {type(error).__name__}")
             result, state = None, ApiReportState.UNAVAILABLE
             report = {"reason": "CLIENT_ERROR", "latency_ms": None}
-        self._set_api(state, report)
+        self._set_api(state, report, round_id)
         if result is not None and self._hooks.log_api is not None:
             try:
                 self._hooks.log_api(request, result, now=self._wall_clock())
@@ -478,6 +642,10 @@ class MissionRunner:
             "steer_deg": live.command.steer_deg if live.command else 0.0,
             "motion_reason": live.command.reason if live.command else "MOTORS_STOPPED",
             "elapsed_s": self._elapsed(),
+            "ronda": self._round,
+            "waiting_round_confirmation": self._start_needs_confirmation(),
+            "rondas": self._config.rounds,
+            "station_hold_s": live.station_hold_s,
             "stop_latched": latched is not None,
             "stop_source": latched.source.value if latched else None,
             "stop_reason": latched.reason if latched else None,

@@ -119,7 +119,7 @@ function render(s) {
   var why = s.local_reason ? " | Motivo: " + s.local_reason : "";
   put("dec_det", cat + "Confianza: " + conf + " | Latencia: " + lat + why);
   put("con", s.link_connected === false ? "Enlace del robot: DESCONECTADO" : (s.link_connected === true ? "Enlace del robot: CONECTADO" : "-"));
-  put("evento", s.last_event ? "Evento: " + s.last_event : "");
+  put("evento", s.waiting_round_confirmation === true ? "Coloca el robot en la salida y pulsa R en la terminal" : (s.last_event ? "Evento: " + s.last_event : ""));
   renderStop(s); renderDistance(s); renderApi(s);
 }
 

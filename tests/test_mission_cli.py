@@ -121,6 +121,101 @@ class MissionCliValidationTests(unittest.TestCase):
                          (DriveMode.SORTEAR, "RIGHT", 0.30))
 
 
+class StationAndRoundsCliTests(unittest.TestCase):
+    def test_defaults_disabled(self):
+        args = mission_cli._parser().parse_args(CONFIRMED)
+        self.assertEqual((args.estacion_por_obstaculo, args.exigir_estacion, args.rondas), (None, False, 1))
+
+    def test_ranges_rejected_by_parser(self):
+        for extra in (["--estacion-por-obstaculo", "0.5"], ["--estacion-por-obstaculo", "31"],
+                      ["--estacion-por-obstaculo", "nan"], ["--rondas", "0"], ["--rondas", "11"],
+                      ["--rondas", "1.5"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
+                with patch("sys.stderr", io.StringIO()):
+                    mission_cli.main([*CONFIRMED, *extra])
+
+    def test_station_by_obstacle_only_in_wait_mode(self):
+        code, out = run_main([*CONFIRMED, "--modo", "sortear", "--servo-verificado",
+                              "--estacion-por-obstaculo", "5"])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "STATION_BY_OBSTACLE_REQUIRES_WAIT_MODE"))
+
+    def test_require_station_needs_a_station_source(self):
+        code, out = run_main([*CONFIRMED, "--exigir-estacion"])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "REQUIRE_STATION_NEEDS_STATION_SOURCE"))
+
+    def test_valid_options_reach_runner_and_lines_carry_round(self):
+        captured = {}
+
+        class FakeRunner:
+            rounds_started = 2
+            rounds_reported = 1
+
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            def confirm_next_round(self):
+                return False
+
+            def run(self):
+                captured["on_round_end"](1, "ROUTE_COMPLETED", {"ronda": 1})
+                return "ROUTE_COMPLETED"
+
+        class KeyboardStopSource:
+            pass
+
+        class FakePanel:
+            address = ("0.0.0.0", 1)
+
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+        with patch.object(mission_cli, "_build_hooks", return_value=(object(), lambda: None)), \
+                patch.object(mission_cli, "MissionRunner", FakeRunner), \
+                patch.object(mission_cli, "start_stop_sources", return_value=[KeyboardStopSource()]), \
+                patch("robotica.web_panel.build_panel", return_value=FakePanel()):
+            code, out = run_main([*CONFIRMED, "--estacion-por-obstaculo", "6", "--exigir-estacion",
+                                  "--rondas", "3"])
+        config = captured["config"]
+        self.assertEqual((config.station_by_obstacle_s, config.require_station, config.rounds), (6.0, True, 3))
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([(x["ronda"], x["rondas"], x["outcome"]) for x in lines],
+                         [(1, 3, "ROUTE_COMPLETED"), (2, 3, "ROUTE_COMPLETED")])
+        self.assertEqual(code, 0)
+
+
+class RoundsKeyboardTests(unittest.TestCase):
+    def test_rounds_with_keyboard_disabled_exit_2(self):
+        code, out = run_main([*CONFIRMED, "--rondas", "2", "--sin-parada-teclado"])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "RONDAS_REQUIRE_KEYBOARD"))
+
+    def test_rounds_with_inactive_keyboard_exit_2_before_panel(self):
+        class FakeRunner:
+            def __init__(self, **kwargs):
+                pass
+
+            def confirm_next_round(self):
+                return False
+
+        class FakePanel:
+            address = ("0.0.0.0", 1)
+
+            def start(self):
+                raise AssertionError("el panel no debe arrancar")
+
+            def stop(self):
+                pass
+
+        with patch.object(mission_cli, "_build_hooks", return_value=(object(), lambda: None)), \
+                patch.object(mission_cli, "MissionRunner", FakeRunner), \
+                patch.object(mission_cli, "start_stop_sources", return_value=[]), \
+                patch("robotica.web_panel.build_panel", return_value=FakePanel()):
+            code, out = run_main([*CONFIRMED, "--rondas", "2"])
+        self.assertEqual((code, json.loads(out)["reason"]), (2, "RONDAS_REQUIRE_KEYBOARD"))
+
+
 class SystemdNotifierTests(unittest.TestCase):
     def test_without_socket_is_noop(self):
         with patch.dict(os.environ, {}, clear=False):

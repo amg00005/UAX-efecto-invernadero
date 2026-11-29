@@ -102,6 +102,31 @@ class KeyboardStopSourceTests(unittest.TestCase):
         self.assertEqual(self.arbiter.latched.reason, "KEY_SPACE")
         source.stop()
 
+    def test_action_key_runs_without_stopping_and_space_still_stops(self) -> None:
+        calls: list[int] = []
+        terminal = Terminal(["r", "R"])
+        source = self.make(terminal, action_keys={"r": lambda: calls.append(1), "R": lambda: calls.append(2)})
+        self.assertTrue(source.start())
+        self.assertTrue(wait_for(lambda: calls == [1, 2]))
+        self.assertFalse(self.arbiter())
+        terminal.queue.put("r ")  # acción y ESPACIO en el mismo bloque: la parada manda
+        self.assertTrue(wait_for(self.arbiter))
+        self.assertEqual(self.arbiter.latched.reason, "KEY_SPACE")
+        self.assertEqual(calls, [1, 2])
+        source.stop()
+
+    def test_action_keys_cannot_reuse_stop_keys_and_failures_are_contained(self) -> None:
+        with self.assertRaises(ValueError):
+            self.make(Terminal([]), action_keys={" ": lambda: None})
+
+        def boom() -> None:
+            raise RuntimeError("x")
+        terminal = Terminal(["r", " "])
+        source = self.make(terminal, action_keys={"r": boom})
+        source.start()
+        self.assertTrue(wait_for(self.arbiter))
+        source.stop()
+
     def test_other_keys_are_ignored(self) -> None:
         terminal = Terminal(["a", "q", "1", "\x1b"])
         source = self.make(terminal)

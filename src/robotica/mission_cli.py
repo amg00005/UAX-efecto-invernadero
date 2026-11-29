@@ -77,6 +77,15 @@ def _parser() -> argparse.ArgumentParser:
                    help="canales ADC de los grises izquierdo, central y derecho (orientación verificada en banco)")
     p.add_argument("--duracion-s", type=_bounded(1, 30), default=8.0,
                    help="tiempo de recorrido (1-30 s); a ~7 cm/s, 30 s son ~2 m: debe caber en la zona despejada")
+    p.add_argument("--estacion-por-obstaculo", type=_bounded(1, 30), default=None, metavar="SEGUNDOS",
+                   help="solo --modo esperar: si el robot espera ante un obstáculo (dentro del umbral de parada, "
+                        "con sensor válido) SEGUNDOS seguidos (1-30), se da por alcanzada la bahía e inspecciona")
+    p.add_argument("--exigir-estacion", action="store_true",
+                   help="si se agota --duracion-s sin llegar a la bahía, para sin inspeccionar (STATION_NOT_REACHED)")
+    p.add_argument("--rondas", type=int, choices=range(1, 11), default=1, metavar="1-10",
+                   help="rondas en el mismo proceso; cada una exige un INICIO nuevo del panel y solo se encadenan "
+                        "tras una parada limpia (una parada enclavada termina todo). Desde la ronda 2 hay que "
+                        "recolocar el robot y pulsar R en esta terminal antes del INICIO (exige teclado activo)")
     p.add_argument("--velocidad", type=float, choices=(0.20, 0.25, 0.30), default=MAX_SPEED)
     p.add_argument("--umbral-parada-cm", type=_bounded(10, 100), default=25.0)
     p.add_argument("--umbral-esquiva-cm", type=_bounded(15, 150), default=45.0)
@@ -132,6 +141,12 @@ def _validate(args: argparse.Namespace) -> str | None:
         return "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED"
     if args.modo in ("sortear", "linea") and not args.servo_verificado:
         return f"{args.modo.upper()}_REQUIRES_VERIFIED_STEERING_SERVO"
+    if args.estacion_por_obstaculo is not None and args.modo != "esperar":
+        return "STATION_BY_OBSTACLE_REQUIRES_WAIT_MODE"
+    if args.exigir_estacion and args.estacion_por_obstaculo is None and args.modo != "linea":
+        return "REQUIRE_STATION_NEEDS_STATION_SOURCE"
+    if args.rondas > 1 and not args.parada_teclado:
+        return "RONDAS_REQUIRE_KEYBOARD"  # la confirmación de cada ronda nueva es la tecla R
     if args.modo == "linea":
         problem = _check_line_setup(args)
         if problem:
@@ -187,6 +202,7 @@ def _api_hooks(args: argparse.Namespace) -> dict:
     return {
         "send_report": partial(send_report, config=config),
         "log_api": partial(log.record, provider=config.provider, model=config.model),
+        "api_timeout_s": config.timeout_s,
     }
 
 
@@ -473,6 +489,11 @@ def _install_signals(arbiter: StopArbiter, exit_flag: dict[str, bool]) -> None:
             signal.signal(number, handler)
 
 
+def _print_round(number: int, total: int, outcome: str, snapshot: dict[str, Any]) -> None:
+    print(json.dumps({"tool": "mission", "ronda": number, "rondas": total, "outcome": outcome,
+                      "final": snapshot}, ensure_ascii=False, default=str), flush=True)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     problem = _validate(args)
@@ -496,31 +517,42 @@ def main(argv: Sequence[str] | None = None) -> int:
                         recent_incidents=_recent_incidents_provider(args.incidencias))
     runner = MissionRunner(
         config=MissionConfig(drive_s=args.duracion_s, require_supervisor=not _without_supervisor(args),
-                             require_station=args.modo == "linea"),
+                             require_station=args.modo == "linea" or args.exigir_estacion,
+                             station_by_obstacle_s=args.estacion_por_obstaculo, rounds=args.rondas),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
+        on_round_end=lambda number, result, snap: _print_round(number, args.rondas, result, snap),
     )
     sources: list = []
     try:
         sources = start_stop_sources(
             arbiter, keyboard=args.parada_teclado,
             hat_button=args.parada_boton_hat or args.parada_boton_hat_estricta,
+            keyboard_options={"action_keys": {"r": runner.confirm_next_round,
+                                              "R": runner.confirm_next_round}},
             hat_options={"active_level": args.nivel_activo_boton_hat,
                          "fail_closed": args.parada_boton_hat_estricta},
             log=_log)
         names = [type(source).__name__ for source in sources]
+        if args.rondas > 1 and "KeyboardStopSource" not in names:
+            print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": "RONDAS_REQUIRE_KEYBOARD"}))
+            return 2
         _log(f"fuentes de parada adicionales: {names or 'ninguna (señales, panel y latido)'}")
         panel.start()
         notifier.send("READY=1")
         keys = " · ESPACIO, P o S paran el robot" if "KeyboardStopSource" in names else ""
+        if args.rondas > 1:
+            keys += " · R confirma «robot colocado en la salida» antes de cada ronda nueva"
         _log(f"panel en http://<IP-de-la-Pi>:{panel.address[1]}/?clave=<{TOKEN_ENV}>{keys} · Ctrl+C para salir")
         outcome = runner.run()
     finally:
         stop_all(sources)
         panel.stop()
-    snapshot = bus.latest()
-    print(json.dumps({"tool": "mission", "outcome": outcome, "final": snapshot}, ensure_ascii=False, default=str))
+    # Las rondas intermedias ya imprimieron su línea al cerrarse; la última (o la
+    # que acaba en parada) se imprime aquí, con el estado más reciente.
+    if runner.rounds_reported < max(runner.rounds_started, 1):
+        _print_round(max(runner.rounds_started, 1), args.rondas, outcome, bus.latest())
     # Una parada ordenada (panel, enlace, Ctrl+C) es una salida limpia: así el
     # ExecStopPost del servicio no la confunde con un fallo. STOP_FAILED o
     # INTERNAL_ERROR sí devuelven 1 y el supervisor enclava.

@@ -1,0 +1,284 @@
+#!/bin/sh
+# Chequeo previo a la sesión con el robot. No mueve motores.
+# Uso: sh scripts/preparar_sesion.sh [--persona NOMBRE]
+# Los pasos que necesitan sudo preguntan antes [s/N].
+# Variables inyectables (pruebas): SUDO, GIT_CMD, TIMEDATECTL_CMD, SYSTEMCTL_CMD, PINCTRL_CMD,
+# VCGENCMD_CMD, HOSTNAME_CMD, QRENCODE_CMD, SENSORS_SH, EXTERNAL_SH, SHA256_CMD, SESION_ENV,
+# SESION_ENV_EXAMPLE, RUN_DIR, SUPERVISOR_SH, VENV_PY, MODEL_FILE.
+set -eu
+project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
+
+SUDO=${SUDO:-sudo}
+GIT_CMD=${GIT_CMD:-git}
+TIMEDATECTL_CMD=${TIMEDATECTL_CMD:-timedatectl}
+SYSTEMCTL_CMD=${SYSTEMCTL_CMD:-systemctl}
+PINCTRL_CMD=${PINCTRL_CMD:-pinctrl}
+VCGENCMD_CMD=${VCGENCMD_CMD:-vcgencmd}
+HOSTNAME_CMD=${HOSTNAME_CMD:-hostname}
+QRENCODE_CMD=${QRENCODE_CMD:-qrencode}
+SHA256_CMD=${SHA256_CMD:-sha256sum}
+SENSORS_SH=${SENSORS_SH:-$project_dir/scripts/read_sensors.sh}
+EXTERNAL_SH=${EXTERNAL_SH:-$project_dir/scripts/external_report.sh}
+SESION_ENV=${SESION_ENV:-$project_dir/datos/sesion.env}
+SESION_ENV_EXAMPLE=${SESION_ENV_EXAMPLE:-$project_dir/sesion.env.example}
+RUN_DIR=${RUN_DIR:-/run/uax-robot}
+SUPERVISOR_SH=${SUPERVISOR_SH:-/usr/local/lib/uax-robot/uax-supervisor.sh}
+VENV_PY=${VENV_PY:-$HOME/uax-venv/bin/python}
+MODEL_FILE=${MODEL_FILE:-$project_dir/models/model.tflite}
+MODEL_SHA=1540eb0eaacf03c9d12eafe3f336b4556c78487c80a26cdd37528454964369d9
+PUERTO_PANEL=${PUERTO_PANEL:-8080}
+
+persona=""
+while [ $# -gt 0 ]; do
+    case $1 in
+        --persona)
+            [ $# -ge 2 ] || { echo "Falta el NOMBRE tras --persona." >&2; exit 2; }
+            persona=$2; shift 2 ;;
+        -h|--help)
+            echo "Uso: sh scripts/preparar_sesion.sh [--persona NOMBRE]"
+            echo "Chequeo integral previo a la sesión (sin mover motores)."
+            exit 0 ;;
+        *) echo "Opción desconocida: $1 (use --help)." >&2; exit 2 ;;
+    esac
+done
+
+n_ok=0; n_mal=0; n_aviso=0
+ok()    { n_ok=$((n_ok + 1)); printf '  ✔ %s\n' "$1"; }
+mal()   { n_mal=$((n_mal + 1)); printf '  ✘ %s\n' "$1"; }
+aviso() { n_aviso=$((n_aviso + 1)); printf '  ! %s\n' "$1"; }
+titulo() { printf '\n[%s]\n' "$1"; }
+tiene() { command -v "$1" >/dev/null 2>&1; }
+
+# Pregunta [s/N]; sin respuesta (EOF) cuenta como no.
+preguntar() {
+    printf '  %s [s/N] ' "$1"
+    resp=""
+    read -r resp || resp=""
+    case $resp in s|S|si|SI|Si|sí|Sí) return 0 ;; *) return 1 ;; esac
+}
+
+# Primera palabra del comando inyectable (p. ej. SUDO="env -i"): se usa sin comillas a propósito.
+valor_env() { sed -n "s/^$1=//p" "$SESION_ENV" 2>/dev/null | tail -n 1 | tr -d "\"' "; }
+
+poner_env() { # clave valor: reemplaza la línea activa o la añade
+    tmp="$SESION_ENV.tmp.$$"
+    if grep -q "^$1=" "$SESION_ENV"; then
+        sed "s|^$1=.*|$1=$2|" "$SESION_ENV" > "$tmp"
+    else
+        cat "$SESION_ENV" > "$tmp"; printf '%s=%s\n' "$1" "$2" >> "$tmp"
+    fi
+    chmod 600 "$tmp"; mv "$tmp" "$SESION_ENV"
+}
+
+printf 'Preparación de sesión del robot%s\n' "${persona:+ (persona: $persona)}"
+
+# ---- config
+umask 077
+mkdir -p "$(dirname "$SESION_ENV")"
+if [ ! -f "$SESION_ENV" ]; then
+    if [ -f "$SESION_ENV_EXAMPLE" ]; then
+        cp "$SESION_ENV_EXAMPLE" "$SESION_ENV"
+        echo "Creado $SESION_ENV desde sesion.env.example."
+    else
+        echo "No existe $SESION_ENV_EXAMPLE; no se puede crear $SESION_ENV." >&2
+        exit 1
+    fi
+fi
+chmod 600 "$SESION_ENV"
+
+# (a) reloj
+titulo "a) Fecha y hora"
+printf '  Ahora: %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+if tiene "${TIMEDATECTL_CMD%% *}"; then
+    sync=$($TIMEDATECTL_CMD show -p NTPSynchronized --value 2>/dev/null || echo desconocido)
+    if [ "$sync" = yes ]; then
+        ok "Reloj sincronizado (NTP)"
+    else
+        mal "Reloj NO sincronizado: los registros saldrían con fecha falsa"
+        echo "     Comando: sudo timedatectl set-ntp true"
+        if preguntar "¿Ejecutar 'sudo timedatectl set-ntp true' ahora?"; then
+            $SUDO $TIMEDATECTL_CMD set-ntp true && echo "     Hecho. Espera unos segundos y vuelve a lanzar este script." \
+                || aviso "No se pudo activar NTP"
+        fi
+    fi
+else
+    aviso "timedatectl no disponible: comprueba la hora a mano"
+fi
+
+# (b) git
+titulo "b) Código (git)"
+if tiene "${GIT_CMD%% *}" && $GIT_CMD -C "$project_dir" rev-parse --short HEAD >/dev/null 2>&1; then
+    ok "Commit actual: $($GIT_CMD -C "$project_dir" rev-parse --short HEAD)"
+    cambios=$($GIT_CMD -C "$project_dir" status --short 2>/dev/null || true)
+    if [ -n "$cambios" ]; then
+        aviso "Hay cambios sin subir/sin guardar (git status --short):"
+        printf '%s\n' "$cambios" | head -n 10 | sed 's/^/       /'
+    else
+        ok "Sin cambios locales"
+    fi
+    # Sin preguntas interactivas ni esperas largas si no hay red o clave.
+    limite=""; tiene timeout && limite="timeout 20"
+    if GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-"ssh -o BatchMode=yes -o ConnectTimeout=10"}         $limite $GIT_CMD -C "$project_dir" fetch >/dev/null 2>&1 </dev/null; then
+        ok "git fetch correcto"
+    else
+        mal "git fetch falla (normalmente la clave SSH no está cargada)"
+        echo "     Solución (guía): eval \"\$(ssh-agent -s)\" && ssh-add ~/.ssh/id_ed25519   y repite."
+    fi
+else
+    mal "No se pudo leer el repositorio git"
+fi
+
+# (c) venv
+titulo "c) Entorno Python de la IA"
+if [ -x "$VENV_PY" ]; then
+    if "$VENV_PY" -I -c 'import ai_edge_litert, numpy, PIL' >/dev/null 2>&1; then
+        ok "$VENV_PY importa ai_edge_litert, numpy y PIL"
+    else
+        mal "$VENV_PY no puede importar ai_edge_litert/numpy/PIL"
+    fi
+else
+    mal "No existe $VENV_PY (venv ~/uax-venv)"
+fi
+
+# (d) modelo
+titulo "d) Modelo"
+if [ -f "$MODEL_FILE" ]; then
+    suma=$($SHA256_CMD "$MODEL_FILE" | cut -d' ' -f1)
+    if [ "$suma" = "$MODEL_SHA" ]; then
+        ok "models/model.tflite con SHA-256 esperado"
+    else
+        aviso "models/model.tflite DIFIERE del SHA-256 esperado ($suma)"
+    fi
+else
+    mal "Falta $MODEL_FILE"
+fi
+
+# (e) servicios
+titulo "e) Servicios"
+for unidad in uax-mcu-hold uax-supervisor; do
+    if $SYSTEMCTL_CMD is-active --quiet "$unidad" 2>/dev/null; then
+        ok "$unidad activo"
+    else
+        mal "$unidad NO activo (sudo systemctl status $unidad)"
+    fi
+done
+
+# (f) pinctrl 25
+titulo "f) Botón USR (GPIO 25)"
+if tiene "${PINCTRL_CMD%% *}"; then
+    pin=$($PINCTRL_CMD get 25 2>&1 || true)
+    printf '  %s\n' "$pin"
+    case $pin in
+        *" pu "*) ok "GPIO 25 con pull-up" ;;
+        *)
+            mal "GPIO 25 sin pull-up"
+            if preguntar "¿Ejecutar 'sudo pinctrl set 25 ip pu'?"; then
+                $SUDO $PINCTRL_CMD set 25 ip pu && ok "Pull-up aplicado" || mal "No se pudo aplicar el pull-up"
+            fi ;;
+    esac
+else
+    mal "pinctrl no disponible"
+fi
+
+# (g) rearme
+titulo "g) Parada enclavada y control"
+if [ -e "$RUN_DIR/stop.latch" ]; then
+    aviso "Existe $RUN_DIR/stop.latch: el robot está PARADO (enclavado)"
+    if preguntar "¿Rearmar ahora?"; then
+        if [ -z "$persona" ]; then
+            printf '  Nombre de quien rearma: '; read -r persona || persona=""
+        fi
+        if [ -z "$persona" ]; then
+            mal "Sin nombre no se puede rearmar"
+        elif $SUDO env UAX_RUN_GROUP=admin "$SUPERVISOR_SH" --rearmar --confirmado-por "$persona"; then
+            ok "Rearmado por $persona"
+        else
+            mal "El rearme falló (¿misión o control activos?)"
+        fi
+    fi
+else
+    ok "Sin stop.latch (robot no enclavado)"
+fi
+if [ -d "$RUN_DIR/ctl" ]; then
+    ls -ld "$RUN_DIR/ctl" | sed 's/^/  /'
+    info=$(stat -c '%G %a' "$RUN_DIR/ctl" 2>/dev/null || echo "? ?")
+    if [ "$info" = "admin 1770" ]; then
+        ok "ctl con grupo admin y modo 1770"
+    else
+        mal "ctl es '$info' (se esperaba 'admin 1770'): rearma con UAX_RUN_GROUP=admin"
+    fi
+else
+    mal "No existe $RUN_DIR/ctl (¿supervisor parado?)"
+fi
+
+# (h) ultrasonido
+titulo "h) Ultrasonido (D2:D3)"
+if salida=$(sh "$SENSORS_SH" --ultrasonido D2:D3 --cableado-verificado --muestras 3 --json 2>&1); then
+    dist=$(printf '%s\n' "$salida" | grep -o '"value": *[0-9.]*' | head -n 1 | sed 's/.*: *//')
+    if [ -n "$dist" ]; then
+        ok "Distancia leída: $dist cm"
+    else
+        mal "Lectura sin valor de distancia"
+    fi
+else
+    mal "La lectura del ultrasonido falló"
+    printf '%s\n' "$salida" | tail -n 3 | sed 's/^/       /'
+fi
+
+# (i) temperatura
+titulo "i) Temperatura y alimentación"
+if tiene "${VCGENCMD_CMD%% *}"; then
+    printf '  %s\n' "$($VCGENCMD_CMD measure_temp 2>&1 || true)"
+    thr=$($VCGENCMD_CMD get_throttled 2>&1 || true)
+    printf '  %s\n' "$thr"
+    case $thr in
+        *=0x0) ok "Sin throttling ni subtensión" ;;
+        *) aviso "get_throttled distinto de 0x0 (subtensión o calor): revisa batería/refrigeración" ;;
+    esac
+else
+    aviso "vcgencmd no disponible"
+fi
+
+# (j) panel
+titulo "j) Panel web"
+token=$(valor_env UAX_PANEL_TOKEN)
+if [ -z "$token" ]; then
+    token=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    poner_env UAX_PANEL_TOKEN "$token"
+    ok "Token del panel generado y guardado en $SESION_ENV (permisos 600)"
+else
+    ok "Token del panel reutilizado de $SESION_ENV"
+fi
+ip=$($HOSTNAME_CMD -I 2>/dev/null | awk '{print $1}' || true)
+if [ -n "$ip" ]; then
+    url="http://$ip:$PUERTO_PANEL/?clave=$token"
+    ok "IP: $ip"
+    echo "  URL para el móvil: $url"
+    echo "  AVISO: esa URL lleva el token; no la compartas fuera del equipo."
+    if tiene "${QRENCODE_CMD%% *}"; then
+        $QRENCODE_CMD -t ANSIUTF8 "$url" || true
+    else
+        echo "  (instala qrencode para ver un QR: sudo apt install qrencode)"
+    fi
+else
+    mal "Sin IP (hostname -I vacío): ¿Wi-Fi conectado?"
+fi
+
+# (k) API
+titulo "k) API externa"
+if [ -n "$(valor_env UAX_API_KEY)" ]; then
+    if (set -a; . "$SESION_ENV"; set +a; sh "$EXTERNAL_SH" --listar-modelos >/dev/null 2>&1); then
+        ok "La API responde (listar modelos)"
+    else
+        mal "La API NO responde: revisa clave, modelo, internet (nano datos/sesion.env)"
+    fi
+else
+    aviso "Sin UAX_API_KEY en datos/sesion.env: se omite (pon la clave con: nano datos/sesion.env)"
+fi
+
+printf '\nResumen: %s correctos, %s fallos, %s avisos.\n' "$n_ok" "$n_mal" "$n_aviso"
+if [ "$n_mal" -gt 0 ]; then
+    echo "Hay fallos: corrígelos antes de mover el robot."
+    exit 1
+fi
+echo "Todo listo."

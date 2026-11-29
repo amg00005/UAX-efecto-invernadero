@@ -17,7 +17,7 @@ se escribe en ningún GPIO.
 from __future__ import annotations
 
 import atexit
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 import re
 import subprocess
@@ -106,11 +106,18 @@ class KeyboardStopSource:
 
     def __init__(self, arbiter: StopArbiter, *, keys: Sequence[str] = DEFAULT_KEYS,
                  stream: TextIO | None = None, terminal_factory: TerminalFactory | None = None,
-                 log: Callable[[str], None] = _default_log) -> None:
+                 log: Callable[[str], None] = _default_log,
+                 action_keys: Mapping[str, Callable[[], Any]] | None = None) -> None:
         if not keys or any(not isinstance(k, str) or len(k) != 1 for k in keys):
             raise ValueError("keys debe ser una secuencia de caracteres sueltos")
+        actions = dict(action_keys or {})
+        if any(not isinstance(k, str) or len(k) != 1 or not callable(v) for k, v in actions.items()):
+            raise ValueError("action_keys debe mapear caracteres sueltos a funciones")
+        if set(actions) & set(keys):
+            raise ValueError("action_keys no puede reutilizar teclas de parada")
         self._arbiter = arbiter
         self._keys = frozenset(keys)
+        self._actions = actions  # teclas que ejecutan una acción y NO paran
         self._stream = stream if stream is not None else sys.stdin
         self._factory = terminal_factory
         self._log = log
@@ -176,10 +183,21 @@ class KeyboardStopSource:
             if chunk is None:
                 self._log("teclado de parada: fin de la entrada")
                 return
+            # La parada tiene prioridad sobre cualquier tecla de acción del mismo bloque.
             key = next((char for char in chunk if char in self._keys), None)
             if key is not None:
                 self._arbiter.request(StopSource.KEYBOARD, f"KEY_{_key_label(key)}")
                 return
+            for char in chunk:
+                action = self._actions.get(char)
+                if action is not None:
+                    self._run_action(char, action)
+
+    def _run_action(self, key: str, action: Callable[[], Any]) -> None:
+        try:
+            action()
+        except Exception as error:  # una acción rota nunca debe matar la escucha de la parada
+            self._log(f"tecla de acción {key!r} fallida: {type(error).__name__}")
 
 
 def parse_pinctrl_level(output: str) -> str:

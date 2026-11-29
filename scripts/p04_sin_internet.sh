@@ -1,0 +1,197 @@
+#!/bin/sh
+# Prueba P04: la IA local funciona SIN Internet. Quita la ruta por defecto, hace las inferencias
+# y RESTAURA la ruta siempre al salir (también con Ctrl+C o error).
+# Uso: sh scripts/p04_sin_internet.sh [--persona NOMBRE]
+# Variables inyectables (pruebas): SUDO, IP_CMD, PING_CMD, INFER_SH, PYTHON_BIN, DATOS_P04, SESION_ENV.
+# AVISO: no la ejecutes por SSH sobre Wi-Fi si la ruta por defecto es la de tu conexión: perderías la sesión
+# hasta que se restaure (se restaura sola al terminar). Mejor desde la pantalla/teclado de la Raspberry.
+# Se añaden antes rutas 10/8, 172.16/12 y 192.168/16 por la pasarela para mantener LAN y campus.
+set -eu
+project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
+SUDO=${SUDO:-sudo}
+IP_CMD=${IP_CMD:-ip}
+PING_CMD=${PING_CMD:-ping}
+INFER_SH=${INFER_SH:-$project_dir/scripts/infer_image.sh}
+PYTHON_BIN=${PYTHON_BIN:-python3}
+DATOS_P04=${DATOS_P04:-$project_dir/datos/p04}
+SESION_ENV=${SESION_ENV:-$project_dir/datos/sesion.env}
+
+persona=""
+while [ $# -gt 0 ]; do
+    case $1 in
+        --persona)
+            [ $# -ge 2 ] || { echo "Falta el NOMBRE tras --persona." >&2; exit 2; }
+            persona=$2; shift 2 ;;
+        -h|--help)
+            echo "Uso: sh scripts/p04_sin_internet.sh [--persona NOMBRE]"
+            echo "Prueba P04: inferencia local sin Internet (quita y RESTAURA la ruta por defecto)."
+            echo "Mantiene la LAN y el campus (rutas 10/8, 172.16/12, 192.168/16 por la pasarela)."
+            echo "AVISO: si la sesión SSH se corta, espera 1 minuto: el script restaura la red al terminar;"
+            echo "si no vuelve, apaga la Pi con 'sudo poweroff' desde otra terminal o pantalla y reinícala con el interruptor."
+            exit 0 ;;
+        *) echo "Opción desconocida: $1 (use --help)." >&2; exit 2 ;;
+    esac
+done
+persona=${persona:-${USER:-desconocido}}
+
+if [ -f "$SESION_ENV" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$SESION_ENV"
+    set +a
+fi
+
+mkdir -p "$DATOS_P04"
+ruta_file="$DATOS_P04/ruta_default.txt"
+fecha=$(date +%Y%m%d-%H%M%S)
+resumen="$DATOS_P04/resumen.md"
+
+$IP_CMD route show default > "$ruta_file" || true
+if [ ! -s "$ruta_file" ]; then
+    echo "Error: no hay ruta por defecto que quitar (¿ya sin red?). Nada que hacer." >&2
+    exit 1
+fi
+echo "Ruta(s) por defecto guardada(s) en $ruta_file:"
+sed 's/^/  /' "$ruta_file"
+
+printf 'Voy a quitar la ruta por defecto con sudo (se restaura sola al terminar). ¿Seguir? [s/N] '
+resp=""; read -r resp || resp=""
+case $resp in s|S|si|SI|Si|sí|Sí) ;; *) echo "Cancelado: no se tocó nada."; exit 1 ;; esac
+
+AVISO_SSH="Si la sesión SSH se corta, espera 1 minuto: el script restaura la red al terminar; si no vuelve, apaga la Pi con 'sudo poweroff' desde otra terminal o pantalla y reinícala con el interruptor."
+echo "AVISO: $AVISO_SSH"
+
+# Pasarela y dispositivo de la ruta por defecto (primera línea guardada).
+primera=$(head -n 1 "$ruta_file")
+gw=$(printf '%s\n' "$primera" | sed -n 's/.* via \([^ ]*\).*/\1/p')
+dev=$(printf '%s\n' "$primera" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+if [ -z "$gw" ] || [ -z "$dev" ]; then
+    echo "Error: no se pudo leer pasarela y dispositivo de '$primera'; no se toca nada." >&2
+    exit 1
+fi
+anadidas="$DATOS_P04/rutas_añadidas.txt"
+: > "$anadidas"
+
+quitada=0
+activo=1
+restaurar() {
+    [ "$activo" -eq 1 ] || return 0
+    activo=0
+    echo
+    echo "Restaurando la red..."
+    if [ "$quitada" -eq 1 ]; then
+        while IFS= read -r linea; do
+            [ -n "$linea" ] || continue
+            # La línea guardada se pasa en palabras a propósito.
+            # shellcheck disable=SC2086
+            $SUDO $IP_CMD route add $linea || echo "AVISO: no se pudo restaurar '$linea'. Hazlo a mano: sudo ip route add $linea" >&2
+        done < "$ruta_file"
+    fi
+    # Solo se borran las rutas que añadió este script.
+    while IFS= read -r red; do
+        [ -n "$red" ] || continue
+        $SUDO $IP_CMD route del "$red" via "$gw" dev "$dev" || echo "AVISO: no se pudo borrar la ruta $red" >&2
+    done < "$anadidas"
+    if $PING_CMD -c1 -W2 8.8.8.8 >/dev/null 2>&1; then
+        echo "  ✔ Internet de vuelta (ping 8.8.8.8 correcto)"
+    else
+        echo "  ! ping 8.8.8.8 sigue fallando: espera unos segundos o revisa 'ip route'" >&2
+    fi
+}
+trap restaurar EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Redes privadas por la misma pasarela, ANTES de quitar la ruta por defecto.
+for red in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+    if [ -n "$($IP_CMD route show "$red" 2>/dev/null)" ]; then
+        echo "  Ruta $red ya existe: se deja como está."
+        continue
+    fi
+    if $SUDO $IP_CMD route add "$red" via "$gw" dev "$dev"; then
+        echo "$red" >> "$anadidas"
+        echo "  Ruta añadida: $red via $gw dev $dev"
+    else
+        echo "Error: no se pudo añadir la ruta $red; no se quita la ruta por defecto." >&2
+        exit 1
+    fi
+done
+
+quitada=1  # se marca antes de borrar: si el borrado falla a medias, se intenta restaurar igual
+while IFS= read -r linea; do
+    [ -n "$linea" ] || continue
+    # shellcheck disable=SC2086
+    $SUDO $IP_CMD route del $linea || { echo "Error: no se pudo quitar '$linea'." >&2; exit 1; }
+done < "$ruta_file"
+
+if [ -n "${SSH_CONNECTION:-}" ]; then
+    cliente=${SSH_CONNECTION%% *}
+    if $IP_CMD route get "$cliente" >/dev/null 2>&1; then
+        echo "  ✔ El cliente SSH ($cliente) sigue enrutado"
+    else
+        echo "  ✘ El cliente SSH ($cliente) NO tiene ruta: la sesión puede cortarse" >&2
+    fi
+fi
+
+estado_ping="FALLA (correcto)"
+if $PING_CMD -c1 -W2 8.8.8.8 >/dev/null 2>&1; then
+    estado_ping="RESPONDE (incorrecto: sigue habiendo Internet)"
+    echo "  ✘ ping 8.8.8.8 responde: aún hay salida a Internet; la prueba no es válida"
+else
+    echo "  ✔ ping 8.8.8.8 falla: sin Internet"
+fi
+lan=$($IP_CMD -4 addr 2>/dev/null | grep 'inet ' | grep -v ' lo$' | grep -v '127\.0\.0\.1' || true)
+if [ -n "$lan" ]; then
+    echo "  ✔ La LAN sigue activa:"; printf '%s\n' "$lan" | sed 's/^/      /'
+    estado_lan="activa"
+else
+    echo "  ! No se ve ninguna dirección de LAN"; estado_lan="sin dirección"
+fi
+
+# caso etiqueta archivo
+casos=""
+medir() {
+    nombre=$1; etiqueta=$2; mensaje=$3
+    printf '\n%s y pulsa Enter... ' "$mensaje"
+    read -r _ || true
+    salida="$DATOS_P04/${nombre}_${etiqueta}_${fecha}.json"
+    if sh "$INFER_SH" --capturar --repeticiones 20 --calentamiento 3 --json > "$salida"; then
+        echo "  ✔ $salida"
+    else
+        echo "  ✘ La inferencia devolvió error (se guarda igualmente): $salida" >&2
+    fi
+    casos="$casos $nombre=$salida"
+}
+medir caso1 limpio "Pon la cámara mirando el SUELO LIMPIO"
+medir caso2 residuo "Pon el RESIDUO (lata/botella) a 20–40 cm"
+printf '\n¿Hacer un caso 3 con un objeto dudoso? [s/N] '
+resp=""; read -r resp || resp=""
+case $resp in s|S|si|SI|Si|sí|Sí) medir caso3 dudoso "Pon el OBJETO DUDOSO delante de la cámara" ;; esac
+
+tabla=$("$PYTHON_BIN" -c '
+import json, sys
+filas = ["| caso | decisión | clase | confianza | latencia mediana ms | latencia p95 ms |", "|---|---|---|---|---|---|"]
+for par in sys.argv[1:]:
+    caso, _, ruta = par.partition("=")
+    try:
+        with open(ruta, encoding="utf-8") as fh:
+            res = json.load(fh)
+        if "resultados" in res:
+            r = res["resultados"][0]
+            lat = r["latencia_ms"]
+            filas.append("| %s | %s | %s | %.3f | %.1f | %.1f |" % (caso, r["decision"], r["categoria"], r["confianza"], lat["mediana"], lat["p95"]))
+        else:
+            filas.append("| %s | %s | - | - | - | - |" % (caso, res.get("decision", "ERROR")))
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        filas.append("| %s | SIN_DATOS | - | - | - | - |" % caso)
+print("\n".join(filas))
+' $casos) || tabla="(no se pudo generar la tabla)"
+
+echo
+echo "$tabla"
+{
+    printf '\n## P04 sin Internet - %s - %s\n\n' "$fecha" "$persona"
+    printf -- '- ping 8.8.8.8 sin ruta: %s\n- LAN: %s\n\n' "$estado_ping" "$estado_lan"
+    printf '%s\n' "$tabla"
+} >> "$resumen"
+echo "Resumen añadido a $resumen"
