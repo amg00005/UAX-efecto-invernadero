@@ -1,6 +1,7 @@
 """Buzón seguro entre hilos entre el panel web y el bucle de la misión.
 
-El panel solo deposita **intenciones** (``INICIO``, ``PARADA``) y latidos, y lee
+El panel solo deposita **intenciones** (``INICIO``, ``PARADA``, reconocimiento de
+incidencia) y latidos, y lee
 la última instantánea publicada. Nunca envía órdenes de motor. ``PARADA`` se
 aplica en el acto sobre el árbitro de paradas, sin esperar al bucle de la
 misión; ``INICIO`` queda en cola para que la misión lo valide.
@@ -43,6 +44,9 @@ class ControlBus:
         self._snapshot: dict[str, Any] = {"mission_phase": "IDLE", "mission_reason": "NOT_STARTED"}
         self._pending_starts: list[StartRequest] = []
         self._last_heartbeat: float | None = None
+        self._ack_expected = False  # la misión espera que alguien revise una incidencia
+        self._ack_pending = False
+        self._ack_at: float | None = None
 
     # --- lado del panel -------------------------------------------------
     def submit_start(self, intent_id: str) -> BusReply:
@@ -59,6 +63,19 @@ class ControlBus:
         valid = isinstance(intent_id, str) and _ID_PATTERN.fullmatch(intent_id) is not None
         self._arbiter.request(StopSource.PANEL, f"PANEL_STOP:{intent_id}" if valid else "PANEL_STOP")
         return BusReply(True, "STOP_LATCHED")
+
+    def post_ack(self, now_monotonic: float) -> BusReply:
+        """Reconoce («revisada») la incidencia abierta; solo si la misión la espera.
+
+        ``now_monotonic`` queda anotado como instante del reconocimiento. No mueve nada:
+        la misión consume el aviso con ``take_ack`` y sigue parada.
+        """
+        with self._lock:
+            if not self._ack_expected:
+                return BusReply(False, "NOTHING_TO_ACK")
+            self._ack_pending = True
+            self._ack_at = float(now_monotonic)
+        return BusReply(True, "ACK_QUEUED")
 
     def heartbeat(self) -> BusReply:
         with self._lock:
@@ -78,6 +95,22 @@ class ControlBus:
         with self._lock:
             pending, self._pending_starts = tuple(self._pending_starts), []
             return pending
+
+    def expect_ack(self, expected: bool) -> None:
+        """La misión declara si espera un reconocimiento; al dejar de esperarlo se descarta lo pendiente."""
+        with self._lock:
+            self._ack_expected = bool(expected)
+            if not expected:
+                self._ack_pending = False
+
+    def take_ack(self) -> bool:
+        """True una sola vez por cada reconocimiento aceptado; deja de esperar otro."""
+        with self._lock:
+            if not (self._ack_expected and self._ack_pending):
+                return False
+            self._ack_expected = False
+            self._ack_pending = False
+            return True
 
     def heartbeat_age(self) -> float | None:
         """Segundos desde el último latido del panel, o ``None`` si nunca llegó."""

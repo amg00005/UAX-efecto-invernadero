@@ -33,6 +33,7 @@ from robotica.control_bus import ControlBus
 from robotica.mission_runner import MissionConfig, MissionHooks, MissionRunner
 from robotica.stop_arbiter import StopArbiter, StopSource
 from robotica.stop_sources import start_stop_sources, stop_all
+from robotica.telemetry import TelemetryRecorder
 
 TOKEN_ENV = "UAX_PANEL_TOKEN"
 MIN_TOKEN_LENGTH = 16
@@ -117,6 +118,14 @@ def _parser() -> argparse.ArgumentParser:
                         "(configuración y clave por variables de entorno; desactivada por defecto)")
     p.add_argument("--registro-api", type=Path, default=Path("datos/informes_api.jsonl"),
                    help="registro de informes de la API (JSON Lines; datos/ no se sube a Git)")
+    p.add_argument("--api-reintento-s", type=_bounded(5, 120), default=15.0, metavar="5-120",
+                   help="segundos entre reintentos del informe a la API tras TIMEOUT, NETWORK_ERROR o HTTP 5xx")
+    p.add_argument("--api-reintentos-min", type=int, choices=range(0, 31), default=10, metavar="0-30",
+                   help="minutos que se reintenta el informe en segundo plano (0 desactiva los reintentos)")
+    p.add_argument("--telemetria-dir", type=Path, default=Path("datos/telemetria"),
+                   help="registro de telemetría por ronda (JSON Lines, >= 2 Hz; datos/ no se sube a Git)")
+    p.add_argument("--bateria-baja-v", type=_bounded(3, 12), default=7.0, metavar="VOLTIOS",
+                   help="por debajo de esta tensión el panel avisa de batería baja (solo avisa; no para)")
     p.add_argument("--run-dir", type=Path, help="directorio de latidos (por defecto UAX_RUN_DIR o /run/uax-robot)")
     p.add_argument("--sin-supervisor-autorizado-por", metavar="NOMBRE",
                    help="no exige el supervisor externo (la parada dependerá solo de este proceso y del "
@@ -312,6 +321,61 @@ def _log(text: str) -> None:
     print(f"[{stamp}] {text}", file=sys.stderr, flush=True)
 
 
+BATTERY_READ_TIMEOUT_S = 0.5
+
+
+def _battery_reader(log=_log):
+    """Lectura perezosa de la tensión de la batería; None si no se puede (se avisa una sola vez)."""
+    state: dict[str, Any] = {"fn": None, "resolved": False, "warned": False}
+
+    def warn(text: str) -> None:
+        if not state["warned"]:
+            state["warned"] = True
+            log(text)
+
+    def resolve():
+        for module_name in ("robot_hat.utils", "robot_hat"):
+            try:
+                module = __import__(module_name, fromlist=["get_battery_voltage"])
+                function = getattr(module, "get_battery_voltage", None)
+            except Exception:
+                continue
+            if callable(function):
+                return function
+        return None
+
+    def read() -> float | None:
+        if not state["resolved"]:
+            state["resolved"], state["fn"] = True, resolve()
+            if state["fn"] is None:
+                warn("batería: robot_hat no ofrece get_battery_voltage; no se mostrará la tensión")
+        if state["fn"] is None:
+            return None
+        # La lectura (I2C) se hace con el robot parado, pero si robot_hat se colgara
+        # bloquearía la espera de INICIO: se limita a BATTERY_READ_TIMEOUT_S y, si
+        # vence, la lectura de batería se desactiva para el resto de la ejecución.
+        box: dict[str, Any] = {}
+
+        def call() -> None:
+            try:
+                box["value"] = float(state["fn"]())
+            except Exception as error:  # noqa: BLE001 - se informa una vez
+                box["error"] = error
+
+        worker = threading.Thread(target=call, name="bateria", daemon=True)
+        worker.start()
+        worker.join(BATTERY_READ_TIMEOUT_S)
+        if worker.is_alive():
+            state["fn"] = None
+            warn("batería: la lectura no respondió a tiempo; se desactiva la lectura de batería")
+            return None
+        if "error" in box:
+            warn(f"batería: lectura fallida ({type(box['error']).__name__}); no se mostrará la tensión")
+            return None
+        return box.get("value")
+    return read
+
+
 def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[MissionHooks, Any]:
     from robotica.heartbeat import HeartbeatWriter, default_run_dir, request_external_stop
     from robotica.supervisor_link import check_supervisor
@@ -343,6 +407,7 @@ def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[
         read_grayscale=_gray_reader(args) if args.modo == "linea" else None,
         **(_station_extras(args) if args.modelo_dir else {}),
         **(_api_hooks(args) if args.api_externa and args.modelo_dir else {}),
+        read_battery=_battery_reader(),
         notify_watchdog=lambda: notifier.send("WATCHDOG=1"), log=_log,
     )
     return hooks, panel_beat.beat
@@ -393,6 +458,12 @@ def _photo_capturer(folder: Path):
 PROVIDER_CACHE_TTL_S = 2.0
 PHOTO_MIN_AGE_S = 1.0
 MAX_INCIDENT_LOG_BYTES = 2 * 1024 * 1024
+
+
+def _telemetry_secrets() -> list[str]:
+    """Valores que jamás deben llegar al registro de telemetría: token del panel y clave de la API."""
+    values = (os.environ.get(TOKEN_ENV, ""), os.environ.get("UAX_API_KEY", ""))
+    return [value.strip() for value in values if value and value.strip()]
 
 
 def _latest_photo_provider(folder: Path, *, clock=time.time):
@@ -515,22 +586,34 @@ def main(argv: Sequence[str] | None = None) -> int:
                         token=os.environ[TOKEN_ENV].strip(), on_heartbeat=panel_beat,
                         latest_photo=_latest_photo_provider(args.fotos_dir),
                         recent_incidents=_recent_incidents_provider(args.incidencias))
+    recorder = TelemetryRecorder(args.telemetria_dir, bus.latest,
+                                 secrets=_telemetry_secrets(), log=_log)
     runner = MissionRunner(
         config=MissionConfig(drive_s=args.duracion_s, require_supervisor=not _without_supervisor(args),
                              require_station=args.modo == "linea" or args.exigir_estacion,
-                             station_by_obstacle_s=args.estacion_por_obstaculo, rounds=args.rondas),
+                             station_by_obstacle_s=args.estacion_por_obstaculo, rounds=args.rondas,
+                             api_retry_s=args.api_reintento_s,
+                             api_retry_window_s=args.api_reintentos_min * 60.0,
+                             battery_low_v=args.bateria_baja_v),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
         on_round_end=lambda number, result, snap: _print_round(number, args.rondas, result, snap),
+        recorder=recorder,
     )
+    def ack_incident() -> bool:
+        reply = bus.post_ack(time.monotonic())
+        _log(f"INCIDENT_ACK:{'ACEPTADO' if reply.accepted else reply.reason}")
+        return reply.accepted
+
     sources: list = []
     try:
         sources = start_stop_sources(
             arbiter, keyboard=args.parada_teclado,
             hat_button=args.parada_boton_hat or args.parada_boton_hat_estricta,
-            keyboard_options={"action_keys": {"r": runner.confirm_next_round,
-                                              "R": runner.confirm_next_round}},
+            keyboard_options={"action_keys": {
+                "r": runner.confirm_next_round, "R": runner.confirm_next_round,
+                "a": ack_incident, "A": ack_incident}},
             hat_options={"active_level": args.nivel_activo_boton_hat,
                          "fail_closed": args.parada_boton_hat_estricta},
             log=_log)
@@ -542,6 +625,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         panel.start()
         notifier.send("READY=1")
         keys = " · ESPACIO, P o S paran el robot" if "KeyboardStopSource" in names else ""
+        if "KeyboardStopSource" in names:
+            keys += " · A reconoce una incidencia abierta"
         if args.rondas > 1:
             keys += " · R confirma «robot colocado en la salida» antes de cada ronda nueva"
         _log(f"panel en http://<IP-de-la-Pi>:{panel.address[1]}/?clave=<{TOKEN_ENV}>{keys} · Ctrl+C para salir")
@@ -549,6 +634,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         stop_all(sources)
         panel.stop()
+        recorder.close()
     # Las rondas intermedias ya imprimieron su línea al cerrarse; la última (o la
     # que acaba en parada) se imprime aquí, con el estado más reciente.
     if runner.rounds_reported < max(runner.rounds_started, 1):

@@ -1,7 +1,11 @@
 """Contrato de telemetría de H3; pruebas sin red, Pi ni actuadores."""
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import tempfile
+import time
 import unittest
+from urllib.parse import quote, quote_plus
 
 from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.mission_state import MissionPhase, MissionStatus
@@ -10,7 +14,9 @@ from robotica.telemetry import (
     ApiReportState,
     DistanceState,
     LocalDecision,
+    TelemetryRecorder,
     build_telemetry,
+    sanitize_sample,
 )
 
 
@@ -109,6 +115,64 @@ class TelemetryTests(unittest.TestCase):
             self.build(distance=wrong_source)
         with self.assertRaises(ValueError):
             self.build(distance=wrong_unit)
+
+
+class SanitizeSampleTests(unittest.TestCase):
+    def test_paths_are_dropped_in_any_position(self):
+        for text in (r"C:\fotos\a.jpg","foto en /home/pi/a.jpg", "ver /tmp/x", "en /run/robot/ctl",
+                     "ruta /root/a", "usa /usr/lib", "lee /etc/passwd", "file:///x", r"a=D:\b"):
+            with self.subTest(text=text):
+                self.assertEqual(sanitize_sample({"k": text, "ok": "bien"}), {"ok": "bien"})
+
+    def test_ordinary_text_and_slashes_survive(self):
+        self.assertEqual(sanitize_sample({"a": "ida/vuelta 3/4", "n": 1, "x": None}),
+                         {"a": "ida/vuelta 3/4", "n": 1, "x": None})
+
+    def test_path_objects_are_converted_and_dropped(self):
+        self.assertEqual(sanitize_sample({"foto": Path("/home/pi/a.jpg"), "n": Path("a.jpg")}),
+                         {"n": "a.jpg"})
+
+    def test_url_encoded_secret_forms_are_dropped(self):
+        secret = "abc d/e+f&g"
+        for form in (secret, quote(secret, safe=""), quote_plus(secret)):
+            with self.subTest(form=form):
+                self.assertEqual(sanitize_sample({"u": f"https://x/?k={form}", "v": 2}, [secret]), {"v": 2})
+
+    def test_secret_keys_are_dropped(self):
+        self.assertEqual(sanitize_sample({"api_key": "x", "Authorization": "y", "z": 1}), {"z": 1})
+
+
+class TelemetryRecorderIoTests(unittest.TestCase):
+    def test_mission_thread_never_waits_for_slow_source_or_disk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = TelemetryRecorder(tmp, lambda: (time.sleep(0.4), {"a": 1})[1], interval_s=0.02)
+            original_flush = recorder._flush
+            recorder._flush = lambda: (time.sleep(0.4), original_flush())[1]
+            try:
+                started = time.perf_counter()
+                recorder.start_round(1)
+                time.sleep(0.1)  # el hilo ya está dentro de source()
+                recorder.end_round()
+                elapsed = time.perf_counter() - started - 0.1
+                self.assertLess(elapsed, 0.05)
+                begin = time.perf_counter()
+                recorder.start_round(2)
+                recorder.end_round()
+                self.assertLess(time.perf_counter() - begin, 0.05)
+            finally:
+                recorder.close()
+
+    def test_summary_is_written_on_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = TelemetryRecorder(tmp, lambda: {"phase_label": "ESPERA"}, interval_s=0.02)
+            recorder.start_round(1)
+            deadline = time.time() + 3.0
+            while time.time() < deadline and not recorder._pending and not list(Path(tmp).glob("*.jsonl")):
+                time.sleep(0.01)
+            recorder.end_round()
+            recorder.close()
+            text = next(Path(tmp).glob("*.jsonl")).read_text(encoding="utf-8")
+        self.assertIn('"resumen"', text.splitlines()[-1])
 
 
 if __name__ == "__main__":

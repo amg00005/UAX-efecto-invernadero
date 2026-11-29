@@ -24,6 +24,7 @@ import secrets
 import stat
 from pathlib import Path
 import threading
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -34,7 +35,7 @@ LOGGER = logging.getLogger(__name__)
 MAX_BODY_BYTES = 1024
 MAX_DRAIN_BYTES = 65536
 TOKEN_HEADER = "X-Panel-Token"
-_POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido")
+_POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada")
 _GET_ROUTES = ("/", "/api/estado", "/api/foto", "/api/incidencias")
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
 MAX_INCIDENTS = 10
@@ -190,6 +191,14 @@ class WebPanelServer:
     def handle_start(self, body: Any) -> BusReply:
         intent_id = body.get("id") if isinstance(body, dict) else None
         return self._bus.submit_start(intent_id)
+
+    def handle_ack(self) -> tuple[int, BusReply]:
+        """Confirma la revisión de la bahía; nunca mueve el robot. 503 si el bus no lo soporta."""
+        post_ack = getattr(self._bus, "post_ack", None)
+        if not callable(post_ack):
+            return 503, BusReply(False, "ACK_NOT_SUPPORTED")
+        reply = post_ack(time.monotonic())
+        return (200 if reply.accepted else 409), reply
 
     def handle_stop(self, body: Any, *, token_valid: bool) -> BusReply:
         intent_id = body.get("id") if isinstance(body, dict) else None
@@ -354,6 +363,11 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                     return
                 reply = panel.handle_heartbeat()
                 self._reply(200, reply.accepted, reply.reason)
+            elif path == "/api/revisada":
+                if not self._consume_small_body():
+                    return
+                status, reply = panel.handle_ack()
+                self._reply(status, reply.accepted, reply.reason)
             else:
                 self._post_start()
 

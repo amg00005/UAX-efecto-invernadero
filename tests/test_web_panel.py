@@ -194,6 +194,61 @@ class WebPanelTests(unittest.TestCase):
             WebPanelServer(self.bus, host="127.0.0.1", port=0, token="  ")
 
 
+class _AckBus(ControlBus):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.acks = []
+
+    def post_ack(self, now_monotonic):
+        from robotica.control_bus import BusReply
+        self.acks.append(now_monotonic)
+        return BusReply(True, "ACK_RECORDED")
+
+
+class AckRouteTests(unittest.TestCase):
+    def _start(self, bus):
+        server = build_panel(bus, host="127.0.0.1", port=0, token=TOKEN)
+        server.start()
+        self.addCleanup(server.stop)
+        host, port = server.address
+        return f"http://{host}:{port}"
+
+    def _post(self, base, path, token=TOKEN):
+        req = urllib.request.Request(base + path, data=b"{}", method="POST")
+        req.add_header("Content-Type", "application/json")
+        if token is not None:
+            req.add_header("X-Panel-Token", token)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as error:
+            payload = json.loads(error.read())
+            error.close()
+            return error.code, payload
+
+    def test_ack_requires_token_and_calls_bus(self) -> None:
+        bus = _AckBus(arbiter=StopArbiter())
+        base = self._start(bus)
+        self.assertEqual(self._post(base, "/api/revisada", token=None)[0], 403)
+        self.assertEqual(bus.acks, [])
+        status, data = self._post(base, "/api/revisada")
+        self.assertEqual((status, data), (200, {"accepted": True, "reason": "ACK_RECORDED"}))
+        self.assertEqual(len(bus.acks), 1)
+
+    def test_ack_not_supported_is_503(self) -> None:
+        bus = ControlBus(arbiter=StopArbiter())
+        if hasattr(bus, "post_ack"):
+            self.skipTest("el bus ya implementa post_ack")
+        status, data = self._post(self._start(bus), "/api/revisada")
+        self.assertEqual((status, data["reason"]), (503, "ACK_NOT_SUPPORTED"))
+
+    def test_stop_still_works_without_token(self) -> None:
+        arbiter = StopArbiter()
+        base = self._start(_AckBus(arbiter=arbiter))
+        self.assertEqual(self._post(base, "/api/parada", token=None)[0], 200)
+        self.assertTrue(arbiter())
+
+
 class MediaRoutesTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -358,6 +413,25 @@ class PageContentTests(unittest.TestCase):
         parada = re.search(r'\$\("parada"\)\.addEventListener.*?\n\}\);', PAGE_HTML, re.S).group(0)
         for gate in ("document.hidden", "startBlockReason", "lost"):
             self.assertNotIn(gate, parada)
+
+    def test_page_has_new_panel_elements(self) -> None:
+        for text in ("phase_label", "Historial de eventos", "intervalo medio", "Incidencia revisada",
+                     "no mueve el robot", "/api/revisada", "BATER", "waiting_incident_ack",
+                     "stop_applied_ms", "reintentando", "latido perdido"):
+            self.assertIn(text, PAGE_HTML)
+
+    def test_page_js_syntax(self) -> None:
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node no disponible")
+        script = re.search(r"<script>(.*)</script>", PAGE_HTML, re.S).group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.js"
+            path.write_text(script, encoding="utf-8")
+            result = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_token_ok_false_for_none(self) -> None:
         panel = build_panel(ControlBus(arbiter=StopArbiter()), host="127.0.0.1", port=0, token="t" * 20)

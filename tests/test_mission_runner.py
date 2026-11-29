@@ -17,6 +17,12 @@ from robotica.stop_arbiter import StopArbiter, StopSource
 BASE = datetime(2026, 11, 18, 18, 30, tzinfo=timezone.utc)
 
 
+
+def _sin_hora(report):
+    """El informe lleva la hora en que se conoció (reported_at): se comprueba y se quita."""
+    assert report.get("reported_at"), report
+    return {k: v for k, v in report.items() if k != "reported_at"}
+
 class World:
     """Reloj, panel y robot simulados; ``script`` ejecuta acciones en ciertos tiempos."""
 
@@ -506,7 +512,7 @@ class MissionRunnerTests(unittest.TestCase):
         self._wait_until(lambda: runner.snapshot()["api_state"] == "AVAILABLE")
         snap = runner.snapshot()
         self.assertEqual(snap["api_state"], "AVAILABLE")
-        self.assertEqual(snap["api_report"], {"observacion": "obs", "riesgo": "BAJO", "recomendacion": "rec",
+        self.assertEqual(_sin_hora(snap["api_report"]), {"observacion": "obs", "riesgo": "BAJO", "recomendacion": "rec",
                                               "reason": "OK", "latency_ms": 812.4})
         self._wait_until(lambda: logged)
         self.assertEqual(len(logged), 1)
@@ -555,7 +561,7 @@ class MissionRunnerTests(unittest.TestCase):
         runner = self._api_runner(world, lambda req: result, log_api=bad_log)
         runner.run()
         self._wait_until(lambda: runner.snapshot()["api_state"] == "UNAVAILABLE")
-        self.assertEqual(runner.snapshot()["api_report"], {"reason": "TIMEOUT", "latency_ms": 10000.0})
+        self.assertEqual(_sin_hora(runner.snapshot()["api_report"]), {"reason": "TIMEOUT", "latency_ms": 10000.0})
 
     def test_no_report_request_is_unavailable_and_never_sends(self):
         world, calls = World(), []
@@ -896,6 +902,567 @@ class RoundConfirmationTests(unittest.TestCase):
         world.script.append((5.0, lambda: world.arbiter.request(StopSource.OPERATOR_SIGNAL, "SIGINT")))
         world.exit_at = 8.0
         self.assertEqual(runner.run(), "ROUTE_COMPLETED")
+
+
+INCIDENT = lambda path: FakeResult("INCIDENCIA", 0.91, 30.0, "WASTE_DETECTED", "plastico")  # noqa: E731
+
+
+def _events(snap):
+    return [item["event"] for item in snap["events"]]
+
+
+class FinalStateAndAckTests(unittest.TestCase):
+    def test_ok_decision_gives_clean_bay_and_robot_stays_stopped(self):
+        world = World()
+        runner = build(world, drive_s=1.0)
+        start_at(world, 0.2)
+        world.exit_at = 4.0
+        runner.run()
+        snap = world.bus.latest()
+        self.assertEqual(snap["final_state"], "BAHIA_LIMPIA")
+        self.assertEqual(snap["phase_label"], "BAHÍA LIMPIA")
+        self.assertFalse(snap["waiting_incident_ack"])
+        self.assertEqual(world.events[-2:], [("stop",), ("center",)])
+        events = _events(snap)
+        for name in ("START_ACCEPTED:inicio-1", "STATION_REACHED", "INSPECTING", "LOCAL_DECISION:OK",
+                     "FINAL_STATE:BAHIA_LIMPIA"):
+            self.assertIn(name, events)
+
+    def test_incident_decision_opens_incident_and_waits_for_ack(self):
+        world = World()
+        runner = build(world, drive_s=1.0, classify=INCIDENT)
+        start_at(world, 0.2)
+        world.exit_at = 4.0
+        runner.run()
+        snap = world.bus.latest()
+        self.assertEqual((snap["final_state"], snap["phase_label"]), ("INCIDENCIA_ABIERTA", "INCIDENCIA ABIERTA"))
+        self.assertTrue(snap["waiting_incident_ack"])
+        self.assertIsNone(snap["incident_ack_at"])
+        self.assertEqual(world.events[-2:], [("stop",), ("center",)])
+
+    def test_final_state_is_null_before_inspection(self):
+        world = World()
+        runner = build(world, drive_s=1.0)
+        self.assertIsNone(runner.snapshot()["final_state"])
+        self.assertEqual(runner.snapshot()["phase_label"], "ESPERA")
+
+    def test_ack_marks_incident_reviewed(self):
+        world = World()
+        runner = build(world, drive_s=1.0, classify=INCIDENT)
+        start_at(world, 0.2)
+        world.script.append((3.0, lambda: world.replies.append(world.bus.post_ack(world.t))))
+        world.replies = []
+        world.exit_at = 5.0
+        runner.run()
+        self.assertEqual([(r.accepted, r.reason) for r in world.replies], [(True, "ACK_QUEUED")])
+        snap = world.bus.latest()
+        self.assertEqual((snap["final_state"], snap["phase_label"]), ("INCIDENCIA_REVISADA", "INCIDENCIA REVISADA"))
+        self.assertFalse(snap["waiting_incident_ack"])
+        self.assertIsNotNone(snap["incident_ack_at"])
+        self.assertIn("INCIDENT_ACK", _events(snap))
+
+    def test_nothing_to_ack_is_rejected(self):
+        world = World()
+        runner = build(world, drive_s=1.0)
+        reply = world.bus.post_ack(0.0)
+        self.assertEqual((reply.accepted, reply.reason), (False, "NOTHING_TO_ACK"))
+        start_at(world, 0.2)
+        world.script.append((3.0, lambda: world.replies.append(world.bus.post_ack(world.t))))
+        world.replies = []
+        world.exit_at = 5.0
+        runner.run()
+        self.assertEqual([(r.accepted, r.reason) for r in world.replies], [(False, "NOTHING_TO_ACK")])
+        self.assertFalse(world.bus.take_ack())
+
+    def test_second_ack_after_review_is_rejected(self):
+        world = World()
+        runner = build(world, drive_s=1.0, classify=INCIDENT)
+        start_at(world, 0.2)
+        world.replies = []
+        for t in (3.0, 3.5):
+            world.script.append((t, lambda: world.replies.append(world.bus.post_ack(world.t).reason)))
+        world.exit_at = 5.0
+        runner.run()
+        self.assertEqual(world.replies, ["ACK_QUEUED", "NOTHING_TO_ACK"])
+
+    def test_round_two_blocked_without_ack(self):
+        world = World()
+        runner = build(world, drive_s=1.0, rounds=2, classify=INCIDENT)
+        start_at(world, 0.2, "inicio-1")
+        start_at(world, 6.0, "inicio-2")
+        world.exit_at = 12.0
+        runner.run()
+        self.assertEqual(runner.rounds_started, 1)
+        self.assertEqual(world.armed_calls, [True, False])
+        self.assertTrue(any("INCIDENT_NOT_ACKNOWLEDGED" in m for m in runner.logs))
+        snap = world.bus.latest()
+        self.assertTrue(snap["waiting_incident_ack"])
+        self.assertEqual(snap["final_state"], "INCIDENCIA_ABIERTA")
+
+    def test_round_two_allowed_after_ack(self):
+        world = World()
+        reports = []
+        runner = build(world, drive_s=1.0, rounds=2, classify=INCIDENT,
+                       on_round_end=lambda k, o, snap: reports.append(snap))
+        start_at(world, 0.2, "inicio-1")
+        world.script.append((4.0, lambda: world.bus.post_ack(world.t)))
+        confirm_at(world, runner, 5.0)
+        start_at(world, 6.0, "inicio-2")
+        world.exit_at = 12.0
+        runner.run()
+        self.assertEqual(runner.rounds_started, 2)
+        self.assertEqual(world.armed_calls, [True, False] * 2)
+        self.assertEqual(reports[0]["final_state"], "INCIDENCIA_ABIERTA")
+
+    def test_start_with_unreviewed_incident_is_rejected(self):
+        world = World()
+        runner = build(world, drive_s=1.0)
+        runner._incident_unacked = True
+        start_at(world, 0.2)
+        world.exit_at = 1.0
+        runner.run()
+        self.assertEqual(world.armed_calls, [])
+        self.assertIn("START_REJECTED:inicio-1:INCIDENT_NOT_ACKNOWLEDGED", runner.logs)
+
+
+class StopTimingAndHistoryTests(unittest.TestCase):
+    def test_panel_stop_reports_applied_time_and_latch_instant(self):
+        world = World()
+        runner = build(world, drive_s=10.0)
+        start_at(world, 0.2)
+        world.script.append((1.0, lambda: world.bus.submit_stop("p1")))
+        world.exit_at = 2.0
+        runner.run()
+        snap = world.bus.latest()
+        self.assertIsInstance(snap["stop_applied_ms"], float)
+        self.assertGreaterEqual(snap["stop_applied_ms"], 0.0)
+        self.assertLess(snap["stop_applied_ms"], 2000.0)
+        self.assertIsNotNone(snap["stop_requested_at"])
+        self.assertIsNone(snap["link_lost_age_s"])
+        self.assertIn("STOPPED:PANEL", _events(snap))
+
+    def test_link_loss_reports_heartbeat_age_within_two_seconds(self):
+        world = World()
+        runner = build(world, drive_s=10.0)
+        start_at(world, 0.2)
+        world.script.append((1.0, lambda: setattr(world, "heartbeat", False)))
+        world.exit_at = 3.0
+        self.assertEqual(runner.run(), "STOPPED:LINK_LOST")
+        snap = world.bus.latest()
+        self.assertGreater(snap["link_lost_age_s"], 1.0)
+        self.assertLessEqual(snap["link_lost_age_s"], 1.3)
+        self.assertLessEqual(snap["stop_applied_ms"], 2000.0)
+
+    def test_stop_fields_exist_without_stop(self):
+        snap = build(World()).snapshot()
+        for key in ("stop_requested_at", "stop_applied_ms", "link_lost_age_s"):
+            self.assertIn(key, snap)
+            self.assertIsNone(snap[key])
+
+    def test_events_record_only_motion_changes_and_are_bounded(self):
+        world = World(distances=lambda t: 15.0 if 1.0 <= t < 1.6 else 150.0)
+        runner = build(world, drive_s=3.0)
+        start_at(world, 0.2)
+        world.exit_at = 5.0
+        runner.run()
+        events = _events(world.bus.latest())
+        self.assertLessEqual(len(events), 12)
+        self.assertEqual(events.count("OBSTACLE_HOLD"), 1)
+        self.assertEqual(events.count("RESUMED"), 1)
+        self.assertLess(events.index("OBSTACLE_HOLD"), events.index("RESUMED"))
+        self.assertTrue(all({"t", "event"} == set(item) for item in world.bus.latest()["events"]))
+
+    def test_phase_labels_follow_the_mission(self):
+        world = World(distances=lambda t: 15.0 if 1.0 <= t < 1.6 else 150.0)
+        runner = build(world, drive_s=3.0)
+        seen = []
+        original = world.bus.publish
+
+        start_at(world, 0.2)
+        world.exit_at = 5.0
+        runner._bus.publish = lambda snap: (seen.append(snap["phase_label"]), original(snap))[1]
+        runner.run()
+        for label in ("ESPERA", "DESPLAZAMIENTO", "OBSTÁCULO", "INSPECCIÓN", "BAHÍA LIMPIA"):
+            self.assertIn(label, seen)
+
+    def test_stop_without_inspection_is_parada(self):
+        world = World()
+        runner = build(world, drive_s=10.0)
+        start_at(world, 0.2)
+        world.script.append((1.0, lambda: world.bus.submit_stop("p1")))
+        world.exit_at = 2.0
+        runner.run()
+        self.assertEqual(world.bus.latest()["phase_label"], "PARADA")
+
+
+def _wait_until_true(cond, timeout=5.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline and not cond():
+        time.sleep(0.01)
+    return cond()
+
+
+class BatteryTests(unittest.TestCase):
+    def _run(self, reader, **config):
+        world = World()
+        runner = build(world, drive_s=1.0, **config)
+        runner._hooks.read_battery = reader
+        world.exit_at = 0.5
+        runner.run()
+        return world.bus.latest()
+
+    def test_battery_unavailable_is_none(self):
+        snap = self._run(lambda: None)
+        self.assertIsNone(snap["battery_v"])
+        self.assertFalse(snap["battery_low"])
+
+    def test_reader_exception_is_none_and_never_stops(self):
+        def broken():
+            raise OSError("i2c")
+
+        snap = self._run(broken)
+        self.assertIsNone(snap["battery_v"])
+
+    def test_battery_value_rounded(self):
+        snap = self._run(lambda: 7.8349)
+        self.assertEqual((snap["battery_v"], snap["battery_low"]), (7.83, False))
+
+    def test_low_battery_only_warns(self):
+        world = World()
+        runner = build(world, drive_s=1.0, battery_low_v=7.0)
+        runner._hooks.read_battery = lambda: 6.6
+        start_at(world, 0.2)
+        world.exit_at = 3.0
+        self.assertEqual(runner.run(), "ROUTE_COMPLETED")
+        snap = world.bus.latest()
+        self.assertEqual((snap["battery_v"], snap["battery_low"]), (6.6, True))
+        self.assertIn("BATTERY_LOW:6.6", _events(snap))
+        self.assertIn(("forward", 0.30), world.events)
+
+    def test_sampling_is_at_most_every_two_seconds(self):
+        world, calls = World(), []
+        runner = build(world, drive_s=2.0)
+        runner._hooks.read_battery = lambda: calls.append(world.t) or 7.5
+        start_at(world, 0.2)
+        world.exit_at = 5.0
+        runner.run()
+        self.assertTrue(all(b - a >= 2.0 - 1e-6 for a, b in zip(calls, calls[1:])))
+        self.assertGreaterEqual(len(calls), 2)
+
+
+class BatteryThreadingTests(unittest.TestCase):
+    def test_battery_read_only_from_mission_thread_and_never_while_driving(self):
+        world, reads = World(), []
+        runner = build(world, drive_s=2.0)
+
+        def reader():
+            live = runner._live
+            reads.append((threading.get_ident(), live.drive_started is not None and live.drive_ended is None))
+            return 7.5
+
+        runner._hooks.read_battery = reader
+        start_at(world, 0.2)
+        world.exit_at = 7.0
+        publisher = threading.Thread(target=lambda: [runner._safe_publish() for _ in range(50)])
+        publisher.start()
+        publisher.join()
+        runner.run()
+        self.assertGreaterEqual(len(reads), 2)
+        self.assertEqual({ident for ident, _ in reads}, {threading.get_ident()})
+        self.assertFalse(any(driving for _, driving in reads))
+
+    def test_api_thread_publish_does_not_touch_hardware(self):
+        world, reads = World(), []
+        runner = build(world, drive_s=1.0)
+        runner._hooks.read_battery = lambda: reads.append(1) or 7.5
+        worker = threading.Thread(target=runner._safe_publish)
+        worker.start()
+        worker.join()
+        self.assertEqual(reads, [])
+
+    def test_slow_battery_read_never_delays_the_stop_command(self):
+        world, marks = World(), {}
+        runner = build(world, drive_s=10.0)
+        runner._hooks.read_battery = lambda: (time.sleep(0.3), 7.5)[1]
+        original_stop = world.stop
+
+        def timed_stop():
+            marks.setdefault("stop", time.perf_counter())
+            original_stop()
+
+        world.stop = timed_stop
+        runner._hooks.drive = world
+        start_at(world, 0.2)
+
+        def request_stop():
+            marks["asked"] = time.perf_counter()
+            world.bus.submit_stop("p1")
+
+        world.script.append((1.0, request_stop))
+        world.exit_at = 3.0
+        runner.run()
+        stops_after = marks["stop"] - marks["asked"]
+        self.assertGreaterEqual(stops_after, -1.0)
+        self.assertLess(marks["stop"] - marks["asked"], 0.25)
+
+
+class ApiRetryTests(unittest.TestCase):
+    @staticmethod
+    def _timeout():
+        return SimpleNamespace(state="UNAVAILABLE", reason="TIMEOUT", latency_ms=30000.0, report=None)
+
+    @staticmethod
+    def _ok():
+        return SimpleNamespace(state="AVAILABLE", reason="OK", latency_ms=500.0, report=SimpleNamespace(
+            observacion="obs", riesgo="BAJO", recomendacion="rec"))
+
+    def _runner(self, world, send, log_api=None, slow=True, **config):
+        config.setdefault("api_retry_s", 0.05)
+        config.setdefault("api_retry_window_s", 5.0)
+        runner = build(world, drive_s=1.0, **config)
+        runner._hooks.prepare_report = lambda photo, **kw: SimpleNamespace(ok=True, request=object(), reason=None)
+        runner._hooks.send_report = send
+        runner._hooks.log_api = log_api
+        start_at(world, 0.2)
+        world.exit_at = 6.0 if slow else 2.0
+        if slow:  # la misión sigue viva unos segundos reales: los reintentos dependen de ello
+            original = runner._wait
+            runner._wait = lambda seconds: (time.sleep(0.01), original(seconds))[1]
+        return runner
+
+    def test_timeout_retries_then_becomes_available_on_second_attempt(self):
+        world, logged, requests = World(), [], []
+        results = [self._timeout(), self._ok()]
+
+        def send(request):
+            requests.append(request)
+            return results.pop(0)
+
+        runner = self._runner(world, send, log_api=lambda req, res, **kw: logged.append(res.reason))
+        runner.run()
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "AVAILABLE")
+        snap = runner.snapshot()
+        self.assertEqual((snap["api_state"], snap["api_attempts"]), ("AVAILABLE", 2))
+        self.assertIsNone(snap["api_next_retry_s"])
+        self.assertIs(requests[0], requests[1])  # la MISMA petición
+        self.assertEqual(logged, ["TIMEOUT", "OK"])
+        self.assertEqual(snap["api_report"]["riesgo"], "BAJO")
+
+    def test_retrying_state_is_visible_while_waiting(self):
+        world, states = World(), []
+        runner = self._runner(world, lambda request: self._timeout(), api_retry_s=0.4, slow=False)
+        original = world.bus.publish
+        runner._bus.publish = lambda snap: (states.append((snap["api_state"], snap["api_attempts"],
+                                                           snap["api_next_retry_s"])), original(snap))[1]
+        original_wait = runner._wait
+
+        def gated_wait(seconds):  # la misión no termina hasta que el hilo de la API publicó RETRYING
+            if runner._api_thread is not None:
+                _wait_until_true(lambda: any(s[0] == "RETRYING" for s in states))
+            original_wait(seconds)
+
+        runner._wait = gated_wait
+        runner.run()
+        retrying = [s for s in states if s[0] == "RETRYING"]
+        self.assertTrue(retrying)
+        self.assertEqual(retrying[0][1], 1)
+        self.assertGreater(retrying[0][2], 0.0)
+        self.assertIn("API:RETRYING:1", _events(runner.snapshot()))
+
+    def test_http_4xx_and_invalid_response_are_not_retried(self):
+        for reason in ("HTTP_401", "INVALID_RESPONSE", "HTTP_404"):
+            with self.subTest(reason=reason):
+                world, calls = World(), []
+                result = SimpleNamespace(state="UNAVAILABLE", reason=reason, latency_ms=10.0, report=None)
+                runner = self._runner(world, lambda request: calls.append(1) or result)
+                runner.run()
+                MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "UNAVAILABLE")
+                time.sleep(0.2)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(runner.snapshot()["api_report"]["reason"], reason)
+
+    def test_http_5xx_and_network_error_are_retried(self):
+        for reason in ("HTTP_503", "NETWORK_ERROR"):
+            with self.subTest(reason=reason):
+                world, calls = World(), []
+                results = [SimpleNamespace(state="UNAVAILABLE", reason=reason, latency_ms=1.0, report=None),
+                           self._ok()]
+                runner = self._runner(world, lambda request: calls.append(1) or results.pop(0))
+                runner.run()
+                MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "AVAILABLE")
+                self.assertEqual(len(calls), 2)
+
+    def test_window_zero_disables_retries(self):
+        world, calls = World(), []
+        runner = self._runner(world, lambda request: calls.append(1) or self._timeout(), api_retry_window_s=0.0)
+        runner.run()
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "UNAVAILABLE")
+        time.sleep(0.2)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(runner.snapshot()["api_report"]["reason"], "TIMEOUT")
+
+    def test_window_exhausted_ends_unavailable_keeping_local_decision(self):
+        world, calls = World(), []
+        runner = self._runner(world, lambda request: calls.append(1) or self._timeout(),
+                              api_retry_s=0.05, api_retry_window_s=0.2)
+        runner.run()
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "UNAVAILABLE")
+        snap = runner.snapshot()
+        self.assertEqual((snap["api_state"], snap["local_decision"]), ("UNAVAILABLE", "OK"))
+        self.assertGreaterEqual(snap["api_attempts"], 2)
+
+    def test_retries_cancelled_on_exit_and_never_touch_motors(self):
+        world, calls = World(), []
+        runner = self._runner(world, lambda request: calls.append(1) or self._timeout(),
+                              api_retry_s=0.3, api_retry_window_s=60.0, slow=False)
+        runner.run()  # sale con el reintento esperando
+        thread = runner._api_thread
+        self.assertFalse(thread.is_alive())
+        count = len(calls)
+        motors = list(world.events)
+        time.sleep(0.5)
+        self.assertEqual(len(calls), count)
+        self.assertEqual(world.events, motors)
+        self.assertEqual(world.armed_calls, [True, False])
+
+    def test_retry_of_round_one_never_writes_into_round_two(self):
+        world, calls = World(), []
+        runner = self._runner(world, lambda request: calls.append(1) or self._timeout(),
+                              api_retry_s=0.2, api_retry_window_s=60.0, rounds=2, slow=False)
+        confirm_at(world, runner, 5.0)
+        start_at(world, 6.0, "inicio-2")
+        world.exit_at = 7.0
+        runner.run()
+        self.assertEqual(runner.rounds_started, 2)
+        time.sleep(0.3)
+        self.assertEqual(runner.snapshot()["ronda"], 2)
+        self.assertNotEqual(runner._api_state.value, "AVAILABLE")
+
+
+class ApiBetweenRoundsTests(unittest.TestCase):
+    def test_round_one_retry_succeeds_during_round_two_without_touching_its_state(self):
+        world, logged, seen, first = World(), [], {}, []
+        release = threading.Event()
+        ok = ApiRetryTests._ok()
+
+        def send(request):
+            if not first:
+                first.append(request)
+            if request is not first[0]:
+                return ok  # ronda 2: informe inmediato
+            seen["n"] = seen.get("n", 0) + 1
+            if seen["n"] == 1:
+                return ApiRetryTests._timeout()
+            release.wait(5.0)
+            return ok
+
+        runner = build(world, drive_s=1.0, api_retry_s=0.05, api_retry_window_s=60.0, rounds=2)
+        runner._hooks.prepare_report = lambda photo, **kw: SimpleNamespace(ok=True, request=object(), reason=None)
+        runner._hooks.send_report = send
+        runner._hooks.log_api = lambda request, result, **kw: logged.append((request, result.reason))
+        confirm_at(world, runner, 5.0)
+        start_at(world, 0.2)
+        start_at(world, 6.0, "inicio-2")
+        before = {}
+
+        def release_round_one():
+            _wait_until_true(lambda: runner.snapshot()["ronda"] == 2
+                             and runner.snapshot()["api_state"] == "AVAILABLE")
+            snap = runner.snapshot()
+            before.update(state=snap["api_state"], attempts=snap["api_attempts"],
+                          report=snap["api_report"], retry=snap["api_next_retry_s"])
+            release.set()
+            _wait_until_true(lambda: (first[0], "OK") in logged)
+
+        world.script.append((8.0, release_round_one))
+        world.exit_at = 9.0
+        runner.run()
+        self.assertIn((first[0], "TIMEOUT"), logged)
+        self.assertIn((first[0], "OK"), logged)  # el éxito de la ronda 1 quedó registrado
+        after = runner.snapshot()
+        self.assertEqual((after["ronda"], after["api_state"], after["api_attempts"]),
+                         (2, before["state"], before["attempts"]))
+        self.assertEqual(after["api_report"], before["report"])
+        self.assertIsNone(after["api_next_retry_s"])
+
+
+class TelemetryRecorderTests(unittest.TestCase):
+    def test_runner_writes_samples_summary_and_no_secrets(self):
+        import json
+        import tempfile
+
+        from robotica.telemetry import TelemetryRecorder
+
+        token = "clave-de-prueba-suficientemente-larga"
+        with tempfile.TemporaryDirectory() as tmp:
+            world = World()
+            recorder = TelemetryRecorder(tmp, lambda: dict(world.bus.latest(), api_token=token,
+                                                           photo="C:\\fotos\\x.jpg", note=f"x {token}",
+                                                           ruta="/home/pi/a.jpg"),
+                                         interval_s=0.05, rest_s=0.1, secrets=[token])
+            runner = build(world, drive_s=1.0)
+            runner._recorder = recorder
+            start_at(world, 0.2)
+            world.exit_at = 3.0
+            original_wait = world.wait
+
+            def slow_wait(seconds):
+                time.sleep(0.02)  # deja correr el hilo del registro en tiempo real
+                original_wait(seconds)
+
+            runner._wait = slow_wait
+            runner.run()
+            time.sleep(0.4)  # el reposo (0,1 s) vence y se cierra el archivo
+            recorder.close()
+            files = sorted(Path(tmp).glob("mision_*_r1.jsonl"))
+            self.assertEqual(len(files), 1)
+            text = files[0].read_text(encoding="utf-8")
+            lines = [json.loads(line) for line in text.splitlines()]
+        summary = lines[-1]["resumen"]
+        samples = [line for line in lines if "resumen" not in line]
+        self.assertEqual(summary["muestras"], len(samples))
+        self.assertGreaterEqual(summary["muestras"], 5)
+        self.assertLess(summary["intervalo_max_ms"], 2000.0)  # margen amplio: CI/Windows lentos
+        self.assertGreaterEqual(summary["intervalo_max_ms"], summary["intervalo_medio_ms"])
+        self.assertTrue(summary["fases"])
+        self.assertTrue(all({"fase", "duracion_s"} == set(f) for f in summary["fases"]))
+        self.assertNotIn(token, text)
+        for hidden in ('"api_token"', '"photo"', '"ruta"', '"note"', "x.jpg", "/home/pi"):
+            self.assertNotIn(hidden, text)
+        self.assertTrue(all("logged_at" in s and "recorded_at" in s for s in samples))
+
+    def test_write_failure_is_logged_once_and_never_raises(self):
+        import tempfile
+
+        from robotica.telemetry import TelemetryRecorder
+
+        with tempfile.TemporaryDirectory() as tmp:
+            blocker = Path(tmp) / "archivo"
+            blocker.write_text("x")
+            messages = []
+            recorder = TelemetryRecorder(blocker / "dentro", lambda: {"a": 1}, interval_s=0.02,
+                                         log=messages.append)
+            recorder.start_round(1)
+            time.sleep(0.1)
+            recorder.end_round()
+            recorder.close()
+        self.assertEqual(len(messages), 1)
+
+    def test_file_size_is_bounded(self):
+        import tempfile
+
+        from robotica.telemetry import TelemetryRecorder
+
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = TelemetryRecorder(tmp, lambda: {"a": "x" * 50}, interval_s=0.02, max_bytes=300)
+            recorder.start_round(1)
+            time.sleep(0.2)
+            recorder.end_round()
+            recorder.close()
+            lines = next(Path(tmp).glob("*.jsonl")).read_text(encoding="utf-8").splitlines(keepends=True)
+        samples = sum(len(line.encode("utf-8")) for line in lines if '"resumen"' not in line)
+        self.assertGreaterEqual(len(lines), 2)  # al menos una muestra y el resumen
+        self.assertLessEqual(samples, 300)  # las muestras respetan max_bytes sea cual sea su tamaño
 
 
 if __name__ == "__main__":

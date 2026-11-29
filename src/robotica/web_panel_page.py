@@ -29,6 +29,14 @@ h1{font-size:20px;margin:4px 0 8px}
 #oculta{display:none;border:4px solid #fc0;background:#850;color:#fff;padding:12px;font-size:28px;font-weight:bold;text-align:center;border-radius:8px;margin:8px 0}
 #inicio:disabled{background:#333;border-color:#666;color:#aaa}
 #inicio_motivo{min-height:1.4em;font-size:16px;color:#fc0}
+#cab{border:4px solid #36f;background:#124;border-radius:8px;padding:8px;margin:8px 0;text-align:center}
+#cab.f_ok{border-color:#0f0;background:#052}#cab.f_mal{border-color:#f33;background:#500}#cab.f_aviso{border-color:#fc0;background:#540}
+#fase_g{font-size:34px;font-weight:bold;word-break:break-word}
+#revisada_caja{display:none;border:4px solid #f33;background:#500;border-radius:8px;padding:10px;margin:8px 0;font-size:22px;font-weight:bold}
+#revisada{display:block;width:100%;min-height:64px;margin-top:8px;font-size:20px;font-weight:bold;background:#a00;color:#fff;border:3px solid #fff;border-radius:8px}
+#lista_ev{margin:0;padding-left:20px}
+#frec.ok{color:#0f0}#frec.mal{color:#f66}
+#bateria_baja{color:#fc0;font-weight:bold}
 #msg{min-height:1.4em;font-size:16px;color:#ff0}
 </style>
 </head>
@@ -38,13 +46,17 @@ h1{font-size:20px;margin:4px 0 8px}
 <div id="oculta" role="alert"></div>
 <button id="parada" type="button">PARADA</button>
 <div id="msg" aria-live="polite"></div>
+<div id="cab" role="status"><div id="fase_g">-</div><div class="valor" id="ronda"></div></div>
+<div id="revisada_caja" role="alert"><span id="revisada_titulo">INCIDENCIA ABIERTA: revisad la bah&iacute;a</span><div class="peq" id="revisada_hora"></div><button id="revisada" type="button">Incidencia revisada (no mueve el robot)</button><div class="peq" id="revisada_res" aria-live="polite"></div></div>
+<div class="caja" id="c_stopinfo" hidden><h2>Parada aplicada</h2><div class="valor" id="stop_ms"></div><div class="peq" id="stop_enlace"></div></div>
 <div class="caja" id="c_parada"><h2>Estado de parada</h2><div class="valor" id="parada_estado">-</div><div class="peq" id="parada_det"></div></div>
 <div class="caja"><h2>Misi&oacute;n</h2><div class="valor" id="fase">-</div><div class="peq" id="motivo"></div><div class="peq" id="mov"></div><div class="peq" id="hora"></div></div>
 <div class="caja" id="c_dist"><h2>Distancia</h2><div class="valor" id="dist">-</div><div class="peq" id="dist_det"></div></div>
 <div class="caja"><h2>Decisi&oacute;n local</h2><div class="valor" id="dec">-</div><div class="peq" id="dec_det"></div></div>
 <div class="caja" id="c_api"><h2>API externa</h2><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
-<div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div></div>
-<div class="caja"><h2>&Uacute;ltima inspecci&oacute;n</h2><img id="foto" alt="Foto de la &uacute;ltima inspecci&oacute;n" hidden><div class="peq" id="foto_txt">Sin foto</div></div>
+<div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="frec">Frecuencia: esperando datos...</div></div>
+<div class="caja"><h2>Historial de eventos</h2><ol id="lista_ev"></ol><div class="peq" id="ev_txt">Sin eventos</div></div>
+<div class="caja"><h2>&Uacute;ltima inspecci&oacute;n</h2><img id="foto" alt="Foto de la &uacute;ltima inspecci&oacute;n" hidden><div class="peq" id="foto_txt">Sin foto</div><div class="peq" id="foto_hora"></div></div>
 <div class="caja"><h2>Incidencias</h2><ol id="lista_inc"></ol><div class="peq" id="inc_txt">Sin incidencias</div></div>
 <button id="inicio" type="button" disabled>INICIO</button>
 <div id="inicio_motivo" aria-live="polite">Esperando enlace con el robot...</div>
@@ -70,6 +82,19 @@ function call(method, path, body) {
     return r.json().then(function (j) { return { status: r.status, data: j }; });
   }, function (e) { clearTimeout(timer); throw e; });
 }
+
+var PHASE_CLASS = { "BAH\\u00cdA LIMPIA": "f_ok", "INCIDENCIA REVISADA": "f_ok", "INCIDENCIA ABIERTA": "f_mal", "PARADA": "f_mal", "OBST\\u00c1CULO": "f_aviso", "ESPERA": "f_aviso" };
+var WINDOW_MS = 60000, arrivals = [];
+
+function hhmmss(iso) {
+  if (typeof iso !== "string" || iso === "") { return "-"; }
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) { return iso.slice(0, 19); }
+  function p(n) { return (n < 10 ? "0" : "") + n; }
+  return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+}
+
+function show(id, on) { $(id).hidden = !on; }
 
 function randomId() {
   if (window.crypto && crypto.randomUUID) { return crypto.randomUUID().replace(/[^A-Za-z0-9_-]/g, ""); }
@@ -97,17 +122,83 @@ function renderApi(s) {
   var down = s.api_state === "UNAVAILABLE" || s.api_state === "API_NO_DISPONIBLE";
   var r = (s.api_report && typeof s.api_report === "object") ? s.api_report : null, txt = "";
   var ms = (r && typeof r.latency_ms === "number") ? " | " + r.latency_ms.toFixed(0) + " ms" : "";
+  var at = r && (r.at || r.observed_at || r.reported_at);
+  var hora = at ? " | Hora: " + hhmmss(at) : "";
+  if (s.api_state === "RETRYING") {
+    put("api", "API_NO_DISPONIBLE \\u00b7 reintentando (intento " + (s.api_attempts === undefined ? "-" : s.api_attempts) + ", pr\\u00f3ximo en " + (typeof s.api_next_retry_s === "number" ? s.api_next_retry_s.toFixed(1) : "-") + " s) \\u00b7 se conserva la decisi\\u00f3n local");
+    put("api_det", "");
+    mark("c_api", "aviso");
+    return;
+  }
   put("api", down ? "API_NO_DISPONIBLE (" + ((r && r.reason) || "-") + ")" : s.api_state);
   if (down) {
     txt = "Motivo: " + ((r && r.reason) || "-") + ms;
   } else if (r) {
     txt = "Riesgo: " + (r.riesgo || "-") + " | Observaci\\u00f3n: " + (r.observacion || "-") + " | Recomendaci\\u00f3n: " + (r.recomendacion || "-") + " | Motivo: " + (r.reason || "-") + ms;
   }
-  put("api_det", txt);
+  put("api_det", txt ? txt + hora : "");
   mark("c_api", down ? "mal" : (s.api_state === "AVAILABLE" ? "ok" : "aviso"));
 }
 
+function renderHeader(s) {
+  var label = (typeof s.phase_label === "string" && s.phase_label) ? s.phase_label : (s.mission_phase || "-");
+  var hasRound = typeof s.ronda === "number" && typeof s.rondas === "number";
+  put("fase_g", label);
+  $("cab").className = PHASE_CLASS[label] || "";
+  put("ronda", hasRound ? "Ronda " + s.ronda + "/" + s.rondas : "");
+  $("ronda").style.display = hasRound ? "block" : "none";
+}
+
+function renderEvents(s) {
+  var ol = $("lista_ev"), list = Array.isArray(s.events) ? s.events : [];
+  while (ol.firstChild) { ol.removeChild(ol.firstChild); }
+  for (var i = list.length - 1; i >= 0; i--) {
+    var e = list[i] || {}, li = document.createElement("li");
+    li.className = "peq";
+    li.textContent = hhmmss(e.t) + " " + (e.event === undefined ? "-" : e.event);
+    ol.appendChild(li);
+  }
+  put("ev_txt", list.length ? "" : "Sin eventos");
+}
+
+function renderAck(s) {
+  var on = s.waiting_incident_ack === true;
+  var reviewed = s.final_state === "INCIDENCIA_REVISADA" && !!s.incident_ack_at;
+  $("revisada_caja").style.display = on || reviewed ? "block" : "none";
+  $("revisada").style.display = on ? "block" : "none";
+  put("revisada_titulo", reviewed && !on ? "INCIDENCIA REVISADA" : "INCIDENCIA ABIERTA: revisad la bah\u00eda");
+  put("revisada_hora", reviewed ? "Revisada a las " + hhmmss(s.incident_ack_at) : "");
+}
+
+function renderStopInfo(s) {
+  var ms = (typeof s.stop_applied_ms === "number") ? s.stop_applied_ms : null;
+  var age = (typeof s.link_lost_age_s === "number") ? s.link_lost_age_s : null;
+  show("c_stopinfo", ms !== null || age !== null);
+  put("stop_ms", ms !== null ? "Parada aplicada en " + ms.toFixed(0) + " ms (software)" + (s.stop_requested_at ? " \\u00b7 pedida a las " + hhmmss(s.stop_requested_at) : "") : "");
+  put("stop_enlace", age !== null ? "latido perdido a los " + age.toFixed(1) + " s" : "");
+}
+
+function renderBattery(s) {
+  var v = (typeof s.battery_v === "number") ? s.battery_v : null;
+  put("bateria", v !== null ? "Bater\\u00eda " + v.toFixed(2).replace(".", ",") + " V" : "");
+  put("bateria_baja", v !== null && s.battery_low === true ? "BATER\\u00cdA BAJA" : "");
+}
+
+function renderFreq() {
+  var now = Date.now(), el = $("frec");
+  while (arrivals.length && now - arrivals[0] > WINDOW_MS) { arrivals.shift(); }
+  if (!arrivals.length) { el.textContent = "Frecuencia: esperando datos..."; el.className = "peq"; return; }
+  var sum = 0, max = 0;
+  for (var i = 1; i < arrivals.length; i++) { var d = arrivals[i] - arrivals[i - 1]; sum += d; if (d > max) { max = d; } }
+  var age = now - arrivals[arrivals.length - 1];
+  if (age > max) { max = age; }
+  var mean = arrivals.length > 1 ? Math.round(sum / (arrivals.length - 1)) : 0;
+  el.textContent = "Actualizado hace " + age + " ms \\u00b7 intervalo medio " + mean + " ms \\u00b7 m\\u00e1ximo " + max + " ms (\\u00faltimos 60 s)";
+  el.className = "peq " + (max <= 1000 ? "ok" : "mal");
+}
+
 function render(s) {
+  renderHeader(s); renderEvents(s); renderAck(s); renderStopInfo(s); renderBattery(s);
   put("fase", s.mission_phase);
   put("motivo", s.mission_reason);
   put("mov", "Movimiento: " + (s.motion_state || "-") + (typeof s.elapsed_s === "number" ? " | " + s.elapsed_s.toFixed(1) + " s" : ""));
@@ -117,7 +208,8 @@ function render(s) {
   var lat = (typeof s.local_latency_ms === "number") ? s.local_latency_ms.toFixed(0) + " ms" : "-";
   var cat = s.local_category ? "Clase: " + s.local_category + " | " : "";
   var why = s.local_reason ? " | Motivo: " + s.local_reason : "";
-  put("dec_det", cat + "Confianza: " + conf + " | Latencia: " + lat + why);
+  var decAt = s.local_decision_at || s.local_observed_at;
+  put("dec_det", cat + "Confianza: " + conf + " | Latencia: " + lat + why + (decAt ? " | Hora: " + hhmmss(decAt) : ""));
   put("con", s.link_connected === false ? "Enlace del robot: DESCONECTADO" : (s.link_connected === true ? "Enlace del robot: CONECTADO" : "-"));
   put("evento", s.waiting_round_confirmation === true ? "Coloca el robot en la salida y pulsa R en la terminal" : (s.last_event ? "Evento: " + s.last_event : ""));
   renderStop(s); renderDistance(s); renderApi(s);
@@ -133,8 +225,8 @@ function showPhoto(url) {
   var img = $("foto");
   if (photoUrl) { URL.revokeObjectURL(photoUrl); }
   photoUrl = url;
-  if (url) { img.src = url; img.hidden = false; put("foto_txt", ""); }
-  else { img.hidden = true; img.removeAttribute("src"); put("foto_txt", "Sin foto"); }
+  if (url) { img.src = url; img.hidden = false; put("foto_txt", ""); put("foto_hora", "Foto recibida a las " + hhmmss(new Date().toISOString())); }
+  else { img.hidden = true; img.removeAttribute("src"); put("foto_txt", "Sin foto"); put("foto_hora", ""); }
 }
 
 function loadPhoto(key) {
@@ -232,6 +324,7 @@ function checkLink() {
   $("enlace").style.display = lost ? "block" : "none";
   updateStart();
   put("ultimo", "\\u00daltimo dato: " + lastDataTime);
+  renderFreq();
 }
 
 function poll() {
@@ -240,7 +333,7 @@ function poll() {
     if (r.status === 200) {
       if (lost) { put("msg", "Contacto recuperado: latidos y sondeo reanudados."); }
       onInstance(r.data.instance_id);
-      lastOk = stateOkAt = Date.now(); lastDataTime = r.data.server_time || new Date().toISOString(); render(r.data); maybePhoto(r.data); updateStart(); }
+      lastOk = stateOkAt = Date.now(); arrivals.push(lastOk); lastDataTime = r.data.server_time || new Date().toISOString(); render(r.data); maybePhoto(r.data); updateStart(); }
     else { put("msg", "Acceso denegado (token) o error " + r.status); }
   }, function () {});
 }
@@ -254,6 +347,15 @@ $("parada").addEventListener("click", function () {
   call("POST", "/api/parada", { id: randomId() }).then(function (r) {
     put("msg", "PARADA: " + (r.data.reason || r.status));
   }, function () { put("msg", "No se pudo contactar con el robot: deber\\u00eda detenerse por p\\u00e9rdida de enlace, pero no est\\u00e1 confirmado. Use el interruptor de la HAT."); });
+});
+
+$("revisada").addEventListener("click", function () {
+  if (!window.confirm("\\u00bfConfirma que la bah\\u00eda ha sido revisada? Esto no mueve el robot.")) { return; }
+  put("revisada_res", "Enviando...");
+  call("POST", "/api/revisada", {}).then(function (r) {
+    var d = r.data || {};
+    put("revisada_res", (d.accepted === true ? "Revisada: " : "No aceptada: ") + (d.reason || r.status));
+  }, function () { put("revisada_res", "No se pudo enviar la confirmaci\\u00f3n."); });
 });
 
 $("inicio").addEventListener("click", function () {

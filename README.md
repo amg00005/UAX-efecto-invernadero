@@ -251,6 +251,14 @@ Módulos: `stop_arbiter.py` (parada enclavada con fuente y motivo, rearme nomina
 - `--estacion-por-obstaculo S` (solo `--modo esperar`): si el robot está parado por obstáculo (lectura válida dentro del umbral de parada) durante `S` segundos seguidos, se considera que ha llegado a la bahía y hace la inspección en ese momento (evento `STATION_BY_OBSTACLE`). Un sensor inválido o retirar el obstáculo reinicia la cuenta. Con `--exigir-estacion`, si se agota `--duracion-s` sin bahía, para con `STATION_NOT_REACHED` sin inspeccionar.
 - `--rondas N` (1–10): varias misiones en el mismo proceso, cada una con su INICIO. A partir de la segunda hay que pulsar **R** en la terminal («robot colocado en la salida») antes de INICIO; sin R, `ROUND_NOT_CONFIRMED`. Un INICIO pulsado antes de que la ronda esté lista se rechaza (`STALE_START`). Si una ronda acaba con una parada enclavada no hay más rondas. Cada ronda imprime una línea JSON con `ronda` y `rondas`.
 
+### Estado final, API diferida, telemetría y batería
+
+- **Estado final decidido por la IA** (el robot sigue parado): OK → `BAHIA_LIMPIA`; INCIDENCIA → `INCIDENCIA_ABIERTA`, que bloquea la siguiente ronda (`INCIDENT_NOT_ACKNOWLEDGED`) hasta pulsar «Incidencia revisada» en el panel (`POST /api/revisada`) o la tecla **A** en la terminal. Ninguna de las dos mueve el robot.
+- **API diferida:** si la API falla por timeout, red o error 5xx, la misión reintenta con la misma foto y distancia cada `--api-reintento-s` (15 s) durante `--api-reintentos-min` (10 min); el panel muestra `API_NO_DISPONIBLE` reintentando y conserva la decisión local. Los errores 4xx o respuestas inválidas no se reintentan.
+- **Telemetría registrada:** a 4 Hz en `--telemetria-dir` (`datos/telemetria/`), sin token ni rutas, con un resumen por ronda (intervalo medio y máximo, fases). El panel calcula además el intervalo real de actualización (evidencia del «≥1/s»). Tras una parada publica `stop_applied_ms` (tiempo de software hasta la orden de velocidad 0) y, en pérdida de enlace, la antigüedad del latido.
+- **Fase y historial:** `phase_label` (ESPERA, DESPLAZAMIENTO, OBSTÁCULO, INSPECCIÓN, PARADA, BAHÍA LIMPIA, INCIDENCIA ABIERTA/REVISADA) y los últimos 12 eventos con su hora.
+- **Batería:** tensión leída de la HAT cada 2 s (si la librería lo permite) y aviso bajo `--bateria-baja-v` (7,0 V); solo avisa, no para.
+
 ### Scripts de la sesión
 
 | Script | Qué hace |
@@ -260,6 +268,7 @@ Módulos: `stop_arbiter.py` (parada enclavada con fuente y motivo, rearme nomina
 | `tools/resumen_ensayos.py tabla` | Tabla Markdown de los ensayos con medias, para `docs/pruebas.md` |
 | `scripts/p04_sin_internet.sh` | Corta solo Internet (mantiene la red local), guía los casos de IA y restaura la red al salir |
 | `scripts/prueba_api.sh` | Llamada real a la API con la última foto y distancia, y fallo forzado por timeout |
+| `scripts/probar_linea.sh` | H4: muestra, **sin mover motores**, qué ve cada sensor de grises y hacia dónde giraría al mover el robot con la mano por la pista; `tools/analizar_linea.py` resume los registros |
 | `scripts/copiar_a_clase.sh` | Copia el código al repo de clase para la entrega (`--simular` para ver qué haría) |
 
 ### Paradas sin Ctrl+C

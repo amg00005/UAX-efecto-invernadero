@@ -342,5 +342,147 @@ class PanelProvidersTests(unittest.TestCase):
                 mission_cli._recent_incidents_provider(path)()
 
 
+class TelemetryBatteryApiOptionsTests(unittest.TestCase):
+    def test_defaults(self):
+        args = mission_cli._parser().parse_args(CONFIRMED)
+        self.assertEqual((args.api_reintento_s, args.api_reintentos_min, args.bateria_baja_v),
+                         (15.0, 10, 7.0))
+        self.assertEqual(str(args.telemetria_dir).replace("\\", "/"), "datos/telemetria")
+
+    def test_out_of_range_options_are_rejected(self):
+        for extra in (["--api-reintento-s", "4"], ["--api-reintento-s", "121"],
+                      ["--api-reintentos-min", "31"], ["--api-reintentos-min", "-1"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                with patch("sys.stderr", io.StringIO()):
+                    mission_cli._parser().parse_args([*CONFIRMED, *extra])
+
+    def test_zero_minutes_disables_retries(self):
+        args = mission_cli._parser().parse_args([*CONFIRMED, "--api-reintentos-min", "0"])
+        self.assertEqual(args.api_reintentos_min, 0)
+
+    def test_battery_reader_none_when_robot_hat_missing_and_logs_once(self):
+        messages = []
+        with patch.dict("sys.modules", {"robot_hat": None, "robot_hat.utils": None}):
+            read = mission_cli._battery_reader(messages.append)
+            self.assertIsNone(read())
+            self.assertIsNone(read())
+        self.assertEqual(len(messages), 1)
+
+    def test_battery_reader_prefers_utils_then_package(self):
+        import types
+
+        utils = types.ModuleType("robot_hat.utils")
+        utils.get_battery_voltage = lambda: 7.9
+        package = types.ModuleType("robot_hat")
+        package.get_battery_voltage = lambda: 5.0
+        with patch.dict("sys.modules", {"robot_hat": package, "robot_hat.utils": utils}):
+            self.assertEqual(mission_cli._battery_reader(lambda m: None)(), 7.9)
+        only_package = types.ModuleType("robot_hat")
+        only_package.get_battery_voltage = lambda: 6.5
+        with patch.dict("sys.modules", {"robot_hat": only_package, "robot_hat.utils": None}):
+            self.assertEqual(mission_cli._battery_reader(lambda m: None)(), 6.5)
+
+    def test_battery_reader_hung_read_times_out_and_disables(self):
+        import threading
+        import time
+        import types
+
+        release = threading.Event()
+        calls = []
+
+        def hung():
+            calls.append(1)
+            release.wait(5)
+            return 7.5
+
+        utils = types.ModuleType("robot_hat.utils")
+        utils.get_battery_voltage = hung
+        messages = []
+        try:
+            with patch.dict("sys.modules", {"robot_hat.utils": utils}),                     patch.object(mission_cli, "BATTERY_READ_TIMEOUT_S", 0.05):
+                read = mission_cli._battery_reader(messages.append)
+                start = time.monotonic()
+                self.assertIsNone(read())
+                self.assertLess(time.monotonic() - start, 1.0)
+                self.assertIsNone(read())  # desactivada: no vuelve a llamar
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(len(messages), 1)
+        finally:
+            release.set()
+
+    def test_battery_reader_none_when_call_raises(self):
+        import types
+
+        def broken():
+            raise OSError("i2c")
+
+        utils = types.ModuleType("robot_hat.utils")
+        utils.get_battery_voltage = broken
+        messages = []
+        with patch.dict("sys.modules", {"robot_hat": types.ModuleType("robot_hat"), "robot_hat.utils": utils}):
+            read = mission_cli._battery_reader(messages.append)
+            self.assertIsNone(read())
+            self.assertIsNone(read())
+        self.assertEqual(len(messages), 1)
+
+    def test_options_reach_runner_and_key_a_acknowledges(self):
+        captured = {}
+
+        class FakeRunner:
+            rounds_started = 1
+            rounds_reported = 1
+
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            def confirm_next_round(self):
+                return False
+
+            def run(self):
+                return "ROUTE_COMPLETED"
+
+        class KeyboardStopSource:
+            pass
+
+        class FakePanel:
+            address = ("0.0.0.0", 1)
+
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+        def fake_sources(arbiter, **kwargs):
+            captured["keys"] = kwargs["keyboard_options"]["action_keys"]
+            return [KeyboardStopSource()]
+
+        with tempfile.TemporaryDirectory() as tmp,                 patch.object(mission_cli, "_build_hooks", return_value=(object(), lambda: None)),                 patch.object(mission_cli, "MissionRunner", FakeRunner),                 patch.object(mission_cli, "start_stop_sources", fake_sources),                 patch("robotica.web_panel.build_panel", return_value=FakePanel()):
+            code, _ = run_main([*CONFIRMED, "--api-reintento-s", "20", "--api-reintentos-min", "3",
+                                "--bateria-baja-v", "7.4", "--telemetria-dir", tmp])
+        config = captured["config"]
+        self.assertEqual((code, config.api_retry_s, config.api_retry_window_s, config.battery_low_v),
+                         (0, 20.0, 180.0, 7.4))
+        self.assertIsNotNone(captured["recorder"])
+        bus = captured["bus"]
+        for key in ("a", "A"):
+            self.assertFalse(captured["keys"][key]())  # nada que reconocer
+            bus.expect_ack(True)
+            self.assertTrue(captured["keys"][key]())
+            self.assertTrue(bus.take_ack())
+
+
+class TelemetrySecretsTests(unittest.TestCase):
+    def test_includes_panel_token_and_api_key(self):
+        env = {mission_cli.TOKEN_ENV: " token-del-panel ", "UAX_API_KEY": "clave-api"}
+        with patch.dict(os.environ, env):
+            self.assertEqual(mission_cli._telemetry_secrets(), ["token-del-panel", "clave-api"])
+
+    def test_missing_api_key_is_skipped(self):
+        with patch.dict(os.environ, {mission_cli.TOKEN_ENV: "t"}):
+            os.environ.pop("UAX_API_KEY", None)
+            self.assertEqual(mission_cli._telemetry_secrets(), ["t"])
+
+
 if __name__ == "__main__":
     unittest.main()

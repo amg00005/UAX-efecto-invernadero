@@ -97,5 +97,32 @@ class ControlBusTests(unittest.TestCase):
         self.assertEqual(self.bus.latest()["mission_phase"], "ACTIVE")
 
 
+    def test_ack_rejected_when_mission_does_not_expect_it(self):
+        reply = self.bus.post_ack(self.clock.now)
+        self.assertEqual((reply.accepted, reply.reason), (False, "NOTHING_TO_ACK"))
+        self.assertFalse(self.bus.take_ack())
+
+    def test_ack_is_accepted_once_and_consumed(self):
+        self.bus.expect_ack(True)
+        self.assertFalse(self.bus.take_ack())  # nadie ha reconocido todavía
+        reply = self.bus.post_ack(self.clock.now)
+        self.assertEqual((reply.accepted, reply.reason), (True, "ACK_QUEUED"))
+        self.assertTrue(self.bus.take_ack())
+        self.assertFalse(self.bus.take_ack())
+        self.assertEqual(self.bus.post_ack(self.clock.now).reason, "NOTHING_TO_ACK")
+
+    def test_ack_does_not_touch_stop_latch(self):
+        self.bus.expect_ack(True)
+        self.bus.post_ack(self.clock.now)
+        self.assertFalse(self.arbiter())
+
+    def test_withdrawing_expectation_discards_pending_ack(self):
+        self.bus.expect_ack(True)
+        self.bus.post_ack(self.clock.now)
+        self.bus.expect_ack(False)
+        self.bus.expect_ack(True)
+        self.assertFalse(self.bus.take_ack())
+
+
 if __name__ == "__main__":
     unittest.main()

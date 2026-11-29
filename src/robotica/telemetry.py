@@ -1,16 +1,25 @@
 """Contrato puro de telemetría para el panel local de H3.
 
-Solo normaliza estados ya observados; no abre red, no escribe archivos, no lee
-la HAT ni emite órdenes. Una instantánea ``SAFE_STOPPED`` o un estado de
+Solo normaliza estados ya observados; no abre red, no lee la HAT ni emite
+órdenes. ``TelemetryRecorder`` es lo único que escribe archivos (un registro
+JSON Lines acotado, que nunca afecta al control). Una instantánea ``SAFE_STOPPED`` o un estado de
 distancia ``FRESH`` no acreditan inmovilidad, corte físico, autorización humana
 ni una frecuencia real de actualización del panel.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
+import json
+from pathlib import Path
+import re
+import threading
+import time
+from typing import Any
+from urllib.parse import quote, quote_plus
 
 from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.mission_state import MissionPhase, MissionStatus
@@ -32,6 +41,7 @@ class ApiReportState(str, Enum):
     PENDING = "PENDING"
     AVAILABLE = "AVAILABLE"
     UNAVAILABLE = "UNAVAILABLE"
+    RETRYING = "RETRYING"  # el envío falló por red/5xx y se reintenta en segundo plano
 
 
 class DistanceState(str, Enum):
@@ -154,3 +164,231 @@ def build_telemetry(
         distance_quality=distance.quality,
         distance_observed_at=distance.observed_at,
     )
+
+
+# --- registro de telemetría en disco -------------------------------------------
+RECORD_INTERVAL_S = 0.25  # 4 Hz (el requisito es >= 2 Hz)
+RECORD_REST_S = 60.0  # muestreo en reposo tras acabar la ronda
+RECORD_MAX_BYTES = 8 * 1024 * 1024
+_SECRET_KEY_PARTS = ("token", "clave", "secret", "password", "authorization", "api_key", "apikey")
+_ABSOLUTE_PATH = re.compile(r"(?:[A-Za-z]:\\|/home/|/root/|/run/|/tmp/|/usr/|/etc/|file://)")
+_DROP: Any = object()
+
+
+def _secret_forms(secrets: Sequence[str]) -> tuple[str, ...]:
+    forms: list[str] = []
+    for secret in secrets:
+        if not isinstance(secret, str) or not secret:
+            continue
+        for form in (secret, quote(secret, safe=""), quote_plus(secret)):
+            if form and form not in forms:
+                forms.append(form)
+    return tuple(forms)
+
+
+def sanitize_sample(value: Any, secrets: Sequence[str] = ()) -> Any:
+    """Copia del snapshot sin claves secretas, sin rutas (en cualquier posición) y sin los textos de ``secrets``.
+
+    Los ``Path`` y objetos desconocidos se convierten a ``str`` antes de sanear;
+    también se comparan las formas URL-codificadas de cada secreto.
+    """
+    return _sanitize(value, _secret_forms(secrets))
+
+
+def _sanitize(value: Any, forms: tuple[str, ...]) -> Any:
+    if isinstance(value, Mapping):
+        clean = {}
+        for key, item in value.items():
+            name = str(key).lower()
+            if any(part in name for part in _SECRET_KEY_PARTS):
+                continue
+            cleaned = _sanitize(item, forms)
+            if cleaned is not _DROP:
+                clean[str(key)] = cleaned
+        return clean
+    if isinstance(value, (list, tuple)):
+        return [item for item in (_sanitize(i, forms) for i in value) if item is not _DROP]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    text = value if isinstance(value, str) else str(value)
+    if (_ABSOLUTE_PATH.search(text) or _ABSOLUTE_PATH.search(text.replace("\\", "/"))
+            or any(form in text for form in forms)):
+        return _DROP
+    return text
+
+
+class TelemetryRecorder:
+    """Escribe el snapshot publicado a >= 2 Hz en ``<dir>/mision_<AAAAMMDD-HHMMSS>_r<k>.jsonl``.
+
+    Un hilo daemon lee ``source()`` (el último snapshot publicado, seguro entre
+    hilos) mientras dura la ronda y hasta ``rest_s`` después; al cerrar el
+    archivo añade ``{"resumen": {...}}`` con nº de muestras, intervalo medio y
+    máximo entre muestras y la duración de cada fase (``phase_label``). La
+    escritura está acotada por ``max_bytes``; un fallo se registra una vez y
+    se ignora: jamás lanza hacia quien llama ni toca el control.
+
+    ``source()`` y la E/S a disco ocurren siempre fuera de ``_lock``: el hilo de
+    la misión (``start_round``/``end_round``) solo cambia estado en memoria.
+    """
+
+    def __init__(self, directory: Path | str, source: Callable[[], Mapping[str, Any]], *,
+                 interval_s: float = RECORD_INTERVAL_S, rest_s: float = RECORD_REST_S,
+                 max_bytes: int = RECORD_MAX_BYTES, secrets: Sequence[str] = (),
+                 log: Callable[[str], None] = lambda message: None,
+                 wall_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                 monotonic: Callable[[], float] = time.monotonic) -> None:
+        self._dir = Path(directory)
+        self._source = source
+        self._interval = max(0.02, float(interval_s))
+        self._rest = max(0.0, float(rest_s))
+        self._max_bytes = int(max_bytes)
+        self._secrets = tuple(s for s in secrets if isinstance(s, str) and s)
+        self._log = log
+        self._wall = wall_clock
+        self._mono = monotonic
+        self._stamp = wall_clock().strftime("%Y%m%d-%H%M%S")
+        self._lock = threading.Lock()  # solo estado en memoria
+        self._io_lock = threading.Lock()  # serializa la E/S a disco
+        self._pending: list[tuple[Path, str]] = []
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._failed = False
+        self._final_sample = False
+        self._reset(None)
+
+    def _reset(self, path: Path | None) -> None:
+        self._path = path
+        self._round = 0
+        self._bytes = 0
+        self._times: list[float] = []
+        self._phases: list[list[Any]] = []  # [etiqueta, inicio]
+        self._ended_at: float | None = None
+        self._full = False
+
+    # --- ciclo de vida (lo llama la misión; nunca espera a disco) ---
+    def start_round(self, number: int) -> None:
+        with self._lock:
+            self._close_file()
+            self._reset(self._dir / f"mision_{self._stamp}_r{int(number)}.jsonl")
+            self._round = int(number)
+            self._final_sample = False
+            self._ensure_thread()
+        self._wake.set()  # primera muestra inmediata, tomada por el hilo
+
+    def end_round(self) -> None:
+        with self._lock:
+            if self._path is None:
+                return
+            self._ended_at = self._mono()
+            self._final_sample = True
+        self._wake.set()
+
+    def close(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(1.0)
+        with self._lock:
+            self._close_file()
+        self._flush()
+
+    # --- hilo ---
+    def _ensure_thread(self) -> None:
+        if self._thread is None and not self._stop.is_set():
+            self._thread = threading.Thread(target=self._run, name="telemetry-recorder", daemon=True)
+            self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self._wake.wait(self._interval)
+            self._wake.clear()
+            if self._stop.is_set():
+                break
+            self._tick()
+            self._flush()
+
+    def _tick(self) -> None:
+        with self._lock:
+            path = self._path
+            if path is None:
+                return
+            final = self._final_sample
+            self._final_sample = False
+            if (not final and self._ended_at is not None
+                    and self._mono() - self._ended_at >= self._rest):
+                self._close_file()
+                return
+            if self._full:
+                return
+        self._sample(path)
+
+    def _sample(self, path: Path) -> None:
+        """Construye la línea sin cerrojo (``source()`` puede tardar) y la encola bajo cerrojo."""
+        try:
+            snapshot = sanitize_sample(dict(self._source()), self._secrets)
+            now = self._mono()
+            line = json.dumps({"logged_at": self._wall().isoformat(), **snapshot},
+                              ensure_ascii=False, default=str, separators=(",", ":")) + "\n"
+        except Exception as error:
+            self._fail(error)
+            return
+        with self._lock:
+            if self._path is not path or self._full:
+                return  # la ronda cambió mientras se construía la muestra
+            if self._bytes + len(line) > self._max_bytes:
+                self._full = True
+                self._log("registro de telemetría lleno: no se añaden más muestras")
+                return
+            self._bytes += len(line)
+            self._pending.append((path, line))
+            self._times.append(now)
+            label = snapshot.get("phase_label")
+            if not self._phases or self._phases[-1][0] != label:
+                self._phases.append([label, now])
+
+    def _fail(self, error: Exception) -> None:
+        if not self._failed:
+            self._failed = True
+            self._log(f"registro de telemetría desactivado: {type(error).__name__}")
+
+    def _close_file(self) -> None:
+        """Con ``_lock``: encola el resumen y deja el registro en reposo."""
+        if self._path is None:
+            return
+        try:
+            line = json.dumps({"resumen": self._summary()}, ensure_ascii=False) + "\n"
+            self._pending.append((self._path, line))
+        except Exception as error:
+            self._fail(error)
+        self._reset(None)
+
+    def _flush(self) -> None:
+        """Escribe lo encolado, sin ``_lock`` (la E/S lenta no frena a la misión)."""
+        with self._io_lock:
+            with self._lock:
+                batch, self._pending = self._pending, []
+            for path, line in batch:
+                if self._failed:
+                    continue
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with path.open("a", encoding="utf-8", newline="\n") as handle:
+                        handle.write(line)
+                except Exception as error:
+                    self._fail(error)
+
+    def _summary(self) -> dict[str, Any]:
+        gaps = [(b - a) * 1000.0 for a, b in zip(self._times, self._times[1:])]
+        last = self._times[-1] if self._times else 0.0
+        phases = []
+        for index, (label, start) in enumerate(self._phases):
+            end = self._phases[index + 1][1] if index + 1 < len(self._phases) else last
+            phases.append({"fase": label, "duracion_s": round(max(0.0, end - start), 2)})
+        return {
+            "ronda": self._round, "muestras": len(self._times),
+            "intervalo_medio_ms": round(sum(gaps) / len(gaps), 1) if gaps else None,
+            "intervalo_max_ms": round(max(gaps), 1) if gaps else None,
+            "fases": phases,
+        }

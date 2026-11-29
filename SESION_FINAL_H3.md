@@ -68,7 +68,7 @@
 
   Antes de lanzar, el script enseña una lista de comprobación de seguridad: si todo se cumple, escribid `s` y Enter (cualquier otra cosa cancela). Pasa lo mismo en todos los ensayos.
 - [ ] **B2** En el móvil abrid la dirección que mostró A3. **Solo en el móvil y en primer plano** (nada de pestañas en el portátil). El botón INICIO se activa cuando el enlace está vivo.
-- [ ] **B3** 🎥 **V1:** grabad el panel 20 s: estado, **hora que avanza cada segundo**, distancia que cambia al mover la mano delante del sensor, y la zona de IA y de API. 📸 Captura del panel.
+- [ ] **B3** 🎥 **V1:** grabad el panel 20 s: estado, **hora que avanza cada segundo**, distancia que cambia al mover la mano delante del sensor, la **fase en grande**, la **batería** y la zona de IA y de API. Enfocad también la línea **«Actualizado hace X ms · intervalo medio · máximo»**: en verde demuestra el «≥1 vez por segundo» que pide el profesor. 📸 Captura del panel.
 - [ ] **B4** INICIO → las ruedas giran → a los 8 s se paran, hace 3 fotos y muestra OK/INCIDENCIA. Salid con **Ctrl+C una vez**.
 
 ## C. Paradas y pérdida de conexión (20 min, ruedas elevadas) · planos V7 y V8
@@ -105,14 +105,15 @@ Preparación (igual en los tres):
   ```
 
   Con `--rondas 3` se hacen **los 3 ensayos sin relanzar**. **Entre ronda y ronda:** colocad el robot en la marca de salida, pulsad **R** en la terminal del portátil (confirma que está colocado; sin R el robot rechaza INICIO con `ROUND_NOT_CONFIRMED`) y después INICIO en el móvil. La primera ronda no necesita R.
-- [ ] **D2** 🎥 **V2** (ensayo 1, el más completo): INICIO en el móvil → el robot avanza (**desplazamiento**) → se para a ~25 cm de la caja (**obstáculo**) → espera 3 s (**espera**) → hace 3 fotos y la IA decide (**inspección**) → **INCIDENCIA** en el panel (**parada**). Grabad robot y móvil juntos.
+- [ ] **D2** 🎥 **V2** (ensayo 1, el más completo): INICIO en el móvil → el robot avanza (**desplazamiento**) → se para a ~25 cm de la caja (**obstáculo**) → espera 3 s (**espera**) → hace 3 fotos y la IA decide (**inspección**) → **INCIDENCIA ABIERTA** en rojo en el panel (**estado final decidido por la IA**). La fase en grande del panel va cambiando: DESPLAZAMIENTO → OBSTÁCULO → INSPECCIÓN → INCIDENCIA ABIERTA, y el historial muestra cada cambio con su hora. Grabad robot y móvil juntos.
+- [ ] **D2b** Pulsad **«Incidencia revisada»** en el panel (o **A** en la terminal): pasa a INCIDENCIA REVISADA. Sin esto el robot **no acepta** la siguiente ronda (`INCIDENT_NOT_ACKNOWLEDGED`). Es el «resultado de la IA que influye en el estado del robot»: grabadlo.
 - [ ] **D3** 📏 Medid con cinta la distancia del frontal a la caja y anotad el margen (distancia − 25):
 
   ```sh
   sh scripts/mediciones.sh anotar --ensayo distancia_frenado --persona NOMBRE --valor 12 --video V2_ensayo1.mp4
   ```
-- [ ] **D4** Volved a poner el robot en la salida, **quitad la lata** (ensayo 2 → debe dar **OK**), pulsad **R** en la terminal y después INICIO. 🎥 **V3**. Medid y anotad como D3.
-- [ ] **D5** Robot a la salida, **poned la lata** otra vez (ensayo 3), **R** en la terminal e INICIO. 🎥 **V3**. Medid y anotad.
+- [ ] **D4** Volved a poner el robot en la salida, **quitad la lata** (ensayo 2 → debe dar **OK** y el panel **BAHÍA LIMPIA** en verde, sin pedir revisión), pulsad **R** en la terminal y después INICIO. 🎥 **V3**. Medid y anotad como D3.
+- [ ] **D5** Robot a la salida, **poned la lata** otra vez (ensayo 3), **R** en la terminal e INICIO. 🎥 **V3**. Medid y anotad. Al acabar, «Incidencia revisada».
 - [ ] **D6** Ctrl+C una vez. El script guarda el registro y una fila por ensayo. Ver la tabla:
 
   ```sh
@@ -132,7 +133,7 @@ Preparación (igual en los tres):
 
   Corta **solo Internet** (la red local, el SSH y el panel siguen), comprueba que `ping` a Internet falla y os guía: suelo limpio → Enter; lata delante → Enter. Al terminar **restaura Internet solo**. Si la sesión SSH se cortara, esperad 1 minuto y volved a conectar.
 - [ ] **E2** 🎥 **V4:** grabad la terminal con el `ping` fallando y los dos resultados (OK y INCIDENCIA, confianza y **latencia**). 📸 Captura de la tabla final (también queda en `datos/p04/resumen.md`).
-- [ ] **E3** El caso que **cambia el estado del robot** ya está en D (la IA decide OK/INCIDENCIA al parar en la bahía). Si queréis hacerlo también sin Internet: repetid un ensayo de D mientras corre E (no hace falta).
+- [ ] **E3** El caso que **cambia el estado del robot** ya está en D: OK → **BAHÍA LIMPIA**; INCIDENCIA → **INCIDENCIA ABIERTA**, que bloquea la siguiente ronda hasta revisarla.
 
 ## F. API externa y su fallo (10 min) · planos V5 y V6
 
@@ -158,7 +159,30 @@ Requiere A4.
   UAX_API_TIMEOUT_S=0.01 sh scripts/ensayo_mision.sh --ensayo 5 --suelo --api --persona NOMBRE --notas "API con timeout forzado"
   ```
 
-  El panel muestra `API_NO_DISPONIBLE (TIMEOUT)` y **el robot sigue parado**; la decisión local OK/INCIDENCIA no cambia.
+  El panel muestra `API_NO_DISPONIBLE` y **reintentando** (intento n, próximo en 15 s) y **el robot sigue parado**; la decisión local OK/INCIDENCIA no cambia. Salid con Ctrl+C tras 2 o 3 intentos.
+- [ ] **F4 (el mejor plano para V6, como en el reto final)** «Sin Internet → la API espera → vuelve Internet → se envía sola»:
+  1. Terminal 1: `sh scripts/p04_sin_internet.sh --persona NOMBRE` y **dejadlo esperando** en la primera pregunta (Internet cortado).
+  2. Terminal 2: `sh scripts/ensayo_mision.sh --ensayo 6 --suelo --api --persona NOMBRE --notas "API diferida"` e INICIO. Tras la inspección, el panel muestra la decisión local (funciona sin Internet) y la API **reintentando**.
+  3. Terminal 1: Ctrl+C → restaura Internet. En ≤15 s el panel pasa a **AVAILABLE** con el informe de Gemini. 🎥 Grabad el panel durante todo el proceso.
+
+## H. Pista del H4 sin motores (opcional, 10 min, si sobra tiempo)
+
+Prepara el reto final (seguir una línea con curva y parar en la bahía) **sin mover el robot solo**.
+
+- [ ] **H1** Montad un tramo de pista: cinta aislante negra de ~2 cm sobre suelo claro, una curva suave (radio ≥40 cm) y al final una banda transversal de otro color (folio blanco) como bahía. `sh scripts/probar_linea.sh --help` lo explica.
+- [ ] **H2** Calibrad sobre esa pista (el programa os pide poner los sensores sobre SUELO, LÍNEA y MARCA):
+
+  ```sh
+  sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --muestras 20 --cableado-verificado
+  ```
+- [ ] **H3** Moved el robot **con la mano** por la recta, la curva y la bahía mientras corre:
+
+  ```sh
+  sh scripts/probar_linea.sh --calibracion calibracion_grises.json --cableado-verificado
+  ```
+
+  Muestra qué ve cada sensor y hacia dónde giraría (← ↑ →). Ctrl+C da un resumen con avisos. 📸 Captura del resumen.
+- [ ] **H4** `python3 tools/analizar_linea.py datos/linea/sonda_*.jsonl > datos/linea/analisis.md` (va en el paquete de G1).
 
 ## G. Recoger y enviar (5 min)
 
@@ -183,12 +207,12 @@ Montad los planos en este orden, con cortes y un rótulo o frase breve por plano
 | Plano | Qué se ve | Duración | Minuto en el vídeo |
 | --- | --- | --- | --- |
 | Intro | Robot, equipo y qué hace la misión (inspección de residuos en una bahía) | 15 s | |
-| V1 | Panel en el móvil: estado, hora, distancia, IA, API; refresco cada segundo | 30 s | |
-| V2 | Ensayo 1 completo: INICIO → desplazamiento → obstáculo → espera → inspección → INCIDENCIA | 60 s | |
+| V1 | Panel en el móvil: fase, hora, distancia, batería, IA, API; línea de frecuencia medida en verde (≥1/s) | 30 s | |
+| V2 | Ensayo 1 completo: INICIO → desplazamiento → obstáculo → espera → inspección → INCIDENCIA ABIERTA → «Incidencia revisada» | 60 s | |
 | V3 | Ensayos 2 (OK) y 3 en corto + tabla de resultados | 40 s | |
 | V4 | IA sin Internet: `ping` falla, suelo limpio → OK, lata → INCIDENCIA, latencias | 40 s | |
 | V5 | API: foto + distancia → informe de Gemini y su tiempo; en el panel con el robot parado | 40 s | |
-| V6 | Fallo de la API: `TIMEOUT` → `API_NO_DISPONIBLE`, robot parado y decisión local intacta | 25 s | |
+| V6 | Fallo de la API: sin Internet → `API_NO_DISPONIBLE` reintentando, robot parado y decisión local intacta → vuelve Internet → informe recibido (F4) | 35 s | |
 | V7 | Pérdida de conexión: modo avión → el robot se para y no reanuda solo | 25 s | |
 | V8 | Parada segura: PARADA del móvil, tecla, botón USR e interruptor de la HAT | 30 s | |
 | Cierre | Limitaciones y plan para el reto final (seguir línea, más fotos reales para la IA) | 20 s | |
@@ -200,6 +224,7 @@ Total ≈ 5 min 25 s. Subidlo al campus → «Proyecto final» → «Evidencia H
 | Problema | Qué hacer |
 | --- | --- |
 | `ensayo_mision.sh` dice opción desconocida (`--estacion-por-obstaculo`, `--rondas`) | No se hizo `git pull`: volved a A1 |
+| `INCIDENT_NOT_ACKNOWLEDGED` | Pulsad «Incidencia revisada» en el panel (o **A** en la terminal) antes de la siguiente ronda |
 | `ROUND_NOT_CONFIRMED` | Falta pulsar **R** en la terminal de la misión tras colocar el robot |
 | `STALE_START` | Se pulsó INICIO antes de tiempo (durante la inspección): volved a pulsarlo |
 | INICIO desactivado en el panel | Mirad el motivo que aparece al lado: pestaña en segundo plano, enlace caído o parada enclavada (rearmar con A3) |
