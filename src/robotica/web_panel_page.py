@@ -13,32 +13,46 @@ PAGE_HTML = """<!DOCTYPE html>
 <title>Panel PiCar-X</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;padding:8px;background:#000;color:#fff;font-family:system-ui,sans-serif;font-size:18px}
-h1{font-size:20px;margin:4px 0 8px}
-.caja{border:2px solid #888;border-radius:8px;padding:8px;margin:8px 0;background:#111}
-.caja h2{font-size:14px;margin:0 0 4px;color:#ccc;text-transform:uppercase}
-.valor{font-size:22px;font-weight:bold;word-break:break-word}
-.peq{font-size:15px;color:#ddd;word-break:break-word}
-.ok{border-color:#0f0}.aviso{border-color:#fc0}.mal{border-color:#f33;background:#300}
-#enlace{display:none;border:4px solid #f33;background:#a00;color:#fff;padding:12px;font-size:26px;font-weight:bold;text-align:center;border-radius:8px}
-#parada{display:block;width:100%;min-height:120px;font-size:40px;font-weight:bold;background:#d00;color:#fff;border:4px solid #fff;border-radius:12px;margin:8px 0}
-#inicio{display:block;width:100%;min-height:60px;font-size:24px;background:#064;color:#fff;border:2px solid #0f0;border-radius:8px}
-#parada:active{background:#800}
-#foto{display:block;max-width:100%;height:auto;border-radius:4px}
-#lista_inc{margin:0;padding-left:20px}
-#oculta{display:none;border:4px solid #fc0;background:#850;color:#fff;padding:12px;font-size:28px;font-weight:bold;text-align:center;border-radius:8px;margin:8px 0}
-#inicio:disabled{background:#333;border-color:#666;color:#aaa}
-#inicio_motivo{min-height:1.4em;font-size:16px;color:#fc0}
-#cab{border:4px solid #36f;background:#124;border-radius:8px;padding:8px;margin:8px 0;text-align:center}
-#cab.f_ok{border-color:#0f0;background:#052}#cab.f_mal{border-color:#f33;background:#500}#cab.f_aviso{border-color:#fc0;background:#540}
-#fase_g{font-size:34px;font-weight:bold;word-break:break-word}
-#revisada_caja{display:none;border:4px solid #f33;background:#500;border-radius:8px;padding:10px;margin:8px 0;font-size:22px;font-weight:bold}
-#revisada{display:block;width:100%;min-height:64px;margin-top:8px;font-size:20px;font-weight:bold;background:#a00;color:#fff;border:3px solid #fff;border-radius:8px}
-#lista_ev{margin:0;padding-left:20px}
-#frec.ok{color:#0f0}#frec.mal{color:#f66}
-#bateria_baja,#avisos{color:#fc0;font-weight:bold}
-#sim{border:4px dashed #fc0;background:#850;color:#fff;padding:8px;font-size:22px;font-weight:bold;text-align:center;border-radius:8px;margin:8px 0}
-#msg{min-height:1.4em;font-size:16px;color:#ff0}
+body{margin:0;padding:0 12px 130px;background:#f2f2f0;color:#1b1b1f;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:17px;line-height:1.35}
+h1{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;color:#4a4a52;margin:12px 4px 8px}
+.rejilla{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.caja{border-radius:18px;padding:14px 16px;margin:10px 0;background:#fff;box-shadow:0 1px 2px rgba(20,20,30,.05),0 6px 18px rgba(20,20,30,.06);min-width:0}
+.rejilla .caja{margin:0}
+.caja h2{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;margin:0 0 6px;color:#4a4a52}
+.valor{font-size:24px;font-weight:700;word-break:break-word}
+.peq{font-size:14px;color:#3d3d45;word-break:break-word}
+.ok{box-shadow:inset 0 4px 0 #2e9b57,0 6px 18px rgba(20,20,30,.06)}
+.aviso{box-shadow:inset 0 4px 0 #e69a00,0 6px 18px rgba(20,20,30,.06)}
+.mal{background:#fff1ee;box-shadow:inset 0 4px 0 #d9352b,0 6px 18px rgba(20,20,30,.06)}
+#enlace{display:none;background:#b00020;color:#fff;padding:14px;font-size:24px;font-weight:700;text-align:center;border-radius:18px;margin:10px 0}
+#enlace .peq{color:#fff}
+#cab{position:relative;overflow:hidden;margin:10px 0;padding:22px 20px 20px;border-radius:22px;text-align:left;color:#14141a;background:radial-gradient(120% 90% at 85% 0%,#d6d3ff 0,rgba(214,211,255,0) 60%),linear-gradient(160deg,#aeb9ff 0%,#cdbdf2 100%);box-shadow:0 8px 24px rgba(20,20,30,.10)}
+#cab::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.10;background-image:repeating-radial-gradient(circle at 0 0,#000 0,#000 1px,transparent 1px,transparent 3px)}
+#cab.f_ok{background:radial-gradient(120% 90% at 85% 0%,#d9f5c9 0,rgba(217,245,201,0) 60%),linear-gradient(160deg,#8fdcae 0%,#bfe8a8 100%)}
+#cab.f_mal{background:radial-gradient(120% 90% at 85% 0%,#ffd0c2 0,rgba(255,208,194,0) 60%),linear-gradient(160deg,#ff8f7e 0%,#ffb8a3 100%)}
+#cab.f_aviso{background:radial-gradient(120% 90% at 85% 0%,#ffe9b0 0,rgba(255,233,176,0) 60%),linear-gradient(160deg,#ffb35c 0%,#ffd48a 100%)}
+.et{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;position:relative}
+#hora_g{font-size:52px;font-weight:300;line-height:1.05;letter-spacing:-.02em;position:relative}
+#fase_g{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:18px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;margin-top:10px;word-break:break-word;position:relative}
+#cab .valor{font-size:18px;font-weight:600;position:relative}
+#cab .peq{color:#14141a;position:relative;margin-top:4px}
+#parada_barra{position:fixed;left:0;right:0;bottom:0;z-index:50;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(to top,#f2f2f0 70%,rgba(242,242,240,0))}
+#parada{display:block;width:100%;min-height:96px;font-size:40px;font-weight:800;letter-spacing:.06em;background:#d00000;color:#fff;border:0;border-radius:20px;box-shadow:0 6px 20px rgba(208,0,0,.45)}
+#parada:active{background:#8a0000}
+#inicio{display:block;width:100%;min-height:56px;font-size:20px;font-weight:600;background:#1f7a46;color:#fff;border:0;border-radius:16px}
+#inicio:disabled{background:#d9d9d6;color:#4a4a52}
+#inicio_motivo{min-height:1.4em;font-size:14px;color:#7a4b00;margin:6px 4px}
+button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
+#foto{display:block;max-width:100%;height:auto;border-radius:12px}
+#lista_inc,#lista_ev{margin:0;padding-left:20px}
+#oculta{display:none;background:#8a4300;color:#fff;padding:14px;font-size:24px;font-weight:700;text-align:center;border-radius:18px;margin:10px 0}
+#revisada_caja{display:none;background:#b00020;color:#fff;border-radius:18px;padding:14px;margin:10px 0;font-size:22px;font-weight:700}
+#revisada_caja .peq{color:#fff}
+#revisada{display:block;width:100%;min-height:64px;margin-top:8px;font-size:20px;font-weight:700;background:#fff;color:#8a0018;border:0;border-radius:14px}
+#frec.ok{color:#0a6b2d;box-shadow:none}#frec.mal{color:#b00020;box-shadow:none}
+#bateria_baja,#avisos{color:#8a3a00;font-weight:700}
+#sim{background:#8a4300;color:#fff;padding:10px;font-size:20px;font-weight:700;text-align:center;border-radius:18px;margin:10px 0;border:3px dashed #fff}
+#msg{min-height:1.4em;font-size:15px;color:#5c3d00;font-weight:600;margin:6px 4px}
 </style>
 </head>
 <body>
@@ -46,15 +60,16 @@ h1{font-size:20px;margin:4px 0 8px}
 <div id="sim" role="status" hidden>SIMULACI&Oacute;N &mdash; no hay robot</div>
 <div id="enlace" role="alert">ENLACE PERDIDO &mdash; la parada autom&aacute;tica est&aacute; prevista pero no confirmada. Use el interruptor de la HAT.<div class="peq" id="ultimo"></div></div>
 <div id="oculta" role="alert"></div>
-<button id="parada" type="button">PARADA</button>
+<div id="cab" role="status"><div class="et">Hora robot</div><div id="hora_g">-</div><div id="fase_g">-</div><div class="valor" id="ronda"></div><div class="peq" id="hora"></div></div>
 <div id="msg" aria-live="polite"></div>
-<div id="cab" role="status"><div id="fase_g">-</div><div class="valor" id="ronda"></div></div>
 <div id="revisada_caja" role="alert"><span id="revisada_titulo">INCIDENCIA ABIERTA: revisad la bah&iacute;a</span><div class="peq" id="revisada_hora"></div><button id="revisada" type="button">Incidencia revisada (no mueve el robot)</button><div class="peq" id="revisada_res" aria-live="polite"></div></div>
 <div class="caja" id="c_stopinfo" hidden><h2>Parada aplicada</h2><div class="valor" id="stop_ms"></div><div class="peq" id="stop_enlace"></div></div>
-<div class="caja" id="c_parada"><h2>Estado de parada</h2><div class="valor" id="parada_estado">-</div><div class="peq" id="parada_det"></div></div>
-<div class="caja"><h2>Misi&oacute;n</h2><div class="valor" id="fase">-</div><div class="peq" id="motivo"></div><div class="peq" id="mov"></div><div class="peq" id="hora"></div></div>
+<div class="rejilla">
 <div class="caja" id="c_dist"><h2>Distancia</h2><div class="valor" id="dist">-</div><div class="peq" id="dist_det"></div></div>
 <div class="caja"><h2>Decisi&oacute;n local</h2><div class="valor" id="dec">-</div><div class="peq" id="dec_det"></div></div>
+<div class="caja" id="c_parada"><h2>Estado de parada</h2><div class="valor" id="parada_estado">-</div><div class="peq" id="parada_det"></div></div>
+<div class="caja"><h2>Misi&oacute;n</h2><div class="valor" id="fase">-</div><div class="peq" id="motivo"></div><div class="peq" id="mov"></div></div>
+</div>
 <div class="caja" id="c_api"><h2>API externa</h2><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
 <div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="frec">Frecuencia: esperando datos...</div></div>
 <div class="caja"><h2>Historial de eventos</h2><ol id="lista_ev"></ol><div class="peq" id="ev_txt">Sin eventos</div></div>
@@ -62,6 +77,7 @@ h1{font-size:20px;margin:4px 0 8px}
 <div class="caja"><h2>Incidencias</h2><ol id="lista_inc"></ol><div class="peq" id="inc_txt">Sin incidencias</div></div>
 <button id="inicio" type="button" disabled>INICIO</button>
 <div id="inicio_motivo" aria-live="polite">Esperando enlace con el robot...</div>
+<div id="parada_barra"><button id="parada" type="button">PARADA</button></div>
 <script>
 "use strict";
 var HEARTBEAT_MS = 250, POLL_MS = 500, LOST_MS = 1000, TIMEOUT_MS = 800, HIDDEN_NOTE_MS = 5000;
@@ -209,6 +225,7 @@ function render(s) {
   put("fase", s.mission_phase);
   put("motivo", s.mission_reason);
   put("mov", "Movimiento: " + (s.motion_state || "-") + (typeof s.elapsed_s === "number" ? " | " + s.elapsed_s.toFixed(1) + " s" : ""));
+  put("hora_g", hhmmss(s.recorded_at || s.server_time));
   put("hora", "Hora robot: " + (s.recorded_at || s.server_time || "-"));
   put("dec", s.local_decision);
   var conf = (typeof s.local_confidence === "number") ? s.local_confidence.toFixed(2) : "-";
