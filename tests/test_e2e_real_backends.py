@@ -47,6 +47,7 @@ if str(ROOT / "src") not in sys.path:
 FAKES = ROOT / "tests" / "fakes"
 POSIX = os.name == "posix"
 CASE_TIMEOUT_S = 60.0
+LIGHT_SHOT = (640, 480)  # mission_cli.LIGHT_CHECK_RESOLUTION: foto de prueba de luz
 STARTUP_TIMEOUT_S = 25.0
 STOP_BUDGET_S = 0.5
 LINK_LOSS_BUDGET_S = 2.5
@@ -224,6 +225,13 @@ class FakeRobotCase(unittest.TestCase):
         return (f"último estado: { {k: last.get(k) for k in keys} }\nstderr (cola):\n{err[-2000:]}\n"
                 f"stdout (cola):\n{out[-500:]}")
 
+    def inspection_shots(self) -> list[dict]:
+        """Fotos de inspección; excluye la foto de prueba de luz (640x480, con el robot esperando INICIO)."""
+        return [e for e in self.events("rpicam-still") if (e.get("width"), e.get("height")) != LIGHT_SHOT]
+
+    def light_shots(self) -> list[dict]:
+        return [e for e in self.events("rpicam-still") if (e.get("width"), e.get("height")) == LIGHT_SHOT]
+
     def events(self, source: str | None = None, name: str | None = None) -> list[dict]:
         if not self.log_path.exists():
             return []
@@ -316,7 +324,7 @@ class MisionRealConFakesTests(FakeRobotCase):
         self.assertLessEqual(min(reads), 25.0)
         self.assertGreaterEqual(min(reads), 5.0)
         # Bahía por obstáculo: speed(0) en ambos motores ANTES de la primera foto.
-        shots = self.events("rpicam-still")
+        shots = self.inspection_shots()
         self.assertEqual(len(shots), 3)
         for shot in shots:
             self.assertEqual((shot["width"], shot["height"]), (1296, 972))
@@ -324,6 +332,12 @@ class MisionRealConFakesTests(FakeRobotCase):
             before = [e for e in self.speeds(pwm) if e["t"] < shots[0]["t"]]
             self.assertEqual(before[-1]["value"], 0.0, f"{pwm} no estaba parado al hacer la primera foto")
         self.assertEqual(len(list((self.tmp / "capturas" / "mision").glob("mision-*.jpg"))), 3)
+        # La foto de prueba de luz se hace esperando INICIO, antes de mover nada, y no
+        # deja archivo en la carpeta de evidencias (ya comprobado arriba: solo 3 fotos).
+        light = self.light_shots()
+        self.assertTrue(light, "no se comprobó la luz antes de empezar")
+        first_move = min(e["t"] for pwm in ("P12", "P13") for e in self.speeds(pwm) if e["value"] != 0)
+        self.assertLess(light[0]["t"], first_move)
         self.assertGreaterEqual(len(self.events("ai_edge_litert", "invoke")), 3)
         self.assertTrue(self.events("robot_hat", "battery"), "no se leyó la batería")
         # Botón USR: solo lecturas "get 25"; jamás "set".
@@ -348,7 +362,7 @@ class MisionRealConFakesTests(FakeRobotCase):
         time.sleep(0.4)
         later = [e for pwm in ("P12", "P13") for e in self.speeds(pwm) if e["t"] > before + delay + 0.05]
         self.assertTrue(all(e["value"] == 0 for e in later), "hubo órdenes de avance tras la parada")
-        self.assertEqual(self.events("rpicam-still"), [], "una parada no debe disparar la inspección")
+        self.assertEqual(self.inspection_shots(), [], "una parada no debe disparar la inspección")
 
     def test_c_perdida_de_latido_ordena_speed_cero(self) -> None:
         client = self.launch(LONG_ARGS, LONG_ENV)

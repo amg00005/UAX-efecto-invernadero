@@ -385,5 +385,30 @@ class PageBannerTests(unittest.TestCase):
         self.assertIn('role="status" hidden>SIMULACI', PAGE_HTML)
 
 
+
+class DarkSimulationTests(unittest.TestCase):
+    def test_dark_mode_photos_are_dark_and_classified_imagen_oscura(self):
+        import tempfile
+        from robotica.image_brightness import mean_luminance
+        from robotica.simulation import SimCamera, SimClassifier
+
+        with tempfile.TemporaryDirectory() as tmp:
+            camera = SimCamera(Path(tmp), mode="oscura", photos_per_round=1)
+            photo = camera.capture()
+            self.assertIn("POCA LUZ", camera.check_light())
+            result = SimClassifier(sleep=lambda s: None)(photo)
+            self.assertEqual((result.decision, result.reason), ("INCIDENCIA", "IMAGEN_OSCURA"))
+            luminance = mean_luminance(photo)
+            if luminance is not None:  # sin Pillow no se puede medir
+                self.assertLess(luminance, 35)
+
+    def test_other_modes_have_light(self):
+        import tempfile
+        from robotica.simulation import SimCamera
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(SimCamera(Path(tmp), mode="ok").check_light())
+
+
 if __name__ == "__main__":
     unittest.main()

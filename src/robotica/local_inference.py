@@ -2,7 +2,8 @@
 
 Decisión: la clase ganadora ``sin_residuo`` con confianza suficiente es OK; cualquier
 otra clase conocida con confianza suficiente es INCIDENCIA (``WASTE_DETECTED``, con
-``category``); confianza baja es INCIDENCIA (``LOW_CONFIDENCE``). Un modelo sin la
+``category``); confianza baja es INCIDENCIA (``LOW_CONFIDENCE``); una foto demasiado
+oscura es INCIDENCIA (``IMAGEN_OSCURA``) sin pasar por el modelo. Un modelo sin la
 clase ``sin_residuo`` (solo materiales) es válido pero nunca puede dar OK
 (``can_report_ok`` = False). Se mantiene el modelo antiguo con etiquetas exactas
 ok/incidencia. La IA solo emite una decisión de inspección: nunca ordena movimiento. Ante
@@ -22,6 +23,13 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 from robotica.camera_validation import validate_camera_image
+from robotica.image_brightness import (
+    DEFAULT_DARK_THRESHOLD,
+    REASON_DARK_IMAGE,
+    BrightnessCheck,
+    measure_brightness,
+    validate_threshold,
+)
 from robotica.waste_classes import CLEAN_CLASS, WASTE_CLASSES
 from robotica.vision_model import (
     LABELS_FILENAME,
@@ -44,6 +52,7 @@ REASON_IMAGE_INVALID = "IMAGE_INVALID"
 REASON_LABELS_INVALID = "LABELS_INVALID"
 REASON_MODEL_MISSING = "MODEL_MISSING"
 REASON_WASTE_DETECTED = "WASTE_DETECTED"
+REASON_IMAGE_DARK = REASON_DARK_IMAGE  # "IMAGEN_OSCURA"
 
 LEGACY_LABELS = frozenset({"ok", "incidencia"})
 
@@ -56,6 +65,7 @@ REASON_DESCRIPTIONS = {
     REASON_LABELS_INVALID: "sin decisión: etiquetas del modelo inválidas",
     REASON_MODEL_MISSING: "sin decisión: modelo ausente",
     REASON_WASTE_DETECTED: "residuo detectado con confianza suficiente",
+    REASON_IMAGE_DARK: "sin decisión: foto demasiado oscura (falta luz)",
 }
 
 
@@ -69,6 +79,7 @@ class LocalInferenceResult:
     model_sha256: str | None = None
     category: str | None = None  # clase ganadora (informativa si la confianza es baja)
     can_report_ok: bool = False  # el modelo tiene clase de "limpio" y por tanto puede dar OK
+    brightness: float | None = None  # luminancia media 0-255 de la foto, si se midió
 
     @property
     def description(self) -> str:
@@ -86,6 +97,7 @@ class LocalInferenceResult:
             "model_sha256": self.model_sha256,
             "category": self.category,
             "can_report_ok": self.can_report_ok,
+            "brightness": self.brightness,
         }
 
 
@@ -133,6 +145,8 @@ def run_local_inference(
     timeout_s: float,
     clock: Callable[[], float] = time.perf_counter,
     image_validator: Callable[..., object] = validate_camera_image,
+    dark_threshold: float = DEFAULT_DARK_THRESHOLD,
+    brightness: Callable[..., BrightnessCheck | None] = measure_brightness,
 ) -> LocalInferenceResult:
     """Clasifica una foto y devuelve la decisión. No lanza por fallos de imagen o modelo.
 
@@ -140,15 +154,23 @@ def run_local_inference(
     no positivo) son un error de programación y lanzan ValueError. La latencia
     cubre preprocesado + inferencia (no la validación de la imagen). Si vence el
     tiempo, el hilo de inferencia queda en segundo plano (demonio) y se ignora
-    su resultado.
+    su resultado. Si la foto es más oscura que ``dark_threshold`` (luminancia media
+    0-255; 0 desactiva la comprobación) el resultado es INCIDENCIA ``IMAGEN_OSCURA``
+    sin ejecutar el modelo: a oscuras su respuesta no vale.
     """
     if not (isinstance(min_confidence, (int, float)) and 0 < min_confidence <= 1):
         raise ValueError("min_confidence debe estar en (0, 1]")
     if not (isinstance(timeout_s, (int, float)) and math.isfinite(timeout_s) and timeout_s > 0):
         raise ValueError("timeout_s debe ser un número mayor que 0")
+    threshold = validate_threshold(dark_threshold)
     sha = getattr(classifier, "model_sha256", None)
     if not image_validator(image_path).ok:
         return failure_result(REASON_IMAGE_INVALID, 0.0, sha)
+    light = _safe_brightness(brightness, image_path, threshold)
+    if light is not None and light.is_dark:
+        return LocalInferenceResult(DECISION_INCIDENCIA, 0.0, 0.0, REASON_IMAGE_DARK, {}, sha,
+                                    brightness=light.mean)
+    measured = light.mean if light is not None else None
 
     outcome: dict[str, object] = {}
 
@@ -173,9 +195,25 @@ def run_local_inference(
     if not isinstance(scores, Mapping) or not scores:
         return failure_result(REASON_MODEL_ERROR, latency_ms, sha)
     try:
-        return _decide(scores, float(min_confidence), latency_ms, sha)
+        result = _decide(scores, float(min_confidence), latency_ms, sha)
     except (TypeError, ValueError):
         return failure_result(REASON_MODEL_ERROR, latency_ms, sha)
+    if measured is None:
+        return result
+    from dataclasses import replace
+    return replace(result, brightness=measured)
+
+
+def _safe_brightness(measure: Callable[..., BrightnessCheck | None], image_path: str | Path,
+                     threshold: float) -> BrightnessCheck | None:
+    """La medida de brillo nunca rompe la inferencia: si falla, se sigue sin ella."""
+    if threshold <= 0:
+        return None
+    try:
+        check = measure(image_path, threshold)
+    except Exception:  # noqa: BLE001
+        return None
+    return check if isinstance(check, BrightnessCheck) else None
 
 
 # --- Carga con caché desde un directorio de modelo --------------------------
@@ -232,6 +270,7 @@ def classify_photo(
     min_confidence: float = 0.7,
     timeout_s: float = 5.0,
     classifier_factory: Callable[[Path, Path], ImageClassifier] | None = None,
+    dark_threshold: float = DEFAULT_DARK_THRESHOLD,
 ) -> LocalInferenceResult:
     """Punto de entrada para la misión: foto -> LocalInferenceResult. No lanza."""
     try:
@@ -244,4 +283,5 @@ def classify_photo(
         return failure_result(REASON_MODEL_MISSING)
     except Exception as error:
         return failure_result(_model_error_reason(error))
-    return run_local_inference(classifier, image_path, min_confidence=min_confidence, timeout_s=timeout_s)
+    return run_local_inference(classifier, image_path, min_confidence=min_confidence, timeout_s=timeout_s,
+                               dark_threshold=dark_threshold)

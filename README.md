@@ -298,6 +298,17 @@ Además del panel, la misión escucha por defecto el **teclado** de la terminal 
 
 `station_inspection.py` hace la inspección cuando el robot ya está parado: toma 1–5 fotos (`--fotos-estacion`), las clasifica y decide `OK` **solo si todas las fotos válidas dicen `sin_residuo` con confianza suficiente**. Si alguna ve residuo, hay desacuerdo, baja confianza, falla la cámara o el modelo, la decisión es `INCIDENCIA` con su motivo (`WASTE_DETECTED`, `DISAGREEMENT`, `UNCERTAIN`, `CAPTURE_FAILED`, `MODEL_ERROR`, `INSUFFICIENT_PHOTOS`). Cada incidencia se añade a `--incidencias` (por defecto `datos/incidencias.jsonl`) con la bahía (`--estacion`, por defecto `BAHIA-1`) y se prepara el informe externo, que **no se envía** (no hay credenciales de la API). Pruebas: `test_station_inspection.py`.
 
+#### Prueba de oscuridad (`IMAGEN_OSCURA`, Amaia)
+
+A oscuras el ultrasonido y los motores funcionan igual, pero la cámara saca fotos casi negras. Antes la IA daba `INCIDENCIA` por baja confianza (seguro, pero sin decir por qué); ahora el motivo es claro:
+
+- **Foto oscura → `INCIDENCIA` con motivo `IMAGEN_OSCURA`**, sin ejecutar el modelo (a oscuras su respuesta no vale, ni siquiera un OK muy seguro). `image_brightness.py` mide el brillo medio de la foto (0–255) y la considera oscura por debajo de `--umbral-oscuridad` (35 por defecto; 0 desactiva la comprobación). Las fotos de la sesión del 24 nov con luz normal dan ~236.
+- **En la bahía:** si ninguna foto ve residuo y alguna salió oscura, el motivo final es `IMAGEN_OSCURA`. Si otra foto sí ve residuo, manda `WASTE_DETECTED`. Nunca puede salir `OK`.
+- **Aviso antes de la inspección:** mientras la misión espera INICIO (al preparar cada ronda y cada 20 s), hace una foto de prueba de 640×480 en un temporal, que no va a las evidencias. Si está oscuro, el panel muestra en *Conexión robot* `POCA LUZ: …` y el registro anota `LIGHT_LOW`. **Solo avisa:** no bloquea el INICIO ni hace fotos con el robot en marcha.
+- **Sin el robot:** `sh scripts/simular_mision.sh --sim-ia oscura --rondas 1` enseña el aviso y la incidencia `IMAGEN_OSCURA` en el panel.
+
+En el robot: apagad la luz (o tapad la cámara) con la misión esperando INICIO. En ≤ 20 s debe salir `POCA LUZ` en el panel; al llegar a la bahía la decisión debe ser `INCIDENCIA` con motivo `IMAGEN_OSCURA`. Si con la luz normal saliera `IMAGEN_OSCURA`, bajad el umbral (`--umbral-oscuridad 20`) y anotadlo. Pruebas: `test_image_brightness.py`, `test_local_inference.py` (`DarkImageTests`), `test_station_inspection.py` (`DarkStationTests`), `test_mission_runner.py` (`LightWarningTests`) y `test_e2e_mision.py` (`test_b2_oscuridad…`).
+
 ### Modo línea (`--modo linea`)
 
 Sigue una línea con los tres sensores de grises (`--grises A0,A1,A2`) y se para en la bahía, marcada con una banda transversal más clara/oscura que la línea. El orden de prioridad en cada ciclo es: **obstáculo** (espera como en `esperar`) → **línea** (control PD sobre la dirección y velocidad reducida en curva) → **bahía** (parar e inspeccionar). Si pasa más de 0,5 s sin ver la línea (contando lecturas inválidas y esperas por obstáculo), se bloquea y enclava la parada (no busca girando). En ese medio segundo avanza a ciegas al 70 % de la velocidad: la distancia recorrida está sin medir. Si no llega a la bahía en `--duracion-s`, se para con `STATION_NOT_REACHED` y no inspecciona. Exige `--servo-verificado` y una calibración previa en el suelo de la pista:

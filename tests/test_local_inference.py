@@ -212,5 +212,71 @@ class ClassifyPhotoTests(unittest.TestCase):
         self.assertEqual(len(captured.records), 1)
 
 
+
+class DarkImageTests(unittest.TestCase):
+    """Foto oscura: INCIDENCIA IMAGEN_OSCURA sin ejecutar el modelo (nunca OK)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.image = Path(tmp.name) / "foto.jpg"
+        make_jpeg(self.image)
+
+    def run_it(self, classifier, mean, **kwargs):
+        from robotica.image_brightness import BrightnessCheck
+
+        calls = []
+
+        def brightness(path, threshold):
+            calls.append(threshold)
+            return None if mean is None else BrightnessCheck(mean, threshold)
+
+        kwargs.setdefault("min_confidence", 0.7)
+        kwargs.setdefault("timeout_s", 2.0)
+        result = li.run_local_inference(classifier, self.image, brightness=brightness, **kwargs)
+        return result, calls
+
+    def test_dark_photo_is_incidencia_without_running_the_model(self):
+        fake = Fake(error=AssertionError("el modelo no debe ejecutarse a oscuras"))
+        result, calls = self.run_it(fake, 6.0)
+        self.assertEqual((result.decision, result.reason), ("INCIDENCIA", "IMAGEN_OSCURA"))
+        self.assertEqual(result.confidence, 0.0)
+        self.assertEqual(result.brightness, 6.0)
+        self.assertIn("oscura", result.description)
+        self.assertEqual(result.to_dict()["brightness"], 6.0)
+        self.assertEqual(calls, [li.DEFAULT_DARK_THRESHOLD])
+
+    def test_even_a_confident_ok_is_not_trusted_in_the_dark(self):
+        result, _ = self.run_it(Fake({"sin_residuo": 0.99, "plastico": 0.01}), 20.0)
+        self.assertEqual(result.decision, "INCIDENCIA")
+
+    def test_lit_photo_runs_the_model_and_keeps_the_brightness(self):
+        result, _ = self.run_it(Fake({"sin_residuo": 0.95, "plastico": 0.05}), 140.0)
+        self.assertEqual((result.decision, result.reason), ("OK", "CLASSIFIED"))
+        self.assertEqual(result.brightness, 140.0)
+
+    def test_unmeasurable_photo_behaves_as_before(self):
+        result, _ = self.run_it(Fake({"sin_residuo": 0.95, "plastico": 0.05}), None)
+        self.assertEqual(result.decision, "OK")
+        self.assertIsNone(result.brightness)
+
+    def test_brightness_failure_never_breaks_inference(self):
+        def boom(path, threshold):
+            raise OSError("disco")
+
+        result = li.run_local_inference(Fake({"sin_residuo": 0.95, "plastico": 0.05}), self.image,
+                                        min_confidence=0.7, timeout_s=2.0, brightness=boom)
+        self.assertEqual(result.decision, "OK")
+
+    def test_threshold_zero_disables_the_check(self):
+        result, calls = self.run_it(Fake({"sin_residuo": 0.95, "plastico": 0.05}), 1.0, dark_threshold=0)
+        self.assertEqual(result.decision, "OK")
+        self.assertEqual(calls, [])
+
+    def test_invalid_threshold_is_a_programming_error(self):
+        with self.assertRaises(ValueError):
+            self.run_it(Fake({"sin_residuo": 0.95, "plastico": 0.05}), 100.0, dark_threshold=200)
+
+
 if __name__ == "__main__":
     unittest.main()
