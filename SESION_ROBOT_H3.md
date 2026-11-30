@@ -416,6 +416,45 @@ Los tres **iguales**: misma salida (100 cm), misma caja, mismo comando, misma pe
   sh scripts/mediciones.sh markdown
   ```
 
+## 8b. Pruebas extra: oscuridad y rampa (después de los 3 ensayos)
+
+Usad el mismo comando de 8.2 (con otro nombre de log). La prueba de **obstáculo** ya es la del ensayo 1 (8.4): retirad la caja **antes de 3 s** si usáis `--estacion-por-obstaculo 3`, o el robot la tomará por la bahía.
+
+- [ ] **8b.1 Oscuridad.** Lanzad la misión y, **mientras espera INICIO**, apagad la luz o tapad la cámara con la mano.
+  - En 20 s como mucho, el panel debe mostrar `POCA LUZ` en *Conexión robot*.
+  - Pulsad INICIO. Al llegar a la bahía, la decisión debe ser `INCIDENCIA` con motivo `IMAGEN_OSCURA`. 📸 Captura del panel.
+  - Anotad el resultado: `sh scripts/mediciones.sh anotar --ensayo oscuridad --persona NOMBRE --valor SI`.
+  - Si con la luz encendida sale `IMAGEN_OSCURA`, añadid `--umbral-oscuridad 20` y anotadlo en `--notas`.
+- [ ] **8b.2 Rampa, prueba de potencia en banco (ruedas elevadas).** El supervisor debe estar armado. Poned una caja a más de 30 cm delante del sensor:
+
+  ```sh
+  sh scripts/terminal_drive.sh --ultrasonido D2:D3 --umbral-obstaculo-cm 10 --avance-max-s 3 --recorrido-s 2 --potencia-rampa 0.40 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado
+  ```
+
+  Mirad si **las dos ruedas giran igual, sin ruidos ni tirones**, y si paran con Ctrl+C en el avance y solas al acabar el recorrido. Repetid con `0.45` y `0.50`. 🎥 Grabad las ruedas.
+- [ ] **8b.3 Rampa, al pie (en el suelo).** Robot apuntando a la rampa, a 5 cm del pie. Nadie delante y mano en el interruptor de la HAT. Usad el mismo comando, empezando por `0.40`:
+  - ¿sube?
+  - ¿cuántos segundos tarda en subirla entera?
+
+  Si no sube, probad `0.45` y luego `0.50`. Apuntad la menor potencia que sube y el tiempo:
+
+  ```sh
+  sh scripts/mediciones.sh anotar --ensayo rampa_potencia --persona NOMBRE --valor 45 --notas "0.40 patina"
+  sh scripts/mediciones.sh anotar --ensayo rampa_subida --persona NOMBRE --valor 1.8
+  ```
+- [ ] **8b.4 Rampa en la misión.** Salida con el pie de la rampa a **más de 45 cm** del sensor (INICIO necesita leer más de 60 cm). Añadid al comando de 8.2:
+
+  ```sh
+  --rampa --rampa-potencia 0.45 --rampa-max-s 2.5 --rampa-probada-en-banco
+  ```
+
+  - **Potencia:** la de 8b.3.
+  - **Tiempo** (`--rampa-max-s`): el de 8b.3 más 0,5 s, con un máximo de 5.
+
+  El robot se para ante la rampa (como ante una caja) y el móvil muestra **«ES UNA RAMPA: SUBIR»**. Pulsadlo y confirmad: sube con esa potencia ese tiempo como mucho, y luego sigue al 30 %.
+  - **Comprobad PARADA durante la subida.** 🎥 Grabad todo.
+  - **Con caja en vez de rampa:** el botón también sale. No lo pulséis: el robot sigue parado.
+
 ## 9. API externa (Gemini gratuito de Google)
 
 El profesor no ha dado credenciales: usamos la **API gratuita de Gemini** (Google AI Studio). Lorenzo pasa la clave **por privado**; no la escribáis en el grupo, en GitHub ni en ningún archivo del repo. Probado desde el portátil el 27 nov: `gemini-3.5-flash-lite` respondió en ~1,3 s con un informe válido. A veces Gemini devuelve `HTTP_503` (saturado): esperad un minuto y repetid.

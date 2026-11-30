@@ -369,6 +369,22 @@ class MisionE2ETests(unittest.TestCase):
                  self.paths["incidencias"].read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual([line.get("reason") for line in lines], ["IMAGEN_OSCURA"])
 
+    def test_b3_rampa_confirmada_desde_el_panel(self) -> None:
+        client = self.launch(["--duracion-s", "20", "--sim-caja-cm", "0", "--sim-pared-cm", "300",
+                              "--sim-rampa-cm", "60", "--sim-acelerar", "4", "--rampa", "--rampa-max-s", "2"])
+        self.start_mission(client, "e2e-b3-1")
+        offered = self.wait_for(lambda s: s.get("ramp_offered") is True, "la oferta de rampa", 20)
+        self.assertEqual(offered["phase_label"], "OBSTÁCULO")
+        self.assertEqual((offered["ramp_speed"], offered["ramp_max_s"]), (0.4, 2.0))
+        status, reply = client.request("POST", "/api/rampa", body=b"")
+        self.assertEqual((status, reply.get("accepted")), (200, True), reply)
+        self.wait_for(lambda s: s.get("motion_state") == "RAMP", "la subida", 5)
+        climbed = self.wait_for(lambda s: s.get("motion_state") == "CRUISE"
+                                and (s.get("distance_cm") or 0) > 100, "seguir tras la rampa", 10)
+        events = [item["event"] for item in climbed["events"]]
+        self.assertIn("RAMP_ACCEPTED", events)
+        self.assertFalse(climbed["ramp_offered"])
+
     def wait_for_incident_listed(self, client: PanelClient) -> list:
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:

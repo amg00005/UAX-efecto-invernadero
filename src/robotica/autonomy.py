@@ -37,6 +37,7 @@ class MotionState(str, Enum):
     HOLD = "HOLD"  # detenido por obstáculo o sensor; reanuda al ver la vía libre
     BLOCKED = "BLOCKED"  # esquiva fallida o línea perdida: parado y NO reanuda (la misión enclava la parada)
     STATION = "STATION"  # modo LINEA: llegada a la bahía; la misión para e inspecciona
+    RAMP = "RAMP"  # subiendo la rampa con más potencia tras confirmarlo una persona (ver ramp.py)
 
 
 MAX_STEER_DEG = 25.0
@@ -126,6 +127,18 @@ class AutonomyPolicy:
         command, memory = self._decide(memory, distance, now_s)
         self._memory = memory
         return command
+
+    def resume_cruise(self, now_s: float) -> None:
+        """Tras subir la rampa (ramp.py): seguir en crucero sin la espera de vía libre.
+
+        No ordena nada por sí sola: el siguiente ``step`` aplica los umbrales de siempre
+        (si hay algo a la distancia de parada, se detiene). Un bloqueo no se levanta.
+        """
+        memory = self._memory or _Memory(since_s=now_s)
+        if memory.state is MotionState.BLOCKED:
+            return
+        self._memory = replace(memory, state=MotionState.CRUISE, since_s=now_s, clear_since_s=None,
+                               last_valid_s=now_s)
 
     def _track_validity(self, memory: _Memory, distance: float | None, now_s: float) -> _Memory:
         if distance is not None:

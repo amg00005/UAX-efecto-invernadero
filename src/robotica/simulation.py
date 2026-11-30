@@ -65,6 +65,10 @@ BATTERY_DROP_V_PER_S = 0.002
 BATTERY_MIN_V = 6.0
 MAX_ORDERS_KEPT = 2000
 SIM_SENSOR_REASON = "OUT_OF_RANGE"
+# Rampa simulada: el haz del ultrasonido (a ~5 cm del suelo) toca la superficie inclinada
+# unos RAMP_BEAM_CM más allá del pie; por debajo de RAMP_MIN_SPEED las ruedas patinan.
+RAMP_BEAM_CM = 18.0
+RAMP_MIN_SPEED = 0.40
 
 # Valores ADC observados en el robot (izquierdo, central, derecho); la marca es inventada.
 GRAY_FLOOR = (1200.0, 1300.0, 400.0)
@@ -88,6 +92,8 @@ class SimConfig:
     start_lateral_cm: float = 0.0  # desvío inicial del eje trasero (+: izquierda de la línea)
     start_heading_deg: float = 0.0  # ángulo inicial (+: hacia la izquierda)
     adc_noise_std: float = ADC_NOISE_STD  # ruido gaussiano de los grises (0 = sin ruido)
+    ramp_cm: float = 0.0  # pie de la rampa desde la salida (0 = sin rampa)
+    ramp_len_cm: float = 40.0
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.cm_s) and self.cm_s > 0):
@@ -100,6 +106,10 @@ class SimConfig:
             raise ValueError("adc_noise_std debe estar entre 0 y 500")
         if not (math.isfinite(self.accelerate) and 1.0 <= self.accelerate <= 10.0):
             raise ValueError("accelerate debe estar entre 1 y 10")
+        if not (math.isfinite(self.ramp_cm) and 0.0 <= self.ramp_cm <= 400.0):
+            raise ValueError("ramp_cm debe estar entre 0 y 400")
+        if not (math.isfinite(self.ramp_len_cm) and 5.0 <= self.ramp_len_cm <= 200.0):
+            raise ValueError("ramp_len_cm debe estar entre 5 y 200")
         if self.box_cm < 0 or self.wall_cm < 0:
             raise ValueError("las distancias no pueden ser negativas")
         if self.remove_box_s is not None and not (math.isfinite(self.remove_box_s) and self.remove_box_s >= 0):
@@ -274,10 +284,23 @@ class SimWorld:
         speed = self.speed_cm_s
         if speed <= 0:
             return
+        before_x = self._sensor_point(0.0)[0]
         self._theta -= speed / WHEELBASE_CM * math.tan(math.radians(self._steer_actual)) * dt
         self._rear_x += speed * math.cos(self._theta) * dt
         self._rear_y += speed * math.sin(self._theta) * dt
+        foot = self.config.ramp_cm
+        after_x = self._sensor_point(0.0)[0]
+        if foot > 0 and self._speed_cmd < RAMP_MIN_SPEED and before_x <= foot < after_x:
+            # Sin potencia suficiente las ruedas patinan al pie de la rampa.
+            self._rear_x -= after_x - foot
+            return
         self.travelled_cm += speed * dt
+
+    def on_ramp(self) -> bool:
+        """El robot ya ha pasado el pie de la rampa."""
+        with self._lock:
+            foot = self.config.ramp_cm
+            return foot > 0 and self._sensor_point(0.0)[0] > foot
 
     def _sensor_point(self, lateral_cm: float) -> tuple[float, float]:
         """Punto de un sensor (lateral +: izquierda del robot)."""
@@ -292,6 +315,9 @@ class SimWorld:
             found.append((self.config.box_cm, BOX_HALF_WIDTH_CM))
         if self.config.wall_cm > 0:
             found.append((self.config.wall_cm, WALL_HALF_WIDTH_CM))
+        foot = self.config.ramp_cm
+        if foot > 0 and self._sensor_point(0.0)[0] <= foot:
+            found.append((foot + RAMP_BEAM_CM, WALL_HALF_WIDTH_CM))  # la superficie inclinada
         return found
 
     def _ray_distance(self, planes: list[tuple[float, float]]) -> float | None:

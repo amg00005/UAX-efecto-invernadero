@@ -410,5 +410,34 @@ class DarkSimulationTests(unittest.TestCase):
             self.assertIsNone(SimCamera(Path(tmp), mode="ok").check_light())
 
 
+
+class SimRampTests(unittest.TestCase):
+    def _drive(self, speed, seconds=6.0):
+        from robotica.simulation import SimConfig, SimWorld
+
+        clock = {"t": 0.0}
+        world = SimWorld(SimConfig(box_cm=0, wall_cm=300, ramp_cm=50), clock=lambda: clock["t"])
+        first = world.read_distance().value
+        if speed > 0:
+            world.drive_forward(speed)
+        clock["t"] = seconds
+        world.update()
+        return world, first
+
+    def test_ultrasonic_sees_the_ramp_like_an_obstacle(self):
+        world, first = self._drive(0.0, 0.0)
+        self.assertAlmostEqual(first, 68.0, delta=1.0)  # pie a 50 cm + ~18 cm de la superficie
+
+    def test_normal_power_slips_at_the_foot(self):
+        world, _ = self._drive(0.30, 12.0)  # 7,5 cm/s: llegaría a 90 cm sin la rampa
+        self.assertFalse(world.on_ramp())
+        self.assertAlmostEqual(world.sensor_xy()[0], 50.0, delta=0.5)
+
+    def test_ramp_power_climbs_and_then_sees_beyond(self):
+        world, _ = self._drive(0.40)
+        self.assertTrue(world.on_ramp())
+        self.assertGreater(world.read_distance().value, 150.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -35,7 +35,7 @@ LOGGER = logging.getLogger(__name__)
 MAX_BODY_BYTES = 1024
 MAX_DRAIN_BYTES = 65536
 TOKEN_HEADER = "X-Panel-Token"
-_POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada")
+_POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada", "/api/rampa")
 _GET_ROUTES = ("/", "/api/estado", "/api/foto", "/api/incidencias")
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
 MAX_INCIDENTS = 10
@@ -198,6 +198,14 @@ class WebPanelServer:
         if not callable(post_ack):
             return 503, BusReply(False, "ACK_NOT_SUPPORTED")
         reply = post_ack(time.monotonic())
+        return (200 if reply.accepted else 409), reply
+
+    def handle_ramp(self) -> tuple[int, BusReply]:
+        """Confirma que lo que hay delante es la rampa (modo rampa). 503 si el bus no lo soporta."""
+        post_ramp = getattr(self._bus, "post_ramp", None)
+        if not callable(post_ramp):
+            return 503, BusReply(False, "RAMP_NOT_SUPPORTED")
+        reply = post_ramp()
         return (200 if reply.accepted else 409), reply
 
     def handle_stop(self, body: Any, *, token_valid: bool) -> BusReply:
@@ -367,6 +375,11 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                 if not self._consume_small_body():
                     return
                 status, reply = panel.handle_ack()
+                self._reply(status, reply.accepted, reply.reason)
+            elif path == "/api/rampa":
+                if not self._consume_small_body():
+                    return
+                status, reply = panel.handle_ramp()
                 self._reply(status, reply.accepted, reply.reason)
             else:
                 self._post_start()

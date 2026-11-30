@@ -53,6 +53,7 @@ STOP_ATTEMPTS = 3
 MAX_DISTANCE_AGE = timedelta(milliseconds=500)
 SENSOR_WARN_INTERVAL_S = 5.0  # repetición máxima del aviso de ultrasonido sin lectura
 LIGHT_CHECK_JOIN_S = 5.0  # espera máxima a la foto de prueba antes de inspeccionar (cámara libre)
+RAMP_MIN_STATION_S = 10.0  # con modo rampa: tiempo mínimo ante «algo» antes de tomarlo por la bahía
 LIGHT_CHECK_INTERVAL_S = 20.0  # se repite mientras se espera INICIO (la luz puede cambiar)
 API_JOIN_MARGIN_S = 2.0
 API_JOIN_MAX_S = 35.0
@@ -85,6 +86,8 @@ class MissionConfig:
     api_retry_window_s: float = 0.0
     # Umbral de aviso de batería baja (solo avisa; no para).
     battery_low_v: float = 7.0
+    # Modo rampa (ramp.RampConfig) o None; con él, la política por defecto es un RampAssist.
+    ramp: Any = None
 
     def __post_init__(self) -> None:
         if not _finite(self.drive_s) or not 1 <= self.drive_s <= 60:
@@ -96,6 +99,14 @@ class MissionConfig:
         if self.station_by_obstacle_s is not None and (
                 not _finite(self.station_by_obstacle_s) or not 1 <= self.station_by_obstacle_s <= 30):
             raise ValueError("station_by_obstacle_s debe estar entre 1 y 30 s")
+        if self.ramp is not None:
+            from robotica.ramp import RampConfig
+
+            if not isinstance(self.ramp, RampConfig):
+                raise ValueError("ramp debe ser RampConfig o None")
+            if self.station_by_obstacle_s is not None and self.station_by_obstacle_s < RAMP_MIN_STATION_S:
+                # Parado ante la rampa hay que dar tiempo a confirmarla antes de tomarla por la bahía.
+                raise ValueError(f"con el modo rampa, station_by_obstacle_s debe ser >= {RAMP_MIN_STATION_S:g} s")
         if isinstance(self.rounds, bool) or not isinstance(self.rounds, int) or not 1 <= self.rounds <= 10:
             raise ValueError("rounds debe ser un entero entre 1 y 10")
         if not _finite(self.api_retry_s) or not 0.01 <= self.api_retry_s <= 120:
@@ -175,6 +186,7 @@ class _Live:
     incident_ack_at: str | None = None
     stop_applied_ms: float | None = None
     link_lost_age_s: float | None = None
+    ramp_offered: bool = False  # el panel puede pedir «ES UNA RAMPA: SUBIR»
     inspection: _Inspection = field(default_factory=_Inspection)
 
 
@@ -204,7 +216,7 @@ class MissionRunner:
         self._wall_clock = wall_clock
         self._wait = wait
         self._should_exit = should_exit
-        self._policy_factory = policy_factory or (lambda: AutonomyPolicy(autonomy))
+        self._policy_factory = policy_factory or self._default_policy_factory(config, autonomy)
         self._state = SupervisedMissionState(clock=wall_clock)
         self._live = _Live()
         self._api_lock = threading.Lock()
@@ -242,6 +254,14 @@ class MissionRunner:
         self._confirm_lock = threading.Lock()
         self._awaiting_confirmation = False  # esperando la ronda k>1 y su confirmación física
         self._round_confirmed = False
+
+    @staticmethod
+    def _default_policy_factory(config: MissionConfig, autonomy: AutonomyConfig) -> Callable[[], Any]:
+        if config.ramp is None:
+            return lambda: AutonomyPolicy(autonomy)
+        from robotica.ramp import RampAssist
+
+        return lambda: RampAssist(AutonomyPolicy(autonomy), config.ramp)
 
     def confirm_next_round(self) -> bool:
         """«Robot colocado en la salida» (tecla R). Solo cuenta mientras se espera la ronda k>1."""
@@ -462,6 +482,8 @@ class MissionRunner:
         finally:
             stopped = self._stop_motion()
             self._live.drive_ended = self._monotonic()
+            self._live.ramp_offered = False
+            self._safe_expect_ramp(False)
             if not self._live.station_by_obstacle:
                 self._live.station_hold_s = None
             latched = self._arbiter.latched
@@ -500,6 +522,7 @@ class MissionRunner:
             if self._arbiter():
                 continue
             elapsed = self._monotonic() - (self._live.drive_started or 0.0)
+            self._take_ramp_request(policy, elapsed)
             if self._hooks.read_grayscale is not None:
                 command = policy.step(distance, elapsed, self._read_grayscale())
             else:
@@ -511,6 +534,7 @@ class MissionRunner:
             if command.speed > 0 and self._arbiter():
                 continue
             self._apply(command)
+            self._offer_ramp(policy)
             if command.state is MotionState.STATION:
                 self._publish()
                 return "ROUTE_COMPLETED"
@@ -519,6 +543,27 @@ class MissionRunner:
                 return "ROUTE_COMPLETED"
             self._publish()
             self._wait(self._config.tick_s)
+
+    # --- modo rampa (ramp.py): solo con confirmación de una persona -------
+    def _take_ramp_request(self, policy: Any, elapsed: float) -> None:
+        request_climb = getattr(policy, "request_climb", None)
+        take = getattr(self._bus, "take_ramp", None)
+        if not callable(request_climb) or not callable(take) or not take():
+            return
+        accepted, reason = request_climb(elapsed)
+        self._live.ramp_offered = False
+        self._safe_expect_ramp(False)
+        self._event("RAMP_ACCEPTED" if accepted else f"RAMP_REJECTED:{reason}")
+
+    def _offer_ramp(self, policy: Any) -> None:
+        offered = getattr(policy, "ramp_offered", False) is True and not self._arbiter()
+        self._live.ramp_offered = offered
+        self._safe_expect_ramp(offered)
+
+    def _safe_expect_ramp(self, expected: bool) -> None:
+        expect = getattr(self._bus, "expect_ramp", None)
+        if callable(expect):
+            expect(expected)
 
     def _track_station_hold(self, command: DriveCommand) -> bool:
         """True si la espera continua ante el obstáculo alcanza el tiempo de bahía.
@@ -1025,10 +1070,18 @@ class MissionRunner:
             "battery_low": battery_low,
             "sensor_warning": self._sensor_warning,
             "light_warning": self._light_warning,
+            "ramp_offered": live.ramp_offered,
+            **self._ramp_settings(),
             "telemetry_ok": getattr(self._recorder, "ok", True) is not False,
         }
         data.update(self._distance_fields(status, now))
         return data
+
+    def _ramp_settings(self) -> dict[str, Any]:
+        config = self._config.ramp
+        if config is None:
+            return {"ramp_enabled": False, "ramp_speed": None, "ramp_max_s": None}
+        return {"ramp_enabled": True, "ramp_speed": config.speed, "ramp_max_s": config.max_s}
 
     def _phase_label(self, status: Any) -> str:
         live = self._live
@@ -1037,6 +1090,8 @@ class MissionRunner:
         if live.inspecting:
             return "INSPECCIÓN"
         if live.drive_started is not None and live.drive_ended is None:
+            if live.motion_label == "RAMP":
+                return "RAMPA"
             return "OBSTÁCULO" if live.motion_label == "OBSTACLE_HOLD" else "DESPLAZAMIENTO"
         if live.drive_ended is not None or status.phase.value == "SAFE_STOPPED":
             return "PARADA"

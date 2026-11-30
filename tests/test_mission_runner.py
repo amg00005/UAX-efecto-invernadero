@@ -1584,5 +1584,93 @@ class LightWarningTests(unittest.TestCase):
         self.assertIsNone(world.bus.latest()["light_warning"])
 
 
+
+class RampModeTests(unittest.TestCase):
+    """Modo rampa en la misión: oferta en el panel, confirmación y potencia acotada."""
+
+    def _runner(self, distances, **config):
+        from robotica.ramp import RampConfig
+
+        world = World(distances)
+        runner = build(world, drive_s=8.0, ramp=RampConfig(speed=0.45, max_s=1.0), **config)
+        return world, runner
+
+    def test_offer_confirm_climb_then_normal_power(self):
+        # Libre, «algo» a 20 cm desde t=1 s; tras confirmar (t=2 s) la rampa deja de verse.
+        state = {"climbed": False}
+        world, runner = self._runner(lambda t: 150.0 if t < 1.0 or state["climbed"] else 20.0)
+        start_at(world, 0.1)
+        offered = []
+
+        def confirm():
+            offered.append(world.bus.latest()["ramp_offered"])
+            self.assertTrue(world.bus.post_ramp().accepted)
+            state["climbed"] = True
+
+        world.script.append((2.0, confirm))
+        world.exit_at = 6.0
+        runner.run()
+        self.assertEqual(offered, [True])
+        events = [e["event"] for e in world.bus.latest()["events"]]
+        self.assertIn("RAMP_ACCEPTED", events)
+        self.assertIn("RAMP", events)
+        speeds = [e[1] for e in world.events if e[0] == "forward"]
+        self.assertIn(0.45, speeds)
+        self.assertEqual(speeds[-1], 0.30)
+        self.assertLessEqual(speeds.count(0.45), 12)  # ~1 s a 0,05 s por ciclo
+        snap = world.bus.latest()
+        self.assertEqual((snap["ramp_enabled"], snap["ramp_speed"], snap["ramp_max_s"]), (True, 0.45, 1.0))
+        self.assertFalse(snap["ramp_offered"])
+
+    def test_without_confirmation_it_stays_stopped(self):
+        world, runner = self._runner(lambda t: 150.0 if t < 1.0 else 20.0)
+        start_at(world, 0.1)
+        world.exit_at = 4.0
+        runner.run()
+        speeds = [e[1] for e in world.events if e[0] == "forward"]
+        self.assertNotIn(0.45, speeds)
+        self.assertNotIn("RAMP_ACCEPTED", [e["event"] for e in world.bus.latest()["events"]])
+
+    def test_panel_request_when_not_offered_is_refused(self):
+        world, runner = self._runner(lambda t: 150.0)
+        start_at(world, 0.1)
+        refused = []
+        world.script.append((2.0, lambda: refused.append(world.bus.post_ramp())))
+        world.exit_at = 3.0
+        runner.run()
+        self.assertEqual(refused[0].reason, "RAMP_NOT_AVAILABLE")
+
+    def test_stop_during_climb_wins(self):
+        world, runner = self._runner(lambda t: 150.0 if t < 1.0 else 18.0)
+        start_at(world, 0.1)
+        world.script.append((2.0, lambda: world.bus.post_ramp()))
+        world.script.append((2.3, lambda: world.bus.submit_stop("parada-1")))
+        world.exit_at = 4.0
+        runner.run()
+        after = [e for e in world.events if e[0] == "forward" and e[1] == 0.45]
+        self.assertTrue(after)
+        self.assertEqual(world.events[-1][0] in ("stop", "center"), True)
+        self.assertTrue(str(world.bus.latest()["stop_source"]).startswith("PANEL"))
+
+    def test_without_ramp_mode_nothing_is_offered(self):
+        world = World(lambda t: 150.0 if t < 1.0 else 20.0)
+        runner = build(world, drive_s=3.0)
+        start_at(world, 0.1)
+        world.exit_at = 3.0
+        runner.run()
+        snap = world.bus.latest()
+        self.assertFalse(snap["ramp_offered"])
+        self.assertFalse(snap["ramp_enabled"])
+
+    def test_station_by_obstacle_needs_time_to_confirm(self):
+        from robotica.ramp import RampConfig
+
+        with self.assertRaises(ValueError):
+            MissionConfig(drive_s=5, station_by_obstacle_s=3, ramp=RampConfig())
+        MissionConfig(drive_s=5, station_by_obstacle_s=10, ramp=RampConfig())
+        with self.assertRaises(ValueError):
+            MissionConfig(drive_s=5, ramp={"speed": 0.4})
+
+
 if __name__ == "__main__":
     unittest.main()
