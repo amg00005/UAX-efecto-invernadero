@@ -37,6 +37,7 @@ DISTANCE_UNIT = "cm"
 DEFAULT_MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_FIELD_CHARS = 600
 MAX_LABEL_CHARS = 32
+MAX_PHOTO_NAME_CHARS = 120
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,10 @@ class ExternalReportRequest:
     distance_observed_at: datetime
     created_at: datetime
     local_category: str | None = None
+    # Posición de la foto en la inspección (None si no se indicó) y solo el nombre del
+    # archivo, nunca la ruta completa: van al registro de la API.
+    photo_index: int | None = None
+    photo_name: str | None = None
 
     def log_record(self) -> dict[str, object]:
         """Datos para registrar la solicitud sin la imagen: solo su huella SHA-256."""
@@ -208,6 +213,7 @@ def build_report_request(
     max_distance_age: timedelta,
     max_image_bytes: int = DEFAULT_MAX_IMAGE_BYTES,
     local_category: str | None = None,
+    photo_index: int | None = None,
 ) -> RequestBuildResult:
     """Prepara la consulta externa o explica por qué no debe enviarse.
 
@@ -215,7 +221,9 @@ def build_report_request(
     centímetros, no válida o caducada, o un estado local incompleto devuelven
     ``ok=False`` y no producen solicitud. ``local_category`` es la clase
     ganadora del modelo local (una de ``WASTE_CLASSES``) o None; con decisión
-    OK solo puede ser None o ``sin_residuo``. Una configuración inválida (hora sin
+    OK solo puede ser None o ``sin_residuo``. ``photo_index`` (posición de la foto
+    en la inspección) y el nombre del archivo solo se anotan para el registro; no
+    van al prompt. Una configuración inválida (hora sin
     zona horaria, antigüedad máxima no positiva o tamaño máximo no positivo)
     lanza ValueError.
     """
@@ -271,8 +279,19 @@ def build_report_request(
         distance_observed_at=distance.observed_at,
         created_at=now,
         local_category=local_category,
+        photo_index=photo_index if isinstance(photo_index, int) and not isinstance(photo_index, bool) else None,
+        photo_name=photo_basename(image_path),
     )
     return RequestBuildResult(ok=True, reason="ok", request=request)
+
+
+def photo_basename(path: object) -> str | None:
+    """Solo el nombre del archivo (sin carpetas, con / o \\), imprimible y acotado."""
+    if path is None:
+        return None
+    name = str(path).replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(ch for ch in name if ch.isprintable())[:MAX_PHOTO_NAME_CHARS]
+    return name or None
 
 
 def _strip_code_fence(text: str) -> str:

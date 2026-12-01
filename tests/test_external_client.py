@@ -57,6 +57,11 @@ class Handler(BaseHTTPRequestHandler):
             payload, status = {"choices": [{"finish_reason": "length", "message": {"content": '{"observacion": "Una bo'}}]}, 200
         elif mode == "anthropic":
             payload, status = {"content": [{"type": "text", "text": json.dumps(REPORT)}]}, 200
+        elif mode == "echo_key":
+            echoed = {**REPORT, "observacion": f"Una botella; la clave es {SECRET}"}
+            payload, status = {"choices": [{"message": {"content": json.dumps(echoed)}}]}, 200
+        elif mode == "long":
+            payload, status = {"choices": [{"message": {"content": "x" * 10000 + SECRET}}]}, 200
         else:
             payload, status = {"choices": [{"message": {"content": json.dumps(REPORT)}}]}, 200
         data = json.dumps(payload).encode()
@@ -118,7 +123,7 @@ class ClientTests(unittest.TestCase):
         result = send_report(self.request, self.config())
         self.assertEqual((result.state, result.reason), ("AVAILABLE", "OK"))
         self.assertEqual(result.report.riesgo, "medio")
-        self.assertGreater(result.latency_ms, 0)
+        self.assertGreaterEqual(result.latency_ms, 0)  # en Windows time.monotonic avanza a saltos de ~16 ms
         seen = Handler.seen[0]
         self.assertEqual(seen["path"], "/v1/chat/completions")
         self.assertEqual(seen["headers"]["Authorization"], f"Bearer {SECRET}")
@@ -227,6 +232,73 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(entry["state"], "AVAILABLE")
         self.assertEqual(entry["image_sha256"], self.request.image_sha256)
         self.assertEqual(entry["provider"], "openai")
+
+    def test_response_text_kept_in_result_and_log(self):
+        Handler.mode = "openai"
+        result = send_report(self.request, self.config())
+        self.assertEqual(json.loads(result.response_text), REPORT)
+        path = Path(self._dir.name) / "log.jsonl"
+        sent_at = NOW - timedelta(seconds=1)
+        ApiReportLog(path).record(self.request, result, now=NOW, provider="openai", model="modelo-x",
+                                  mission_id="20261201-201500", round_number=2, photo_index=1,
+                                  photo_name=str(self.photo), attempt=3, sent_at=sent_at)
+        entry = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(json.loads(entry["response_text"]), REPORT)
+        self.assertEqual((entry["mission_id"], entry["round"], entry["photo_index"], entry["attempt"]),
+                         ("20261201-201500", 2, 1, 3))
+        self.assertEqual(entry["photo_name"], "foto.jpg")  # solo el nombre, nunca la ruta
+        self.assertEqual(entry["sent_at"], sent_at.isoformat())
+        self.assertNotIn(self._dir.name, json.dumps(entry))
+
+    def test_photo_name_and_index_come_from_request(self):
+        distance = SensorObservation(ULTRASONIC_FRONT, 37.5, "cm", NOW, ObservationQuality.VALID)
+        built = build_report_request(
+            self.photo, distance=distance, mission_state="INSPECCION", local_decision="OK",
+            local_confidence=0.9, station_id="BAHIA-1", now=NOW, max_distance_age=timedelta(seconds=5),
+            photo_index=2)
+        self.assertEqual((built.request.photo_index, built.request.photo_name), (2, "foto.jpg"))
+        self.assertNotIn("foto.jpg", built.request.prompt)
+        result = external_client.ApiCallResult("UNAVAILABLE", "TIMEOUT", 10.0)
+        path = Path(self._dir.name) / "log.jsonl"
+        ApiReportLog(path).record(built.request, result, now=NOW)
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((entry["photo_index"], entry["photo_name"], entry["response_text"]),
+                         (2, "foto.jpg", None))
+        self.assertEqual((entry["mission_id"], entry["round"], entry["attempt"], entry["sent_at"]),
+                         (None, None, None, None))
+
+    def test_photo_basename_strips_any_folder(self):
+        from robotica.external_report import photo_basename
+        for raw in ("/home/pi/capturas/mision/a.jpg", "C:\\Users\\x\\capturas\\a.jpg", "a.jpg"):
+            self.assertEqual(photo_basename(raw), "a.jpg")
+        self.assertIsNone(photo_basename(None))
+
+    def test_key_absent_everywhere_in_log_even_if_echoed(self):
+        path = Path(self._dir.name) / "log.jsonl"
+        for mode in ("echo_key", "http500", "long", "invalid"):
+            with self.subTest(mode=mode):
+                Handler.mode = mode
+                result = send_report(self.request, self.config())
+                self.assertNotIn(SECRET, result.response_text or "")
+                ApiReportLog(path).record(self.request, result, now=NOW, provider="openai", model="m",
+                                          mission_id="m1", round_number=1, photo_index=0, attempt=1,
+                                          sent_at=NOW)
+        text = path.read_text(encoding="utf-8")
+        self.assertNotIn(SECRET, text)
+        self.assertNotIn(self.request.image_base64, text)
+        entries = [json.loads(line) for line in text.splitlines()]
+        echoed, http500, long, _ = entries
+        self.assertEqual(echoed["state"], "AVAILABLE")
+        self.assertIn("***", echoed["report"]["observacion"])
+        self.assertIn("***", echoed["response_text"])
+        self.assertEqual(http500["reason"], "HTTP_500")
+        self.assertIn("fallo interno", http500["response_text"])
+        self.assertEqual(len(long["response_text"]), external_client.MAX_RESPONSE_TEXT_CHARS)
+
+    def test_no_response_text_on_timeout(self):
+        Handler.mode = "slow"
+        result = send_report(self.request, self.config(timeout_s=0.1))
+        self.assertIsNone(result.response_text)
 
     def test_repr_hides_key(self):
         self.assertNotIn(SECRET, repr(self.config()))

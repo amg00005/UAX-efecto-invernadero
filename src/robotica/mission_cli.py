@@ -1171,6 +1171,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _panel_port_error(args.panel_puerto, error)
     recorder = TelemetryRecorder(args.telemetria_dir, bus.latest,
                                  secrets=_telemetry_secrets(), log=_log)
+    # Mismo stamp que los archivos de telemetría: une informes_api.jsonl con mision_<stamp>_rN.jsonl.
+    mission_id = recorder.stamp
+    _log(f"misión {mission_id}")
     patrol = _patrol_config(args)
     if patrol is not None:
         _log(f"PATRULLA de {patrol.bays} bahías: --exigir-estacion implícito; --duracion-s ({args.duracion_s:g} s) "
@@ -1189,7 +1192,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
         on_round_end=lambda number, result, snap: _print_round(number, args.rondas, result, snap),
-        recorder=recorder,
+        recorder=recorder, mission_id=mission_id,
     )
     if floor.watch is not None:
         floor.probe.bind(runner.current_speed)
