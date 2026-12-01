@@ -30,7 +30,7 @@ import warnings
 import time
 from typing import Any, Sequence
 
-from robotica.autonomy import AutonomyConfig, DriveMode, MAX_SPEED, MIN_SPEED
+from robotica.autonomy import DEFAULT_SPEED, AutonomyConfig, DriveMode, MAX_SPEED, MIN_SPEED
 from robotica.control_bus import ControlBus
 from robotica.mission_runner import MissionConfig, MissionHooks, MissionRunner
 from robotica.stop_arbiter import StopArbiter, StopSource
@@ -91,8 +91,11 @@ def _parser() -> argparse.ArgumentParser:
                    help="rondas en el mismo proceso; cada una exige un INICIO nuevo del panel y solo se encadenan "
                         "tras una parada limpia (una parada enclavada termina todo). Desde la ronda 2 hay que "
                         "recolocar el robot y pulsar R en esta terminal antes del INICIO (exige teclado activo)")
-    p.add_argument("--velocidad", type=float, choices=(0.20, 0.25, 0.30), default=MAX_SPEED)
-    p.add_argument("--umbral-parada-cm", type=_bounded(10, 100), default=25.0)
+    p.add_argument("--velocidad", type=_bounded(MIN_SPEED, MAX_SPEED), default=DEFAULT_SPEED,
+                   help=f"fracción de potencia ({MIN_SPEED:g}-{MAX_SPEED:g}; por defecto {DEFAULT_SPEED:g}). Por encima de "
+                        f"{DEFAULT_SPEED:g} el umbral de parada sube solo si no se indica (frena antes)")
+    p.add_argument("--umbral-parada-cm", type=_bounded(10, 100), default=None,
+                   help="distancia de parada (cm); por defecto 25 a 0,30 y más a mayor velocidad")
     p.add_argument("--umbral-esquiva-cm", type=_bounded(15, 150), default=45.0)
     p.add_argument("--umbral-libre-cm", type=_bounded(15, 300), default=60.0)
     p.add_argument("--lado-esquiva", choices=("izquierda", "derecha"), default="izquierda")
@@ -179,8 +182,8 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                    help="ganancia proporcional de la dirección (1-100; por defecto la de LineFollowConfig)")
     g.add_argument("--linea-kd", type=_bounded(0, 20), default=None, metavar="GRADOS_S",
                    help="ganancia derivativa de la dirección (0-20; por defecto la de LineFollowConfig)")
-    g.add_argument("--linea-velocidad", type=_bounded(MIN_SPEED, MAX_SPEED), default=None, metavar="FRACCION",
-                   help=f"velocidad de crucero en la línea ({MIN_SPEED:g}-{MAX_SPEED:g}); sustituye a --velocidad")
+    g.add_argument("--linea-velocidad", type=_bounded(MIN_SPEED, DEFAULT_SPEED), default=None, metavar="FRACCION",
+                   help=f"velocidad de crucero en la línea ({MIN_SPEED:g}-{DEFAULT_SPEED:g}); sustituye a --velocidad")
     g.add_argument("--recuperar-linea", action="store_true",
                    help="al perder la línea, avanzar despacio girando hacia el último lado en que se vio (solo con "
                         "ultrasonido válido y libre) antes de bloquear; nunca marcha atrás; desactivada por defecto; "
@@ -437,12 +440,30 @@ def _ramp_config(args: argparse.Namespace):
     return RampConfig(speed=args.rampa_potencia, max_s=args.rampa_max_s, stop_cm=args.rampa_parada_cm)
 
 
+BASE_STOP_CM = 25.0
+STOP_CM_PER_SPEED = 75.0  # +7,5 cm por cada 0,10 por encima de 0,30 (0,70 → 55 cm); sin medir aún
+
+
+def stop_distance_cm(speed: float, explicit: float | None) -> float:
+    """Umbral de parada: el indicado o, si no, 25 cm a 0,30 y más a mayor velocidad."""
+    if explicit is not None:
+        return float(explicit)
+    return round(BASE_STOP_CM + max(0.0, speed - DEFAULT_SPEED) * STOP_CM_PER_SPEED, 1)
+
+
 def _autonomy(args: argparse.Namespace) -> AutonomyConfig:
     line_speed = getattr(args, "linea_velocidad", None) if args.modo == "linea" else None
     cruise = line_speed if line_speed is not None else args.velocidad
+    stop_cm = stop_distance_cm(cruise, args.umbral_parada_cm)
+    # La vía libre debe quedar por encima del umbral de parada y del de esquiva.
+    # Solo se ajustan solos si el umbral de parada es automático; uno explícito incoherente se rechaza.
+    avoid_cm, clear_cm = args.umbral_esquiva_cm, args.umbral_libre_cm
+    if args.umbral_parada_cm is None:
+        avoid_cm = max(avoid_cm, stop_cm + 5.0)
+        clear_cm = max(clear_cm, avoid_cm + 15.0)
     return AutonomyConfig(
         mode={"sortear": DriveMode.SORTEAR, "linea": DriveMode.LINEA}.get(args.modo, DriveMode.ESPERAR),
-        stop_cm=args.umbral_parada_cm, avoid_cm=args.umbral_esquiva_cm, clear_cm=args.umbral_libre_cm,
+        stop_cm=stop_cm, avoid_cm=avoid_cm, clear_cm=clear_cm,
         cruise_speed=cruise, avoid_speed=args.velocidad,
         avoid_side="LEFT" if args.lado_esquiva == "izquierda" else "RIGHT",
         avoid_steer_deg=args.angulo_esquiva,
@@ -472,6 +493,8 @@ def _log(text: str) -> None:
 
 
 BATTERY_READ_TIMEOUT_S = 0.5
+BATTERY_MIN_PLAUSIBLE_V = 5.0  # batería 2S del PiCar-X: fuera de 5,0-9,0 V se descarta
+BATTERY_MAX_PLAUSIBLE_V = 9.0
 
 
 def _battery_reader(log=_log):
@@ -526,7 +549,11 @@ def _battery_reader(log=_log):
         if "error" in box:
             warn(f"batería: lectura fallida ({type(box['error']).__name__}); no se mostrará la tensión")
             return None
-        return box.get("value")
+        value = box.get("value")
+        if value is None or not BATTERY_MIN_PLAUSIBLE_V <= value <= BATTERY_MAX_PLAUSIBLE_V:
+            # NaN también cae aquí. 0,0 V = MCU de la HAT en reset: no es una lectura.
+            return None
+        return value
     return read
 
 

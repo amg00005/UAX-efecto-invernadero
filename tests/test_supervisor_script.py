@@ -130,7 +130,34 @@ class SupervisorScriptTests(unittest.TestCase):
         kill = "systemctl kill -s KILL uax-mision.service"
         self.assertIn(term, calls)
         self.assertLess(calls.index("pinctrl set 5 op dl"), calls.index(term))
+        self.assertLess(calls.index("pinctrl set 5 op dh"), calls.index(term))
         self.assertLess(calls.index(term), calls.index(kill))
+
+    def test_trip_pulses_reset_and_sets_direction_pins_input_pulldown(self):
+        self.run_script("--disparar", "X")
+        calls = self.calls_text().splitlines()
+        self.assertEqual(calls.count("pinctrl set 5 op dl"), 1)
+        self.assertLess(calls.index("pinctrl set 5 op dl"), calls.index("pinctrl set 5 op dh"))
+        self.assertIn("pinctrl set 23 ip pd", calls)
+        self.assertIn("pinctrl set 24 ip pd", calls)
+        self.assertLess(calls.index("pinctrl set 24 ip pd"), calls.index("pinctrl set 5 op dl"))
+
+    def test_trip_with_reset_hold_keeps_reset_low(self):
+        self.extra_env["RESET_HOLD"] = "1"
+        self.run_script("--disparar", "X")
+        calls = self.calls_text().splitlines()
+        self.assertIn("pinctrl set 5 op dl", calls)
+        self.assertNotIn("pinctrl set 5 op dh", calls)
+        self.assertIn("pinctrl set 23 ip pd", calls)
+
+    def test_motor_dir_pins_and_pulse_are_configurable(self):
+        self.extra_env.update({"MOTOR_DIR_PINS": "7 8", "RESET_PULSE_MS": "abc"})
+        result = self.run_script("--disparar", "X")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls_text().splitlines()
+        self.assertIn("pinctrl set 7 ip pd", calls)
+        self.assertNotIn("pinctrl set 23 ip pd", calls)
+        self.assertIn("pinctrl set 5 op dh", calls)
 
     def test_stop_request_trips_when_not_armed_and_is_removed(self):
         (self.ctl / "stop.request").write_text("ENCLAVE x;y\n")
@@ -234,12 +261,15 @@ class SupervisorScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertTrue((self.run_dir / "stop.latch").exists())
 
-    def test_mcu_hold_creates_boot_latch_and_holds_reset(self):
+    def test_mcu_hold_creates_boot_latch_and_pulses_reset(self):
         result = subprocess.run(["sh", str(HOLD)], env=self.hold_env(), capture_output=True,
                                 text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.run_dir / "stop.latch").read_text().startswith("BOOT"))
-        self.assertIn("pinctrl set 5 op dl", self.calls_text().splitlines())
+        calls = self.calls_text().splitlines()
+        self.assertLess(calls.index("pinctrl set 5 op dl"), calls.index("pinctrl set 5 op dh"))
+        self.assertIn("pinctrl set 23 ip pd", calls)
+        self.assertIn("pinctrl set 24 ip pd", calls)
         self.assertTrue((self.run_dir / "ctl").is_dir())
         self.assertEqual(stat.S_IMODE(self.run_dir.stat().st_mode), 0o755)
         self.assertEqual(sorted(p.name for p in self.run_dir.iterdir()), ["ctl", "stop.latch"])
@@ -251,6 +281,13 @@ class SupervisorScriptTests(unittest.TestCase):
                     "MKTEMP": str(self.tmp / "mktemp"), "FAKE_CALLS": str(self.calls)})
         env.update(extra)
         return env
+
+    def test_mcu_hold_with_reset_hold_keeps_reset_low(self):
+        subprocess.run(["sh", str(HOLD)], env=self.hold_env(RESET_HOLD="1"),
+                       capture_output=True, text=True, timeout=30)
+        calls = self.calls_text().splitlines()
+        self.assertIn("pinctrl set 5 op dl", calls)
+        self.assertNotIn("pinctrl set 5 op dh", calls)
 
     def test_mcu_hold_uses_mktemp(self):
         subprocess.run(["sh", str(HOLD)], env=self.hold_env(), capture_output=True,

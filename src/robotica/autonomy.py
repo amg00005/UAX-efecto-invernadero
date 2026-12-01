@@ -42,7 +42,10 @@ class MotionState(str, Enum):
 
 MAX_STEER_DEG = 25.0
 MIN_SPEED = 0.20
-MAX_SPEED = 0.30
+# Límite de la misión: 0,70 (se pidió más velocidad en moqueta el 30-11-2026; al 100 %
+# el robot se desviaba). Por defecto se sigue usando DEFAULT_SPEED.
+MAX_SPEED = 0.70
+DEFAULT_SPEED = 0.30
 
 
 @dataclass(frozen=True)

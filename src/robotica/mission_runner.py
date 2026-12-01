@@ -60,6 +60,12 @@ API_JOIN_MAX_S = 35.0
 API_JOIN_POLL_S = 0.2
 MAX_EVENTS = 12
 BATTERY_PERIOD_S = 2.0
+# Batería 2S del PiCar-X (30-nov-2026): con el MCU de la HAT en reset se leyó 0,0 V y
+# hubo lecturas sueltas de 6,8 V con ~7,4 V reales. Fuera de este rango la lectura se
+# descarta (None) y el aviso solo cambia tras BATTERY_CONFIRM_READINGS lecturas seguidas.
+BATTERY_MIN_PLAUSIBLE_V = 5.0
+BATTERY_MAX_PLAUSIBLE_V = 9.0
+BATTERY_CONFIRM_READINGS = 3
 RETRYABLE_REASONS = ("TIMEOUT", "NETWORK_ERROR")
 FINAL_CLEAN = "BAHIA_LIMPIA"
 FINAL_OPEN = "INCIDENCIA_ABIERTA"
@@ -244,6 +250,7 @@ class MissionRunner:
         self._battery_at: float | None = None
         self._battery_v: float | None = None
         self._battery_low = False
+        self._battery_streak = 0  # lecturas seguidas que contradicen el estado actual de battery_low
         self._sensor_warning: str | None = None
         self._sensor_warned_at: float | None = None
         self._light_warning: str | None = None
@@ -1006,11 +1013,23 @@ class MissionRunner:
             self._hooks.log(f"lectura de batería fallida: {type(error).__name__}")
             raw = None
         volts = round(float(raw), 2) if _finite(raw) else None
-        low = volts is not None and volts < self._config.battery_low_v
+        if volts is not None and not BATTERY_MIN_PLAUSIBLE_V <= volts <= BATTERY_MAX_PLAUSIBLE_V:
+            volts = None  # lectura implausible (MCU en reset, ruido): no cuenta
+        newly_low = False
         with self._battery_lock:
-            was_low = self._battery_low
-            self._battery_v, self._battery_low = volts, low
-        if low and not was_low:
+            self._battery_v = volts
+            if volts is None:
+                self._battery_streak = 0
+            else:
+                below = volts < self._config.battery_low_v
+                if below == self._battery_low:
+                    self._battery_streak = 0
+                else:
+                    self._battery_streak += 1
+                    if self._battery_streak >= BATTERY_CONFIRM_READINGS:
+                        self._battery_low, self._battery_streak = below, 0
+                        newly_low = below
+        if newly_low:
             self._hooks.log(f"BATTERY_LOW:{volts}")
             self._record(f"BATTERY_LOW:{volts}")
 

@@ -21,7 +21,9 @@ import json
 import logging
 import os
 import secrets
+import socket
 import stat
+import sys
 from pathlib import Path
 import threading
 import time
@@ -49,6 +51,10 @@ CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline
        "connect-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
 
+# El móvil corta conexiones al cambiar de app o activar el modo avión.
+_CLIENT_DISCONNECT_ERRORS = (ConnectionError, TimeoutError, socket.timeout)
+
+
 class _BoundedThreadingServer(ThreadingHTTPServer):
     """Limita las conexiones simultáneas: muchas conexiones lentas no agotan hilos ni fds."""
 
@@ -73,6 +79,20 @@ class _BoundedThreadingServer(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._slots.release()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Sin trazas por desconexiones del móvil; una línea de aviso para el resto.
+
+        El ``handle_error`` de socketserver imprime la traza completa en stderr. Aquí
+        no se registra la línea de petición (podría llevar ?clave=<token>).
+        """
+        error = sys.exc_info()[1]
+        host = client_address[0] if client_address else "?"
+        if isinstance(error, _CLIENT_DISCONNECT_ERRORS):
+            LOGGER.debug("Panel web: el cliente %s cerró la conexión (%s)", host, type(error).__name__)
+            return
+        name = type(error).__name__ if error is not None else "?"
+        LOGGER.warning("Panel web: error %s al atender a %s", name, host)
 
 
 def _utc_now() -> datetime:
@@ -189,6 +209,12 @@ class WebPanelServer:
         return reply
 
     def handle_start(self, body: Any) -> BusReply:
+        # Un INICIO autenticado demuestra que el mismo panel sigue alcanzando al
+        # robot. Registrar ese latido antes de encolar la intención evita que el
+        # bucle de misión consuma INICIO entre el clic y el primer latido periódico
+        # del navegador. Si la pestaña deja de latir después, el límite normal de
+        # enlace sigue aplicando la parada.
+        self.handle_heartbeat()
         intent_id = body.get("id") if isinstance(body, dict) else None
         return self._bus.submit_start(intent_id)
 

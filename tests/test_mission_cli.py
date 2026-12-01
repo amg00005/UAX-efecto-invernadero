@@ -73,7 +73,7 @@ class MissionCliValidationTests(unittest.TestCase):
         self.assertEqual((code, json.loads(out)["reason"]), (2, "INCOHERENT_THRESHOLDS"))
 
     def test_out_of_range_values_rejected_by_parser(self):
-        for extra in (["--velocidad", "0.5"], ["--duracion-s", "120"], ["--angulo-esquiva", "40"],
+        for extra in (["--velocidad", "0.8"], ["--duracion-s", "120"], ["--angulo-esquiva", "40"],
                       ["--ultrasonido", "D9:D3"]):
             with self.subTest(extra=extra), self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
                 with patch("sys.stderr", io.StringIO()):
@@ -382,6 +382,17 @@ class TelemetryBatteryApiOptionsTests(unittest.TestCase):
         only_package.get_battery_voltage = lambda: 6.5
         with patch.dict("sys.modules", {"robot_hat": only_package, "robot_hat.utils": None}):
             self.assertEqual(mission_cli._battery_reader(lambda m: None)(), 6.5)
+
+    def test_battery_reader_discards_implausible_voltages(self):
+        import types
+
+        for raw, expected in ((0.0, None), (4.99, None), (9.01, None), (float("nan"), None),
+                              (5.0, 5.0), (7.4, 7.4), (9.0, 9.0)):
+            utils = types.ModuleType("robot_hat.utils")
+            utils.get_battery_voltage = lambda raw=raw: raw
+            with patch.dict("sys.modules", {"robot_hat": None, "robot_hat.utils": utils}):
+                with self.subTest(raw=raw):
+                    self.assertEqual(mission_cli._battery_reader(lambda m: None)(), expected)
 
     def test_battery_reader_hung_read_times_out_and_disables(self):
         import threading
@@ -833,6 +844,28 @@ class DurationLimitTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             with patch("sys.stderr"):
                 parser.parse_args(["--simulado", "--duracion-s", "61"])
+
+
+
+class SpeedAndStopDistanceTests(unittest.TestCase):
+    def test_default_speed_and_stop_distance_unchanged(self):
+        args = mission_cli._parser().parse_args(["--simulado"])
+        config = mission_cli._autonomy(args)
+        self.assertEqual((config.cruise_speed, config.stop_cm), (0.30, 25.0))
+
+    def test_faster_speed_stops_earlier_and_keeps_order(self):
+        args = mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.7"])
+        config = mission_cli._autonomy(args)
+        self.assertEqual(config.cruise_speed, 0.7)
+        self.assertEqual(config.stop_cm, 55.0)
+        self.assertLess(config.stop_cm, config.avoid_cm)
+        self.assertLess(config.avoid_cm, config.clear_cm)
+
+    def test_explicit_stop_distance_wins_and_speed_is_capped(self):
+        args = mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.6", "--umbral-parada-cm", "40"])
+        self.assertEqual(mission_cli._autonomy(args).stop_cm, 40.0)
+        with self.assertRaises(SystemExit), patch("sys.stderr"):
+            mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.8"])
 
 
 if __name__ == "__main__":

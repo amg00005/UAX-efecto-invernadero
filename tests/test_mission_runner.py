@@ -1148,9 +1148,40 @@ class BatteryTests(unittest.TestCase):
         world.exit_at = 3.0
         self.assertEqual(runner.run(), "ROUTE_COMPLETED")
         snap = world.bus.latest()
+        self.assertEqual(snap["battery_v"], 6.6)
+        self.assertIn(("forward", 0.30), world.events)
+        for _ in range(3):
+            runner._battery_at = None
+            runner._sample_battery()
+        snap = runner.snapshot()
         self.assertEqual((snap["battery_v"], snap["battery_low"]), (6.6, True))
         self.assertIn("BATTERY_LOW:6.6", _events(snap))
-        self.assertIn(("forward", 0.30), world.events)
+
+    def _sampler(self, readings):
+        runner = build(World(), drive_s=1.0, battery_low_v=7.0)
+        it = iter(readings)
+        runner._hooks.read_battery = lambda: next(it)
+        def step():
+            runner._battery_at = None
+            runner._sample_battery()
+            return runner.snapshot()["battery_low"]
+        return runner, step
+
+    def test_battery_low_needs_three_consecutive_readings(self):
+        runner, step = self._sampler([6.8, 6.8, 7.4, 6.8, 6.8, 6.8])
+        self.assertEqual([step() for _ in range(6)], [False] * 5 + [True])
+
+    def test_battery_low_clears_after_three_good_readings(self):
+        runner, step = self._sampler([6.5] * 3 + [7.5, 7.5, 6.5, 7.5, 7.5, 7.5])
+        self.assertEqual([step() for _ in range(9)],
+                         [False, False, True, True, True, True, True, True, False])
+
+    def test_implausible_readings_are_discarded_without_warning(self):
+        runner, step = self._sampler([0.0, 0.0, 0.0, 4.9, 9.1, float("nan")])
+        self.assertEqual([step() for _ in range(6)], [False] * 6)
+        snap = runner.snapshot()
+        self.assertIsNone(snap["battery_v"])
+        self.assertFalse(any("BATTERY_LOW" in e for e in _events(snap)))
 
     def test_sampling_is_at_most_every_two_seconds(self):
         world, calls = World(), []

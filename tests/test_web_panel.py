@@ -106,10 +106,13 @@ class WebPanelTests(unittest.TestCase):
         self.assertTrue(self.arbiter())
 
     def test_start_queues_in_bus(self) -> None:
+        self.assertIsNone(self.bus.heartbeat_age())
         status, body = self.request("POST", "/api/inicio", body={"id": "abc-123"})
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(body)["accepted"])
         self.assertEqual([r.intent_id for r in self.bus.take_start_requests()], ["abc-123"])
+        self.assertIsNotNone(self.bus.heartbeat_age())
+        self.assertEqual(self.beats, 1)
 
     def test_start_requires_token_and_valid_json(self) -> None:
         self.assertEqual(self.request("POST", "/api/inicio", body={"id": "a"}, token="mal")[0], 403)
@@ -163,6 +166,54 @@ class WebPanelTests(unittest.TestCase):
             while not self.arbiter() and time.monotonic() < deadline:
                 time.sleep(0.01)
             self.assertTrue(self.arbiter(), "la parada debe aplicarse sin esperar al cuerpo")
+
+    def _handle_error_with(self, error: BaseException):
+        import contextlib
+        import io
+
+        buffer = io.StringIO()
+        with contextlib.redirect_stderr(buffer), self.assertLogs("robotica.web_panel", level="DEBUG") as logs:
+            try:
+                raise error
+            except BaseException:  # noqa: BLE001 - reproduce el contexto de socketserver
+                self.server._httpd.handle_error(None, ("10.0.0.7", 5555))
+        return buffer.getvalue(), logs.records
+
+    def test_client_disconnect_errors_print_no_traceback(self) -> None:
+        import socket
+
+        for error in (ConnectionResetError(), BrokenPipeError(), ConnectionAbortedError(), socket.timeout()):
+            with self.subTest(error=type(error).__name__):
+                stderr, records = self._handle_error_with(error)
+                self.assertEqual(stderr, "")
+                self.assertTrue(all(r.levelname == "DEBUG" for r in records))
+
+    def test_other_errors_log_one_warning_without_request_line_or_traceback(self) -> None:
+        stderr, records = self._handle_error_with(ValueError("GET /api/estado?clave=SECRETO"))
+        self.assertEqual(stderr, "")
+        warnings = [r for r in records if r.levelname == "WARNING"]
+        self.assertEqual(len(warnings), 1)
+        self.assertNotIn("SECRETO", warnings[0].getMessage())
+        self.assertIn("ValueError", warnings[0].getMessage())
+
+    def test_client_that_resets_connection_leaves_stderr_clean(self) -> None:
+        import contextlib
+        import io
+        import socket
+        import struct
+        import time
+
+        host, port = self.server.address
+        buffer = io.StringIO()
+        with contextlib.redirect_stderr(buffer):
+            for _ in range(3):
+                sock = socket.create_connection((host, port), timeout=5)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                sock.sendall(b"GET /api/estado HTTP/1.1\r\nHost: x\r\n")
+                sock.close()  # RST en mitad de la petición
+            time.sleep(0.3)
+        self.assertNotIn("Traceback", buffer.getvalue())
+        self.assertEqual(self.request("GET", "/api/estado")[0], 200)
 
     def test_security_headers_on_page(self) -> None:
         req = urllib.request.Request(self.base + "/")
