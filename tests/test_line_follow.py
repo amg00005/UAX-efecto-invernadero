@@ -331,5 +331,74 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual(command.speed_factor, 0.0)
 
 
+class LeaveStationGateTests(unittest.TestCase):
+    def _gated(self, min_gap_s=1.0, clear_s=0.3, **config):
+        p = LineFollowPolicy(make_calibration(), LineFollowConfig(station_confirm_s=0.3, **config))
+        p.leave_station(min_gap_s, clear_s)
+        return p
+
+    def test_closed_gate_does_not_declare_station_with_three_marks(self):
+        p = self._gated()
+        for i in range(20):
+            cmd = p.step(*mark_readings(), i * 0.05)
+            self.assertEqual(cmd.state, LineState.FOLLOWING)
+            self.assertAlmostEqual(cmd.steer_deg, 0.0)
+
+    def test_gate_opens_after_clear_and_min_gap(self):
+        p = self._gated(min_gap_s=1.0, clear_s=0.3)
+        p.step(*mark_readings(), 0.0)
+        for t in (0.1, 0.2, 0.3, 0.4, 0.5):
+            p.step(*readings(0, 1, 0), t)
+        self.assertTrue(p.station_gate_closed)  # clear_s cumplido pero no min_gap_s
+        p.step(*readings(0, 1, 0), 1.1)
+        self.assertFalse(p.station_gate_closed)
+        p.step(*mark_readings(), 1.2)
+        self.assertEqual(p.step(*mark_readings(), 1.55).state, LineState.STATION)
+
+    def test_gate_stays_closed_until_clear_s_elapsed(self):
+        p = self._gated(min_gap_s=0.5, clear_s=0.3)
+        p.step(*mark_readings(), 0.0)
+        p.step(*readings(0, 1, 0), 0.6)
+        self.assertTrue(p.station_gate_closed)
+        p.step(*readings(0, 1, 0), 0.95)
+        self.assertFalse(p.station_gate_closed)
+
+    def test_reset_does_not_reopen_gate(self):
+        p = self._gated()
+        p.step(*mark_readings(), 0.0)
+        p.reset()
+        self.assertTrue(p.station_gate_closed)
+        for i in range(20):
+            self.assertEqual(p.step(*mark_readings(), 0.1 + i * 0.05).state, LineState.FOLLOWING)
+
+    def test_soft_reset_does_not_reopen_gate(self):
+        p = self._gated()
+        p.step(*mark_readings(), 0.0)
+        p.step(float("nan"), 1, 1, 0.1)  # lectura inválida -> _soft_reset
+        self.assertTrue(p.station_gate_closed)
+
+    def test_flickering_mark_does_not_open_gate(self):
+        p = self._gated(min_gap_s=0.1, clear_s=0.3)
+        t = 0.0
+        for _ in range(30):
+            p.step(*readings(0, 1, 0), t)
+            p.step(*mark_readings(), t + 0.1)
+            t += 0.2
+        self.assertTrue(p.station_gate_closed)
+
+    def test_without_leave_station_behaviour_is_unchanged(self):
+        p = LineFollowPolicy(make_calibration(), LineFollowConfig(station_confirm_s=0.3))
+        self.assertFalse(p.station_gate_closed)
+        p.step(*mark_readings(), 0.0)
+        self.assertEqual(p.step(*mark_readings(), 0.31).state, LineState.STATION)
+
+    def test_invalid_arguments_are_rejected(self):
+        p = LineFollowPolicy(make_calibration(), LineFollowConfig())
+        for args in ((-1.0,), (float("nan"),), (1.0, 0.0), (1.0, -0.1), ("x",)):
+            with self.assertRaises(ValueError):
+                p.leave_station(*args)
+        self.assertFalse(p.station_gate_closed)
+
+
 if __name__ == "__main__":
     unittest.main()

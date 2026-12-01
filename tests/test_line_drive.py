@@ -356,5 +356,53 @@ class MissionCliLineTests(unittest.TestCase):
             self.assertEqual(json.loads(out)["reason"], "GRAYSCALE_CHANNELS_MISMATCH")
 
 
+class LeaveStationDriveTests(unittest.TestCase):
+    MARKS = mark_readings()
+
+    def test_gate_prevents_station_then_opens_for_next_bay(self):
+        policy = drive_policy()
+        t = started(policy)
+        policy.leave_station(0.5)
+        commands = run(policy, [(150, self.MARKS)] * 20, start=t)
+        self.assertTrue(all(c.state is MotionState.CRUISE for c in commands))
+        t = round(t + 1.0, 6)
+        t = run_until(policy, [(150, CENTERED)] * 20, t)
+        commands = run(policy, [(150, self.MARKS)] * 10, start=t)
+        self.assertEqual(commands[-1].state, MotionState.STATION)
+
+    def test_leave_station_is_noop_when_already_in_station(self):
+        policy = drive_policy()
+        t = started(policy)
+        commands = run(policy, [(150, self.MARKS)] * 10, start=t)
+        self.assertEqual(commands[-1].state, MotionState.STATION)
+        policy.leave_station(0.5)
+        self.assertEqual(policy.step(150, t + 1.0, CENTERED).state, MotionState.STATION)
+
+    def test_leave_station_is_noop_when_blocked(self):
+        policy = drive_policy()
+        t = started(policy)
+        commands = run(policy, [(150, (None, None, None))] * 40, start=t)
+        self.assertEqual(commands[-1].state, MotionState.BLOCKED)
+        policy.leave_station(0.5)
+        self.assertEqual(policy.step(150, t + 5.0, CENTERED).state, MotionState.BLOCKED)
+
+    def test_gate_persists_after_obstacle_wait(self):
+        policy = drive_policy()
+        t = started(policy)
+        policy.leave_station(5.0)
+        t = run_until(policy, [(150, self.MARKS)] * 4, t)
+        t = run_until(policy, [(10, self.MARKS)] * 6, t)  # obstáculo: se para y se reinicia la línea
+        commands = run(policy, [(150, self.MARKS)] * 20, start=t)
+        self.assertNotIn(MotionState.STATION, [c.state for c in commands])
+        self.assertTrue(any(c.state is MotionState.CRUISE for c in commands))
+
+    def test_delegates_to_inner_line_policy(self):
+        line = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK))
+        autonomy = AutonomyConfig(mode=DriveMode.LINEA, stop_cm=20, avoid_cm=40, clear_cm=60, clear_confirm_s=0.3)
+        policy = LineDrivePolicy(autonomy, line)
+        policy.leave_station(1.5, 0.4)
+        self.assertTrue(line.station_gate_closed)
+
+
 if __name__ == "__main__":
     unittest.main()

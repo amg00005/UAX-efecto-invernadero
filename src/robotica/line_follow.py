@@ -149,6 +149,12 @@ class LineFollowPolicy:
                              "usa CROSS u OFF si no hay marca")
         self._cal = calibration
         self._config = config
+        # Compuerta de estación (leave_station): sobrevive a reset() y _soft_reset().
+        self._gate_closed = False
+        self._gate_min_gap_s = 0.0
+        self._gate_clear_s = 0.0
+        self._gate_started_s: float | None = None
+        self._gate_clear_since_s: float | None = None
         self.reset()
 
     @property
@@ -167,6 +173,42 @@ class LineFollowPolicy:
         self._last_steer = 0.0
         self._lost_since_s: float | None = None
         self._station_since_s: float | None = None
+        self._gate_clear_since_s = None  # una lectura inválida rompe la continuidad
+
+    def leave_station(self, min_gap_s: float, clear_s: float = 0.3) -> None:
+        """Cierra la compuerta de estación para salir de la bahía actual.
+
+        Cerrada: no se evalúa la estación y los canales MARK cuentan como línea
+        centrada (recto). Se abre cuando al menos un canal no-MARK se ve ``clear_s``
+        seguidos Y han pasado ``min_gap_s`` desde el primer ``step`` tras cerrarla.
+        Sobrevive a ``reset()``; sin llamarla, el comportamiento no cambia.
+        """
+        if not _in_range(min_gap_s, 0.0, 60.0):
+            raise ValueError("min_gap_s debe estar en [0, 60]")
+        if not _in_range(clear_s, 0.0, 5.0, low_open=True):
+            raise ValueError("clear_s debe estar en (0, 5]")
+        self._gate_closed = True
+        self._gate_min_gap_s = float(min_gap_s)
+        self._gate_clear_s = float(clear_s)
+        self._gate_started_s = None
+        self._gate_clear_since_s = None
+
+    @property
+    def station_gate_closed(self) -> bool:
+        return self._gate_closed
+
+    def _update_gate(self, classes: tuple[str, ...], now_s: float) -> None:
+        if self._gate_started_s is None or now_s < self._gate_started_s:
+            self._gate_started_s = now_s
+        if all(k == SURFACE_MARK for k in classes):
+            self._gate_clear_since_s = None
+            return
+        if self._gate_clear_since_s is None or now_s < self._gate_clear_since_s:
+            self._gate_clear_since_s = now_s
+        if (now_s - self._gate_clear_since_s >= self._gate_clear_s
+                and now_s - self._gate_started_s >= self._gate_min_gap_s):
+            self._gate_closed = False
+            self._gate_started_s = self._gate_clear_since_s = None
 
     @property
     def state(self) -> LineState | None:
@@ -187,7 +229,13 @@ class LineFollowPolicy:
         classes = tuple(c.classify(float(v), self._uses_mark()) for c, v in zip(self._cal.channels, raw))
         positions = tuple(1.0 if k == SURFACE_MARK else c.position(float(v))
                           for c, v, k in zip(self._cal.channels, raw, classes))
-        station = self._check_station(classes, now_s)
+        if self._gate_closed:
+            self._update_gate(classes, now_s)
+        if self._gate_closed:
+            self._station_since_s = None
+            station = None
+        else:
+            station = self._check_station(classes, now_s)
         if station is not None:
             return station
         if all(k == SURFACE_FLOOR for k in classes):

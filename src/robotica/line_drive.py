@@ -85,6 +85,15 @@ class LineDrivePolicy:
         self._follow_since_s: float | None = None  # inicio del seguimiento continuo durante la recuperación
         self._last_side = 0  # +1 línea vista a la derecha, -1 a la izquierda, 0 desconocido
 
+    def leave_station(self, min_gap_s: float, clear_s: float = 0.3) -> None:
+        """Cierra la compuerta de estación de la línea para salir de la bahía.
+
+        No-op si ya está en STATION o BLOCKED enclavado (reanudar exige política nueva).
+        """
+        if self._blocked_reason is not None or self._station_reason is not None:
+            return
+        self._line.leave_station(min_gap_s, clear_s)
+
     def step(self, distance_cm: float | None, now_s: float, gray: GrayReadings | None = None) -> DriveCommand:
         if self._blocked_reason is not None:
             return DriveCommand(0.0, 0.0, MotionState.BLOCKED, self._blocked_reason)

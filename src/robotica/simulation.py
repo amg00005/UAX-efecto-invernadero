@@ -77,7 +77,11 @@ GRAY_MARK = (2400.0, 2500.0, 2400.0)
 CALIBRATION_STD = ADC_NOISE_STD
 CALIBRATION_SAMPLES = 20
 
-IA_MODES = ("ok", "incidencia", "alterna", "oscura")
+MAX_PATROL_BAYS = 9
+MIN_PATROL_SPACING_CM = 30.0
+PATROL_TAIL_AFTER_LAST_CM = 40.0
+
+IA_MODES =("ok", "incidencia", "alterna", "oscura")
 
 
 @dataclass(frozen=True)
@@ -133,6 +137,24 @@ class Track:
     tail_cm: float = 50.0
     band_depth_cm: float = 12.0
     band_half_width_cm: float = 15.0
+    # Patrulla multi-bahía: posición (cm, a lo largo de la recta final desde el fin del arco)
+    # del centro de cada marca. Vacío = una sola banda al final (comportamiento original).
+    mark_along_cm: tuple[float, ...] = ()
+    mark_half_depth_cm: float = 6.0
+
+    @classmethod
+    def patrol(cls, bays: int, *, with_exit: bool = False, spacing_cm: float = 80.0,
+               first_mark_cm: float = 40.0) -> Track:
+        """Pista con ``bays`` marcas (+1 si ``with_exit``) separadas por línea normal."""
+        if isinstance(bays, bool) or not isinstance(bays, int) or not 1 <= bays <= MAX_PATROL_BAYS:
+            raise ValueError(f"bays debe ser un entero entre 1 y {MAX_PATROL_BAYS}")
+        if not (math.isfinite(spacing_cm) and spacing_cm >= MIN_PATROL_SPACING_CM):
+            raise ValueError(f"spacing_cm debe ser >= {MIN_PATROL_SPACING_CM}")
+        if not (math.isfinite(first_mark_cm) and first_mark_cm >= 0):
+            raise ValueError("first_mark_cm debe ser >= 0")
+        count = bays + (1 if with_exit else 0)
+        marks = tuple(first_mark_cm + i * spacing_cm for i in range(count))
+        return cls(tail_cm=marks[-1] + PATROL_TAIL_AFTER_LAST_CM, mark_along_cm=marks)
 
     @property
     def _arc(self) -> float:
@@ -163,8 +185,11 @@ class Track:
         ux, uy = math.cos(self._arc), math.sin(self._arc)
         along = (x - end_x) * ux + (y - end_y) * uy
         across = (x - end_x) * uy - (y - end_y) * ux
-        return (self.tail_cm - self.band_depth_cm <= along <= self.tail_cm + self.band_depth_cm
-                and abs(across) <= self.band_half_width_cm)
+        if abs(across) > self.band_half_width_cm:
+            return False
+        if self.mark_along_cm:
+            return any(abs(along - mark) <= self.mark_half_depth_cm for mark in self.mark_along_cm)
+        return self.tail_cm - self.band_depth_cm <= along <= self.tail_cm + self.band_depth_cm
 
 
 def _segment_distance(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
