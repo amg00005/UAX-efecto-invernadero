@@ -151,7 +151,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--telemetria-dir", type=Path, default=Path("datos/telemetria"),
                    help="registro de telemetría por ronda (JSON Lines, >= 2 Hz; datos/ no se sube a Git)")
     p.add_argument("--informes-dir", type=Path, default=Path("datos/misiones"),
-                   help="carpeta donde al finalizar la misión se escriben <mission_id>/informe.html y resumen.json")
+                   help="carpeta donde se guardan y sirven <mission_id>/informe.html y resumen.json")
     p.add_argument("--bateria-baja-v", type=_bounded(3, 12), default=7.0, metavar="VOLTIOS",
                    help="por debajo de esta tensión el panel avisa de batería baja (solo avisa; no para)")
     p.add_argument("--run-dir", type=Path, help="directorio de latidos (por defecto UAX_RUN_DIR o /run/uax-robot)")
@@ -1202,7 +1202,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         panel = build_panel(bus, host=args.panel_host, port=args.panel_puerto,
                             token=os.environ[TOKEN_ENV].strip(), on_heartbeat=panel_beat,
                             latest_photo=_latest_photo_provider(args.fotos_dir),
-                            recent_incidents=_recent_incidents_provider(args.incidencias))
+                            recent_incidents=_recent_incidents_provider(args.incidencias),
+                            missions_dir=getattr(args, "informes_dir", Path("datos/misiones")))
     except OSError as error:
         return _panel_port_error(args.panel_puerto, error)
     recorder = TelemetryRecorder(args.telemetria_dir, bus.latest,

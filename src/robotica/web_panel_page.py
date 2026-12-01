@@ -13,7 +13,7 @@ PAGE_HTML = """<!DOCTYPE html>
 <title>Panel PiCar-X</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;padding:0 12px 130px;background:#f2f2f0;color:#1b1b1f;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:17px;line-height:1.35}
+body{margin:0;padding:0 12px 160px;background:#f2f2f0;color:#1b1b1f;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:17px;line-height:1.35}
 h1{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;color:#4a4a52;margin:12px 4px 8px}
 .rejilla{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
 .caja{border-radius:18px;padding:14px 16px;margin:10px 0;background:#fff;box-shadow:0 1px 2px rgba(20,20,30,.05),0 6px 18px rgba(20,20,30,.06);min-width:0}
@@ -36,7 +36,10 @@ h1{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12
 #fase_g{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:18px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;margin-top:10px;word-break:break-word;position:relative}
 #cab .valor{font-size:18px;font-weight:600;position:relative}
 #cab .peq{color:#14141a;position:relative;margin-top:4px}
-#parada_barra{position:fixed;left:0;right:0;bottom:0;z-index:50;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(to top,#f2f2f0 70%,rgba(242,242,240,0))}
+#parada_barra{position:fixed;left:0;right:0;bottom:0;z-index:50;padding:8px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(to top,#f2f2f0 78%,rgba(242,242,240,0))}
+#latido_fijo{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-weight:700;padding:5px 10px;margin-bottom:6px;border-radius:10px;text-align:center;background:#fff}
+#latido_fijo.ok{background:#e7f6ec;color:#0a6b2d;box-shadow:inset 0 0 0 2px #2e9b57}
+#latido_fijo.mal{background:#fff1ee;color:#b00020;box-shadow:inset 0 0 0 2px #d9352b}
 #parada{display:block;width:100%;min-height:96px;font-size:40px;font-weight:800;letter-spacing:.06em;background:#d00000;color:#fff;border:0;border-radius:20px;box-shadow:0 6px 20px rgba(208,0,0,.45)}
 #parada:active{background:#8a0000}
 #inicio{display:block;width:100%;min-height:56px;font-size:20px;font-weight:600;background:#1f7a46;color:#fff;border:0;border-radius:16px}
@@ -44,7 +47,8 @@ h1{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12
 #inicio_motivo{min-height:1.4em;font-size:14px;color:#7a4b00;margin:6px 4px}
 button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 #foto{display:block;max-width:100%;height:auto;border-radius:12px}
-#lista_inc,#lista_ev{margin:0;padding-left:20px}
+#lista_inc,#lista_ev,#lista_misiones{margin:0;padding-left:20px}
+.btn_informe{margin-left:8px;padding:4px 10px;font-size:13px;font-weight:600;background:#1b1b1f;color:#fff;border:0;border-radius:8px;cursor:pointer}
 #oculta{display:none;background:#8a4300;color:#fff;padding:14px;font-size:24px;font-weight:700;text-align:center;border-radius:18px;margin:10px 0}
 #revisada_caja{display:none;background:#b00020;color:#fff;border-radius:18px;padding:14px;margin:10px 0;font-size:22px;font-weight:700}
 #revisada_caja .peq{color:#fff}
@@ -83,13 +87,14 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div class="caja" id="c_vigilancia" hidden><h2>Vigilancia del suelo</h2><div class="valor" id="vig_res">-</div><div class="peq" id="vig_det"></div><div class="peq" id="vig_peligro"></div><div class="peq" id="vig_espera" hidden></div><div class="peq">Ojo: la cámara no protege ante bordes ni agua; solo los grises (precipicio) paran.</div><ol id="vig_lista"></ol></div>
 <div class="caja" id="c_odometria" hidden><h2>Odometr&iacute;a</h2><div class="valor" id="odo_dist">-</div><div class="peq" id="odo_pos"></div><div class="peq" id="odo_aviso">Posici&oacute;n ESTIMADA sin encoders: la deriva crece con el recorrido</div></div>
 <div class="caja" id="c_api"><h2>API externa</h2><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
-<div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="frec">Frecuencia: esperando datos...</div></div>
+<div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="frec">Actualizaci&oacute;n del estado: esperando datos...</div></div>
 <div class="caja"><h2>Historial de eventos</h2><ol id="lista_ev"></ol><div class="peq" id="ev_txt">Sin eventos</div></div>
 <div class="caja"><h2>&Uacute;ltima inspecci&oacute;n</h2><img id="foto" alt="Foto de la &uacute;ltima inspecci&oacute;n" hidden><div class="peq" id="foto_txt">Sin foto</div><div class="peq" id="foto_hora"></div></div>
 <div class="caja"><h2>Incidencias</h2><ol id="lista_inc"></ol><div class="peq" id="inc_txt">Sin incidencias</div></div>
+<div class="caja" id="c_misiones"><h2>Misiones anteriores</h2><ol id="lista_misiones"></ol><div class="peq" id="misiones_txt">Sin misiones anteriores</div></div>
 <button id="inicio" type="button" disabled>INICIO</button>
 <div id="inicio_motivo" aria-live="polite">Esperando enlace con el robot...</div>
-<div id="parada_barra"><button id="parada" type="button">PARADA</button></div>
+<div id="parada_barra"><div id="latido_fijo" class="mal" role="status">Latido m&oacute;vil: esperando latidos...</div><button id="parada" type="button">PARADA</button></div>
 <script>
 "use strict";
 var HEARTBEAT_MS = 250, POLL_MS = 500, LOST_MS = 1000, TIMEOUT_MS = 800, HIDDEN_NOTE_MS = 5000;
@@ -114,7 +119,7 @@ function call(method, path, body) {
 }
 
 var PHASE_CLASS = { "RAMPA": "f_aviso", "BAH\\u00cdA LIMPIA": "f_ok", "INCIDENCIA REVISADA": "f_ok", "INCIDENCIA ABIERTA": "f_mal", "PARADA": "f_mal", "ESPERANDO INICIO PARA SEGUIR": "f_aviso", "OBST\\u00c1CULO": "f_aviso", "ESPERA": "f_aviso" };
-var WINDOW_MS = 60000, arrivals = [];
+var WINDOW_MS = 60000, arrivals = [], BEAT_WINDOW_MS = 10000, beatArrivals = [], srvBeatAge = null, linkConn = false;
 
 function hhmmss(iso) {
   if (typeof iso !== "string" || iso === "") { return "-"; }
@@ -150,23 +155,33 @@ function renderDistance(s) {
 
 function renderApi(s) {
   var down = s.api_state === "UNAVAILABLE" || s.api_state === "API_NO_DISPONIBLE";
+  var partial = s.api_state === "PARTIAL";
+  var reps = Array.isArray(s.api_reports) ? s.api_reports : [], okCount = 0;
+  for (var i = 0; i < reps.length; i++) {
+    if (reps[i] && reps[i].state === "AVAILABLE") { okCount++; }
+  }
+  var countTxt = reps.length ? " (" + okCount + "/" + reps.length + " fotos)" : "";
   var r = (s.api_report && typeof s.api_report === "object") ? s.api_report : null, txt = "";
   var ms = (r && typeof r.latency_ms === "number") ? " | " + r.latency_ms.toFixed(0) + " ms" : "";
   var at = r && (r.at || r.observed_at || r.reported_at);
   var hora = at ? " | Hora: " + hhmmss(at) : "";
   if (s.api_state === "RETRYING") {
-    put("api", "API_NO_DISPONIBLE \\u00b7 reintentando (intento " + (s.api_attempts === undefined ? "-" : s.api_attempts) + ", pr\\u00f3ximo en " + (typeof s.api_next_retry_s === "number" ? s.api_next_retry_s.toFixed(1) : "-") + " s) \\u00b7 se conserva la decisi\\u00f3n local");
+    put("api", "API_NO_DISPONIBLE \\u00b7 reintentando (intento " + (s.api_attempts === undefined ? "-" : s.api_attempts) + ", pr\\u00f3ximo en " + (typeof s.api_next_retry_s === "number" ? s.api_next_retry_s.toFixed(1) : "-") + " s) \\u00b7 se conserva la decisi\\u00f3n local" + countTxt);
     put("api_det", "");
     mark("c_api", "aviso");
     return;
   }
-  put("api", down ? "API_NO_DISPONIBLE (" + ((r && r.reason) || "-") + ")" : s.api_state);
+  if (partial) {
+    put("api", "PARCIAL \\u00b7 algunas fotos pendientes o fallidas" + countTxt);
+  } else {
+    put("api", (down ? "API_NO_DISPONIBLE (" + ((r && r.reason) || "-") + ")" : (s.api_state || "-")) + countTxt);
+  }
   if (down) {
     txt = "Motivo: " + ((r && r.reason) || "-") + ms;
   } else if (r) {
     txt = "Riesgo: " + (r.riesgo || "-") + " | Observaci\\u00f3n: " + (r.observacion || "-") + " | Recomendaci\\u00f3n: " + (r.recomendacion || "-") + " | Motivo: " + (r.reason || "-") + ms;
   }
-  put("api_det", txt ? txt + hora : "");
+  put("api_det", txt ? txt + hora : (reps.length ? "Fotos con respuesta API: " + okCount + "/" + reps.length : ""));
   mark("c_api", down ? "mal" : (s.api_state === "AVAILABLE" ? "ok" : "aviso"));
 }
 
@@ -307,18 +322,43 @@ function renderBattery(s) {
 function renderFreq() {
   var now = Date.now(), el = $("frec");
   while (arrivals.length && now - arrivals[0] > WINDOW_MS) { arrivals.shift(); }
-  if (!arrivals.length) { el.textContent = "Frecuencia: esperando datos..."; el.className = "peq"; return; }
+  if (!arrivals.length) { el.textContent = "Actualizaci\\u00f3n del estado: esperando datos..."; el.className = "peq"; return; }
   var sum = 0, max = 0;
   for (var i = 1; i < arrivals.length; i++) { var d = arrivals[i] - arrivals[i - 1]; sum += d; if (d > max) { max = d; } }
   var age = now - arrivals[arrivals.length - 1];
   if (age > max) { max = age; }
   var mean = arrivals.length > 1 ? Math.round(sum / (arrivals.length - 1)) : 0;
-  el.textContent = "Actualizado hace " + age + " ms \\u00b7 intervalo medio " + mean + " ms \\u00b7 m\\u00e1ximo " + max + " ms (\\u00faltimos 60 s)";
+  el.textContent = "Actualizaci\\u00f3n del estado (sondeo): hace " + age + " ms \\u00b7 intervalo medio " + mean + " ms \\u00b7 m\\u00e1ximo " + max + " ms (\\u00faltimos 60 s)";
   el.className = "peq " + (max <= 1000 ? "ok" : "mal");
+}
+
+function renderBeatFreq() {
+  var now = Date.now(), el = $("latido_fijo");
+  while (beatArrivals.length && now - beatArrivals[0] > BEAT_WINDOW_MS) { beatArrivals.shift(); }
+  var srvTxt = (typeof srvBeatAge === "number") ? srvBeatAge.toFixed(2) + " s" : "-";
+  if (!beatArrivals.length) {
+    el.textContent = "Latido m\\u00f3vil: esperando latidos... \\u00b7 servidor " + srvTxt;
+    el.className = "mal";
+    return;
+  }
+  var maxGap = 0;
+  for (var i = 1; i < beatArrivals.length; i++) {
+    var d = beatArrivals[i] - beatArrivals[i - 1];
+    if (d > maxGap) { maxGap = d; }
+  }
+  var age = now - beatArrivals[beatArrivals.length - 1];
+  if (age > maxGap) { maxGap = age; }
+  var span = now - beatArrivals[0];
+  var hz = beatArrivals.length > 1 && span > 0 ? ((beatArrivals.length - 1) * 1000 / span).toFixed(1) : (age < LOST_MS ? (1000 / HEARTBEAT_MS).toFixed(1) : "0.0");
+  var ok = linkConn === true && maxGap < LOST_MS && typeof srvBeatAge === "number" && srvBeatAge <= 1.0;
+  el.textContent = "Latido m\\u00f3vil: " + hz + " Hz \\u00b7 m\\u00e1x " + maxGap + " ms \\u00b7 servidor " + srvTxt;
+  el.className = ok ? "ok" : "mal";
 }
 
 function render(s) {
   show("sim", s.simulated === true);
+  linkConn = s.link_connected === true;
+  srvBeatAge = (typeof s.panel_heartbeat_age_s === "number") ? s.panel_heartbeat_age_s : null;
   renderHeader(s); renderEvents(s); renderAck(s); renderRamp(s); renderStopInfo(s); renderBattery(s); renderPatrol(s); renderFloor(s); renderOdometry(s);
   put("fase", s.mission_phase);
   put("motivo", s.mission_reason);
@@ -334,7 +374,7 @@ function render(s) {
   put("dec_det", cat + "Confianza: " + conf + " | Latencia: " + lat + why + (decAt ? " | Hora: " + hhmmss(decAt) : ""));
   put("con", s.link_connected === false ? "Enlace del robot: DESCONECTADO" : (s.link_connected === true ? "Enlace del robot: CONECTADO" : "-"));
   put("evento", s.waiting_round_confirmation === true ? "Coloca el robot en la salida y pulsa R en la terminal" : (s.last_event ? "Evento: " + s.last_event : ""));
-  renderStop(s); renderDistance(s); renderApi(s);
+  renderStop(s); renderDistance(s); renderApi(s); renderBeatFreq();
 }
 
 var photoKey = null, photoUrl = null, photoBusy = false, photoRetryAt = 0, PHOTO_RETRY_MS = 10000, INC_MS = 5000, PHOTO_TIMEOUT_MS = 4000;
@@ -393,8 +433,74 @@ function pollIncidents() {
   }).catch(function () {});
 }
 
+function openReport(missionId) {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(missionId)) { return; }
+  put("msg", "Abriendo informe " + missionId + "...");
+  fetch("/api/misiones/" + encodeURIComponent(missionId) + "/informe", {
+    headers: { "X-Panel-Token": token },
+    cache: "no-store"
+  }).then(function (r) {
+    if (r.status !== 200) {
+      put("msg", "No se pudo abrir el informe (" + r.status + ").");
+      return;
+    }
+    return r.blob().then(function (b) {
+      var blob = new Blob([b], { type: "text/html;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var win = window.open(url, "_blank", "noopener");
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      put("msg", win ? "Informe " + missionId + " abierto." : "Permita ventanas emergentes para ver el informe.");
+    });
+  }).catch(function () {
+    put("msg", "No se pudo abrir el informe.");
+  });
+}
+
+function renderMissions(list) {
+  var ol = $("lista_misiones");
+  while (ol.firstChild) { ol.removeChild(ol.firstChild); }
+  for (var i = 0; i < list.length; i++) {
+    var m = list[i] || {}, li = document.createElement("li"), span = document.createElement("span");
+    var bays = Array.isArray(m.bays) ? m.bays : [], bayParts = [];
+    for (var j = 0; j < bays.length; j++) {
+      var b = bays[j] || {};
+      bayParts.push((b.station_id || "-") + ": " + (b.final_state || b.local_decision || "-"));
+    }
+    var rounds = (typeof m.rounds_completed === "number" ? m.rounds_completed : "-") + "/" + (typeof m.rounds_total === "number" ? m.rounds_total : "-");
+    var inc = typeof m.incidents_total === "number" ? m.incidents_total : "-";
+    var api = (typeof m.api_calls_ok === "number" ? m.api_calls_ok : 0) + "/" + (typeof m.api_calls_total === "number" ? m.api_calls_total : 0);
+    var sim = m.simulated === true ? " [SIM]" : "";
+    li.className = "peq";
+    span.textContent = (m.mission_id || "-") + sim + " | " + (m.outcome || "-") + " | rondas " + rounds + (bayParts.length ? " | " + bayParts.join(", ") : "") + " | inc " + inc + " | API " + api;
+    li.appendChild(span);
+    if (m.has_report_html === true && typeof m.mission_id === "string") {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn_informe";
+      btn.textContent = "Ver informe";
+      (function (id) {
+        btn.addEventListener("click", function () { openReport(id); });
+      })(m.mission_id);
+      li.appendChild(btn);
+    }
+    ol.appendChild(li);
+  }
+  put("misiones_txt", list.length ? "" : "Sin misiones anteriores");
+}
+
+function pollMissions() {
+  if (document.hidden) { return; }
+  fetch("/api/misiones", { headers: { "X-Panel-Token": token }, cache: "no-store" }).then(function (r) {
+    return r.json().then(function (j) {
+      if (r.status === 200 && j && Array.isArray(j.missions)) {
+        renderMissions(j.missions);
+      }
+    });
+  }).catch(function () {});
+}
+
 function resetView() {
-  render({}); renderIncidents([]); photoKey = null; showPhoto(null);
+  render({}); renderIncidents([]); photoKey = null; showPhoto(null); pollMissions();
 }
 
 function onInstance(id) {
@@ -437,7 +543,7 @@ function onVisibility() {
   note.style.display = "block";
   if (noteTimer) { clearTimeout(noteTimer); }
   noteTimer = setTimeout(function () { note.style.display = "none"; }, HIDDEN_NOTE_MS);
-  beat(); poll(); updateStart();
+  beat(); poll(); pollMissions(); updateStart();
 }
 
 function checkLink() {
@@ -447,6 +553,7 @@ function checkLink() {
   updateStart();
   put("ultimo", "\\u00daltimo dato: " + lastDataTime);
   renderFreq();
+  renderBeatFreq();
 }
 
 function poll() {
@@ -461,7 +568,7 @@ function poll() {
 }
 
 function beat() {
-  call("POST", "/api/latido", {}).then(function (r) { if (r.status === 200) { lastOk = Date.now(); if (r.data && r.data.accepted === true) { beatOkAt = lastOk; } } }, function () {});
+  call("POST", "/api/latido", {}).then(function (r) { if (r.status === 200) { lastOk = Date.now(); if (r.data && r.data.accepted === true) { beatOkAt = lastOk; beatArrivals.push(lastOk); renderBeatFreq(); } } }, function () {});
 }
 
 $("parada").addEventListener("click", function () {
@@ -502,7 +609,8 @@ setInterval(beat, HEARTBEAT_MS);
 setInterval(poll, POLL_MS);
 setInterval(checkLink, 250);
 setInterval(pollIncidents, INC_MS);
-beat(); poll(); pollIncidents();
+setInterval(pollMissions, INC_MS);
+beat(); poll(); pollIncidents(); pollMissions();
 </script>
 </body>
 </html>
