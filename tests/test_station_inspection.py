@@ -322,6 +322,56 @@ class StationInspectionTests(unittest.TestCase):
         called = []
         result = self.rig([], captures_fail={0, 1, 2}).run(prepare_report=lambda *a, **k: called.append(1))
         self.assertEqual(([], False, "NO_PHOTO"), (called, result.report_prepared, result.report_reason))
+        self.assertEqual((), result.report_requests)
+
+    # --- una solicitud por foto ---
+
+    def prepare(self):
+        return partial(build_report_request, mission_state="STATION_STOPPED",
+                       max_distance_age=timedelta(seconds=2))
+
+    def test_one_request_per_photo_with_its_own_decision(self):
+        result = self.rig([clean(0.95), waste("vidrio", 0.8), low(0.4)]).run(
+            prepare_report=self.prepare(), distance_obs=self.distance())
+        self.assertEqual("INCIDENCIA", result.decision)
+        requests = result.report_requests
+        self.assertEqual([0, 1, 2], [r.photo_index for r in requests])
+        self.assertEqual(["f0.jpg", "f1.jpg", "f2.jpg"], [r.photo_name for r in requests])
+        self.assertEqual(["sin_residuo", "vidrio", "plastico"], [r.local_category for r in requests])
+        self.assertIn("Decisión del modelo local: OK (confianza 0.95)", requests[0].prompt)
+        self.assertIn("Decisión del modelo local: INCIDENCIA (confianza 0.80)", requests[1].prompt)
+        self.assertIn("Decisión del modelo local: INCIDENCIA (confianza 0.40)", requests[2].prompt)
+        self.assertEqual([0, 1, 2], result.to_dict()["report_photo_indexes"])
+        # La solicitud agregada (representativa) se conserva igual que antes.
+        self.assertTrue(result.report_prepared)
+        self.assertEqual("vidrio", result.report_request.local_category)
+
+    def test_photos_without_file_are_skipped(self):
+        result = self.rig([waste(), waste(), waste()], captures_fail={1}).run(
+            prepare_report=self.prepare(), distance_obs=self.distance())
+        self.assertEqual([0, 2], [r.photo_index for r in result.report_requests])
+
+    def test_failed_classification_photo_is_sent_as_incidencia_without_category(self):
+        result = self.rig([clean(), RuntimeError("tflite"), clean()]).run(
+            prepare_report=self.prepare(), distance_obs=self.distance())
+        middle = result.report_requests[1]
+        self.assertEqual((1, None), (middle.photo_index, middle.local_category))
+        self.assertIn("Decisión del modelo local: INCIDENCIA (confianza 0.00)", middle.prompt)
+
+    def test_one_photo_failing_to_prepare_does_not_drop_the_others(self):
+        prepare = self.prepare()
+
+        def flaky(photo, **kwargs):
+            if kwargs.get("photo_index") == 1:
+                raise OSError("disco")
+            return prepare(photo, **kwargs)
+        result = self.rig([clean()] * 3).run(prepare_report=flaky, distance_obs=self.distance())
+        self.assertEqual([0, 2], [r.photo_index for r in result.report_requests])
+        self.assertEqual("OK", result.decision)
+
+    def test_no_requests_without_distance(self):
+        result = self.rig([waste()] * 3).run(prepare_report=self.prepare())
+        self.assertEqual((), result.report_requests)
 
 
 

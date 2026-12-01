@@ -118,6 +118,9 @@ class StationInspection:
     report_prepared: bool | None = None  # None: no se intentó preparar
     report_reason: str | None = None
     report_request: Any = field(default=None, repr=False, compare=False)  # no se serializa (lleva la imagen)
+    # Una solicitud por cada foto con archivo, con la decisión local de ESA foto y su
+    # photo_index; la misión las envía en serie (una llamada a la API por foto).
+    report_requests: tuple[Any, ...] = field(default=(), repr=False, compare=False)
 
     @property
     def photo_latencies_ms(self) -> tuple[float, ...]:
@@ -136,6 +139,7 @@ class StationInspection:
             "incident_error": self.incident_error, "report_prepared": self.report_prepared,
             "report_reason": self.report_reason,
             "report_image_sha256": getattr(request, "image_sha256", None),
+            "report_photo_indexes": [getattr(r, "photo_index", None) for r in self.report_requests],
         }
 
 
@@ -306,6 +310,37 @@ def _prepare_report(prepare_report: Callable[..., Any], inspection: StationInspe
             "report_request": getattr(outcome, "request", None) if ok else None}
 
 
+def _vote_decision(vote: PhotoVote) -> tuple[str, str | None, float]:
+    """Decisión local de UNA foto: OK solo si esa foto salió limpia; si no, INCIDENCIA."""
+    confidence = min(1.0, max(0.0, vote.confidence))
+    if vote.kind == KIND_CLEAN:
+        return DECISION_OK, vote.category, confidence
+    if vote.kind in (KIND_WASTE, KIND_UNCERTAIN):
+        return DECISION_INCIDENCIA, vote.category, confidence
+    return DECISION_INCIDENCIA, None, 0.0
+
+
+def _prepare_photo_reports(prepare_report: Callable[..., Any], inspection: StationInspection,
+                           distance_obs: Any, now: datetime) -> dict[str, Any]:
+    """Una solicitud por foto con archivo; una foto que no se pueda preparar se omite."""
+    requests: list[Any] = []
+    for vote in inspection.votes:
+        if vote.path is None:
+            continue
+        decision, category, confidence = _vote_decision(vote)
+        try:
+            outcome = prepare_report(
+                vote.path, distance=distance_obs, local_decision=decision, local_confidence=confidence,
+                local_category=category, station_id=inspection.station_id, now=now, photo_index=vote.index,
+            )
+        except Exception:
+            continue
+        request = getattr(outcome, "request", None)
+        if getattr(outcome, "ok", False) is True and request is not None:
+            requests.append(request)
+    return {"report_requests": tuple(requests)}
+
+
 # --- API pública ------------------------------------------------------------------
 
 def _clamp_photos(photos: object) -> int:
@@ -347,6 +382,8 @@ def inspect_station(
     llama como ``prepare_report(foto, distance=, local_decision=, local_confidence=,
     local_category=, station_id=, now=)`` y devuelve algo con ``ok/reason/request``
     (p. ej. ``build_report_request`` con ``functools.partial``); no se envía nada.
+    Además se llama una vez por cada foto con archivo, con la decisión de esa foto y
+    ``photo_index=``, y esas solicitudes quedan en ``report_requests``.
     Los errores de registro o de preparación quedan en el resultado y no cambian la decisión.
     """
     requested = _clamp_photos(photos)
@@ -391,6 +428,7 @@ def _inspect(capture, classify, requested, pause_s, wait, min_confidence, clock,
         extras.update(_record_incident(log_incident, inspection, end))
     if prepare_report is not None:
         extras.update(_prepare_report(prepare_report, inspection, distance_obs, end))
+        extras.update(_prepare_photo_reports(prepare_report, inspection, distance_obs, end))
     return _with(inspection, extras)
 
 
