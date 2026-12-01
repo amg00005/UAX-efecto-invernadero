@@ -356,6 +356,19 @@ class MisionE2ETests(unittest.TestCase):
         listed = self.wait_for_incident_listed(client)
         self.assertEqual(listed[0]["estacion"], "BAHIA-1")
 
+    def test_b2_oscuridad_avisa_antes_e_incidencia_imagen_oscura(self) -> None:
+        client = self.launch([*STATION_ARGS, "--sim-ia", "oscura"])
+        warned = self.wait_for(lambda s: bool(s.get("light_warning")), "el aviso de poca luz", 10)
+        self.assertIn("POCA LUZ", warned["light_warning"])
+        self.assertIsNone(warned.get("final_state"))  # el aviso llega antes de inspeccionar
+        self.start_mission(client, "e2e-b2-1")
+        opened = self.wait_for(lambda s: s.get("final_state") == "INCIDENCIA_ABIERTA",
+                               "INCIDENCIA_ABIERTA", 30)
+        self.assertEqual((opened["local_decision"], opened["local_reason"]), ("INCIDENCIA", "IMAGEN_OSCURA"))
+        lines = [json.loads(line) for line in
+                 self.paths["incidencias"].read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual([line.get("reason") for line in lines], ["IMAGEN_OSCURA"])
+
     def wait_for_incident_listed(self, client: PanelClient) -> list:
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:

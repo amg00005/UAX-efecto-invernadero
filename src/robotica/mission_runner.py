@@ -52,6 +52,8 @@ START_TTL = timedelta(seconds=5)
 STOP_ATTEMPTS = 3
 MAX_DISTANCE_AGE = timedelta(milliseconds=500)
 SENSOR_WARN_INTERVAL_S = 5.0  # repetición máxima del aviso de ultrasonido sin lectura
+LIGHT_CHECK_JOIN_S = 5.0  # espera máxima a la foto de prueba antes de inspeccionar (cámara libre)
+LIGHT_CHECK_INTERVAL_S = 20.0  # se repite mientras se espera INICIO (la luz puede cambiar)
 API_JOIN_MARGIN_S = 2.0
 API_JOIN_MAX_S = 35.0
 API_JOIN_POLL_S = 0.2
@@ -119,6 +121,9 @@ class MissionHooks:
     read_grayscale: Callable[[], tuple] | None = None
     capture_photo: Callable[[], Path | None] | None = None
     classify: Callable[[Path], Any] | None = None
+    # Comprobación de luz con una foto de prueba (sin moverse): devuelve el texto del
+    # aviso si está demasiado oscuro o None. Corre en segundo plano y solo avisa.
+    check_light: Callable[[], str | None] | None = None
     # Inspección en la bahía (station_inspection.inspect_station): nº de fotos con
     # votación conservadora, umbral, identificador y registro/informe opcionales.
     station_photos: int = 1
@@ -229,6 +234,9 @@ class MissionRunner:
         self._battery_low = False
         self._sensor_warning: str | None = None
         self._sensor_warned_at: float | None = None
+        self._light_warning: str | None = None
+        self._light_thread: threading.Thread | None = None
+        self._light_checked_at: float | None = None
         # Un INICIO anterior a este instante es viejo (ronda 1: anterior al arranque).
         self._ready_since = monotonic()
         self._confirm_lock = threading.Lock()
@@ -284,6 +292,7 @@ class MissionRunner:
         outcome = "EXITED_BEFORE_START"
         for number in range(1, self._config.rounds + 1):
             self._round = number
+            self._start_light_check()
             if not self._wait_for_start():
                 # Una PARADA en reposo no cierra el panel: el estado sigue visible.
                 self._idle_until_exit()
@@ -394,6 +403,9 @@ class MissionRunner:
             for request in self._bus.take_start_requests():
                 if self._try_start(request):
                     return True
+            checked = self._light_checked_at
+            if checked is None or self._monotonic() - checked >= LIGHT_CHECK_INTERVAL_S:
+                self._start_light_check()
             self._idle_tick()
         return False
 
@@ -691,6 +703,36 @@ class MissionRunner:
         for request in self._bus.take_start_requests():
             self._hooks.log(f"START_DISCARDED:{request.intent_id}")
 
+    # --- aviso de poca luz (antes de la inspección) ------------------------
+    def _start_light_check(self) -> None:
+        """Lanza la foto de prueba en segundo plano, solo con el robot parado esperando INICIO."""
+        if self._hooks.check_light is None:
+            return
+        self._light_checked_at = self._monotonic()
+        thread = self._light_thread
+        if thread is not None and thread.is_alive():
+            return
+        self._light_thread = threading.Thread(target=self._check_light, name="comprobar-luz", daemon=True)
+        self._light_thread.start()
+
+    def _check_light(self) -> None:
+        try:
+            warning = self._hooks.check_light()
+        except Exception as error:  # noqa: BLE001 - la comprobación solo avisa
+            self._hooks.log(f"comprobación de luz fallida: {type(error).__name__}")
+            return
+        text = warning if isinstance(warning, str) and warning else None
+        if text != self._light_warning:
+            self._hooks.log(text or "luz suficiente para la cámara")
+            if text:
+                self._record("LIGHT_LOW")  # solo historial: no tapa el último evento de la misión
+        self._light_warning = text
+
+    def _wait_light_check(self) -> None:
+        thread = self._light_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=LIGHT_CHECK_JOIN_S)
+
     def _inspect(self) -> None:
         # Foto + IA pueden tardar segundos sin pasar por el bucle. El robot ya
         # está parado y desarmado, así que un hilo auxiliar mantiene el latido
@@ -699,6 +741,7 @@ class MissionRunner:
         keeper = threading.Thread(target=self._keep_watchdog_alive, args=(done,), daemon=True)
         keeper.start()
         try:
+            self._wait_light_check()  # la cámara no se comparte con la foto de prueba
             self._inspect_stopped()
         finally:
             self._live.inspecting = False
@@ -981,6 +1024,7 @@ class MissionRunner:
             "battery_v": battery_v,
             "battery_low": battery_low,
             "sensor_warning": self._sensor_warning,
+            "light_warning": self._light_warning,
             "telemetry_ok": getattr(self._recorder, "ok", True) is not False,
         }
         data.update(self._distance_fields(status, now))

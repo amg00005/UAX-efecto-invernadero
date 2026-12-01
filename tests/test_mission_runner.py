@@ -1524,5 +1524,65 @@ class SensorWarningTests(unittest.TestCase):
         self.assertFalse(world.bus.latest()["telemetry_ok"])
 
 
+
+class LightWarningTests(unittest.TestCase):
+    """Aviso de poca luz antes de la inspección: foto de prueba solo esperando INICIO."""
+
+    def _run(self, check, *, start=0.2, until=6.0):
+        world = World()
+        runner = build(world, drive_s=2.0)
+        calls = []
+
+        def check_light():
+            calls.append((world.t, len([e for e in world.events if e[0] == "forward"])))
+            return check()
+
+        runner._hooks.check_light = check_light
+        start_at(world, start)
+        world.exit_at = until
+        runner.run()
+        if runner._light_thread is not None:
+            runner._light_thread.join(timeout=2)
+        return world, runner, calls
+
+    def test_dark_room_shows_warning_in_panel_and_log(self):
+        warning = "POCA LUZ: prueba"
+        world, runner, calls = self._run(lambda: warning)
+        self.assertTrue(calls)
+        self.assertEqual(world.bus.latest()["light_warning"], warning)
+        self.assertIn(warning, runner.logs)
+        self.assertIn("LIGHT_LOW", [e["event"] for e in world.bus.latest()["events"]])
+
+    def test_enough_light_no_warning(self):
+        world, runner, calls = self._run(lambda: None)
+        self.assertTrue(calls)
+        self.assertIsNone(world.bus.latest()["light_warning"])
+        self.assertNotIn("LIGHT_LOW", [e["event"] for e in world.bus.latest()["events"]])
+
+    def test_check_failure_only_logs_and_mission_goes_on(self):
+        def boom():
+            raise OSError("cámara ocupada")
+
+        world, runner, _ = self._run(boom)
+        self.assertIn("comprobación de luz fallida: OSError", runner.logs)
+        self.assertIsNone(world.bus.latest()["light_warning"])
+        self.assertTrue(any(e[0] == "forward" for e in world.events))
+
+    def test_rechecked_while_waiting_and_never_while_driving(self):
+        world, runner, calls = self._run(lambda: None, start=45.0, until=50.0)
+        self.assertGreaterEqual(len(calls), 3)  # t=0, 20, 40 esperando INICIO
+        self.assertTrue(all(moves == 0 for _, moves in calls), calls)
+        self.assertTrue(any(e[0] == "forward" for e in world.events))
+
+    def test_without_hook_there_is_no_check(self):
+        world = World()
+        runner = build(world)
+        start_at(world, 0.2)
+        world.exit_at = 3.0
+        runner.run()
+        self.assertIsNone(runner._light_thread)
+        self.assertIsNone(world.bus.latest()["light_warning"])
+
+
 if __name__ == "__main__":
     unittest.main()

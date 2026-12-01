@@ -202,6 +202,7 @@ function renderBattery(s) {
   put("bateria_baja", v !== null && s.battery_low === true ? "BATER\\u00cdA BAJA" : "");
   var avisos = [];
   if (typeof s.sensor_warning === "string" && s.sensor_warning) { avisos.push(s.sensor_warning); }
+  if (typeof s.light_warning === "string" && s.light_warning) { avisos.push(s.light_warning); }
   if (s.telemetry_ok === false) { avisos.push("AVISO: la telemetr\\u00eda ha dejado de guardarse; la misi\\u00f3n sigue"); }
   put("avisos", avisos.join(" | "));
 }
@@ -231,7 +232,7 @@ function render(s) {
   var conf = (typeof s.local_confidence === "number") ? s.local_confidence.toFixed(2) : "-";
   var lat = (typeof s.local_latency_ms === "number") ? s.local_latency_ms.toFixed(0) + " ms" : "-";
   var cat = s.local_category ? "Clase: " + s.local_category + " | " : "";
-  var why = s.local_reason ? " | Motivo: " + s.local_reason : "";
+  var why = s.local_reason ? " | Motivo: " + s.local_reason + (s.local_reason === "IMAGEN_OSCURA" ? " (falta luz: la c\\u00e1mara ve casi negro)" : "") : "";
   var decAt = s.local_decision_at || s.local_observed_at;
   put("dec_det", cat + "Confianza: " + conf + " | Latencia: " + lat + why + (decAt ? " | Hora: " + hhmmss(decAt) : ""));
   put("con", s.link_connected === false ? "Enlace del robot: DESCONECTADO" : (s.link_connected === true ? "Enlace del robot: CONECTADO" : "-"));

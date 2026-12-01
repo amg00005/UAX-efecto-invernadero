@@ -112,6 +112,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--modelo-dir", type=Path, help="carpeta con model.tflite y labels.txt")
     p.add_argument("--fotos-dir", type=Path, default=Path("capturas/mision"))
     p.add_argument("--confianza-minima", type=_bounded(0.5, 0.99), default=0.7)
+    p.add_argument("--umbral-oscuridad", type=_bounded(0, 128), default=35.0, metavar="0-128",
+                   help="brillo medio (0-255) por debajo del cual la foto es IMAGEN_OSCURA y el "
+                        "panel avisa de poca luz antes de inspeccionar (35 por defecto; 0 lo desactiva)")
     p.add_argument("--fotos-estacion", type=int, choices=range(1, 6), default=3, metavar="1-5",
                    help="fotos en la bahía; OK solo si todas salen limpias (3 por defecto)")
     p.add_argument("--estacion", default="BAHIA-1", help="identificador de la bahía para el registro")
@@ -208,9 +211,9 @@ def _add_simulation_options(p: argparse.ArgumentParser) -> None:
                    help="carpeta con subcarpetas limpio/ y residuo/ con JPEG reales para las fotos")
     g.add_argument("--sim-residuo", choices=("si", "no"), default="no",
                    help="la cámara simulada muestra residuo (si) o la bahía limpia (no)")
-    g.add_argument("--sim-ia", choices=("ok", "incidencia", "alterna"), default=None,
+    g.add_argument("--sim-ia", choices=("ok", "incidencia", "alterna", "oscura"), default=None,
                    help="resultado de la IA simulada (por defecto, según --sim-residuo); "
-                        "alterna: OK, INCIDENCIA, OK... por ronda")
+                        "alterna: OK, INCIDENCIA, OK... por ronda; oscura: sin luz (IMAGEN_OSCURA)")
     g.add_argument("--sim-semilla", type=int, default=1, help="semilla del ruido simulado")
 
 
@@ -518,6 +521,7 @@ def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[
         request_external_stop=lambda reason: request_external_stop(reason, run_dir=run_dir),
         capture_photo=_photo_capturer(args.fotos_dir) if args.modelo_dir else None,
         classify=_classifier(args) if args.modelo_dir else None,
+        check_light=_light_checker(args) if args.modelo_dir else None,
         station_photos=args.fotos_estacion, min_confidence=args.confianza_minima, station_id=args.estacion,
         read_grayscale=_gray_reader(args) if args.modo == "linea" else None,
         **(_station_extras(args) if args.modelo_dir else {}),
@@ -602,7 +606,7 @@ def _build_simulated_hooks(args: argparse.Namespace, notifier: _SystemdNotifier)
         read_distance=world.read_distance, drive=world, steering=world,
         beat_control=control.beat, set_armed=set_armed, supervisor_ready=lambda: (True, "SIMULADO"),
         request_external_stop=lambda reason: request_external_stop(reason, run_dir=run_dir),
-        capture_photo=camera.capture, classify=classify,
+        capture_photo=camera.capture, classify=classify, check_light=camera.check_light,
         station_photos=args.fotos_estacion, min_confidence=args.confianza_minima, station_id=args.estacion,
         read_grayscale=world.read_grayscale if args.modo == "linea" else None,
         **_station_extras(args),
@@ -753,7 +757,27 @@ def _station_extras(args: argparse.Namespace) -> dict:
 def _classifier(args: argparse.Namespace):
     from robotica.local_inference import classify_photo
 
-    return lambda photo: classify_photo(args.modelo_dir, photo, min_confidence=args.confianza_minima)
+    return lambda photo: classify_photo(args.modelo_dir, photo, min_confidence=args.confianza_minima,
+                                        dark_threshold=args.umbral_oscuridad)
+
+
+LIGHT_CHECK_RESOLUTION = (640, 480)  # foto de prueba pequeña: solo se mide el brillo
+
+
+def _light_checker(args: argparse.Namespace):
+    """Foto de prueba en un temporal (no va a la carpeta de evidencias ni al panel); solo avisa."""
+    from robotica.dataset_capture import capture_jpeg
+    from robotica.image_brightness import measure_brightness
+
+    def check() -> str | None:
+        if args.umbral_oscuridad <= 0:
+            return None
+        with tempfile.TemporaryDirectory(prefix="uax-luz-") as tmp:
+            photo = Path(tmp) / "luz.jpg"
+            capture_jpeg(photo, *LIGHT_CHECK_RESOLUTION)
+            result = measure_brightness(photo, args.umbral_oscuridad)
+        return result.warning() if result is not None else None
+    return check
 
 
 def _install_signals(arbiter: StopArbiter, exit_flag: dict[str, bool]) -> None:

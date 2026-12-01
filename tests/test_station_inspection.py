@@ -324,5 +324,35 @@ class StationInspectionTests(unittest.TestCase):
         self.assertEqual(([], False, "NO_PHOTO"), (called, result.report_prepared, result.report_reason))
 
 
+
+def dark():
+    return LocalInferenceResult("INCIDENCIA", 0.0, 0.0, "IMAGEN_OSCURA", brightness=5.0)
+
+
+class DarkStationTests(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.folder = Path(self._dir.name)
+
+    def test_all_dark_photos_give_imagen_oscura(self):
+        result = Rig(self.folder, [dark(), dark(), dark()]).run()
+        self.assertEqual((result.decision, result.reason, result.category), ("INCIDENCIA", "IMAGEN_OSCURA", None))
+        self.assertEqual([v.kind for v in result.votes], ["error"] * 3)
+
+    def test_one_dark_photo_among_clean_is_still_incidencia_imagen_oscura(self):
+        result = Rig(self.folder, [clean(), dark(), clean()]).run()
+        self.assertEqual((result.decision, result.reason), ("INCIDENCIA", "IMAGEN_OSCURA"))
+
+    def test_waste_seen_in_another_photo_wins_over_darkness(self):
+        result = Rig(self.folder, [waste("vidrio"), dark(), waste("vidrio")]).run()
+        self.assertEqual((result.decision, result.reason, result.category),
+                         ("INCIDENCIA", "WASTE_DETECTED", "vidrio"))
+
+    def test_single_photo_dark(self):
+        result = Rig(self.folder, [dark()]).run(photos=1)
+        self.assertEqual(result.reason, "IMAGEN_OSCURA")
+
+
 if __name__ == "__main__":
     unittest.main()

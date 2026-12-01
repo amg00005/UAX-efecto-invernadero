@@ -5,6 +5,7 @@ clasifica con el modelo local y la decisión final es OK solo si TODAS las fotos
 válidas dan ``sin_residuo`` con confianza suficiente y no falló ninguna foto. Un
 solo indicio de residuo, una foto incierta o fallida o menos de 2 fotos válidas
 (con 1 sola foto pedida basta 1) dan INCIDENCIA: el error grave es el falso OK.
+Si ninguna foto ve residuo y alguna salió oscura, el motivo es ``IMAGEN_OSCURA``.
 
 Pura e inyectable (captura, clasificador, espera, reloj, registro y preparación
 del informe se pasan por parámetro). Nunca lanza: cualquier fallo es INCIDENCIA
@@ -37,6 +38,7 @@ REASON_MODEL_ERROR = "MODEL_ERROR"
 REASON_INSUFFICIENT_PHOTOS = "INSUFFICIENT_PHOTOS"
 REASON_INVALID_CONFIG = "INVALID_CONFIG"
 REASON_INSPECTION_ERROR = "INSPECTION_ERROR"
+REASON_IMAGE_DARK = "IMAGEN_OSCURA"
 
 KIND_CLEAN = "clean"
 KIND_WASTE = "waste"
@@ -56,7 +58,7 @@ MAX_CAUSE_CHARS = 80
 
 _LEGACY_OK = "ok"
 _CLASSIFIER_FAILURE_REASONS = frozenset({
-    "MODEL_ERROR", "TIMEOUT", "IMAGE_INVALID", "LABELS_INVALID", "MODEL_MISSING",
+    "MODEL_ERROR", "TIMEOUT", "IMAGE_INVALID", "LABELS_INVALID", "MODEL_MISSING", REASON_IMAGE_DARK,
 })
 
 
@@ -235,6 +237,9 @@ def _aggregate(votes: tuple[PhotoVote, ...], required_valid: int) -> tuple[str, 
     cleans = [v for v in valid if v.kind == KIND_CLEAN]
     category = _winning_category(wastes)
     winners = [v.confidence for v in wastes if v.category == category]
+    if not wastes and any(v.reason == REASON_IMAGE_DARK for v in votes):
+        # A oscuras la causa es la luz, no el modelo: motivo claro para el panel.
+        return DECISION_INCIDENCIA, REASON_IMAGE_DARK, None, _mean([v.confidence for v in valid])
     if len(valid) < required_valid:
         reason, confidence = REASON_INSUFFICIENT_PHOTOS, _mean(winners)
     elif wastes:

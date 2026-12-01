@@ -73,7 +73,7 @@ GRAY_MARK = (2400.0, 2500.0, 2400.0)
 CALIBRATION_STD = ADC_NOISE_STD
 CALIBRATION_SAMPLES = 20
 
-IA_MODES = ("ok", "incidencia", "alterna")
+IA_MODES = ("ok", "incidencia", "alterna", "oscura")
 
 
 @dataclass(frozen=True)
@@ -405,13 +405,14 @@ def _segment(marker: int, payload: bytes) -> bytes:
     return b"\xff" + bytes([marker]) + struct.pack(">H", len(payload) + 2) + payload
 
 
-def build_sim_jpeg(residue: bool, variant: int = 0) -> bytes:
+def build_sim_jpeg(residue: bool, variant: int = 0, *, dark: bool = False) -> bytes:
     """JPEG en escala de grises de 128x96 (decodificable) con la biblioteca estándar.
 
     Bloques 8x8 de color plano: solo hay coeficiente DC, con tablas de Huffman propias
     (categorías DC de 4 bits y un único símbolo AC, el de fin de bloque). La imagen
     es un suelo claro con borde y, si ``residue``, una mancha oscura (desplazada con
-    ``variant``). Se rellena con un comentario hasta superar el tamaño mínimo.
+    ``variant``). Con ``dark`` es casi negra (luz apagada). Se rellena con un
+    comentario hasta superar el tamaño mínimo.
     """
     blocks_x, blocks_y = _PHOTO_WIDTH // 8, _PHOTO_HEIGHT // 8
     spot_x, spot_y = 5 + variant % 4, 3 + (variant // 4) % 3
@@ -422,6 +423,8 @@ def build_sim_jpeg(residue: bool, variant: int = 0) -> bytes:
             level = 200 + 20 * ((bx + by) % 2 == 0) - 20 * (bx in (0, blocks_x - 1) or by in (0, blocks_y - 1))
             if residue and spot_x <= bx < spot_x + 4 and spot_y <= by < spot_y + 3:
                 level = 50
+            if dark:
+                level = 8 + 4 * ((bx + by) % 2 == 0)
             diff = (level - 128) - previous
             previous = level - 128
             size = abs(diff).bit_length()
@@ -467,17 +470,27 @@ class SimCamera:
     def shows_residue(self, round_index: int) -> bool:
         return self._mode == "incidencia" or (self._mode == "alterna" and round_index % 2 == 1)
 
+    def check_light(self) -> str | None:
+        """Comprobación de luz simulada: solo el modo ``oscura`` está a oscuras."""
+        if self._mode != "oscura":
+            return None
+        from robotica.image_brightness import DEFAULT_DARK_THRESHOLD, BrightnessCheck
+        return BrightnessCheck(4.0, DEFAULT_DARK_THRESHOLD).warning()
+
     def capture(self) -> Path:
         with self._lock:
             index = self._count
             self._count += 1
         round_index = index // self._per_round
         residue = self.shows_residue(round_index)
-        kind = f"residuo-{_waste_for_round(round_index)}" if residue else "limpio"
+        kind = "oscura" if self._mode == "oscura" else (
+            f"residuo-{_waste_for_round(round_index)}" if residue else "limpio")
         self._folder.mkdir(parents=True, exist_ok=True)
         target = self._folder / f"mision-sim-{self._clock():%Y%m%dT%H%M%S}-{index:03d}-{kind}.jpg"
-        sample = self._pick_sample("residuo" if residue else "limpio")
-        if sample is not None:
+        sample = None if self._mode == "oscura" else self._pick_sample("residuo" if residue else "limpio")
+        if self._mode == "oscura":
+            target.write_bytes(build_sim_jpeg(False, index, dark=True))
+        elif sample is not None:
             shutil.copyfile(sample, target)
         else:
             target.write_bytes(build_sim_jpeg(residue, index))
@@ -516,6 +529,10 @@ class SimClassifier:
         self._sleep(latency_s)
         stem = Path(photo).stem
         latency_ms = round(latency_s * 1000.0, 1)
+        if stem.endswith("-oscura"):
+            # Igual que la IA real: a oscuras no se ejecuta el modelo.
+            return LocalInferenceResult("INCIDENCIA", 0.0, 0.0, "IMAGEN_OSCURA", {}, "SIMULADO",
+                                        brightness=4.0)
         if "-residuo-" in stem:
             category = stem.rsplit("-residuo-", 1)[1]
             if category not in WASTE_CLASSES or category == CLEAN_CLASS:
