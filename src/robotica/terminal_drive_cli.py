@@ -31,9 +31,11 @@ from robotica.robot_hat_backend import RobotHatV4ReadOnlyBackend, ultrasonic_key
 from robotica.robot_hat_motion_backend import RobotHatV4MotionBackend
 from robotica.sensor_ids import ULTRASONIC_FRONT
 from robotica.terminal_drive import (
-    MAX_SPEED_FRACTION, DistanceSample, TerminalDriveLimits, TerminalDriveOutcome, TerminalDriveResult,
-    execute_terminal_drive,
+    MAX_SPEED_FRACTION, RAMP_MAX_DURATION, RAMP_SPEED_FRACTIONS, DistanceSample, TerminalDriveLimits,
+    TerminalDriveOutcome, TerminalDriveResult, execute_terminal_drive,
 )
+
+RAMP_MAX_S = RAMP_MAX_DURATION.total_seconds()
 
 NOTICE = (
     "Ctrl+C y el fin de tiempo ordenan velocidad cero desde Python: es una parada lógica. "
@@ -94,6 +96,9 @@ def _parser() -> argparse.ArgumentParser:
                         help="tiempo máximo del avance parado con Ctrl+C (1 a 15 s; 15 por defecto)")
     parser.add_argument("--velocidad-fraccion", type=float, choices=SPEED_CHOICES, default=MAX_SPEED_FRACTION,
                         help="0,30 es la menor velocidad que venció la carga en suelo el 17-11-2026")
+    parser.add_argument("--potencia-rampa", type=float, choices=RAMP_SPEED_FRACTIONS, default=None,
+                        help="prueba de potencia para la rampa (0,40/0,45/0,50): sustituye a "
+                             "--velocidad-fraccion y exige --avance-max-s y --recorrido-s de 3 s o menos")
     parser.add_argument("--lecturas", type=int, choices=range(1, 21), default=5, metavar="1-20")
     parser.add_argument("--cableado-verificado", action="store_true")
     parser.add_argument("--zona-despejada-confirmada", action="store_true")
@@ -128,6 +133,9 @@ def main(
     )
     if not all(confirmations):
         _say(out, json.dumps({"outcome": "ERROR", "reason": "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED"}))
+        return 2
+    if args.potencia_rampa is not None and max(args.avance_max_s, args.recorrido_s) > RAMP_MAX_S:
+        _say(out, json.dumps({"outcome": "ERROR", "reason": "RAMP_POWER_MAX_3_S"}))
         return 2
     flag = stop_flag or StopFlag()
     backend = backend_factory()
@@ -187,11 +195,16 @@ class _Demo:
                 self.wait(0.3)
 
     def _drive_phase(self, name: str, seconds: float) -> TerminalDriveResult:
+        ramp = self.args.potencia_rampa is not None
+        speed = self.args.potencia_rampa if ramp else self.args.velocidad_fraccion
         limits = TerminalDriveLimits(
-            speed_fraction=self.args.velocidad_fraccion, max_duration=timedelta(seconds=seconds),
-            obstacle_cm=self.args.umbral_obstaculo_cm,
+            speed_fraction=speed, max_duration=timedelta(seconds=seconds),
+            obstacle_cm=self.args.umbral_obstaculo_cm, ramp_test=ramp,
         )
-        _say(self.out, f"{name}: velocidad {self.args.velocidad_fraccion:.0%}, "
+        if ramp:
+            _say(self.out, f"PRUEBA DE POTENCIA DE RAMPA ({speed:.0%}): ruedas elevadas o robot al pie de la rampa, "
+                           "mano en el interruptor de la HAT")
+        _say(self.out, f"{name}: velocidad {speed:.0%}, "
                        f"máximo {seconds:g} s, parada si hay obstáculo a ≤ {limits.obstacle_cm:g} cm")
         self.flag.clear()
         with _stop_signals(self.flag):
@@ -218,7 +231,9 @@ class _Demo:
 
     def _finish(self, free: TerminalDriveResult, route: TerminalDriveResult | None) -> int:
         summary: dict[str, Any] = {
-            "tool": "terminal_drive", "speed_fraction": self.args.velocidad_fraccion,
+            "tool": "terminal_drive",
+            "speed_fraction": self.args.potencia_rampa or self.args.velocidad_fraccion,
+            "ramp_power_test": self.args.potencia_rampa is not None,
             "free_drive": _as_dict(free), "route": _as_dict(route) if route else None, "notice": NOTICE,
         }
         _say(self.out, "\n" + json.dumps(summary, ensure_ascii=False))

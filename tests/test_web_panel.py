@@ -235,6 +235,19 @@ class AckRouteTests(unittest.TestCase):
         self.assertEqual((status, data), (200, {"accepted": True, "reason": "ACK_RECORDED"}))
         self.assertEqual(len(bus.acks), 1)
 
+    def test_ramp_requires_token_and_only_when_offered(self) -> None:
+        bus = ControlBus(arbiter=StopArbiter())
+        base = self._start(bus)
+        self.assertEqual(self._post(base, "/api/rampa", token=None)[0], 403)
+        status, data = self._post(base, "/api/rampa")
+        self.assertEqual((status, data["reason"]), (409, "RAMP_NOT_AVAILABLE"))
+        bus.expect_ramp(True)
+        self.assertEqual(self._post(base, "/api/rampa", token=None)[0], 403)
+        self.assertFalse(bus.take_ramp())  # sin token no cuenta
+        status, data = self._post(base, "/api/rampa")
+        self.assertEqual((status, data["reason"]), (200, "RAMP_QUEUED"))
+        self.assertTrue(bus.take_ramp())
+
     def test_ack_not_supported_is_503(self) -> None:
         bus = ControlBus(arbiter=StopArbiter())
         if hasattr(bus, "post_ack"):
@@ -416,7 +429,7 @@ class PageContentTests(unittest.TestCase):
 
     def test_page_has_new_panel_elements(self) -> None:
         for text in ("phase_label", "Historial de eventos", "intervalo medio", "Incidencia revisada",
-                     "no mueve el robot", "/api/revisada", "BATER", "waiting_incident_ack",
+                     "no mueve el robot", "/api/revisada", "/api/rampa", "ES UNA RAMPA: SUBIR", "ramp_offered", "BATER", "waiting_incident_ack",
                      "stop_applied_ms", "reintentando", "latido perdido"):
             self.assertIn(text, PAGE_HTML)
 

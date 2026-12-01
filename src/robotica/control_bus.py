@@ -47,6 +47,8 @@ class ControlBus:
         self._ack_expected = False  # la misión espera que alguien revise una incidencia
         self._ack_pending = False
         self._ack_at: float | None = None
+        self._ramp_expected = False  # el robot está parado ante algo y el modo rampa está activo
+        self._ramp_pending = False
 
     # --- lado del panel -------------------------------------------------
     def submit_start(self, intent_id: str) -> BusReply:
@@ -76,6 +78,29 @@ class ControlBus:
             self._ack_pending = True
             self._ack_at = float(now_monotonic)
         return BusReply(True, "ACK_QUEUED")
+
+    def post_ramp(self) -> BusReply:
+        """«Es una rampa: subir». Solo se acepta si la misión lo ofrece (parada ante algo)."""
+        with self._lock:
+            if not self._ramp_expected:
+                return BusReply(False, "RAMP_NOT_AVAILABLE")
+            self._ramp_pending = True
+        return BusReply(True, "RAMP_QUEUED")
+
+    def expect_ramp(self, expected: bool) -> None:
+        """La misión declara en cada ciclo si ofrece la subida; al dejar de ofrecerla se descarta."""
+        with self._lock:
+            self._ramp_expected = bool(expected)
+            if not expected:
+                self._ramp_pending = False
+
+    def take_ramp(self) -> bool:
+        """True una sola vez por cada confirmación aceptada."""
+        with self._lock:
+            if not (self._ramp_expected and self._ramp_pending):
+                return False
+            self._ramp_pending = False
+            return True
 
     def heartbeat(self) -> BusReply:
         with self._lock:

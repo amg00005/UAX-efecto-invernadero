@@ -339,6 +339,26 @@ Siempre con las ruedas elevadas primero y una mano en el interruptor de la HAT. 
 
 `--modo sortear` y `--modo linea` solo después de todo lo anterior y del punto 1; `sortear` nunca en la demostración del reto. Siempre en suelo, nunca sobre una mesa: no hay detección de bordes. Para el modo línea, además: con la línea perdida (sensores tapados o fuera de la pista), comprobar en banco que se bloquea en ≤0,5 s y medir en suelo cuánto avanza.
 
+### Modo rampa (`--rampa`, subida confirmada desde el panel)
+
+Con un solo ultrasonido el robot **no puede distinguir una rampa de una caja**: el haz toca la superficie inclinada unos 15–20 cm más allá del pie, así que la distancia baja al acercarse y el robot se para delante. Además, al 30 % patina. `ramp.py` no intenta adivinarlo: **lo confirma una persona**.
+
+1. Con `--rampa`, cuando el robot está parado ante «algo» (`OBSTACLE_STOP_DISTANCE`), el panel muestra **«ES UNA RAMPA: SUBIR»** (`POST /api/rampa`, con token). Si no se pulsa, el robot sigue parado como siempre.
+2. Al confirmarlo, sube **recto** con `--rampa-potencia` (0,40/0,45/0,50) durante como mucho `--rampa-max-s` (0,5–5 s; 3 por defecto). El panel muestra la fase `RAMPA` y el historial anota `RAMP_ACCEPTED` y `RAMP`.
+3. **Durante la subida siguen todas las paradas**: PARADA del panel, pérdida de enlace, supervisor, botón y teclado. Además se para si el ultrasonido ve algo a `--rampa-parada-cm` o menos (10 por defecto, mínimo 8) o si pierde la lectura más de 0,6 s.
+4. Pasado el tiempo vuelve al 30 % **sin pararse en la pendiente** si delante hay más de 25 cm. Si no, se detiene y puede volver a ofrecer la subida.
+
+Límites que impone el programa:
+- solo en `--modo esperar`;
+- con `--estacion-por-obstaculo`, como mínimo 10 s, para dar tiempo a confirmar antes de que tome la rampa por la bahía;
+- en el robot real, exige `--rampa-probada-en-banco`.
+
+**Prueba de banco antes de usarlo** (Lorenzo): `terminal_drive.sh --potencia-rampa 0.40|0.45|0.50` mueve las ruedas con esa potencia como mucho 3 s por fase, con la parada por Enter, Ctrl+C, obstáculo y tiempo de siempre. Pasos en `SESION_ROBOT_H3.md`, apartado 8b.
+
+Sin robot: `sh scripts/simular_mision.sh --rondas 1 --sim-caja-cm 0 --sim-pared-cm 300 --sim-rampa-cm 60 --rampa`. En la rampa simulada, por debajo del 40 % las ruedas patinan al pie.
+
+Pruebas: `test_ramp.py`, `test_mission_runner.py` (`RampModeTests`), `test_mission_cli.py` (`RampOptionTests`), `test_web_panel.py`, `test_simulation.py` (`SimRampTests`) y `test_e2e_mision.py` (`test_b3_rampa…`).
+
 ## Panel web local (H3)
 
 El panel web es una página pequeña, pensada para el móvil, que sirve el propio robot en la red local (`web_panel.py`, `web_panel_page.py`). Muestra, con refresco de al menos una vez por segundo: estado de la misión y hora, distancia (con la hora de la medida y si está `FRESH`, `STALE` o `INVALID`), decisión local (`OK` o `INCIDENCIA`, con confianza y latencia), estado y resumen de la API externa, conexión y estado de la parada (enclavada, fuente y motivo). Tiene dos botones: **INICIO**, que pide confirmación («¿Zona despejada y persona junto al robot?»), y **PARADA**, grande, roja y sin confirmación.

@@ -85,6 +85,14 @@ ENSAYOS: Mapping[str, Ensayo] = {
         "Linea perdida: cm recorridos y ms hasta bloqueo (<=500 ms)",
     ),
     "polaridad_usr": Ensayo("lohi", (UNIDAD_LOHI,), {}, {}, 5, "Polaridad del boton USR (lo/hi)"),
+    "oscuridad": Ensayo(
+        "sino", (UNIDAD_SINO,), {}, {UNIDAD_SINO: ("=", "SI")}, 3,
+        "Oscuridad: SI = el panel avisa POCA LUZ y la decision es INCIDENCIA IMAGEN_OSCURA",
+    ),
+    "rampa_potencia": Ensayo(
+        "num", ("pct",), {"pct": (30, 50)}, {}, 3, "Menor potencia (40/45/50 %) con la que el robot sube la rampa"
+    ),
+    "rampa_subida": Ensayo("num", ("s",), {"s": (0, 10)}, {}, 3, "Segundos que tarda en subir la rampa entera"),
 }
 
 

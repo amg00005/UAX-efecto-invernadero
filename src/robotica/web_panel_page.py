@@ -48,6 +48,9 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 #oculta{display:none;background:#8a4300;color:#fff;padding:14px;font-size:24px;font-weight:700;text-align:center;border-radius:18px;margin:10px 0}
 #revisada_caja{display:none;background:#b00020;color:#fff;border-radius:18px;padding:14px;margin:10px 0;font-size:22px;font-weight:700}
 #revisada_caja .peq{color:#fff}
+#rampa_caja{display:none;background:#8a5a00;color:#fff;border-radius:18px;padding:14px;margin:10px 0;font-size:20px;font-weight:700}
+#rampa_caja .peq{color:#fff}
+#rampa{display:block;width:100%;min-height:64px;margin-top:8px;font-size:20px;font-weight:700;background:#fff;color:#6a4400;border:0;border-radius:14px}
 #revisada{display:block;width:100%;min-height:64px;margin-top:8px;font-size:20px;font-weight:700;background:#fff;color:#8a0018;border:0;border-radius:14px}
 #frec.ok{color:#0a6b2d;box-shadow:none}#frec.mal{color:#b00020;box-shadow:none}
 #bateria_baja,#avisos{color:#8a3a00;font-weight:700}
@@ -63,6 +66,7 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div id="cab" role="status"><div class="et">Hora robot</div><div id="hora_g">-</div><div id="fase_g">-</div><div class="valor" id="ronda"></div><div class="peq" id="hora"></div></div>
 <div id="msg" aria-live="polite"></div>
 <div id="revisada_caja" role="alert"><span id="revisada_titulo">INCIDENCIA ABIERTA: revisad la bah&iacute;a</span><div class="peq" id="revisada_hora"></div><button id="revisada" type="button">Incidencia revisada (no mueve el robot)</button><div class="peq" id="revisada_res" aria-live="polite"></div></div>
+<div id="rampa_caja" role="alert"><span id="rampa_titulo">Parado ante algo: &iquest;es la rampa?</span><div class="peq" id="rampa_txt"></div><button id="rampa" type="button">ES UNA RAMPA: SUBIR</button><div class="peq" id="rampa_res" aria-live="polite"></div></div>
 <div class="caja" id="c_stopinfo" hidden><h2>Parada aplicada</h2><div class="valor" id="stop_ms"></div><div class="peq" id="stop_enlace"></div></div>
 <div class="rejilla">
 <div class="caja" id="c_dist"><h2>Distancia</h2><div class="valor" id="dist">-</div><div class="peq" id="dist_det"></div></div>
@@ -101,7 +105,7 @@ function call(method, path, body) {
   }, function (e) { clearTimeout(timer); throw e; });
 }
 
-var PHASE_CLASS = { "BAH\\u00cdA LIMPIA": "f_ok", "INCIDENCIA REVISADA": "f_ok", "INCIDENCIA ABIERTA": "f_mal", "PARADA": "f_mal", "OBST\\u00c1CULO": "f_aviso", "ESPERA": "f_aviso" };
+var PHASE_CLASS = { "RAMPA": "f_aviso", "BAH\\u00cdA LIMPIA": "f_ok", "INCIDENCIA REVISADA": "f_ok", "INCIDENCIA ABIERTA": "f_mal", "PARADA": "f_mal", "OBST\\u00c1CULO": "f_aviso", "ESPERA": "f_aviso" };
 var WINDOW_MS = 60000, arrivals = [];
 
 function hhmmss(iso) {
@@ -188,6 +192,17 @@ function renderAck(s) {
   put("revisada_hora", reviewed ? "Revisada a las " + hhmmss(s.incident_ack_at) : "");
 }
 
+function renderRamp(s) {
+  var offer = s.ramp_offered === true, climbing = s.motion_state === "RAMP";
+  $("rampa_caja").style.display = offer || climbing ? "block" : "none";
+  $("rampa").style.display = offer ? "block" : "none";
+  put("rampa_titulo", climbing ? "SUBIENDO LA RAMPA" : "Parado ante algo: \u00bfes la rampa?");
+  var pct = (typeof s.ramp_speed === "number") ? Math.round(s.ramp_speed * 100) + " %" : "-";
+  var secs = (typeof s.ramp_max_s === "number") ? s.ramp_max_s.toFixed(1) + " s" : "-";
+  put("rampa_txt", climbing ? "Potencia " + pct + " durante " + secs + " como m\u00e1ximo. PARADA sigue funcionando."
+    : "Si NO es la rampa, no pulse: el robot sigue parado. Subir\u00e1 recto al " + pct + " como mucho " + secs + ".");
+}
+
 function renderStopInfo(s) {
   var ms = (typeof s.stop_applied_ms === "number") ? s.stop_applied_ms : null;
   var age = (typeof s.link_lost_age_s === "number") ? s.link_lost_age_s : null;
@@ -222,7 +237,7 @@ function renderFreq() {
 
 function render(s) {
   show("sim", s.simulated === true);
-  renderHeader(s); renderEvents(s); renderAck(s); renderStopInfo(s); renderBattery(s);
+  renderHeader(s); renderEvents(s); renderAck(s); renderRamp(s); renderStopInfo(s); renderBattery(s);
   put("fase", s.mission_phase);
   put("motivo", s.mission_reason);
   put("mov", "Movimiento: " + (s.motion_state || "-") + (typeof s.elapsed_s === "number" ? " | " + s.elapsed_s.toFixed(1) + " s" : ""));
@@ -372,6 +387,15 @@ $("parada").addEventListener("click", function () {
   call("POST", "/api/parada", { id: randomId() }).then(function (r) {
     put("msg", "PARADA: " + (r.data.reason || r.status));
   }, function () { put("msg", "No se pudo contactar con el robot: deber\\u00eda detenerse por p\\u00e9rdida de enlace, pero no est\\u00e1 confirmado. Use el interruptor de la HAT."); });
+});
+
+$("rampa").addEventListener("click", function () {
+  if (!window.confirm("\u00bfLo que hay delante es la RAMPA? El robot subir\u00e1 con m\u00e1s potencia. Si es una caja o una pared, cancele.")) { return; }
+  put("rampa_res", "Enviando...");
+  call("POST", "/api/rampa", {}).then(function (r) {
+    var d = r.data || {};
+    put("rampa_res", (d.accepted === true ? "Rampa confirmada: " : "No aceptada: ") + (d.reason || r.status));
+  }, function () { put("rampa_res", "No se pudo enviar la confirmaci\u00f3n."); });
 });
 
 $("revisada").addEventListener("click", function () {

@@ -795,6 +795,34 @@ class SilentFailureMessagesTests(unittest.TestCase):
 
 
 
+class RampOptionTests(unittest.TestCase):
+    def validate(self, *extra):
+        args = mission_cli._parser().parse_args(["--simulado", *extra])
+        return mission_cli._validate(args)
+
+    def test_ramp_only_in_wait_mode_and_with_time_to_confirm(self):
+        self.assertEqual(self.validate("--rampa", "--modo", "sortear", "--servo-verificado"),
+                         "RAMP_REQUIRES_WAIT_MODE")
+        self.assertEqual(self.validate("--rampa", "--estacion-por-obstaculo", "3"),
+                         "RAMP_NEEDS_STATION_BY_OBSTACLE_AT_LEAST_10_S")
+        self.assertNotIn("RAMP", str(self.validate("--rampa", "--estacion-por-obstaculo", "10")))
+
+    def test_real_robot_requires_bench_test(self):
+        args = mission_cli._parser().parse_args(["--rampa"])
+        self.assertEqual(mission_cli._check_ramp(args), "RAMP_REQUIRES_BENCH_TEST")
+        args = mission_cli._parser().parse_args(["--rampa", "--rampa-probada-en-banco"])
+        self.assertIsNone(mission_cli._check_ramp(args))
+
+    def test_ramp_config_from_options(self):
+        args = mission_cli._parser().parse_args(["--simulado", "--rampa", "--rampa-potencia", "0.5",
+                                                 "--rampa-max-s", "2", "--rampa-parada-cm", "12"])
+        config = mission_cli._ramp_config(args)
+        self.assertEqual((config.speed, config.max_s, config.stop_cm), (0.5, 2.0, 12.0))
+        self.assertIsNone(mission_cli._ramp_config(mission_cli._parser().parse_args(["--simulado"])))
+        with patch("sys.stderr"), self.assertRaises(SystemExit):
+            mission_cli._parser().parse_args(["--rampa-potencia", "0.6"])
+
+
 class DurationLimitTests(unittest.TestCase):
     def test_more_than_30_s_only_in_line_mode(self):
         parser = mission_cli._parser()

@@ -23,6 +23,9 @@ from robotica.sensor_ids import ULTRASONIC_FRONT
 MIN_SPEED_FRACTION = 0.20
 MAX_SPEED_FRACTION = 0.30
 MAX_DURATION = timedelta(seconds=15)
+# Prueba de potencia para la rampa (--potencia-rampa): más potencia, como mucho 3 s por fase.
+RAMP_SPEED_FRACTIONS = (0.40, 0.45, 0.50)
+RAMP_MAX_DURATION = timedelta(seconds=3)
 MAX_CONSECUTIVE_INVALID = 3
 MAX_BLIND_S = 0.6
 
@@ -47,9 +50,17 @@ class TerminalDriveLimits:
     poll_interval_s: float = 0.1
     max_consecutive_invalid: int = MAX_CONSECUTIVE_INVALID
     max_blind_s: float = MAX_BLIND_S
+    ramp_test: bool = False  # prueba de potencia de rampa: 0,40-0,50 y máximo 3 s
 
     def __post_init__(self) -> None:
-        if not _finite_number(self.speed_fraction) or not (
+        if self.ramp_test is not False and self.ramp_test is not True:
+            raise ValueError("ramp_test debe ser bool")
+        if self.ramp_test:
+            if self.speed_fraction not in RAMP_SPEED_FRACTIONS:
+                raise ValueError(f"en la prueba de rampa speed_fraction debe ser una de {RAMP_SPEED_FRACTIONS}")
+            if not isinstance(self.max_duration, timedelta) or self.max_duration > RAMP_MAX_DURATION:
+                raise ValueError("en la prueba de rampa max_duration no puede pasar de 3 s")
+        elif not _finite_number(self.speed_fraction) or not (
             MIN_SPEED_FRACTION <= self.speed_fraction <= MAX_SPEED_FRACTION
         ):
             raise ValueError(f"speed_fraction debe estar entre {MIN_SPEED_FRACTION} y {MAX_SPEED_FRACTION}")

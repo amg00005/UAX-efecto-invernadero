@@ -112,6 +112,19 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--modelo-dir", type=Path, help="carpeta con model.tflite y labels.txt")
     p.add_argument("--fotos-dir", type=Path, default=Path("capturas/mision"))
     p.add_argument("--confianza-minima", type=_bounded(0.5, 0.99), default=0.7)
+    ramp = p.add_argument_group("modo rampa (subida confirmada desde el panel; probar antes en banco)")
+    ramp.add_argument("--rampa", action="store_true",
+                      help="parado ante algo, el panel ofrece «ES UNA RAMPA: SUBIR»; solo si una persona "
+                           "lo confirma, sube recto con más potencia y tiempo acotado (no en --modo linea)")
+    ramp.add_argument("--rampa-potencia", type=float, choices=(0.40, 0.45, 0.50), default=0.40,
+                      help="potencia durante la subida (0,40 por defecto; la normal es 0,30)")
+    ramp.add_argument("--rampa-max-s", type=_bounded(0.5, 5), default=3.0, metavar="0.5-5",
+                      help="tiempo máximo con la potencia de rampa (3 s por defecto); después, potencia normal")
+    ramp.add_argument("--rampa-probada-en-banco", action="store_true",
+                      help="confirma que la potencia elegida se probó en banco con terminal_drive "
+                           "--potencia-rampa (obligatorio en el robot real)")
+    ramp.add_argument("--rampa-parada-cm", type=_bounded(8, 25), default=10.0, metavar="8-25",
+                      help="durante la subida, parar si el ultrasonido ve algo a esta distancia o menos")
     p.add_argument("--umbral-oscuridad", type=_bounded(0, 128), default=35.0, metavar="0-128",
                    help="brillo medio (0-255) por debajo del cual la foto es IMAGEN_OSCURA y el "
                         "panel avisa de poca luz antes de inspeccionar (35 por defecto; 0 lo desactiva)")
@@ -199,6 +212,8 @@ def _add_simulation_options(p: argparse.ArgumentParser) -> None:
                    help="usa un mundo simulado en vez del hardware; no exige supervisor ni confirmaciones físicas")
     g.add_argument("--sim-cm-s", type=_bounded(5, 200), default=25.0, metavar="CM_S",
                    help="cm/s del robot simulado a velocidad 1,0 (25 => ~7,5 cm/s al 30 %%)")
+    g.add_argument("--sim-rampa-cm", type=_bounded(0, 400), default=0.0, metavar="CM",
+                   help="pie de una rampa simulada (0 = sin rampa); por debajo del 40 %% no se sube")
     g.add_argument("--sim-caja-cm", type=_bounded(0, 400), default=100.0, metavar="CM",
                    help="distancia de la caja delante de la salida (0 = sin caja)")
     g.add_argument("--sim-pared-cm", type=_bounded(0, 400), default=250.0, metavar="CM",
@@ -236,6 +251,9 @@ def _validate(args: argparse.Namespace) -> str | None:
         return "STATION_BY_OBSTACLE_REQUIRES_WAIT_MODE"
     if args.exigir_estacion and args.estacion_por_obstaculo is None and args.modo != "linea":
         return "REQUIRE_STATION_NEEDS_STATION_SOURCE"
+    problem = _check_ramp(args)
+    if problem:
+        return problem
     if args.rondas > 1 and not args.parada_teclado:
         return "RONDAS_REQUIRE_KEYBOARD"  # la confirmación de cada ronda nueva es la tecla R
     problem = _check_line_tuning(args)
@@ -397,6 +415,26 @@ def _gray_reader(args: argparse.Namespace):
 
 def _without_supervisor(args: argparse.Namespace) -> bool:
     return args.sin_supervisor_autorizado_por is not None
+
+
+def _check_ramp(args: argparse.Namespace) -> str | None:
+    if not args.rampa:
+        return None
+    if args.modo != "esperar":
+        return "RAMP_REQUIRES_WAIT_MODE"  # recto y parando ante obstáculos; no en sortear ni línea
+    if args.estacion_por_obstaculo is not None and args.estacion_por_obstaculo < 10:
+        return "RAMP_NEEDS_STATION_BY_OBSTACLE_AT_LEAST_10_S"  # tiempo para confirmar la rampa
+    if not args.simulado and not args.rampa_probada_en_banco:
+        return "RAMP_REQUIRES_BENCH_TEST"  # ver «Modo rampa» en el README
+    return None
+
+
+def _ramp_config(args: argparse.Namespace):
+    if not getattr(args, "rampa", False):
+        return None
+    from robotica.ramp import RampConfig
+
+    return RampConfig(speed=args.rampa_potencia, max_s=args.rampa_max_s, stop_cm=args.rampa_parada_cm)
 
 
 def _autonomy(args: argparse.Namespace) -> AutonomyConfig:
@@ -586,7 +624,7 @@ def _build_simulated_hooks(args: argparse.Namespace, notifier: _SystemdNotifier)
     run_dir = args.run_dir
     control = HeartbeatWriter("control", run_dir=run_dir)
     panel_beat = HeartbeatWriter("panel", run_dir=run_dir)
-    world = SimWorld(SimConfig(cm_s=args.sim_cm_s, box_cm=args.sim_caja_cm, wall_cm=args.sim_pared_cm,
+    world = SimWorld(SimConfig(cm_s=args.sim_cm_s, box_cm=args.sim_caja_cm, wall_cm=args.sim_pared_cm, ramp_cm=args.sim_rampa_cm,
                                remove_box_s=args.sim_retirar_caja_s, accelerate=args.sim_acelerar,
                                seed=args.sim_semilla), clock=time.monotonic)
     camera = SimCamera(args.fotos_dir, mode=_simulated_ia_mode(args), photos_per_round=args.fotos_estacion,
@@ -867,7 +905,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                              station_by_obstacle_s=args.estacion_por_obstaculo, rounds=args.rondas,
                              api_retry_s=args.api_reintento_s,
                              api_retry_window_s=args.api_reintentos_min * 60.0,
-                             battery_low_v=args.bateria_baja_v),
+                             battery_low_v=args.bateria_baja_v, ramp=_ramp_config(args)),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
