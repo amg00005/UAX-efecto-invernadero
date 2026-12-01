@@ -79,6 +79,9 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div class="caja"><h2>Historial de eventos</h2><ol id="lista_ev"></ol><div class="peq" id="ev_txt">Sin eventos</div></div>
 <div class="caja"><h2>&Uacute;ltima inspecci&oacute;n</h2><img id="foto" alt="Foto de la &uacute;ltima inspecci&oacute;n" hidden><div class="peq" id="foto_txt">Sin foto</div><div class="peq" id="foto_hora"></div></div>
 <div class="caja"><h2>Incidencias</h2><ol id="lista_inc"></ol><div class="peq" id="inc_txt">Sin incidencias</div></div>
+<div class="caja" id="mapa_caja" hidden><h2>Mapa de residuos</h2><svg id="mapa_mini" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Plano de la pista con el robot y los residuos" style="width:100%;height:auto;max-height:260px;background:#fafaf7;border-radius:12px;display:block"></svg>
+<div class="peq" id="mapa_txt"></div><div class="peq">Para revisar y cerrar incidencias, abrid el mapa completo <b>en otro dispositivo</b> (aqu&iacute;, cambiar de pesta&ntilde;a para el robot).</div>
+<button type="button" id="mapa_copiar" style="margin-top:8px;min-height:44px;border:0;border-radius:12px;padding:8px 14px;font-size:15px">Copiar enlace del mapa</button><span class="peq" id="mapa_copiado"></span></div>
 <button id="inicio" type="button" disabled>INICIO</button>
 <div id="inicio_motivo" aria-live="polite">Esperando enlace con el robot...</div>
 <div id="parada_barra"><button id="parada" type="button">PARADA</button></div>
@@ -237,7 +240,7 @@ function renderFreq() {
 
 function render(s) {
   show("sim", s.simulated === true);
-  renderHeader(s); renderEvents(s); renderAck(s); renderRamp(s); renderStopInfo(s); renderBattery(s);
+  renderHeader(s); renderEvents(s); renderAck(s); renderRamp(s); renderStopInfo(s); renderBattery(s); trackPose(s);
   put("fase", s.mission_phase);
   put("motivo", s.mission_reason);
   put("mov", "Movimiento: " + (s.motion_state || "-") + (typeof s.elapsed_s === "number" ? " | " + s.elapsed_s.toFixed(1) + " s" : ""));
@@ -299,7 +302,47 @@ function renderIncidents(list) {
   put("inc_txt", list.length ? "" : "Sin incidencias");
 }
 
+__MAP_DRAW_JS__
+var mapTrack = null, mapIncidents = [], mapTrail = [], mapReady = false, mapPose = null;
+function loadMap() {
+  fetch("/api/mapa", { headers: { "X-Panel-Token": token }, cache: "no-store" }).then(function (r) {
+    if (r.status !== 200) { return null; }
+    return r.json();
+  }).then(function (d) {
+    if (!d) { return; }
+    mapTrack = d.pista || null; mapReady = true; $("mapa_caja").hidden = false;
+    drawMini();
+  }).catch(function () {});
+}
+function drawMini() {
+  if (!mapReady) { return; }
+  var open = mapIncidents.filter(function (i) { return i.estado === "pendiente"; });
+  drawMap($("mapa_mini"), mapTrack, mapPose, mapTrail, open, null, null);
+  put("mapa_txt", (mapPose ? "Robot: x " + mapPose.x_cm + " cm, y " + mapPose.y_cm + " cm (" + mapPose.source + ")" : "Posici\u00f3n del robot no disponible") + " \u00b7 " + open.length + " residuo(s) pendiente(s)");
+}
+$("mapa_copiar").addEventListener("click", function () {
+  var url = location.origin + "/mapa?clave=" + encodeURIComponent(token);
+  var done = function () { put("mapa_copiado", " Copiado: p\u00e9galo en el otro dispositivo."); };
+  if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(url).then(done, function () { window.prompt("Copia este enlace:", url); }); }
+  else { window.prompt("Copia este enlace:", url); }
+});
+function trackPose(s) {
+  var p = s && s.pose;
+  if (!p || typeof p.x_cm !== "number") { mapPose = null; drawMini(); return; }
+  mapPose = p;
+  var last = mapTrail[mapTrail.length - 1];
+  if (!last || Math.abs(last[0] - p.x_cm) + Math.abs(last[1] - p.y_cm) > 1) { mapTrail.push([p.x_cm, p.y_cm]); if (mapTrail.length > 300) { mapTrail.shift(); } }
+  drawMini();
+}
+function pollMapIncidents() {
+  if (!mapReady || document.hidden) { return; }
+  fetch("/api/mapa/incidencias", { headers: { "X-Panel-Token": token }, cache: "no-store" }).then(function (r) {
+    return r.status === 200 ? r.json() : null;
+  }).then(function (d) { if (d && Array.isArray(d.incidencias)) { mapIncidents = d.incidencias; drawMini(); } }).catch(function () {});
+}
+
 function pollIncidents() {
+  pollMapIncidents();
   if (document.hidden) { return; }
   fetch("/api/incidencias", { headers: { "X-Panel-Token": token }, cache: "no-store" }).then(function (r) {
     return r.json().then(function (j) {
@@ -312,6 +355,7 @@ function pollIncidents() {
 }
 
 function resetView() {
+  mapTrail = [];
   render({}); renderIncidents([]); photoKey = null; showPhoto(null);
 }
 
@@ -420,8 +464,12 @@ setInterval(beat, HEARTBEAT_MS);
 setInterval(poll, POLL_MS);
 setInterval(checkLink, 250);
 setInterval(pollIncidents, INC_MS);
-beat(); poll(); pollIncidents();
+beat(); poll(); pollIncidents(); loadMap();
 </script>
 </body>
 </html>
 """
+
+from robotica.web_map_page import MAP_DRAW_JS  # noqa: E402 - dibujo compartido con /mapa
+
+PAGE_HTML = PAGE_HTML.replace("__MAP_DRAW_JS__", MAP_DRAW_JS)

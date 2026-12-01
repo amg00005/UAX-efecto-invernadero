@@ -385,6 +385,25 @@ class MisionE2ETests(unittest.TestCase):
         self.assertIn("RAMP_ACCEPTED", events)
         self.assertFalse(climbed["ramp_offered"])
 
+    def test_b4_mapa_residuo_con_posicion(self) -> None:
+        client = self.launch([*STATION_ARGS, "--sim-ia", "incidencia"])
+        self.start_mission(client, "e2e-b4-1")
+        opened = self.wait_for(lambda s: s.get("final_state") == "INCIDENCIA_ABIERTA", "INCIDENCIA_ABIERTA", 30)
+        pose = opened["pose"]
+        self.assertEqual(pose["source"], "simulacion")
+        self.assertAlmostEqual(pose["x_cm"], 70 - 25, delta=8)  # parado ante la caja a ~25 cm
+        status, data = client.request("GET", "/api/mapa/incidencias")
+        self.assertEqual(status, 200)
+        item = data["incidencias"][0]
+        self.assertEqual(item["posicion"]["fuente"], "simulacion")
+        self.assertAlmostEqual(item["posicion"]["x_cm"], pose["x_cm"], delta=2)
+        status, track = client.request("GET", "/api/mapa")
+        self.assertEqual(track["pista"]["bahias"][0]["id"], "BAHIA-1")
+        status, closed = client.request("POST", "/api/mapa/estado",
+                                        body=json.dumps({"id": item["id"], "estado": "retirada"}).encode(),
+                                        headers={"Content-Type": "application/json"})
+        self.assertEqual((status, closed.get("reason")), (200, "RETIRADA"))
+
     def wait_for_incident_listed(self, client: PanelClient) -> list:
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:

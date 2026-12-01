@@ -298,6 +298,32 @@ Además del panel, la misión escucha por defecto el **teclado** de la terminal 
 
 `station_inspection.py` hace la inspección cuando el robot ya está parado: toma 1–5 fotos (`--fotos-estacion`), las clasifica y decide `OK` **solo si todas las fotos válidas dicen `sin_residuo` con confianza suficiente**. Si alguna ve residuo, hay desacuerdo, baja confianza, falla la cámara o el modelo, la decisión es `INCIDENCIA` con su motivo (`WASTE_DETECTED`, `DISAGREEMENT`, `UNCERTAIN`, `CAPTURE_FAILED`, `MODEL_ERROR`, `INSUFFICIENT_PHOTOS`). Cada incidencia se añade a `--incidencias` (por defecto `datos/incidencias.jsonl`) con la bahía (`--estacion`, por defecto `BAHIA-1`) y se prepara el informe externo, que **no se envía** (no hay credenciales de la API). Pruebas: `test_station_inspection.py`.
 
+#### Mapa de residuos (`/mapa`, Amaia)
+
+Cada incidencia se guarda con **dónde se detectó**, y el panel la dibuja en el plano de la pista junto al robot en directo.
+
+- **Plano de la pista (`track_map.py`):** se describe en un `pista.json` con los tramos en orden (rectas y curvas a izquierda o derecha) y la distancia de cada bahía medida por la línea desde la salida. Ver `pista.ejemplo.json`; se pasa con `--pista pista.json`. Sin `--pista` se usa la pista del simulador.
+  - Coordenadas en cm: la salida es (0, 0), +x hacia delante y +y a la izquierda.
+- **Posición de cada incidencia** (campo `position` de `incidencias.jsonl`):
+  - la estimada en directo si la misión tiene `read_pose`: en simulación, la real del robot simulado; en el robot, la odometría cuando exista;
+  - si no hay, **la de su bahía** en el plano (`source: "bahia"`).
+
+  Los registros antiguos sin posición se siguen leyendo.
+- **Mapa pequeño en el panel principal:** pista, bahías, robot con su rastro y los residuos pendientes por color. Está en la misma página que manda el latido, así que **el móvil que supervisa no tiene que cambiar de pestaña**: cambiar de pestaña para el robot por pérdida de enlace.
+- **Página `/mapa`**, para revisar desde otro dispositivo o después de la misión (el botón «Copiar enlace del mapa» del panel da la dirección con la clave). Permite:
+  - filtrar pendientes o todas;
+  - ver el detalle con la foto;
+  - marcar **«Residuo retirado»** o **«Descartar»** (añade un evento a `IncidentLog`; no se puede deshacer);
+  - **exportar** a CSV (se abre en Excel) o GeoJSON en coordenadas locales de la pista.
+
+  **No envía latidos ni puede mover el robot.**
+- **Seguridad:**
+  - Todas las rutas `/api/mapa*` piden la clave del panel.
+  - El cliente solo pide fotos por id de incidencia, y solo se sirven JPEG de dentro de `--fotos-dir`. No se sirven rutas, enlaces simbólicos que salgan de la carpeta ni archivos de más de 3 MB.
+  - El CSV neutraliza las celdas que empiezan por `=`, `+`, `-` o `@`.
+- **Sin el robot:** `sh scripts/simular_mision.sh --linea --sim-ia incidencia`, y abrir el panel.
+- **Pruebas:** `test_waste_map.py` (plano, posición, fotos, cierre, exportación, rutas y JavaScript), `PoseTests` y `WasteMapWiringTests`, y `test_e2e_mision.py` (`test_b4_mapa…`).
+
 #### Prueba de oscuridad (`IMAGEN_OSCURA`, Amaia)
 
 A oscuras el ultrasonido y los motores funcionan igual, pero la cámara saca fotos casi negras. Antes la IA daba `INCIDENCIA` por baja confianza (seguro, pero sin decir por qué); ahora el motivo es claro:
