@@ -9,6 +9,14 @@ Reglas de seguridad: un dato viejo NUNCA cuenta como seguro (``health`` pasa a
 STALE si la última observación utilizable supera ``max_age_s``); las
 observaciones con ``error`` no son utilizables; ``pause()`` aparca el servo y
 CIERRA la cámara para que ``rpicam-still`` de la inspección pueda abrirla.
+
+La edad de una observación se cuenta desde la CAPTURA del fotograma
+(``Frame.captured_at``), no desde el fin de la inferencia. ``motion_allowed``
+(opcional) decide si el hilo puede mover el servo: con la parada enclavada o la
+misión parada no se mueve nada; solo ``stop()`` aparca el servo al final (aparcado
+documentado) aunque no se permita el movimiento. ``pause()`` y ``stop()`` esperan
+al hardware como mucho ``io_timeout_s``: si vence, la cámara se da por perdida, se
+registra y se sigue (nunca cuelgan al llamante).
 """
 
 from __future__ import annotations
@@ -30,6 +38,8 @@ from robotica.waste_classes import CLEAN_CLASS
 LOGGER = logging.getLogger(__name__)
 IDLE_WAIT_S = 0.05
 JOIN_TIMEOUT_S = 3.0
+IO_TIMEOUT_S = 2.0
+ERROR_IO_TIMEOUT = "IO_TIMEOUT"
 ERROR_NO_FRAME = "NO_FRAME"
 ERROR_SERVO = "SERVO_ERROR"
 ERROR_CLASSIFY = "CLASSIFY_ERROR"
@@ -163,8 +173,15 @@ class FloorWatch:
                  pattern: ScanPattern | None = None, cfg: WatchConfig | None = None,
                  monotonic: Callable[[], float] = time.monotonic,
                  speed_source: Callable[[], float | None] | None = None,
-                 sleep: Callable[[float], object] | None = None) -> None:
+                 sleep: Callable[[float], object] | None = None,
+                 motion_allowed: Callable[[], bool] | None = None,
+                 io_timeout_s: float = IO_TIMEOUT_S) -> None:
+        if not math.isfinite(io_timeout_s) or io_timeout_s <= 0:
+            raise ValueError("io_timeout_s debe ser > 0")
         self._servo, self._grabber, self._classify = servo, grabber, classify
+        self._motion_allowed = motion_allowed
+        self._io_timeout_s = float(io_timeout_s)
+        self._camera_lost = False
         self._pattern = pattern or ScanPattern()
         self._cfg = cfg or WatchConfig()
         self._monotonic = monotonic
@@ -199,7 +216,7 @@ class FloorWatch:
             limit = self._cfg.failure_limit
             if self._servo_failures >= limit:
                 return WatchHealth.SERVO_FAIL
-            if self._grab_failures >= limit:
+            if self._grab_failures >= limit or self._camera_lost:
                 return WatchHealth.NO_FRAMES
             if self._last_ok_at is None or now - self._last_ok_at > self._cfg.max_age_s:
                 return WatchHealth.STALE
@@ -214,7 +231,7 @@ class FloorWatch:
                 "health": health.value, "running": self._running, "paused": self._paused,
                 "observations": self._count, "age_s": None if latest is None else latest.age(now),
                 "servo_failures": self._servo_failures, "grab_failures": self._grab_failures,
-                "slow": self._slow, "last_error": self._last_error,
+                "slow": self._slow, "last_error": self._last_error, "camera_lost": self._camera_lost,
                 "latest": None if latest is None else latest.to_dict(),
             }
 
@@ -237,7 +254,7 @@ class FloorWatch:
             thread.join(JOIN_TIMEOUT_S)
         with self._state:
             self._running = False
-        self._release_hardware()
+        self._release_hardware(park=True)  # aparcado final aunque el movimiento no esté permitido
 
     def pause(self) -> None:
         with self._state:
@@ -248,14 +265,39 @@ class FloorWatch:
         with self._state:
             self._paused = False
             self._servo_failures = self._grab_failures = 0
+            self._camera_lost = False
 
-    def _release_hardware(self) -> None:
-        with self._io:  # espera a que acabe el paso en curso
-            for label, action in (("aparcar servo", self._servo.park), ("cerrar cámara", self._grabber.close)):
+    def _allowed(self) -> bool:
+        """True si el hilo puede mover el servo (sin puerta: siempre); un fallo de la puerta cuenta como no."""
+        gate = self._motion_allowed
+        if gate is None:
+            return True
+        try:
+            return bool(gate())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _release_hardware(self, *, park: bool | None = None) -> None:
+        """Aparca (si procede) y cierra la cámara, esperando al hardware como mucho ``io_timeout_s``."""
+        if not self._io.acquire(timeout=self._io_timeout_s):  # picamera2/servo colgados
+            with self._state:
+                self._camera_lost = True
+                self._last_error = f"{ERROR_IO_TIMEOUT}: el hardware no respondió en {self._io_timeout_s:g} s"
+            LOGGER.error("floor_watch: el hardware no respondió en %g s; cámara dada por perdida",
+                         self._io_timeout_s)
+            return
+        try:
+            actions = []
+            if self._allowed() if park is None else park:
+                actions.append(("aparcar servo", self._servo.park))
+            actions.append(("cerrar cámara", self._grabber.close))
+            for label, action in actions:
                 try:
                     action()
                 except Exception as exc:  # noqa: BLE001
                     LOGGER.error("floor_watch: fallo al %s: %s", label, exc)
+        finally:
+            self._io.release()
 
     # ---- hilo ----
     def _loop(self) -> None:
@@ -277,6 +319,9 @@ class FloorWatch:
                     if self._paused:
                         self._last_dwell = IDLE_WAIT_S
                         return None
+                if not self._allowed():  # parada enclavada o misión parada: ni servo ni captura
+                    self._last_dwell = IDLE_WAIT_S
+                    return None
                 return self._run_step()
         except Exception as exc:  # noqa: BLE001 - el hilo nunca propaga
             LOGGER.exception("floor_watch: error inesperado")
@@ -337,7 +382,8 @@ class FloorWatch:
     def _observe(self, pose: Pose, frame: Frame) -> FloorObservation:
         brightness = frame_brightness(frame)
         ratio = dark_floor_ratio(frame)
-        base = FloorObservation(self._monotonic(), pose.pan_deg, pose.tilt_deg, 0.0, None, ratio, brightness)
+        taken = self._capture_time(frame)
+        base = FloorObservation(taken, pose.pan_deg, pose.tilt_deg, 0.0, None, ratio, brightness)
         if self._cfg.dark_threshold > 0 and brightness < self._cfg.dark_threshold:
             return replace(base, error=REASON_DARK_IMAGE, visual_hazard=HazardLevel.WARN)
         hazard = floor_visual_verdict(frame, self._cfg.dark_threshold).level
@@ -351,7 +397,13 @@ class FloorWatch:
         elapsed = self._monotonic() - started
         conf = 0.0 if result.category == CLEAN_CLASS else float(result.confidence)
         return replace(base, residue_conf=conf, category=result.category, visual_hazard=hazard,
-                       inference_s=elapsed, at_monotonic=self._monotonic())
+                       inference_s=elapsed)
+
+    def _capture_time(self, frame: Frame) -> float:
+        """Instante de la captura; sin sello válido (0 o futuro) se usa el instante actual."""
+        now = self._monotonic()
+        stamp = frame.captured_at
+        return stamp if 0.0 < stamp <= now else now
 
     def _publish(self, obs: FloorObservation) -> FloorObservation:
         with self._state:

@@ -533,6 +533,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             self._arbiter.request(StopSource.INTERNAL_ERROR, type(error).__name__)
             outcome = "INTERNAL_ERROR"
         finally:
+            self._floor_leg_end()  # el servo de la cámara ya no puede moverse
             stopped = self._stop_motion()
             self._odometry_call("update", 0.0, 0.0, False)
             self._live.drive_ended = self._monotonic()
@@ -581,7 +582,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             elapsed = self._monotonic() - (self._live.drive_started or 0.0)
             self._take_ramp_request(policy, elapsed)
             if self._hooks.read_grayscale is not None:
-                command = policy.step(distance, elapsed, self._read_grayscale())
+                command = policy.step(distance, elapsed, self._policy_grayscale())
             else:
                 command = policy.step(distance, elapsed)
             command = self._floor_limit(command)
@@ -887,7 +888,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             self._wait_light_check()  # la cámara no se comparte con la foto de prueba
             self._inspect_stopped()
         finally:
-            self._floor_resume()
+            # La cámara de vigilancia NO se reanuda aquí: solo al empezar el siguiente tramo.
             self._live.inspecting = False
             done.set()
             keeper.join(timeout=1.0)

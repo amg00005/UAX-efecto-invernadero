@@ -372,6 +372,17 @@ class MisionE2ETests(unittest.TestCase):
         self.assertEqual(len(en_ruta), 1, lines)
         self.assertTrue(en_ruta[0]["station_id"].startswith("EN_RUTA:BAHIA-1"))
 
+    def test_a4b_vigilancia_exigir_espera_la_primera_imagen_y_completa_la_patrulla(self) -> None:
+        client = self.launch(["--modo", "linea", "--duracion-s", "30", "--sim-acelerar", "2", "--sim-caja-cm", "0",
+                              "--servo-verificado", "--patrulla", "2", "--patrulla-pausa-s", "1",
+                              "--vigilancia-camara", "exigir", "--vigilancia-arranque-s", "10"])
+        self.start_mission(client, "e2e-exigir-1")
+        final = self.wait_for(lambda s: (s.get("patrulla") or {}).get("estado") in ("COMPLETA", "INTERRUMPIDA"),
+                              "fin de la patrulla", 40)
+        self.assertEqual(final["patrulla"]["estado"], "COMPLETA", self._diagnostic(final))
+        self.assertEqual(final["vigilancia"]["modo"], "exigir")
+        self.assertNotEqual(final.get("stop_reason"), "FLOOR_WATCH_LOST")
+
     def test_a5_patrulla_con_odometria_bahia_2_mas_lejos_que_bahia_1(self) -> None:
         client = self.launch(["--modo", "linea", "--duracion-s", "30", "--sim-acelerar", "2", "--sim-caja-cm", "0",
                               "--servo-verificado", "--patrulla", "2", "--patrulla-pausa-s", "1", "--odometria"])

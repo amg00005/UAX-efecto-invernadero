@@ -53,8 +53,8 @@ class FloorOptionsTests(unittest.TestCase):
         self.assertEqual(validate([*base, "--pan-pin", "P0", "--tilt-pin", "P2"]),
                          "CAMERA_PINS_REQUIRE_CAMERA_VERIFIED")
         self.assertEqual(validate([*base, *PINS]), "FLOOR_WATCH_REQUIRES_LOCAL_MODEL")
-        with patch("robotica.mission_cli._check_model", return_value=None):
-            self.assertIsNone(validate([*base, *PINS, *MODEL]))
+        with patch("robotica.mission_cli._check_model", return_value=None), tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(validate([*base, *PINS, *MODEL, "--verificacion-camara", verification_file(tmp)]))
 
     def test_rejects_steering_pin_and_equal_pins(self):
         base = [*CONFIRMED, "--vigilancia-camara", "observar", "--camara-verificada", *MODEL]
@@ -105,13 +105,6 @@ class FloorOptionsTests(unittest.TestCase):
         self.assertIsNone(setup.watch)
         self.assertEqual((setup.config.mode, setup.config.cliff_mode), ("off", "parar"))
         self.assertTrue(any("precipicio" in line for line in logs))
-
-    def test_cliff_degrades_to_off_with_a_clear_warning(self):
-        logs: list[str] = []
-        args = parse(["--simulado", "--precipicio-grises", "parar"])  # modo esperar: sin calibración
-        setup = build_floor(args, SimWorld(SimConfig()), logs.append)
-        self.assertEqual((setup.cliff, setup.config), (None, None))
-        self.assertTrue(any("AVISO" in line and "--precipicio-grises" in line for line in logs), logs)
 
     def test_cliff_with_unusable_calibration_is_not_fatal(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -180,6 +173,230 @@ class FrameClassifierTests(unittest.TestCase):
         classify = frame_classifier("m", classify_photo=lambda *a, **k: Result(),
                                     encoder=lambda f, t: t.write_bytes(b"x"))
         self.assertEqual(classify(self.FRAME).category, CLEAN_CLASS)
+
+
+class TempDirTests(unittest.TestCase):
+    def test_jpeg_goes_to_dev_shm_when_it_exists_and_is_writable(self):
+        from robotica import floor_classifier
+
+        with patch("os.path.isdir", return_value=True), patch("os.access", return_value=True):
+            self.assertEqual(floor_classifier.temp_dir(), "/dev/shm")
+        with patch("os.path.isdir", return_value=False):
+            self.assertIsNone(floor_classifier.temp_dir())
+        with patch("os.path.isdir", return_value=True), patch("os.access", return_value=False):
+            self.assertIsNone(floor_classifier.temp_dir())
+
+    def test_classifier_asks_mkstemp_for_that_directory(self):
+        from robotica import floor_classifier
+
+        seen = {}
+        real = tempfile.mkstemp
+
+        def spy(**kw):
+            seen.update(kw)
+            return real(**{k: v for k, v in kw.items() if k != "dir"})
+
+        class Result:
+            scores = {"plastico": 0.8, CLEAN_CLASS: 0.2}
+
+        with patch.object(floor_classifier, "temp_dir", return_value="/dev/shm"),                 patch("tempfile.mkstemp", side_effect=spy):
+            frame_classifier("m", classify_photo=lambda *a, **k: Result(),
+                             encoder=lambda f, t: t.write_bytes(b"x"))(Frame(2, 2, bytes(12)))
+        self.assertEqual(seen["dir"], "/dev/shm")
+
+
+def verification_file(directory, *, pan_invert=False, tilt_invert=True, extra=()):
+    """JSON de verificación en banco: P0 = pan, P2 = tilt."""
+    def entry(channel, axis, invert, high, low):
+        return {"canal": channel, "eje": axis, "estado": "completa",
+                "rango_util": {"positivo_deg": high, "negativo_deg": low, "minimo_visible_deg": 5.0},
+                "conclusion": {"canal": channel, "eje": axis, "ok": True, "invertir_sugerido": invert}}
+    path = Path(directory) / "verificacion_servo_camara.json"
+    path.write_text(json.dumps([entry("P0", "pan", pan_invert, 10.0, -10.0),
+                                entry("P2", "tilt", tilt_invert, 10.0, -5.0), *extra]), encoding="utf-8")
+    return str(path)
+
+
+class NewFlagsTests(unittest.TestCase):
+    def test_defaults_of_the_new_flags(self):
+        args = parse(CONFIRMED)
+        self.assertEqual((args.vigilancia_arranque_s, args.precipicio_lecturas, args.verificacion_camara),
+                         (5.0, 2, "registros/verificacion_servo_camara.json"))
+
+    def test_invalid_values_are_refused_by_the_parser(self):
+        for argv in (["--precipicio-lecturas", "3"], ["--precipicio-lecturas", "0"],
+                     ["--vigilancia-arranque-s", "0"], ["--vigilancia-arranque-s", "100"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), patch("sys.stderr"):
+                parse([*CONFIRMED, *argv])
+
+    def test_help_says_the_camera_does_not_protect_against_edges_or_water(self):
+        import io
+        from contextlib import redirect_stdout
+
+        buffer = io.StringIO()
+        with redirect_stdout(buffer), self.assertRaises(SystemExit):
+            parse(["--help"])
+        text = " ".join(buffer.getvalue().split())
+        self.assertIn("la cámara no protege ante bordes ni agua; solo los grises (precipicio) paran", text)
+
+    def test_startup_and_readings_reach_the_configuration(self):
+        args = parse(["--simulado", "--vigilancia-camara", "exigir", "--vigilancia-arranque-s", "3"])
+        self.assertEqual(build_floor(args, SimWorld(SimConfig()), lambda text: None).config.startup_s, 3.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            calibration = Path(tmp) / "c.json"
+            write_sim_calibration(calibration)
+            args = parse(["--simulado", "--modo", "linea", "--calibracion-grises", str(calibration),
+                          "--precipicio-grises", "parar", "--precipicio-lecturas", "1"])
+            setup = build_floor(args, SimWorld(SimConfig()), lambda text: None)
+        self.assertEqual(setup.cliff.required, 1)
+
+
+class CliffUnavailableTests(unittest.TestCase):
+    """ALTO-4 y ALTO-5."""
+
+    def test_parar_in_wait_mode_is_refused_before_starting(self):
+        code = validate([*CONFIRMED, "--precipicio-grises", "parar"])
+        self.assertTrue(code.startswith("CLIFF_UNAVAILABLE:"), code)
+
+    def test_main_exits_with_code_2_and_the_reason(self):
+        code, out = run_main([*CONFIRMED, "--precipicio-grises", "parar"])
+        self.assertEqual(code, 2)
+        self.assertTrue(json.loads(out)["reason"].startswith("CLIFF_UNAVAILABLE:"), out)
+
+    def test_parar_with_a_calibration_without_margin_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calibration = Path(tmp) / "c.json"
+            write_sim_calibration(calibration)
+            argv = [*CONFIRMED, "--modo", "linea", "--servo-verificado", "--calibracion-grises", str(calibration),
+                    "--precipicio-grises", "parar"]
+            with patch("robotica.mission_floor_cli.make_cliff_detector", return_value=(None, "sin margen")):
+                code = validate(argv)
+        self.assertTrue(code.startswith("CLIFF_UNAVAILABLE:") and "sin margen" in code, code)
+
+    def test_parar_with_an_unreadable_calibration_is_refused(self):
+        code = validate([*CONFIRMED, "--modo", "linea", "--servo-verificado", "--calibracion-grises", "no/existe.json",
+                         "--precipicio-grises", "parar"])
+        self.assertTrue(code.startswith("CLIFF_UNAVAILABLE:"), code)
+
+    def test_parar_with_a_valid_calibration_passes_the_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calibration = Path(tmp) / "c.json"
+            write_sim_calibration(calibration)
+            args = parse([*CONFIRMED, "--modo", "linea", "--calibracion-grises", str(calibration),
+                          "--precipicio-grises", "parar"])
+            self.assertIsNone(check_floor(args))
+
+    def test_avisar_unavailable_keeps_the_request_visible_and_logs_a_warning(self):
+        logs: list[str] = []
+        args = parse(["--simulado", "--precipicio-grises", "avisar"])  # modo esperar: sin calibración
+        setup = build_floor(args, SimWorld(SimConfig()), logs.append)
+        self.assertIsNone(setup.cliff)
+        self.assertEqual((setup.config.cliff_mode, setup.config.mode), ("avisar", "off"))
+        self.assertTrue(any("AVISO" in line and "NO DISPONIBLE" in line for line in logs), logs)
+
+    def test_the_startup_log_gives_threshold_and_margin_per_channel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calibration = Path(tmp) / "c.json"
+            write_sim_calibration(calibration)
+            logs: list[str] = []
+            args = parse(["--simulado", "--modo", "linea", "--calibracion-grises", str(calibration),
+                          "--precipicio-grises", "avisar"])
+            build_floor(args, SimWorld(SimConfig()), logs.append)
+        text = " ".join(logs)
+        for name in ("izquierdo", "central", "derecho"):
+            self.assertRegex(text, rf"{name} umbral \d+ margen \d+%")
+
+    def test_the_cliff_detector_compares_the_line_minimum_with_a_20_percent_margin(self):
+        from robotica.grayscale_calibration import ChannelCalibration, GrayscaleCalibration, SurfaceStats
+
+        def stats(center, spread):
+            return SurfaceStats.from_samples([center - spread, center, center + spread, center - 1, center + 1])
+
+        thin = GrayscaleCalibration(*(ChannelCalibration(n, stats(1000, 5), stats(650, 450), stats(3000, 5))
+                                      for n in ("A0", "A1", "A2")))
+        detector, message = make_cliff_detector(thin)
+        self.assertIsNone(detector)
+        self.assertIn("margen", message)
+
+
+class CameraVerificationOptionTests(unittest.TestCase):
+    """ALTO-6."""
+
+    BASE = [*CONFIRMED, "--vigilancia-camara", "avisar", *PINS, *MODEL]
+
+    def validate_with(self, extra):
+        with patch("robotica.mission_cli._check_model", return_value=None):
+            return validate([*self.BASE, *extra])
+
+    def test_real_watch_needs_the_bench_verification_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code = self.validate_with(["--verificacion-camara", str(Path(tmp) / "no.json")])
+        self.assertEqual(code, "CAMERA_VERIFICATION_MISSING")
+
+    def test_valid_verification_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(self.validate_with(["--verificacion-camara", verification_file(tmp)]))
+
+    def test_a_channel_verified_as_the_other_axis_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = verification_file(tmp)
+            code = self.validate_with(["--verificacion-camara", path, "--pan-pin", "P2", "--tilt-pin", "P0"])
+        self.assertEqual(code, "CAMERA_VERIFICATION_AXIS_MISMATCH:P2")
+
+    def test_a_failed_last_verification_is_refused(self):
+        failed = {"canal": "P2", "eje": None, "estado": "completa", "rango_util": {},
+                  "conclusion": {"ok": False, "invertir_sugerido": None}}
+        with tempfile.TemporaryDirectory() as tmp:
+            code = self.validate_with(["--verificacion-camara", verification_file(tmp, extra=[failed])])
+        self.assertEqual(code, "CAMERA_VERIFICATION_NOT_OK:P2")
+
+    def test_camera_verified_declaration_is_still_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = verification_file(tmp)
+            with patch("robotica.mission_cli._check_model", return_value=None):
+                code = validate([*CONFIRMED, "--vigilancia-camara", "avisar", "--pan-pin", "P0", "--tilt-pin", "P2",
+                                 *MODEL, "--verificacion-camara", path])
+        self.assertEqual(code, "CAMERA_PINS_REQUIRE_CAMERA_VERIFIED")
+
+    def test_simulated_runs_do_not_need_the_file(self):
+        args = parse(["--simulado", "--vigilancia-camara", "exigir", "--verificacion-camara", "no/existe.json"])
+        self.assertIsNone(check_floor(args))
+
+    def test_measured_inversion_and_limits_are_applied_to_the_real_servo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = parse([*self.BASE, "--verificacion-camara", verification_file(tmp, pan_invert=False, tilt_invert=True)])
+            logs: list[str] = []
+            setup = build_floor(args, None, logs.append)
+        axes = setup.watch._servo._axes
+        self.assertEqual((axes["pan"].channel, axes["pan"].invert, axes["pan"].limits), ("P0", False, (-10.0, 10.0)))
+        self.assertEqual((axes["tilt"].channel, axes["tilt"].invert, axes["tilt"].limits), ("P2", True, (-5.0, 10.0)))
+        self.assertTrue(any("límites medidos" in line for line in logs), logs)
+        self.assertTrue(any("AVISO" in line and "recortad" in line for line in logs), logs)  # tilt -30 > -5
+
+    def test_the_watch_gets_a_closed_motion_gate_until_the_runner_binds_it(self):
+        args = parse(["--simulado", "--vigilancia-camara", "observar"])
+        setup = build_floor(args, SimWorld(SimConfig()), lambda text: None)
+        self.assertFalse(setup.gate())
+        setup.gate.bind(lambda: True)
+        self.assertTrue(setup.gate())
+        self.assertIs(setup.watch._motion_allowed, setup.gate)
+
+
+class PanelTextTests(unittest.TestCase):
+    def test_card_warns_that_the_camera_does_not_protect_and_shows_unavailable_cliff(self):
+        from robotica.web_panel_page import PAGE_HTML
+
+        self.assertIn("la cámara no protege ante bordes ni agua; solo los grises (precipicio) paran", PAGE_HTML)
+        self.assertIn("NO_DISPONIBLE", PAGE_HTML)
+        self.assertIn("precipicio: ", PAGE_HTML)
+
+    def test_off_camera_while_driving_is_bad_in_avisar_and_exigir(self):
+        from robotica.web_panel_page import PAGE_HTML
+
+        body = PAGE_HTML.split("function renderFloor", 1)[1].split("function renderOdometry", 1)[0]
+        self.assertIn("en_marcha", body)
+        self.assertIn('health === "OFF"', body)
+        self.assertIn("espera_arranque", body)
 
 
 if __name__ == "__main__":

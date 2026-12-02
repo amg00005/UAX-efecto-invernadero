@@ -28,6 +28,14 @@ class FloorClassifierError(RuntimeError):
     """El fotograma no se pudo clasificar (sin Pillow, sin modelo o modelo roto)."""
 
 
+SHM_DIR = "/dev/shm"
+
+
+def temp_dir() -> str | None:
+    """Directorio del JPEG temporal: /dev/shm (RAM) si existe y es escribible; si no, el temporal del sistema."""
+    return SHM_DIR if os.path.isdir(SHM_DIR) and os.access(SHM_DIR, os.W_OK) else None
+
+
 def encode_jpeg(frame: Frame, target: Path) -> None:
     """Escribe ``frame`` como JPEG (Pillow, importado de forma perezosa)."""
     try:
@@ -48,7 +56,7 @@ def frame_classifier(
         function = classify_photo
         if function is None:
             from robotica.local_inference import classify_photo as function  # noqa: PLC0415
-        fd, name = tempfile.mkstemp(prefix="uax-suelo-", suffix=".jpg")
+        fd, name = tempfile.mkstemp(prefix="uax-suelo-", suffix=".jpg", dir=temp_dir())
         os.close(fd)
         path = Path(name)
         try:

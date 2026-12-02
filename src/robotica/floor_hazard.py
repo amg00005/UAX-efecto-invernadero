@@ -3,7 +3,9 @@
 - ``CliffDetector``: STOP solo si los TRES canales caen por debajo de
   ``max(suelo_mínimo*0.5, mínimo absoluto)`` en al menos 2 lecturas seguidas. Una
   línea negra (1-2 canales) o una marca (valores altos) nunca disparan STOP. Si la
-  calibración no separa suelo, línea/marca y hueco, el detector no se construye.
+  calibración no separa suelo, línea/marca y hueco, el detector no se construye: el
+  umbral se compara con el MÍNIMO medido de cada superficie (no con su media) y debe
+  dejar un margen de al menos ``MIN_CLIFF_MARGIN`` (20 %) por debajo de ese mínimo.
   Es inmutable: ``update`` devuelve (nuevo detector, veredicto).
 - ``floor_visual_verdict``: la imagen solo puede dar NONE o WARN (sombras, línea,
   poca luz); nunca STOP.
@@ -22,6 +24,7 @@ from robotica.image_brightness import DEFAULT_DARK_THRESHOLD, REASON_DARK_IMAGE
 
 MIN_ABSOLUTE_HOLE_LEVEL = 80.0  # cuentas ADC: nada por encima de esto es un hueco
 HOLE_FRACTION_OF_FLOOR_MIN = 0.5
+MIN_CLIFF_MARGIN = 0.2  # el umbral debe quedar >= 20 % por debajo del mínimo de suelo, línea y marca
 CONSECUTIVE_FOR_STOP = 2
 DARK_PIXEL_LEVEL = 40.0  # luminancia 0-255 bajo la cual un píxel es "oscuro"
 DARK_RATIO_WARN = 0.6
@@ -52,21 +55,33 @@ def hole_threshold(floor_min: float, absolute_min: float = MIN_ABSOLUTE_HOLE_LEV
     return max(floor_min * fraction, absolute_min)
 
 
+def _references(ch: object) -> list[tuple[str, float]]:
+    """Mínimos medidos que deben quedar claramente por encima del umbral de hueco."""
+    references = [("suelo", ch.floor.minimum), ("línea", ch.line.minimum)]  # type: ignore[attr-defined]
+    if ch.mark is not None:  # type: ignore[attr-defined]
+        references.append(("marca", ch.mark.minimum))  # type: ignore[attr-defined]
+    return references
+
+
 def _channel_thresholds(calibration: GrayscaleCalibration, absolute_min: float,
                         fraction: float = HOLE_FRACTION_OF_FLOOR_MIN) -> tuple[float, ...]:
     result = []
     for name, ch in zip(("izquierdo", "central", "derecho"), calibration.channels):
         limit = hole_threshold(ch.floor.minimum, absolute_min, fraction)
-        references = [("suelo", ch.floor.minimum), ("línea", ch.line.mean)]
-        if ch.mark is not None:
-            references.append(("marca", ch.mark.mean))
-        for label, value in references:
-            if value <= limit:
+        for label, value in _references(ch):
+            if value < limit * (1.0 + MIN_CLIFF_MARGIN):
                 raise HazardCalibrationError(
-                    f"canal {name} ({ch.channel}): {label}={value:.0f} no queda por encima del "
-                    f"umbral de hueco {limit:.0f}; no se puede separar de un precipicio")
+                    f"canal {name} ({ch.channel}): {label} (mínimo medido {value:.0f}) no deja un margen "
+                    f"del {MIN_CLIFF_MARGIN:.0%} sobre el umbral de hueco {limit:.0f}; "
+                    f"no se puede separar de un precipicio")
         result.append(limit)
     return tuple(result)
+
+
+def cliff_margins(calibration: GrayscaleCalibration, detector: "CliffDetector") -> tuple[float, ...]:
+    """Margen por canal (fracción): mínimo medido de suelo/línea/marca sobre el umbral, menos 1."""
+    return tuple(min(value for _, value in _references(ch)) / limit - 1.0
+                 for ch, limit in zip(calibration.channels, detector.thresholds))
 
 
 @dataclass(frozen=True)

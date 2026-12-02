@@ -175,5 +175,47 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(dark_floor_ratio(Frame(1, 1, bytes(3))), 1.0)
 
 
+class CliffMarginTests(unittest.TestCase):
+    def line_cal(self, line_center, spread):
+        chans = [ChannelCalibration(n, stats(1000.0), stats(line_center, spread), stats(3000.0))
+                 for n in ("A0", "A1", "A2")]
+        return GrayscaleCalibration(*chans)
+
+    def test_line_minimum_not_mean_is_compared_with_the_threshold(self):
+        # media 700 (> 497) pero la lectura mínima de la línea (500) no deja margen
+        with self.assertRaisesRegex(HazardCalibrationError, "línea"):
+            CliffDetector.from_calibration(self.line_cal(700.0, 200.0))
+
+    def test_margin_below_20_percent_cannot_build(self):
+        with self.assertRaisesRegex(HazardCalibrationError, "margen"):
+            CliffDetector.from_calibration(self.line_cal(600.0, 40.0))  # mínimo ~558 vs umbral ~497: 12 %
+
+    def test_margin_of_25_percent_builds(self):
+        CliffDetector.from_calibration(self.line_cal(700.0, 40.0))  # mínimo ~658 vs 497: 32 %
+
+    def test_margins_are_reported_per_channel(self):
+        from robotica.floor_hazard import cliff_margins
+
+        cal = self.line_cal(700.0, 40.0)
+        detector = CliffDetector.from_calibration(cal)
+        margins = cliff_margins(cal, detector)
+        self.assertEqual(len(margins), 3)
+        self.assertTrue(all(0.2 <= m < 2.0 for m in margins), margins)
+
+    def test_invalid_reading_never_counts_towards_a_stop(self):
+        det = CliffDetector.from_calibration(calibration())
+        hole = (10.0, 10.0, 10.0)
+        det, first = det.update(hole)
+        det, bad = det.update((None, 10.0, 10.0))
+        det, again = det.update(hole)
+        self.assertEqual((first.level, bad.level, again.level),
+                         (HazardLevel.WARN, HazardLevel.WARN, HazardLevel.WARN))
+        self.assertEqual(det.low_streak, 1)
+
+    def test_single_reading_required_stops_at_once(self):
+        det = CliffDetector.from_calibration(calibration(), required=1)
+        self.assertEqual(det.update((10.0, 10.0, 10.0))[1].level, HazardLevel.STOP)
+
+
 if __name__ == "__main__":
     unittest.main()

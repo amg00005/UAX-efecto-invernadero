@@ -112,7 +112,7 @@ Antes: `git pull` en el portátil. Desde la carpeta del repo, en Git Bash. El sc
   Resultado/observaciones: ____
 - [ ] **4.5** Patrulla de 3 bahías y vuelta: `sh scripts/ensayo_mision.sh --ensayo pat3v-1 --linea --persona NOMBRE --notas "patrulla 3 y volver" --sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE --patrulla 3 --patrulla-volver --duracion-s 30`. Esperado: tras la 3.ª bahía sigue la línea hasta la marca de salida y se para.
   Resultado/observaciones: ____
-- [ ] **4.6** Vigilancia de cámara en observar. Cambiad `PX` y `PY` por lo del 1.5 (si no, el programa no arranca): `sh scripts/ensayo_mision.sh --ensayo vig-obs-1 --linea --persona NOMBRE --notas "vigilancia observar" --sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE --patrulla 3 --patrulla-volver --duracion-s 30 --vigilancia-camara observar --pan-pin PX --tilt-pin PY --camara-verificada`. Esperado: solo registra, no frena.
+- [ ] **4.6** Vigilancia de cámara en observar. Cambiad `PX` y `PY` por lo del 1.5 (si no, el programa no arranca): `sh scripts/ensayo_mision.sh --ensayo vig-obs-1 --linea --persona NOMBRE --notas "vigilancia observar" --sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE --patrulla 3 --patrulla-volver --duracion-s 30 --vigilancia-camara observar --pan-pin PX --tilt-pin PY --camara-verificada --verificacion-camara registros/verificacion_servo_camara.json`. Esperado: solo registra, no frena.
   Resultado/observaciones: ____
 - [ ] **4.7** Vigilancia en avisar: el mismo comando de 4.6 con `--ensayo vig-avi-1`, `--notas "vigilancia avisar"` y `--vigilancia-camara avisar`. Esperado: avisa y baja a ×0,6; no para.
   Resultado/observaciones: ____

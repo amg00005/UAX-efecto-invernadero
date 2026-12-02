@@ -225,5 +225,54 @@ class SteeringDefaultChannelTests(unittest.TestCase):
         self.assertEqual(RobotHatV4SteeringBackend().channel, "P1")
 
 
+class CameraServoInitialPositionTests(unittest.TestCase):
+    def test_first_tilt_command_to_park_position_is_a_single_step_with_a_warning(self):
+        servo, sdk = make()
+        with self.assertLogs("robotica.camera_servo", "WARNING") as logs:
+            servo.set_tilt(-30.0)
+        self.assertEqual(angles(sdk, "P2"), [-30.0])  # no rampa desde un 0 supuesto
+        self.assertTrue(any("posición inicial" in line for line in logs.output))
+
+    def test_the_warning_is_given_once_per_axis(self):
+        servo, _ = make()
+        with self.assertLogs("robotica.camera_servo", "WARNING") as logs:
+            servo.set_pan(10)
+            servo.set_pan(0)
+            servo.set_pan(10)
+        self.assertEqual(len(logs.output), 1)
+
+    def test_first_pan_command_ramps_from_the_assumed_park_position_zero(self):
+        servo, sdk = make()
+        servo.set_pan(9)
+        self.assertEqual(angles(sdk, "P0"), [3.0, 6.0, 9.0])
+
+
+class CameraServoPhysicalLimitsTests(unittest.TestCase):
+    def test_inverted_asymmetric_limits_map_to_the_matching_physical_range(self):
+        servo, sdk = make(invert_tilt=True, tilt_limits=(-35, 20))
+        servo.set_tilt(20)
+        servo.set_tilt(-35)
+        values = angles(sdk, "P2")
+        self.assertEqual((min(values), max(values)), (-20.0, 35.0))
+
+    def test_offset_cannot_push_the_physical_angle_past_the_mapped_limits(self):
+        servo, sdk = make(pan_offset=8.0, pan_limits=(-20, 20))
+        servo.set_pan(20)
+        servo.set_pan(-20)
+        values = angles(sdk, "P0")
+        self.assertEqual(max(values), 20.0)  # 20 + 8 recortado al límite físico mapeado (20), no a 28
+        self.assertEqual(min(values), -12.0)
+
+    def test_asymmetric_limits_are_not_clipped_to_a_symmetric_range(self):
+        servo, sdk = make(pan_offset=12.0, pan_limits=(-35, 10))
+        servo.set_pan(10)
+        self.assertEqual(max(angles(sdk, "P0")), 10.0)  # antes se recortaba a +-35 y salía 22
+
+    def test_measured_limits_and_inversion_can_be_passed_per_axis(self):
+        servo, sdk = make(invert_pan=True, pan_limits=(-10, 10))
+        servo.set_pan(30)
+        self.assertEqual(angles(sdk, "P0")[-1], -10.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -486,5 +486,131 @@ class RouteResidueDetectorTests(unittest.TestCase):
         self.assertFalse(det.confirmed)
 
 
+class CaptureTimeTests(unittest.TestCase):
+    def frame_at(self, captured_at):
+        return Frame(32, 24, bytes([120]) * (32 * 24 * 3), captured_at)
+
+    def test_freshness_counts_from_the_capture_not_from_the_end_of_inference(self):
+        clock = Clock()
+
+        def slow(frame):
+            clock.now += 0.4
+            return Classification("sin_residuo", 0.9)
+
+        watch, *_ = make(frames=[self.frame_at(clock.now)], classify=slow, clock=clock)
+        watch._running = True
+        result = watch.step()
+        self.assertEqual(result.at_monotonic, 100.0)  # instante de captura (no 100,6)
+        self.assertGreaterEqual(result.age(clock.now), 0.6)
+
+    def test_old_frame_makes_the_watch_stale_even_if_inference_just_finished(self):
+        clock = Clock()
+        watch, *_ = make(frames=[self.frame_at(clock.now - 3.0)], clock=clock)
+        watch._running = True
+        watch.step()
+        self.assertEqual(watch.health(), WatchHealth.STALE)
+
+    def test_frame_without_capture_time_falls_back_to_now(self):
+        watch, _, _, clock = make()
+        watch._running = True
+        self.assertEqual(watch.step().at_monotonic, clock.now)
+
+    def test_future_capture_time_is_ignored(self):
+        watch, _, _, clock = make(frames=[self.frame_at(500.0)])
+        watch._running = True
+        self.assertLessEqual(watch.step().at_monotonic, clock.now)
+
+    def test_sim_and_persistent_grabbers_stamp_frames(self):
+        from robotica.camera_grabber import PersistentCamera
+
+        class Cam:
+            def capture_array(self):
+                return type("A", (), {"tobytes": lambda self: bytes(2 * 2 * 3)})()
+
+        camera = PersistentCamera((2, 2), camera_factory=lambda size: Cam(), clock=lambda: 42.0)
+        self.assertEqual(camera.grab().captured_at, 42.0)
+        from robotica.simulation import SimConfig, SimFloorGrabber, SimWorld
+        grabber = SimFloorGrabber(SimWorld(SimConfig()), clock=lambda: 7.5)
+        self.assertEqual(grabber.grab().captured_at, 7.5)
+
+
+class MotionGateTests(unittest.TestCase):
+    def gated(self, allowed):
+        clock, servo = Clock(), FakeServo()
+        watch = FloorWatch(servo, FakeGrabber([solid()]), clean, ScanPattern(), WatchConfig(),
+                           clock.monotonic, sleep=clock.sleep, motion_allowed=lambda: allowed[0])
+        watch._running = True
+        return watch, servo
+
+    def test_step_does_not_move_the_servo_when_motion_is_not_allowed(self):
+        allowed = [False]
+        watch, servo = self.gated(allowed)
+        self.assertIsNone(watch.step())
+        self.assertEqual(servo.calls, [])
+        allowed[0] = True
+        self.assertIsNotNone(watch.step())
+        self.assertTrue(servo.calls)
+
+    def test_a_failing_gate_counts_as_not_allowed(self):
+        def boom():
+            raise RuntimeError("x")
+        watch = FloorWatch(FakeServo(), FakeGrabber([solid()]), clean, motion_allowed=boom)
+        watch._running = True
+        self.assertIsNone(watch.step())
+
+    def test_pause_does_not_park_when_motion_is_not_allowed_but_stop_always_parks(self):
+        allowed = [False]
+        watch, servo = self.gated(allowed)
+        watch.pause()
+        self.assertNotIn(("park",), servo.calls)
+        watch.stop()
+        self.assertEqual(servo.calls[-1], ("park",))  # aparcado final documentado
+
+
+class HardwareTimeoutTests(unittest.TestCase):
+    def hung_watch(self):
+        release = threading.Event()
+        entered = threading.Event()
+
+        class HungServo(FakeServo):
+            def set_tilt(self, degrees):
+                entered.set()
+                release.wait(5.0)
+
+        watch = FloorWatch(HungServo(), FakeGrabber([solid()]), clean, io_timeout_s=0.1)
+        watch._running = True
+        worker = threading.Thread(target=watch.step, daemon=True)
+        worker.start()
+        self.assertTrue(entered.wait(2.0))
+        return watch, release, worker
+
+    def test_pause_does_not_hang_when_the_hardware_is_stuck(self):
+        watch, release, worker = self.hung_watch()
+        started = time.monotonic()
+        try:
+            watch.pause()
+            self.assertLess(time.monotonic() - started, 1.5)
+            self.assertTrue(watch.status()["camera_lost"])
+            self.assertIn("IO_TIMEOUT", watch.status()["last_error"])
+        finally:
+            release.set()
+            worker.join(2.0)
+
+    def test_stop_does_not_hang_when_the_hardware_is_stuck(self):
+        watch, release, worker = self.hung_watch()
+        started = time.monotonic()
+        try:
+            watch.stop()
+            self.assertLess(time.monotonic() - started, 1.5)
+            self.assertTrue(watch.status()["camera_lost"])
+        finally:
+            release.set()
+            worker.join(2.0)
+
+    def test_invalid_timeout_is_rejected(self):
+        with self.assertRaises(ValueError):
+            FloorWatch(FakeServo(), FakeGrabber(), clean, io_timeout_s=0)
+
+
 if __name__ == "__main__":
     unittest.main()

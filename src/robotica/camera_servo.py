@@ -9,11 +9,21 @@ lo use pueda degradar (p. ej. desactivar la vigilancia) sin parar la misión.
 
 Convención lógica: pan positivo = derecha, tilt positivo = arriba. Los canales
 reales y el signo se miden en banco con ``scripts/check_camera_servo.sh``.
+
+Posición inicial: el SDK no puede leer dónde está un servo al arrancar. Se SUPONE
+que está en la posición de aparcamiento (pan 0, tilt ``PARK_TILT_DEG`` dentro de sus
+límites), que es donde ``park()`` lo deja al terminar; la primera orden de cada eje
+lo avisa en el log y la rampa parte de ahí. Si el servo estuviera en otro sitio, la
+primera orden puede dar un movimiento brusco: por eso se aparca siempre al final.
+
+Límite físico: tras invertir y sumar el centrado, el ángulo se recorta a la envolvente
+de los límites lógicos del eje (espejada si está invertido), no a un rango simétrico.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 from importlib import import_module
 from math import ceil, isfinite
 import re
@@ -22,6 +32,7 @@ from typing import Any, Protocol
 
 from robotica.steering_backend import MAX_OFFSET_DEG
 
+LOGGER = logging.getLogger(__name__)
 DEFAULT_STEERING_CHANNEL = "P1"
 PARK_TILT_DEG = -30.0
 _PWM_CHANNEL = re.compile(r"P(1[01]|[0-9])")
@@ -75,7 +86,9 @@ class RobotHatCameraServo:
         self._sdk_loader = sdk_loader or (lambda: import_module("robot_hat"))
         self._sleep = sleep
         self._servos: dict[str, Any] = {}
-        self._position = {"pan": 0.0, "tilt": 0.0}  # se asume 0 hasta la primera orden
+        # Posición supuesta (aparcamiento) hasta la primera orden de cada eje; se avisa una vez por eje.
+        self._position = {"pan": self._axes["pan"].clamp(0.0), "tilt": self._axes["tilt"].clamp(PARK_TILT_DEG)}
+        self._assumed = {"pan", "tilt"}
         self.last_pan_deg: float | None = None
         self.last_tilt_deg: float | None = None
 
@@ -97,6 +110,11 @@ class RobotHatCameraServo:
             raise ValueError("deg debe ser un número finito")
         axis = self._axes[name]
         target = axis.clamp(float(deg))
+        if name in self._assumed:
+            self._assumed.discard(name)
+            LOGGER.warning("servo de cámara %s (%s): posición inicial supuesta = aparcamiento (%+g°); "
+                           "la primera orden puede ser brusca si no estaba ahí", name, axis.channel,
+                           self._position[name])
         start = self._position[name]
         delta = target - start
         steps = max(1, ceil(abs(delta) / self._step_deg - 1e-9))
@@ -145,15 +163,17 @@ class _Axis:
         self.offset = offset
         self.invert = invert
         self.limits = limits
-        self.hard = max(abs(limits[0]), abs(limits[1]))
+        # Envolvente física: los límites lógicos espejados si el eje está invertido.
+        self.physical_limits = (-limits[1], -limits[0]) if invert else limits
 
     def clamp(self, deg: float) -> float:
         return max(self.limits[0], min(self.limits[1], deg))
 
     def physical(self, logical: float) -> float:
         value = (-logical if self.invert else logical) + self.offset
-        # Tras sumar el centrado se vuelve a limitar (simétrico: la inversión espeja el rango).
-        return max(-self.hard, min(self.hard, value))
+        # Tras sumar el centrado se vuelve a limitar a la envolvente física (espejada si está invertido).
+        low, high = self.physical_limits
+        return max(low, min(high, value))
 
 
 def _validate_channels(pan: object, tilt: object, steering: object) -> None:

@@ -1167,6 +1167,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     if floor.watch is not None:
         floor.probe.bind(runner.current_speed)
+        floor.gate.bind(runner.floor_motion_allowed)
 
     def confirm_round() -> bool:
         accepted = runner.confirm_next_round()

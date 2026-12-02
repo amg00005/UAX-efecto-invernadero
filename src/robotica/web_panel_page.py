@@ -80,7 +80,7 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div class="caja"><h2>Misi&oacute;n</h2><div class="valor" id="fase">-</div><div class="peq" id="motivo"></div><div class="peq" id="mov"></div></div>
 </div>
 <div class="caja" id="c_patrulla" hidden><h2>Patrulla</h2><div class="valor" id="pat_res">-</div><div class="peq" id="pat_det"></div><table id="patrulla_tabla"><thead><tr><th>Bah&iacute;a</th><th>Trayecto</th><th>Decisi&oacute;n</th><th>Inspecci&oacute;n</th></tr></thead><tbody id="patrulla_cuerpo"></tbody></table></div>
-<div class="caja" id="c_vigilancia" hidden><h2>Vigilancia del suelo</h2><div class="valor" id="vig_res">-</div><div class="peq" id="vig_det"></div><div class="peq" id="vig_peligro"></div><ol id="vig_lista"></ol></div>
+<div class="caja" id="c_vigilancia" hidden><h2>Vigilancia del suelo</h2><div class="valor" id="vig_res">-</div><div class="peq" id="vig_det"></div><div class="peq" id="vig_peligro"></div><div class="peq" id="vig_espera" hidden></div><div class="peq">Ojo: la cámara no protege ante bordes ni agua; solo los grises (precipicio) paran.</div><ol id="vig_lista"></ol></div>
 <div class="caja" id="c_odometria" hidden><h2>Odometr&iacute;a</h2><div class="valor" id="odo_dist">-</div><div class="peq" id="odo_pos"></div><div class="peq" id="odo_aviso">Posici&oacute;n ESTIMADA sin encoders: la deriva crece con el recorrido</div></div>
 <div class="caja" id="c_api"><h2>API externa</h2><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
 <div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="frec">Frecuencia: esperando datos...</div></div>
@@ -215,7 +215,11 @@ function renderFloor(s) {
   put("vig_res", "Modo " + (v.modo || "-") + " · cámara " + health + (typeof v.edad_s === "number" ? " (dato de hace " + v.edad_s.toFixed(1) + " s)" : ""));
   put("vig_det", "Pan " + (typeof v.pan === "number" ? v.pan.toFixed(0) : "-") + "° · tilt " + (typeof v.tilt === "number" ? v.tilt.toFixed(0) : "-")
     + "° · última detección: " + (det ? det.categoria + " (" + (typeof det.confianza === "number" ? det.confianza.toFixed(2) : "-") + ")" : "ninguna"));
-  put("vig_peligro", "Suelo: " + (v.peligro || "-") + " · precipicio por grises: " + cliff);
+  var cliffText = cliff === "NO_DISPONIBLE" ? "NO DISPONIBLE" : cliff;
+  put("vig_peligro", "Suelo: " + (v.peligro || "-") + " · precipicio: " + cliffText);
+  var waiting = v.espera_arranque === true;
+  show("vig_espera", waiting);
+  put("vig_espera", waiting ? "Parado: esperando la primera imagen de la cámara (FLOOR_WATCH_WAIT)" : "");
   var list = Array.isArray(v.residuos_en_ruta) ? v.residuos_en_ruta : [], ol = $("vig_lista");
   while (ol.firstChild) { ol.removeChild(ol.firstChild); }
   for (var i = list.length - 1; i >= 0; i--) {
@@ -224,8 +228,11 @@ function renderFloor(s) {
     li.textContent = "Residuo en ruta: " + (r.categoria || "-") + " (" + (typeof r.confianza === "number" ? r.confianza.toFixed(2) : "-") + ") · " + (r.tramo || "ruta") + " +" + (typeof r.t_s === "number" ? r.t_s.toFixed(1) : "-") + " s";
     ol.appendChild(li);
   }
-  var bad = cliff === "STOP" || (health !== "OK" && health !== "SLOW" && health !== "OFF");
-  mark("c_vigilancia", bad ? "mal" : (list.length || v.peligro === "WARN" || cliff === "WARN" ? "aviso" : "ok"));
+  var watching = v.modo === "avisar" || v.modo === "exigir";
+  var offWhileDriving = health === "OFF" && watching && v.en_marcha === true && !waiting;
+  var bad = cliff === "STOP" || cliff === "NO_DISPONIBLE" || offWhileDriving
+    || (health !== "OK" && health !== "SLOW" && health !== "OFF");
+  mark("c_vigilancia", bad ? "mal" : (waiting || list.length || v.peligro === "WARN" || cliff === "WARN" ? "aviso" : "ok"));
 }
 
 function renderOdometry(s) {

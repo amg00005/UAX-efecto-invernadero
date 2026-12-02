@@ -29,7 +29,7 @@ import struct
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -672,7 +672,7 @@ class SimFloorGrabber:
         fail_at = self._world.config.camera_fail_at_s
         if fail_at is not None and now - self._started >= fail_at:
             return None
-        return build_floor_frame(self._world.near_route_residue())
+        return replace(build_floor_frame(self._world.near_route_residue()), captured_at=now)
 
     def close(self) -> None:
         self.closed += 1
