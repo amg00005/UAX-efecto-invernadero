@@ -55,6 +55,19 @@ class RobotHatV4MotionBackend:
             self.stop()
             raise
 
+    def drive_backward(self, speed_fraction: float) -> None:
+        """Marcha atrás: mismas polaridades que ``drive_forward`` con el signo opuesto."""
+        if not _valid_fraction(speed_fraction):
+            raise ValueError("speed_fraction debe estar en (0, 1]")
+        try:
+            left, right = self._motors()
+            percentage = float(speed_fraction) * 100
+            left.speed(-self.configuration.left_forward_sign * percentage)
+            right.speed(-self.configuration.right_forward_sign * percentage)
+        except Exception:
+            self.stop()
+            raise
+
     def drive_turn(self, direction: str, speed_fraction: float) -> None:
         """Solicita un giro diferencial; el llamador debe limitar su pulso."""
         if direction not in {"LEFT", "RIGHT"}:
