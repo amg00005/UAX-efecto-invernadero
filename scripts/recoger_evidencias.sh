@@ -32,7 +32,8 @@ Opciones:
 
 Seguridad y tamaño:
   - Nunca se incluye /etc/default/uax-robot. Si un archivo a empaquetar
-    contiene UAX_PANEL_TOKEN= o UAX_API_KEY=, se EXCLUYE y se avisa.
+    contiene UAX_PANEL_TOKEN= o UAX_API_KEY=, o una URL del panel con la
+    clave real (?clave=...), se EXCLUYE y se avisa.
   - Se excluyen models/*.tflite y dataset/ por tamaño: las fotos de dataset/
     se pasan aparte.
   - Variables útiles: UAX_PYTHON (intérprete de Python) y BENCH_LOG_DIR
@@ -167,8 +168,8 @@ anadir_archivo() {
     case $1 in
         *.tflite) return 0 ;;
     esac
-    if grep -qIE 'UAX_(PANEL_TOKEN|API_KEY)=' "$1" 2>/dev/null; then
-        printf 'AVISO: se EXCLUYE %s (contiene UAX_PANEL_TOKEN/UAX_API_KEY)\n' "$1" >&2
+    if grep -qIE 'UAX_(PANEL_TOKEN|API_KEY)=|[?&]clave=[A-Za-z0-9_-]{16,}' "$1" 2>/dev/null; then
+        printf 'AVISO: se EXCLUYE %s (contiene una clave: UAX_PANEL_TOKEN, UAX_API_KEY o ?clave=)\n' "$1" >&2
         return 0
     fi
     printf '%s\n' "$1" >> "$LISTA"
