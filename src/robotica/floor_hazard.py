@@ -47,14 +47,16 @@ class HazardCalibrationError(ValueError):
     """La calibración no permite distinguir suelo, línea/marca y hueco."""
 
 
-def hole_threshold(floor_min: float, absolute_min: float = MIN_ABSOLUTE_HOLE_LEVEL) -> float:
-    return max(floor_min * HOLE_FRACTION_OF_FLOOR_MIN, absolute_min)
+def hole_threshold(floor_min: float, absolute_min: float = MIN_ABSOLUTE_HOLE_LEVEL,
+                   fraction: float = HOLE_FRACTION_OF_FLOOR_MIN) -> float:
+    return max(floor_min * fraction, absolute_min)
 
 
-def _channel_thresholds(calibration: GrayscaleCalibration, absolute_min: float) -> tuple[float, ...]:
+def _channel_thresholds(calibration: GrayscaleCalibration, absolute_min: float,
+                        fraction: float = HOLE_FRACTION_OF_FLOOR_MIN) -> tuple[float, ...]:
     result = []
     for name, ch in zip(("izquierdo", "central", "derecho"), calibration.channels):
-        limit = hole_threshold(ch.floor.minimum, absolute_min)
+        limit = hole_threshold(ch.floor.minimum, absolute_min, fraction)
         references = [("suelo", ch.floor.minimum), ("línea", ch.line.mean)]
         if ch.mark is not None:
             references.append(("marca", ch.mark.mean))
@@ -76,10 +78,13 @@ class CliffDetector:
     @classmethod
     def from_calibration(cls, calibration: GrayscaleCalibration,
                          absolute_min: float = MIN_ABSOLUTE_HOLE_LEVEL,
-                         required: int = CONSECUTIVE_FOR_STOP) -> "CliffDetector":
+                         required: int = CONSECUTIVE_FOR_STOP,
+                         fraction: float = HOLE_FRACTION_OF_FLOOR_MIN) -> "CliffDetector":
         if required < 1:
             raise HazardCalibrationError("required debe ser >= 1")
-        limits = _channel_thresholds(calibration, absolute_min)
+        if not 0 < fraction <= 1:
+            raise HazardCalibrationError("fraction debe estar en (0, 1]")
+        limits = _channel_thresholds(calibration, absolute_min, fraction)
         return cls((limits[0], limits[1], limits[2]), 0, required)
 
     def update(self, readings: Sequence[float | None]) -> tuple["CliffDetector", HazardVerdict]:

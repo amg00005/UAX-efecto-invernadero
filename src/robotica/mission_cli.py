@@ -32,6 +32,7 @@ from typing import Any, Sequence
 
 from robotica.autonomy import DEFAULT_SPEED, AutonomyConfig, DriveMode, MAX_SPEED, MIN_SPEED
 from robotica.control_bus import ControlBus
+from robotica.mission_floor_cli import add_floor_options, add_floor_sim_options, build_floor, check_floor
 from robotica.mission_runner import MissionConfig, MissionHooks, MissionRunner
 from robotica.stop_arbiter import StopArbiter, StopSource
 from robotica.stop_sources import start_stop_sources, stop_all
@@ -163,6 +164,7 @@ def _parser() -> argparse.ArgumentParser:
                    help="si el botón no se puede leer, el robot no se mueve (fail_closed)")
     _add_line_tuning_options(p)
     _add_patrol_options(p)
+    add_floor_options(p, _bounded)
     _add_simulation_options(p)
     for flag in ("--cableado-verificado", "--zona-despejada-confirmada",
                  "--interruptor-hat-accesible", "--avance-fisico-supervisado"):
@@ -303,6 +305,7 @@ def _add_simulation_options(p: argparse.ArgumentParser) -> None:
                    help="resultado de la IA simulada (por defecto, según --sim-residuo); "
                         "alterna: OK, INCIDENCIA, OK... por ronda; oscura: sin luz (IMAGEN_OSCURA)")
     g.add_argument("--sim-semilla", type=int, default=1, help="semilla del ruido simulado")
+    add_floor_sim_options(g, _bounded)
 
 
 # Límite de recorrido: 30 s (≈2 m a ~7 cm/s) en recta; en modo línea la pista del reto
@@ -329,7 +332,7 @@ def _validate(args: argparse.Namespace) -> str | None:
         return problem
     if args.rondas > 1 and not args.parada_teclado:
         return "RONDAS_REQUIRE_KEYBOARD"  # la confirmación de cada ronda nueva es la tecla R
-    problem = _check_line_tuning(args) or _check_patrol(args)
+    problem = _check_line_tuning(args) or _check_patrol(args) or check_floor(args)
     if problem:
         return problem
     if args.modo == "linea":
@@ -754,7 +757,9 @@ def _build_simulated_hooks(args: argparse.Namespace, notifier: _SystemdNotifier)
     track = _sim_track(args)
     world = SimWorld(SimConfig(cm_s=args.sim_cm_s, box_cm=args.sim_caja_cm, wall_cm=_sim_wall_cm(args, track), ramp_cm=args.sim_rampa_cm,
                                remove_box_s=args.sim_retirar_caja_s, accelerate=args.sim_acelerar,
-                               seed=args.sim_semilla), clock=time.monotonic, track=track)
+                               seed=args.sim_semilla, hole_at_cm=tuple(args.sim_hueco_cm or ()),
+                               route_residue_at_cm=tuple(args.sim_residuo_ruta_cm or ()),
+                               camera_fail_at_s=args.sim_fallo_camara_s), clock=time.monotonic, track=track)
     camera = SimCamera(args.fotos_dir, mode=_simulated_ia_mode(args), photos_per_round=args.fotos_estacion,
                        samples_dir=args.sim_fotos, seed=args.sim_semilla)
     if args.modelo_dir is not None and _check_model(args.modelo_dir) is None:
@@ -1046,6 +1051,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         _log(f"SIMULACIÓN: no hay robot (se ensaya la lógica; no se mueve nada). Datos en {sim_dir}")
     hooks, panel_beat = _build_hooks(args, notifier)
     sim_world = getattr(hooks, "drive", None) if args.simulado else None
+    floor = build_floor(args, sim_world, _log)
+    if floor.config is not None:  # con todo en off no se toca nada
+        hooks.floor_watch, hooks.cliff = floor.watch, floor.cliff
     if _without_supervisor(args) and not args.simulado:
         _log(f"AVISO: sin supervisor externo (autorizado por {args.sin_supervisor_autorizado_por.strip()}): "
              "la parada depende solo de este proceso y del interruptor de la HAT")
@@ -1071,13 +1079,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                              station_by_obstacle_s=args.estacion_por_obstaculo, rounds=args.rondas,
                              api_retry_s=args.api_reintento_s,
                              api_retry_window_s=args.api_reintentos_min * 60.0,
-                             battery_low_v=args.bateria_baja_v, ramp=_ramp_config(args)),
+                             battery_low_v=args.bateria_baja_v, ramp=_ramp_config(args), floor=floor.config),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
         on_round_end=lambda number, result, snap: _print_round(number, args.rondas, result, snap),
         recorder=recorder,
     )
+    if floor.watch is not None:
+        floor.probe.bind(runner.current_speed)
+
     def confirm_round() -> bool:
         accepted = runner.confirm_next_round()
         if accepted and sim_world is not None:

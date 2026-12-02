@@ -44,6 +44,7 @@ from typing import Any
 from robotica.autonomy import AutonomyConfig, AutonomyPolicy, DriveCommand, MotionState
 from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.control_bus import ControlBus
+from robotica.mission_floor import FloorConfig, FloorMixin
 from robotica.mission_patrol import PatrolMixin
 from robotica.mission_state import MissionIntent, MissionIntentOperation, SupervisedMissionState
 from robotica.patrol import PatrolConfig
@@ -98,6 +99,8 @@ class MissionConfig:
     ramp: Any = None
     # Patrulla de varias bahías (patrol.PatrolConfig) o None; drive_s pasa a ser el límite por tramo.
     patrol: PatrolConfig | None = None
+    # Vigilancia del suelo (mission_floor.FloorConfig) o None: sin ella nada cambia.
+    floor: FloorConfig | None = None
 
     def __post_init__(self) -> None:
         if not _finite(self.drive_s) or not 1 <= self.drive_s <= 60:
@@ -126,6 +129,8 @@ class MissionConfig:
         if not _finite(self.battery_low_v) or not 0 <= self.battery_low_v <= 30:
             raise ValueError("battery_low_v debe estar entre 0 y 30 V")
         self._validate_patrol()
+        if self.floor is not None and not isinstance(self.floor, FloorConfig):
+            raise ValueError("floor debe ser FloorConfig o None")
 
     def _validate_patrol(self) -> None:
         if self.patrol is None:
@@ -171,6 +176,9 @@ class MissionHooks:
     api_timeout_s: float = 30.0
     # Tensión de la batería en voltios (None si no se puede leer). Solo informa.
     read_battery: Callable[[], float | None] = lambda: None
+    # Vigilancia del suelo: FloorWatch (cámara en barrido) y CliffDetector (grises) o None.
+    floor_watch: Any = None
+    cliff: Any = None
     notify_watchdog: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda message: None
 
@@ -211,7 +219,7 @@ class _Live:
     inspection: _Inspection = field(default_factory=_Inspection)
 
 
-class MissionRunner(PatrolMixin):
+class MissionRunner(PatrolMixin, FloorMixin):
     def __init__(
         self,
         *,
@@ -278,6 +286,7 @@ class MissionRunner(PatrolMixin):
         self._confirm_lock = threading.Lock()
         self._awaiting_confirmation = False  # esperando la ronda k>1 y su confirmación física
         self._round_confirmed = False
+        self._floor_init()
 
     @staticmethod
     def _default_policy_factory(config: MissionConfig, autonomy: AutonomyConfig) -> Callable[[], Any]:
@@ -324,6 +333,7 @@ class MissionRunner(PatrolMixin):
         try:
             return self._run_rounds()
         finally:
+            self._floor_stop()  # la cámara nunca sobrevive a la misión
             # Los reintentos de la API nunca sobreviven a la misión.
             self._api_cancel.set()
             for cancel in list(self._api_cancels):
@@ -349,6 +359,7 @@ class MissionRunner(PatrolMixin):
             else:
                 outcome = self._finish(self._drive_and_stop())
             self._recorder_call("end_round")
+            self._floor_pause()  # la cámara queda libre para la foto de prueba de la ronda siguiente
             if number == self._config.rounds or outcome != "ROUTE_COMPLETED" or self._arbiter():
                 break
             self._report_round(number, outcome)
@@ -512,6 +523,7 @@ class MissionRunner(PatrolMixin):
                 raise RuntimeError("CONTROL_HEARTBEAT_UNWRITABLE")
             self._hooks.set_armed(True)  # lanza si no puede armar: se para sin moverse
             self._live.drive_started = self._monotonic()
+            self._floor_leg_begin()
             outcome = self._drive_loop(policy)
         except Exception as error:  # cualquier fallo acaba en parada
             self._arbiter.request(StopSource.INTERNAL_ERROR, type(error).__name__)
@@ -547,6 +559,9 @@ class MissionRunner(PatrolMixin):
             reason = self._stop_reason()
             if reason is not None:
                 return reason
+            self._check_floor()
+            if self._arbiter():
+                continue
             if self._monotonic() - (self._live.drive_started or 0.0) >= self._config.drive_s:
                 if self._config.require_station:
                     self._arbiter.request(StopSource.MISSION, "STATION_NOT_REACHED")
@@ -564,6 +579,7 @@ class MissionRunner(PatrolMixin):
                 command = policy.step(distance, elapsed, self._read_grayscale())
             else:
                 command = policy.step(distance, elapsed)
+            command = self._floor_limit(command)
             if command.state is MotionState.BLOCKED:
                 self._arbiter.request(StopSource.MISSION, command.reason)
             # La lectura de grises también tarda: no mandar avance si entretanto
@@ -839,10 +855,12 @@ class MissionRunner(PatrolMixin):
         done = threading.Event()
         keeper = threading.Thread(target=self._keep_watchdog_alive, args=(done,), daemon=True)
         keeper.start()
+        self._floor_pause()  # rpicam-still necesita la cámara libre
         try:
             self._wait_light_check()  # la cámara no se comparte con la foto de prueba
             self._inspect_stopped()
         finally:
+            self._floor_resume()
             self._live.inspecting = False
             done.set()
             keeper.join(timeout=1.0)
@@ -1160,6 +1178,9 @@ class MissionRunner(PatrolMixin):
             "telemetry_ok": getattr(self._recorder, "ok", True) is not False,
         }
         data.update(self._distance_fields(status, now))
+        floor = self._floor_snapshot()
+        if floor is not None:
+            data["vigilancia"] = floor
         return data
 
     def _ramp_settings(self) -> dict[str, Any]:

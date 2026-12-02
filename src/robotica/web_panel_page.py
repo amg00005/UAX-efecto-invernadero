@@ -80,6 +80,7 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div class="caja"><h2>Misi&oacute;n</h2><div class="valor" id="fase">-</div><div class="peq" id="motivo"></div><div class="peq" id="mov"></div></div>
 </div>
 <div class="caja" id="c_patrulla" hidden><h2>Patrulla</h2><div class="valor" id="pat_res">-</div><div class="peq" id="pat_det"></div><table id="patrulla_tabla"><thead><tr><th>Bah&iacute;a</th><th>Trayecto</th><th>Decisi&oacute;n</th><th>Inspecci&oacute;n</th></tr></thead><tbody id="patrulla_cuerpo"></tbody></table></div>
+<div class="caja" id="c_vigilancia" hidden><h2>Vigilancia del suelo</h2><div class="valor" id="vig_res">-</div><div class="peq" id="vig_det"></div><div class="peq" id="vig_peligro"></div><ol id="vig_lista"></ol></div>
 <div class="caja" id="c_api"><h2>API externa</h2><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
 <div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="frec">Frecuencia: esperando datos...</div></div>
 <div class="caja"><h2>Historial de eventos</h2><ol id="lista_ev"></ol><div class="peq" id="ev_txt">Sin eventos</div></div>
@@ -204,6 +205,28 @@ function renderPatrol(s) {
   mark("c_patrulla", p.estado === "INTERRUMPIDA" ? "mal" : (p.estado === "COMPLETA" && !p.incidencias ? "ok" : "aviso"));
 }
 
+function renderFloor(s) {
+  var v = (s.vigilancia && typeof s.vigilancia === "object") ? s.vigilancia : null;
+  show("c_vigilancia", v !== null);
+  if (v === null) { return; }
+  var health = String(v.salud || "-"), cliff = String(v.precipicio || "off");
+  var det = (v.ultima_deteccion && typeof v.ultima_deteccion === "object") ? v.ultima_deteccion : null;
+  put("vig_res", "Modo " + (v.modo || "-") + " · cámara " + health + (typeof v.edad_s === "number" ? " (dato de hace " + v.edad_s.toFixed(1) + " s)" : ""));
+  put("vig_det", "Pan " + (typeof v.pan === "number" ? v.pan.toFixed(0) : "-") + "° · tilt " + (typeof v.tilt === "number" ? v.tilt.toFixed(0) : "-")
+    + "° · última detección: " + (det ? det.categoria + " (" + (typeof det.confianza === "number" ? det.confianza.toFixed(2) : "-") + ")" : "ninguna"));
+  put("vig_peligro", "Suelo: " + (v.peligro || "-") + " · precipicio por grises: " + cliff);
+  var list = Array.isArray(v.residuos_en_ruta) ? v.residuos_en_ruta : [], ol = $("vig_lista");
+  while (ol.firstChild) { ol.removeChild(ol.firstChild); }
+  for (var i = list.length - 1; i >= 0; i--) {
+    var r = list[i] || {}, li = document.createElement("li");
+    li.className = "peq";
+    li.textContent = "Residuo en ruta: " + (r.categoria || "-") + " (" + (typeof r.confianza === "number" ? r.confianza.toFixed(2) : "-") + ") · " + (r.tramo || "ruta") + " +" + (typeof r.t_s === "number" ? r.t_s.toFixed(1) : "-") + " s";
+    ol.appendChild(li);
+  }
+  var bad = cliff === "STOP" || (health !== "OK" && health !== "SLOW" && health !== "OFF");
+  mark("c_vigilancia", bad ? "mal" : (list.length || v.peligro === "WARN" || cliff === "WARN" ? "aviso" : "ok"));
+}
+
 function renderHeader(s) {
   var label = (typeof s.phase_label === "string" && s.phase_label) ? s.phase_label : (s.mission_phase || "-");
   var hasRound = typeof s.ronda === "number" && typeof s.rondas === "number";
@@ -279,7 +302,7 @@ function renderFreq() {
 
 function render(s) {
   show("sim", s.simulated === true);
-  renderHeader(s); renderEvents(s); renderAck(s); renderRamp(s); renderStopInfo(s); renderBattery(s); renderPatrol(s);
+  renderHeader(s); renderEvents(s); renderAck(s); renderRamp(s); renderStopInfo(s); renderBattery(s); renderPatrol(s); renderFloor(s);
   put("fase", s.mission_phase);
   put("motivo", s.mission_reason);
   put("mov", "Movimiento: " + (s.motion_state || "-") + (typeof s.elapsed_s === "number" ? " | " + s.elapsed_s.toFixed(1) + " s" : ""));

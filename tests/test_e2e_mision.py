@@ -345,6 +345,33 @@ class MisionE2ETests(unittest.TestCase):
         self.assertEqual(patrol["incidencias"], 1)
         self.wait_for(lambda s: s.get("final_state") == "INCIDENCIA_ABIERTA", "INCIDENCIA_ABIERTA", 10)
 
+    def test_a3_hueco_delante_con_precipicio_parar_deja_safe_stopped(self) -> None:
+        client = self.launch(["--modo", "linea", "--duracion-s", "30", "--sim-acelerar", "2", "--sim-caja-cm", "0",
+                              "--servo-verificado", "--sim-hueco-cm", "40", "--precipicio-grises", "parar"])
+        self.start_mission(client, "e2e-hueco-1")
+        final = self.wait_for(lambda s: s.get("stop_reason") == "CLIFF_DETECTED", "CLIFF_DETECTED", 30)
+        self.assertEqual((final["mission_phase"], final["stop_source"]), ("SAFE_STOPPED", "MISSION"))
+        self.assertEqual(final["vigilancia"]["precipicio"], "STOP")
+        self.assertNotEqual(final.get("final_state"), "BAHIA_LIMPIA")  # no llegó a la bahía ni inspeccionó
+
+    def test_a4_patrulla_con_residuo_en_ruta_lo_registra_y_completa(self) -> None:
+        client = self.launch(["--modo", "linea", "--duracion-s", "30", "--sim-acelerar", "2", "--sim-caja-cm", "0",
+                              "--servo-verificado", "--patrulla", "2", "--patrulla-pausa-s", "1",
+                              "--vigilancia-camara", "observar", "--sim-residuo-ruta-cm", "20"])
+        self.start_mission(client, "e2e-residuo-ruta-1")
+        final = self.wait_for(lambda s: (s.get("patrulla") or {}).get("estado") in ("COMPLETA", "INTERRUMPIDA"),
+                              "fin de la patrulla", 40)
+        self.assertEqual(final["patrulla"]["estado"], "COMPLETA", self._diagnostic(final))
+        block = final["vigilancia"]
+        self.assertEqual(block["modo"], "observar")
+        self.assertEqual([r["categoria"] for r in block["residuos_en_ruta"]], ["plastico"])
+        self.assertEqual(block["residuos_en_ruta"][0]["tramo"], "BAHIA-1")
+        lines = [json.loads(line) for line in
+                 self.paths["incidencias"].read_text(encoding="utf-8").splitlines() if line.strip()]
+        en_ruta = [line for line in lines if line.get("reason") == "RESIDUE_EN_RUTA"]
+        self.assertEqual(len(en_ruta), 1, lines)
+        self.assertTrue(en_ruta[0]["station_id"].startswith("EN_RUTA:BAHIA-1"))
+
     def test_b_ia_incidencia_y_revisada(self) -> None:
         client = self.launch([*STATION_ARGS, "--sim-ia", "incidencia"])
         self.start_mission(client, "e2e-b-1")
