@@ -67,4 +67,3 @@ class CoverageMapTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertTrue(output.is_file())
             ET.parse(output)
-
