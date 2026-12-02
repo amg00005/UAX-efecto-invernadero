@@ -101,7 +101,10 @@ class PatrolMixin:
         self._patrol_stage = STAGE_INSPECT
         self._inspect_bay(tracker.station_id(number))
         inspect_s = max(0.0, self._monotonic() - inspect_started)
-        result = tracker.bay_done(number, self._live.inspection, leg_s, inspect_s)
+        position = self._odometry_now()
+        extra = {} if position is None else {"distance_cm": round(position.distancia_cm, 1),
+                                             "pos_cm": position.pos_cm}
+        result = tracker.bay_done(number, self._live.inspection, leg_s, inspect_s, **extra)
         return self._finish_bay(patrol, result)
 
     def _finish_bay(self, patrol: PatrolConfig, result: BayResult) -> str:

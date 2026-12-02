@@ -372,6 +372,19 @@ class MisionE2ETests(unittest.TestCase):
         self.assertEqual(len(en_ruta), 1, lines)
         self.assertTrue(en_ruta[0]["station_id"].startswith("EN_RUTA:BAHIA-1"))
 
+    def test_a5_patrulla_con_odometria_bahia_2_mas_lejos_que_bahia_1(self) -> None:
+        client = self.launch(["--modo", "linea", "--duracion-s", "30", "--sim-acelerar", "2", "--sim-caja-cm", "0",
+                              "--servo-verificado", "--patrulla", "2", "--patrulla-pausa-s", "1", "--odometria"])
+        self.start_mission(client, "e2e-odometria-1")
+        final = self.wait_for(lambda s: (s.get("patrulla") or {}).get("estado") in ("COMPLETA", "INTERRUMPIDA"),
+                              "fin de la patrulla", 40)
+        self.assertEqual(final["patrulla"]["estado"], "COMPLETA", self._diagnostic(final))
+        first, second = final["patrulla"]["bahias"]
+        self.assertGreater(first["distancia_cm"], 10.0)
+        self.assertGreater(second["distancia_cm"], first["distancia_cm"] + 10.0)
+        self.assertEqual(final["odometria"]["fuente"], "estimada")
+        self.assertGreaterEqual(final["odometria"]["distancia_cm"], second["distancia_cm"])
+
     def test_b_ia_incidencia_y_revisada(self) -> None:
         client = self.launch([*STATION_ARGS, "--sim-ia", "incidencia"])
         self.start_mission(client, "e2e-b-1")

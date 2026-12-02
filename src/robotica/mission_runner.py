@@ -179,6 +179,8 @@ class MissionHooks:
     # Vigilancia del suelo: FloorWatch (cámara en barrido) y CliffDetector (grises) o None.
     floor_watch: Any = None
     cliff: Any = None
+    # Odometría estimada (OdometryTracker por duck-typing: update/reset/snapshot) o None.
+    odometry: Any = None
     notify_watchdog: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda message: None
 
@@ -287,6 +289,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
         self._awaiting_confirmation = False  # esperando la ronda k>1 y su confirmación física
         self._round_confirmed = False
         self._floor_init()
+        self._odometry_failed = False
 
     @staticmethod
     def _default_policy_factory(config: MissionConfig, autonomy: AutonomyConfig) -> Callable[[], Any]:
@@ -447,6 +450,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
         self._state = SupervisedMissionState(clock=self._wall_clock)
         self._live = _Live()
         self._patrol_reset()
+        self._odometry_call("reset")
         self._bump_api_gen()
         # Los reintentos de la ronda anterior siguen en su hilo (log_api deja constancia);
         # _set_api ignora lo que no sea de la ronda en curso. Solo se cancelan al salir.
@@ -530,6 +534,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             outcome = "INTERNAL_ERROR"
         finally:
             stopped = self._stop_motion()
+            self._odometry_call("update", 0.0, 0.0, False)
             self._live.drive_ended = self._monotonic()
             self._live.ramp_offered = False
             self._safe_expect_ramp(False)
@@ -587,6 +592,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             if command.speed > 0 and self._arbiter():
                 continue
             self._apply(command)
+            self._odometry_call("update", command.speed, command.steer_deg, True)
             self._offer_ramp(policy)
             if command.state is MotionState.STATION:
                 self._publish()
@@ -699,6 +705,27 @@ class MissionRunner(PatrolMixin, FloorMixin):
         if previous is None or previous.steer_deg != command.steer_deg:
             self._hooks.steering.set_steering(command.steer_deg)
         self._hooks.drive.drive_forward(command.speed)
+
+    def _odometry_call(self, method: str, *args: Any) -> None:
+        """Odometría estimada (opcional): nunca puede parar ni retrasar la marcha."""
+        tracker = self._hooks.odometry
+        if tracker is None or self._odometry_failed:
+            return
+        try:
+            getattr(tracker, method)(*args)
+        except Exception as error:  # noqa: BLE001 - solo informa
+            self._odometry_failed = True
+            self._hooks.log(f"odometría desactivada tras un fallo: {type(error).__name__}")
+
+    def _odometry_now(self) -> Any:
+        """Snapshot de la odometría (objeto con to_dict) o None si no hay o falla."""
+        tracker = self._hooks.odometry
+        if tracker is None or self._odometry_failed:
+            return None
+        try:
+            return tracker.snapshot()
+        except Exception:  # noqa: BLE001 - el panel nunca debe romper la telemetría
+            return None
 
     def _stop_motion(self) -> bool:
         """Velocidad cero (hasta 3 intentos) y dirección centrada; True si el stop se confirmó."""
@@ -1181,6 +1208,9 @@ class MissionRunner(PatrolMixin, FloorMixin):
         floor = self._floor_snapshot()
         if floor is not None:
             data["vigilancia"] = floor
+        odometry = self._odometry_now()
+        if odometry is not None:
+            data["odometria"] = odometry.to_dict()
         return data
 
     def _ramp_settings(self) -> dict[str, Any]:

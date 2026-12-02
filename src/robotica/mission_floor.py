@@ -251,6 +251,9 @@ class FloorMixin:
         seconds = round(max(0.0, now - (self._live.drive_started or now)), 1)
         entry = {"tramo": leg, "t_s": seconds, "categoria": category,
                  "confianza": round(float(confidence), 2), "en_ruta": True}
+        position = self._odometry_now()
+        if position is not None:
+            entry["distancia_cm"] = round(position.distancia_cm, 1)
         self._floor_residues = (self._floor_residues + [entry])[-MAX_RESIDUES_KEPT:]
         self._event(f"{EVENT_RESIDUE}:{category}:{entry['confianza']:.2f}@{leg or 'RUTA'}+{seconds:g}s")
         self._floor_log_incident(entry)

@@ -20,12 +20,20 @@ read -p "Distancia inicial al muro (cm): " D_INICIAL
 read -p "Distancia final al muro (cm): " D_FINAL
 read -p "Tiempo de movimiento (s): " TIEMPO
 
-python3 - "$D_INICIAL" "$D_FINAL" "$TIEMPO" <<'PY'
+# El resultado va a datos/ (no se sube a Git) si existe; si no, al directorio actual.
+if [ -d datos ]; then
+    DESTINO="datos/velocidad_robot.txt"
+else
+    DESTINO="velocidad_robot.txt"
+fi
+
+python3 - "$D_INICIAL" "$D_FINAL" "$TIEMPO" "$DESTINO" <<'PY'
 import sys
 
 d_ini = float(sys.argv[1])
 d_fin = float(sys.argv[2])
 tiempo = float(sys.argv[3])
+destino = sys.argv[4]
 
 if tiempo <= 0:
     raise ValueError("El tiempo debe ser mayor que cero")
@@ -39,8 +47,8 @@ print(f"Tiempo: {tiempo:.2f} s")
 print(f"Velocidad real: {velocidad:.2f} cm/s")
 print("==============================")
 
-with open("velocidad_robot.txt", "w") as f:
+with open(destino, "w") as f:
     f.write(f"{velocidad:.4f}\n")
 
-print("\nGuardado en velocidad_robot.txt")
+print(f"\nGuardado en {destino}")
 PY

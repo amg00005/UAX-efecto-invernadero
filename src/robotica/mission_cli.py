@@ -164,6 +164,7 @@ def _parser() -> argparse.ArgumentParser:
                    help="si el botón no se puede leer, el robot no se mueve (fail_closed)")
     _add_line_tuning_options(p)
     _add_patrol_options(p)
+    _add_odometry_options(p)
     add_floor_options(p, _bounded)
     _add_simulation_options(p)
     for flag in ("--cableado-verificado", "--zona-despejada-confirmada",
@@ -280,6 +281,80 @@ def _check_line_tuning(args: argparse.Namespace) -> str | None:
     return None
 
 
+ODOMETRY_FILE_NAME = "velocidad_robot.txt"
+
+
+def _add_odometry_options(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("odometría", "posición ESTIMADA en cm (sin encoders: la deriva crece con el recorrido)")
+    g.add_argument("--odometria", action="store_true",
+                   help="estima distancia recorrida y posición x/y con la velocidad y la dirección mandadas")
+    g.add_argument("--velocidad-cm-s", type=_bounded(0.5, 100), default=None, metavar="V",
+                   help="calibración medida: cm/s reales a la velocidad de --a-velocidad (escalado lineal)")
+    g.add_argument("--a-velocidad", type=_bounded(0.05, 1.0), default=0.3, metavar="S",
+                   help="velocidad (fracción 0,05-1) a la que se midió --velocidad-cm-s (por defecto 0,3)")
+    g.add_argument("--odometria-calibracion", type=Path, default=None, metavar="RUTA",
+                   help="fichero de scripts/calibrar_velocidad.sh (cm/s al 30 %%); sin él ni --velocidad-cm-s se "
+                        "busca datos/velocidad_robot.txt o ./velocidad_robot.txt y, si no, se usa una estimación")
+
+
+def _check_odometry(args: argparse.Namespace) -> str | None:
+    used = [flag for flag, active in (("--velocidad-cm-s", args.velocidad_cm_s is not None),
+                                      ("--odometria-calibracion", args.odometria_calibracion is not None)) if active]
+    if used and not args.odometria:
+        print(f"{', '.join(used)} exige --odometria", file=sys.stderr, flush=True)
+        return "ODOMETRY_OPTIONS_REQUIRE_ODOMETRIA"
+    if len(used) == 2:
+        print("--velocidad-cm-s y --odometria-calibracion son excluyentes", file=sys.stderr, flush=True)
+        return "ODOMETRY_CALIBRATION_AMBIGUOUS"
+    if args.a_velocidad != 0.3 and args.velocidad_cm_s is None:
+        print("--a-velocidad solo tiene sentido con --velocidad-cm-s", file=sys.stderr, flush=True)
+        return "A_VELOCIDAD_REQUIRES_VELOCIDAD_CM_S"
+    if args.odometria_calibracion is not None:
+        from robotica.odometry_tracker import read_calibration_file
+
+        try:
+            read_calibration_file(args.odometria_calibracion)
+        except ValueError as error:
+            print(str(error), file=sys.stderr, flush=True)
+            return "ODOMETRY_CALIBRATION_INVALID"
+    return None
+
+
+def _odometry_calibration(args: argparse.Namespace) -> tuple[Any, str]:
+    """(modelo cm/s, texto de origen). Simulado: la velocidad simulada real; si no, medida o estimada."""
+    from robotica.odometry_tracker import (DEFAULT_REFERENCE_CM_S, DEFAULT_REFERENCE_SPEED, LinearCalibration,
+                                           read_calibration_file)
+
+    if args.simulado:
+        full_speed = args.sim_cm_s * args.sim_acelerar
+        return (lambda speed: speed * full_speed), f"simulada ({full_speed:g} cm/s a velocidad 1,0)"
+    if args.velocidad_cm_s is not None:
+        return (LinearCalibration(args.velocidad_cm_s, args.a_velocidad),
+                f"medida ({args.velocidad_cm_s:g} cm/s a {args.a_velocidad:g})")
+    candidates = ([args.odometria_calibracion] if args.odometria_calibracion is not None
+                  else [Path("datos") / ODOMETRY_FILE_NAME, Path(ODOMETRY_FILE_NAME)])
+    for path in candidates:
+        if path.is_file():
+            try:
+                value = read_calibration_file(path)
+            except ValueError:
+                continue
+            return LinearCalibration(value, 0.3), f"medida en {path} ({value:g} cm/s a 0,3)"
+    return (LinearCalibration(DEFAULT_REFERENCE_CM_S, DEFAULT_REFERENCE_SPEED),
+            f"ESTIMACIÓN SIN MEDIR ({DEFAULT_REFERENCE_CM_S:g} cm/s a 0,3): calibrar con scripts/calibrar_velocidad.sh")
+
+
+def _build_odometry(args: argparse.Namespace) -> Any:
+    """OdometryTracker listo para ``hooks.odometry`` o None sin --odometria."""
+    if not args.odometria:
+        return None
+    from robotica.odometry_tracker import OdometryTracker
+
+    model, origin = _odometry_calibration(args)
+    _log(f"ODOMETRÍA estimada (sin encoders, la deriva crece): velocidad {origin}")
+    return OdometryTracker(cm_per_s_at_speed=model, monotonic=time.monotonic)
+
+
 def _add_simulation_options(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("simulación", "--simulado: ensayo sin robot (no importa robot_hat ni toca GPIO)")
     g.add_argument("--simulado", action="store_true",
@@ -332,7 +407,7 @@ def _validate(args: argparse.Namespace) -> str | None:
         return problem
     if args.rondas > 1 and not args.parada_teclado:
         return "RONDAS_REQUIRE_KEYBOARD"  # la confirmación de cada ronda nueva es la tecla R
-    problem = _check_line_tuning(args) or _check_patrol(args) or check_floor(args)
+    problem = _check_line_tuning(args) or _check_patrol(args) or _check_odometry(args) or check_floor(args)
     if problem:
         return problem
     if args.modo == "linea":
@@ -975,7 +1050,8 @@ def _patrol_summary_from(data: Any):
             n=b["n"], station_id=b["id"], decision=b["decision"], category=b.get("categoria"),
             confidence=b.get("confianza"), photos=b.get("fotos", 0), incident_logged=b.get("incidencia_registrada"),
             reason=b.get("motivo"), leg_s=b.get("trayecto_s", 0.0), inspect_s=b.get("inspeccion_s", 0.0),
-            total_s=b.get("total_s", 0.0)) for b in data.get("bahias", ()))
+            total_s=b.get("total_s", 0.0), distance_cm=b.get("distancia_cm"),
+            pos_cm=tuple(b["pos_cm"]) if b.get("pos_cm") else None) for b in data.get("bahias", ()))
         return PatrolSummary(estado=data["estado"], motivo=data.get("motivo"), planned=data["bahias_previstas"],
                              bays=bays, return_to_exit=data.get("volver_salida"),
                              exit_reached=bool(data.get("salida_alcanzada")), total_s=data.get("total_s", 0.0),
@@ -1051,6 +1127,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         _log(f"SIMULACIÓN: no hay robot (se ensaya la lógica; no se mueve nada). Datos en {sim_dir}")
     hooks, panel_beat = _build_hooks(args, notifier)
     sim_world = getattr(hooks, "drive", None) if args.simulado else None
+    odometry = _build_odometry(args)
+    if odometry is not None:
+        hooks.odometry = odometry
     floor = build_floor(args, sim_world, _log)
     if floor.config is not None:  # con todo en off no se toca nada
         hooks.floor_watch, hooks.cliff = floor.watch, floor.cliff

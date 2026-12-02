@@ -88,14 +88,21 @@ class BayResult:
     leg_s: float
     inspect_s: float
     total_s: float
+    # Odometría ESTIMADA al llegar a la bahía (None sin odometría); la deriva crece con el recorrido.
+    distance_cm: float | None = None
+    pos_cm: tuple[float, float] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "n": self.n, "id": self.station_id, "decision": self.decision, "categoria": self.category,
             "confianza": self.confidence, "fotos": self.photos,
             "incidencia_registrada": self.incident_logged, "trayecto_s": self.leg_s,
             "inspeccion_s": self.inspect_s, "total_s": self.total_s, "motivo": self.reason,
         }
+        if self.distance_cm is not None:
+            data["distancia_cm"] = self.distance_cm
+            data["pos_cm"] = None if self.pos_cm is None else list(self.pos_cm)
+        return data
 
 
 @dataclass(frozen=True)
@@ -200,7 +207,8 @@ class PatrolTracker:
         """Instante monotónico de salida de un tramo (para medir su duración)."""
         return self._monotonic()
 
-    def bay_done(self, n: int, inspection: object, leg_s: float, inspect_s: float) -> BayResult:
+    def bay_done(self, n: int, inspection: object, leg_s: float, inspect_s: float, *,
+                 distance_cm: float | None = None, pos_cm: tuple[float, float] | None = None) -> BayResult:
         station_id = self.station_id(n)
         leg, inspect = _check_seconds("leg_s", leg_s), _check_seconds("inspect_s", inspect_s)
         confidence = getattr(inspection, "confidence", None)
@@ -212,6 +220,8 @@ class PatrolTracker:
             incident_logged=_bool_or_none(getattr(inspection, "incident_logged", None)),
             reason=_text_or_none(getattr(inspection, "reason", None)),
             leg_s=leg, inspect_s=inspect, total_s=leg + inspect,
+            distance_cm=float(distance_cm) if _is_number(distance_cm) else None,
+            pos_cm=pos_cm if distance_cm is not None else None,
         )
         with self._lock:
             if any(bay.n == n for bay in self._bays):
@@ -280,8 +290,9 @@ def _bay_line(bay: BayResult, id_width: int) -> str:
         detail += "  "
     elif bay.decision == DECISION_UNKNOWN and bay.reason:
         detail = f"{bay.reason}  "
+    distance = "" if bay.distance_cm is None else f"   ~{bay.distance_cm:.0f} cm (estimada)"
     return (f"  {bay.station_id.ljust(id_width)}{label}  {detail}"
-            f"trayecto {_secs(bay.leg_s)}   inspección {_secs(bay.inspect_s)}")
+            f"trayecto {_secs(bay.leg_s)}   inspección {_secs(bay.inspect_s)}{distance}")
 
 
 def _exit_line(summary: PatrolSummary, id_width: int) -> str:

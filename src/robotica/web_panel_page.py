@@ -81,6 +81,7 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 </div>
 <div class="caja" id="c_patrulla" hidden><h2>Patrulla</h2><div class="valor" id="pat_res">-</div><div class="peq" id="pat_det"></div><table id="patrulla_tabla"><thead><tr><th>Bah&iacute;a</th><th>Trayecto</th><th>Decisi&oacute;n</th><th>Inspecci&oacute;n</th></tr></thead><tbody id="patrulla_cuerpo"></tbody></table></div>
 <div class="caja" id="c_vigilancia" hidden><h2>Vigilancia del suelo</h2><div class="valor" id="vig_res">-</div><div class="peq" id="vig_det"></div><div class="peq" id="vig_peligro"></div><ol id="vig_lista"></ol></div>
+<div class="caja" id="c_odometria" hidden><h2>Odometr&iacute;a</h2><div class="valor" id="odo_dist">-</div><div class="peq" id="odo_pos"></div><div class="peq" id="odo_aviso">Posici&oacute;n ESTIMADA sin encoders: la deriva crece con el recorrido</div></div>
 <div class="caja" id="c_api"><h2>API externa</h2><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
 <div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="frec">Frecuencia: esperando datos...</div></div>
 <div class="caja"><h2>Historial de eventos</h2><ol id="lista_ev"></ol><div class="peq" id="ev_txt">Sin eventos</div></div>
@@ -227,6 +228,15 @@ function renderFloor(s) {
   mark("c_vigilancia", bad ? "mal" : (list.length || v.peligro === "WARN" || cliff === "WARN" ? "aviso" : "ok"));
 }
 
+function renderOdometry(s) {
+  var o = (s.odometria && typeof s.odometria === "object") ? s.odometria : null;
+  show("c_odometria", o !== null);
+  if (o === null) { return; }
+  function cm(v) { return (typeof v === "number") ? v.toFixed(0) : "-"; }
+  put("odo_dist", "Distancia recorrida: " + cm(o.distancia_cm) + " cm (" + (o.fuente || "estimada") + ")");
+  put("odo_pos", "x " + cm(o.x) + " cm · y " + cm(o.y) + " cm · rumbo " + cm(o.theta_deg) + "°");
+}
+
 function renderHeader(s) {
   var label = (typeof s.phase_label === "string" && s.phase_label) ? s.phase_label : (s.mission_phase || "-");
   var hasRound = typeof s.ronda === "number" && typeof s.rondas === "number";
@@ -302,7 +312,7 @@ function renderFreq() {
 
 function render(s) {
   show("sim", s.simulated === true);
-  renderHeader(s); renderEvents(s); renderAck(s); renderRamp(s); renderStopInfo(s); renderBattery(s); renderPatrol(s); renderFloor(s);
+  renderHeader(s); renderEvents(s); renderAck(s); renderRamp(s); renderStopInfo(s); renderBattery(s); renderPatrol(s); renderFloor(s); renderOdometry(s);
   put("fase", s.mission_phase);
   put("motivo", s.mission_reason);
   put("mov", "Movimiento: " + (s.motion_state || "-") + (typeof s.elapsed_s === "number" ? " | " + s.elapsed_s.toFixed(1) + " s" : ""));

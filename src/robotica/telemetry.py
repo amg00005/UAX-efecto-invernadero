@@ -267,6 +267,7 @@ class TelemetryRecorder:
         self._full = False
         self._patrol: Any = None  # última «patrulla» vista en las muestras
         self._floor: Any = None  # última «vigilancia» vista (residuos en ruta, salud de la cámara)
+        self._odometry: Any = None  # última «odometria» vista (estimada)
 
     @property
     def ok(self) -> bool:
@@ -355,6 +356,8 @@ class TelemetryRecorder:
                 self._patrol = snapshot["patrulla"]
             if isinstance(snapshot.get("vigilancia"), dict):
                 self._floor = snapshot["vigilancia"]
+            if isinstance(snapshot.get("odometria"), dict):
+                self._odometry = snapshot["odometria"]
             label = snapshot.get("phase_label")
             if not self._phases or self._phases[-1][0] != label:
                 self._phases.append([label, now])
@@ -408,4 +411,6 @@ class TelemetryRecorder:
             summary["patrulla"] = self._patrol
         if self._floor is not None:
             summary["vigilancia"] = self._floor
+        if self._odometry is not None:
+            summary["odometria"] = self._odometry
         return summary
