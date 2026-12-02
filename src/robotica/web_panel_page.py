@@ -67,7 +67,7 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div id="sim" role="status" hidden>SIMULACI&Oacute;N &mdash; no hay robot</div>
 <div id="enlace" role="alert">ENLACE PERDIDO &mdash; la parada autom&aacute;tica est&aacute; prevista pero no confirmada. Use el interruptor de la HAT.<div class="peq" id="ultimo"></div></div>
 <div id="oculta" role="alert"></div>
-<div id="cab" role="status"><div class="et">Hora robot</div><div id="hora_g">-</div><div id="fase_g">-</div><div class="valor" id="ronda"></div><div class="peq" id="hora"></div></div>
+<div id="cab" role="status"><div class="et">Hora robot</div><div id="hora_g">-</div><div id="fase_g">-</div><div class="valor" id="ronda"></div><div class="peq" id="patrulla"></div><div class="peq" id="hora"></div></div>
 <div id="msg" aria-live="polite"></div>
 <div id="revisada_caja" role="alert"><span id="revisada_titulo">INCIDENCIA ABIERTA: revisad la bah&iacute;a</span><div class="peq" id="revisada_hora"></div><button id="revisada" type="button">Incidencia revisada (no mueve el robot)</button><div class="peq" id="revisada_res" aria-live="polite"></div></div>
 <div id="rampa_caja" role="alert"><span id="rampa_titulo">Parado ante algo: &iquest;es la rampa?</span><div class="peq" id="rampa_txt"></div><button id="rampa" type="button">ES UNA RAMPA: SUBIR</button><div class="peq" id="rampa_res" aria-live="polite"></div></div>
@@ -187,6 +187,18 @@ function renderHeader(s) {
   $("cab").className = PHASE_CLASS[label] || "";
   put("ronda", hasRound ? "Ronda " + s.ronda + "/" + s.rondas : "");
   $("ronda").style.display = hasRound ? "block" : "none";
+  renderPatrol(s);
+}
+
+function renderPatrol(s) {
+  var p = s.patrol, el = $("patrulla");
+  if (!p || typeof p !== "object" || typeof p.bahias_previstas !== "number") { el.style.display = "none"; return; }
+  var parts = ["Patrulla " + (p.bahias_revisadas || 0) + "/" + p.bahias_previstas + " bah\u00edas"];
+  if (typeof s.station_id === "string" && p.estado === "EN_CURSO") { parts.push("ahora: " + s.station_id); }
+  parts.push((p.incidencias || 0) + " con residuos");
+  if (p.estado && p.estado !== "EN_CURSO") { parts.push(p.estado + (p.motivo ? " (" + p.motivo + ")" : "")); }
+  el.textContent = parts.join(" \u00b7 ");
+  el.style.display = "block";
 }
 
 function renderEvents(s) {

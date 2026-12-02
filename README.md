@@ -351,6 +351,16 @@ Los canales de `--grises` deben coincidir con los de la calibración (si no, `GR
 
 **Sin probar en el robot:** botón USR (polaridad), teclado en la Pi por SSH, calibración de grises real, seguimiento de línea, ganancias y votación con la cámara real. Todo lo anterior está probado solo con robot simulado.
 
+#### Patrulla con varias bahías (`--patrulla N`, Lorenzo)
+
+Con `--modo linea --patrulla N` (1–9) la ronda no termina en la primera marca: en cada una para, **desarma**, inspecciona con el robot parado (`BAHIA-1`, `BAHIA-2`…, con su propio registro de incidencia, informe y llamadas a la API) y, si quedan bahías, rearma y **sale de la marca** sin volver a contarla (`leave_station`: la siguiente solo se acepta tras ver línea normal y pasar `--patrulla-hueco-s`, 2 s por defecto). Termina en la última bahía o, con `--volver-salida`, en una marca de salida más (sin inspección).
+
+- Cada tramo usa el mismo bucle de conducción y el mismo `StopArbiter`: obstáculo, línea perdida, PARADA, latido o supervisor paran igual que con una bahía. `--duracion-s` es el máximo **por tramo**; `--patrulla-max-s` (300 s) acota toda la patrulla (`PATROL_TIMEOUT`).
+- Una incidencia no detiene la patrulla salvo con `--patrulla-esperar-revision` (no sale de la bahía hasta «Incidencia revisada»). Una bahía limpia posterior no tapa una incidencia sin revisar.
+- Resumen: en la consola al terminar (`PATRULLA COMPLETA: 3/3 bahías · 1 con residuos · …`, una línea por bahía con trayecto e inspección), en el panel bajo la ronda y en `/api/estado` (`patrol`). En el mapa, cada incidencia va a su bahía de `pista.json` (avisa si faltan `BAHIA-2…N`).
+- **Sin el robot:** `sh scripts/simular_mision.sh --linea --patrulla 3` (pista simulada con una marca por bahía; `--volver-salida` añade la de salida). Código: `patrol.py`, `mission_runner.py`; pruebas: `test_patrol.py`, `test_mission_patrol.py`, e2e `test_b5_patrulla_tres_bahias_en_modo_linea`.
+- **Sin probar en el robot:** separación real entre marcas, `--patrulla-hueco-s` con la velocidad real y que la salida de la marca no se confunda con una curva.
+
 ### Ensayos antes de usar la misión en suelo
 
 Siempre con las ruedas elevadas primero y una mano en el interruptor de la HAT. En cada ensayo se registra persona, fecha, commit, tensión de batería, journal y vídeo con reloj visible. Ningún resultado se da por bueno sin registro en `docs/pruebas.md` del repositorio de clase.

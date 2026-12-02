@@ -134,6 +134,17 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--fotos-estacion", type=int, choices=range(1, 6), default=3, metavar="1-5",
                    help="fotos en la bahía; OK solo si todas salen limpias (3 por defecto)")
     p.add_argument("--estacion", default="BAHIA-1", help="identificador de la bahía para el registro")
+    patrol = p.add_argument_group("patrulla (solo --modo linea): varias bahías por ronda, contando marcas")
+    patrol.add_argument("--patrulla", type=int, choices=range(1, 10), default=None, metavar="1-9",
+                        help="número de bahías: inspecciona BAHIA-1, -2... y sigue la línea hasta la siguiente")
+    patrol.add_argument("--volver-salida", action="store_true",
+                        help="tras la última bahía sigue la línea hasta la marca de salida (sin inspección)")
+    patrol.add_argument("--patrulla-hueco-s", type=_bounded(0.5, 30), default=2.0, metavar="S",
+                        help="tiempo mínimo tras salir de una marca antes de aceptar la siguiente")
+    patrol.add_argument("--patrulla-max-s", type=_bounded(30, 1800), default=300.0, metavar="S",
+                        help="tiempo máximo de toda la patrulla; al agotarlo, parada segura")
+    patrol.add_argument("--patrulla-esperar-revision", action="store_true",
+                        help="ante una INCIDENCIA no sigue a la siguiente bahía hasta «Incidencia revisada»")
     p.add_argument("--pista", type=Path, default=None, metavar="pista.json",
                    help="plano de la pista para el mapa de residuos (/mapa); por defecto, la del simulador")
     p.add_argument("--incidencias", type=Path, default=Path("datos/incidencias.jsonl"),
@@ -256,6 +267,11 @@ def _validate(args: argparse.Namespace) -> str | None:
         return f"{args.modo.upper()}_REQUIRES_VERIFIED_STEERING_SERVO"
     if args.estacion_por_obstaculo is not None and args.modo != "esperar":
         return "STATION_BY_OBSTACLE_REQUIRES_WAIT_MODE"
+    if getattr(args, "patrulla", None) is not None and args.modo != "linea":
+        return "PATROL_REQUIRES_LINE_MODE"  # las bahías se cuentan por marca en la línea
+    if getattr(args, "patrulla", None) is None and (getattr(args, "volver_salida", False)
+                                                     or getattr(args, "patrulla_esperar_revision", False)):
+        return "PATROL_OPTION_WITHOUT_PATROL"
     if args.exigir_estacion and args.estacion_por_obstaculo is None and args.modo != "linea":
         return "REQUIRE_STATION_NEEDS_STATION_SOURCE"
     problem = _check_ramp(args)
@@ -434,6 +450,25 @@ def _check_ramp(args: argparse.Namespace) -> str | None:
     if not args.simulado and not args.rampa_probada_en_banco:
         return "RAMP_REQUIRES_BENCH_TEST"  # ver «Modo rampa» en el README
     return None
+
+
+def _patrol_config(args: argparse.Namespace):
+    """PatrolConfig de --patrulla o None (una sola bahía por ronda)."""
+    bays = getattr(args, "patrulla", None)
+    if bays is None:
+        return None
+    from robotica.patrol import PatrolConfig
+
+    return PatrolConfig(bays=bays, return_to_exit=args.volver_salida, min_gap_s=args.patrulla_hueco_s,
+                        max_total_s=args.patrulla_max_s, wait_ack_on_incident=args.patrulla_esperar_revision)
+
+
+def _sim_track(args: argparse.Namespace):
+    """Pista simulada: con --patrulla, una marca por bahía (+ salida); si no, la de siempre."""
+    from robotica.simulation import Track
+
+    bays = getattr(args, "patrulla", None)
+    return Track.patrol(bays, with_exit=args.volver_salida) if bays else Track()
 
 
 def _ramp_config(args: argparse.Namespace):
@@ -658,7 +693,7 @@ def _build_simulated_hooks(args: argparse.Namespace, notifier: _SystemdNotifier)
     panel_beat = HeartbeatWriter("panel", run_dir=run_dir)
     world = SimWorld(SimConfig(cm_s=args.sim_cm_s, box_cm=args.sim_caja_cm, wall_cm=args.sim_pared_cm, ramp_cm=args.sim_rampa_cm,
                                remove_box_s=args.sim_retirar_caja_s, accelerate=args.sim_acelerar,
-                               seed=args.sim_semilla), clock=time.monotonic)
+                               seed=args.sim_semilla), clock=time.monotonic, track=_sim_track(args))
     camera = SimCamera(args.fotos_dir, mode=_simulated_ia_mode(args), photos_per_round=args.fotos_estacion,
                        samples_dir=args.sim_fotos, seed=args.sim_semilla)
     if args.modelo_dir is not None and _check_model(args.modelo_dir) is None:
@@ -833,15 +868,23 @@ def _recent_incidents_provider(path: Path, limit: int = 10, *, clock=time.monoto
 
 def _track(args: argparse.Namespace):
     """Plano de la pista (--pista) o el del simulador; None si pista.json no es válido."""
-    from robotica.track_map import default_track, load_track
+    from robotica.track_map import default_track, load_track, track_from_dict
 
     if getattr(args, "pista", None) is None:
+        if getattr(args, "simulado", False) and getattr(args, "patrulla", None):
+            # El plano coincide con las marcas simuladas (la de salida, si la hay, como SALIDA).
+            return track_from_dict(_sim_track(args).to_map_dict(bays=args.patrulla))
         return default_track()
     try:
-        return load_track(args.pista)
+        track = load_track(args.pista)
     except (OSError, ValueError) as error:
         _log(f"aviso: pista no válida ({type(error).__name__}: {str(error)[:80]}); el mapa no tendrá plano")
         return None
+    missing = [f"BAHIA-{n}" for n in range(1, (getattr(args, "patrulla", None) or 0) + 1)
+               if track.bay_pose(f"BAHIA-{n}") is None]
+    if missing:
+        _log(f"aviso: {args.pista} no tiene {', '.join(missing)}: sus incidencias irán sin posición en el mapa")
+    return track
 
 
 def _incident_logger(args: argparse.Namespace, pose):
@@ -1032,7 +1075,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                              station_by_obstacle_s=args.estacion_por_obstaculo, rounds=args.rondas,
                              api_retry_s=args.api_reintento_s,
                              api_retry_window_s=args.api_reintentos_min * 60.0,
-                             battery_low_v=args.bateria_baja_v, ramp=_ramp_config(args)),
+                             battery_low_v=args.bateria_baja_v, ramp=_ramp_config(args),
+                             patrol=_patrol_config(args)),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],

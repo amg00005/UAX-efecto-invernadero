@@ -235,6 +235,10 @@ def _load_mission_incidents(
     return matched
 
 
+def _int_or(value: object, default: int) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+
 def _parse_iso(value: object) -> datetime | None:
     if not isinstance(value, str) or not value.strip():
         return None
@@ -467,7 +471,8 @@ def collect_mission(
             if rec.get("local_reason") else None,
             "incident_logged": rec.get("incident_logged"),
             "incident_id": rec.get("incident_id"),
-            "telemetry": telemetry_by_round.get(rnd),
+            # La telemetría es por ronda de la misión; en patrulla hay un registro por bahía.
+            "telemetry": telemetry_by_round.get(_int_or(rec.get("mission_round"), rnd)),
             "photos": photos_out,
         })
 

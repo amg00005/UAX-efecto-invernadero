@@ -81,7 +81,7 @@ MAX_PATROL_BAYS = 9
 MIN_PATROL_SPACING_CM = 30.0
 PATROL_TAIL_AFTER_LAST_CM = 40.0
 
-IA_MODES =("ok", "incidencia", "alterna", "oscura")
+IA_MODES = ("ok", "incidencia", "alterna", "oscura")
 
 
 @dataclass(frozen=True)
@@ -159,6 +159,21 @@ class Track:
     @property
     def _arc(self) -> float:
         return math.radians(self.arc_deg)
+
+    def to_map_dict(self, bays: int | None = None) -> dict:
+        """La misma pista en el formato de ``pista.json`` (track_map) para dibujar el mapa.
+
+        Bahías en ``cm`` recorridos por la línea: BAHIA-1..N; con ``bays`` menor que el
+        número de marcas, las sobrantes se llaman SALIDA (``Track.patrol(..., with_exit=True)``).
+        """
+        before_tail = self.lead_cm + self.radius_cm * self._arc
+        tramos = [{"tipo": "recta", "cm": self.lead_cm},
+                  {"tipo": "curva", "radio_cm": self.radius_cm, "grados": self.arc_deg, "sentido": "izquierda"},
+                  {"tipo": "recta", "cm": self.tail_cm}]
+        marks = self.mark_along_cm or (self.tail_cm,)
+        bahias = [{"id": f"BAHIA-{i}" if bays is None or i <= bays else "SALIDA", "cm": round(before_tail + mark, 1)}
+                  for i, mark in enumerate(marks, start=1)]
+        return {"nombre": "Pista del simulador", "tramos": tramos, "bahias": bahias}
 
     @property
     def end_xy(self) -> tuple[float, float]:

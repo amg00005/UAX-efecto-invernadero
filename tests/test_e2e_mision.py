@@ -407,6 +407,22 @@ class MisionE2ETests(unittest.TestCase):
                                         headers={"Content-Type": "application/json"})
         self.assertEqual((status, closed.get("reason")), (200, "RETIRADA"))
 
+    def test_b5_patrulla_tres_bahias_en_modo_linea(self) -> None:
+        client = self.launch(["--modo", "linea", "--patrulla", "3", "--duracion-s", "40", "--sim-caja-cm", "0",
+                              "--sim-acelerar", "4", "--sim-ia", "alterna", "--fotos-estacion", "1"])
+        self.start_mission(client, "e2e-b5-1")
+        done = self.wait_for(lambda s: (s.get("patrol") or {}).get("estado") in ("COMPLETA", "INTERRUMPIDA"),
+                             "el final de la patrulla", 35)
+        patrol = done["patrol"]
+        self.assertEqual(patrol["estado"], "COMPLETA", self._diagnostic(done))
+        self.assertEqual([b["id"] for b in patrol["bahias"]], ["BAHIA-1", "BAHIA-2", "BAHIA-3"])
+        self.assertEqual(patrol["incidencias"], 1)  # alterna: solo la 2.ª inspección ve residuo
+        status, data = client.request("GET", "/api/mapa/incidencias")
+        self.assertEqual(status, 200)
+        self.assertEqual([i["estacion"] for i in data["incidencias"]], ["BAHIA-2"])
+        status, track = client.request("GET", "/api/mapa")
+        self.assertEqual([b["id"] for b in track["pista"]["bahias"]], ["BAHIA-1", "BAHIA-2", "BAHIA-3"])
+
     def wait_for_incident_listed(self, client: PanelClient) -> list:
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:

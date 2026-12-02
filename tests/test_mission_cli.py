@@ -919,5 +919,59 @@ class SpeedAndStopDistanceTests(unittest.TestCase):
             mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.8"])
 
 
+
+class PatrolOptionTests(unittest.TestCase):
+    def args(self, *extra):
+        return mission_cli._parser().parse_args(["--simulado", *extra])
+
+    def test_patrol_only_in_line_mode_and_options_need_patrol(self):
+        self.assertEqual(mission_cli._validate(self.args("--patrulla", "3")), "PATROL_REQUIRES_LINE_MODE")
+        self.assertEqual(mission_cli._validate(self.args("--modo", "linea", "--servo-verificado", "--volver-salida")),
+                         "PATROL_OPTION_WITHOUT_PATROL")
+        self.assertEqual(mission_cli._validate(self.args("--modo", "linea", "--servo-verificado",
+                                                         "--patrulla-esperar-revision")),
+                         "PATROL_OPTION_WITHOUT_PATROL")
+        for bad in ("0", "10"):
+            with self.subTest(bays=bad), self.assertRaises(SystemExit), \
+                    patch("sys.stderr"):
+                self.args("--modo", "linea", "--patrulla", bad)
+
+    def test_patrol_config_from_args(self):
+        self.assertIsNone(mission_cli._patrol_config(self.args("--modo", "linea")))
+        config = mission_cli._patrol_config(self.args(
+            "--modo", "linea", "--patrulla", "3", "--volver-salida", "--patrulla-hueco-s", "1.5",
+            "--patrulla-max-s", "240", "--patrulla-esperar-revision"))
+        self.assertEqual((config.bays, config.return_to_exit, config.min_gap_s, config.max_total_s,
+                          config.wait_ack_on_incident), (3, True, 1.5, 240.0, True))
+
+    def test_simulated_track_has_one_mark_per_bay_and_the_map_matches(self):
+        args = self.args("--modo", "linea", "--patrulla", "3", "--volver-salida")
+        track = mission_cli._sim_track(args)
+        self.assertEqual(len(track.mark_along_cm), 4)
+        plan = mission_cli._track(args)
+        ids = [bay["id"] for bay in plan.to_dict()["bahias"]]
+        self.assertEqual(ids, ["BAHIA-1", "BAHIA-2", "BAHIA-3", "SALIDA"])
+        self.assertIsNotNone(plan.bay_pose("BAHIA-2"))
+
+    def test_default_simulated_track_matches_the_default_map(self):
+        from robotica.simulation import Track
+        from robotica.track_map import DEFAULT_TRACK
+
+        plan = Track().to_map_dict()
+        self.assertAlmostEqual(plan["bahias"][0]["cm"], DEFAULT_TRACK["bahias"][0]["cm"], places=1)
+        self.assertEqual(plan["tramos"][1]["grados"], DEFAULT_TRACK["tramos"][1]["grados"])
+
+    def test_real_track_without_patrol_bays_warns(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pista.json"
+            path.write_text(json.dumps({"tramos": [{"tipo": "recta", "cm": 300}],
+                                        "bahias": [{"id": "BAHIA-1", "cm": 100}]}))
+            with patch.object(mission_cli, "_log") as log:
+                mission_cli._track(self.args("--modo", "linea", "--patrulla", "3", "--pista", str(path)))
+        self.assertIn("BAHIA-2, BAHIA-3", log.call_args[0][0])
+
+
 if __name__ == "__main__":
     unittest.main()

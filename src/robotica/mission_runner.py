@@ -20,6 +20,13 @@ Secuencia:
    envío falla por red (TIMEOUT, NETWORK_ERROR, HTTP_5xx), se reintenta en segundo
    plano con la misma petición (``api_state`` ``RETRYING``); nunca toca motores ni
    el estado de la misión.
+7. Patrulla (``MissionConfig.patrol``, solo modo línea): la ronda no acaba en la
+   primera bahía. En cada marca (BAHIA-1, -2, -3...) para, desarma, inspecciona con
+   el robot parado y, si quedan bahías, rearma y sale de la marca con
+   ``policy.leave_station`` (sin volver a contar la misma). Termina en la última o,
+   con ``return_to_exit``, en la marca de salida. Cada tramo pasa por el mismo bucle
+   de conducción y ``StopArbiter``; cualquier parada cierra la patrulla
+   (``INTERRUMPIDA``). El resumen (``patrol``) va en la instantánea y en el log.
 
 Tiempos de parada: ``stop_applied_ms`` es el tiempo de SOFTWARE entre el enclavamiento
 de la parada y la confirmación de la orden de velocidad 0; ``link_lost_age_s`` es la
@@ -47,6 +54,7 @@ from robotica.autonomy import AutonomyConfig, AutonomyPolicy, DriveCommand, Moti
 from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.control_bus import ControlBus
 from robotica.mission_state import MissionIntent, MissionIntentOperation, SupervisedMissionState
+from robotica.patrol import PatrolConfig, PatrolTracker, format_patrol_summary
 from robotica.stop_arbiter import StopArbiter, StopSource
 from robotica.telemetry import ApiReportState, LocalDecision, build_telemetry
 
@@ -96,6 +104,8 @@ class MissionConfig:
     battery_low_v: float = 7.0
     # Modo rampa (ramp.RampConfig) o None; con él, la política por defecto es un RampAssist.
     ramp: Any = None
+    # Patrulla de varias bahías (patrol.PatrolConfig) o None (una sola bahía por ronda).
+    patrol: PatrolConfig | None = None
 
     def __post_init__(self) -> None:
         if not _finite(self.drive_s) or not 1 <= self.drive_s <= 60:
@@ -123,6 +133,12 @@ class MissionConfig:
             raise ValueError("api_retry_window_s debe estar entre 0 y 1800 s")
         if not _finite(self.battery_low_v) or not 0 <= self.battery_low_v <= 30:
             raise ValueError("battery_low_v debe estar entre 0 y 30 V")
+        if self.patrol is not None:
+            if not isinstance(self.patrol, PatrolConfig):
+                raise ValueError("patrol debe ser PatrolConfig o None")
+            if not self.require_station or self.station_by_obstacle_s is not None:
+                # Las bahías se cuentan por marca en la línea; el obstáculo no distingue bahías.
+                raise ValueError("la patrulla exige bahía por marca (modo línea, sin station_by_obstacle_s)")
 
 
 @dataclass
@@ -242,6 +258,13 @@ class MissionRunner:
         self._api_rounds: dict[int, list[dict[str, Any]]] = {}
         self._round_records: dict[int, dict[str, Any]] = {}
         self._api_count = 0  # fotos enviadas en la ronda en curso
+        # Registro (informe y API) en curso: una por ronda o, en patrulla, una por bahía.
+        # Sin patrulla coincide con el número de ronda.
+        self._record_key = 0
+        self._patrol = PatrolTracker(config.patrol, monotonic) if config.patrol is not None else None
+        self._bay = 0  # bahía en curso de la patrulla (0 = ninguna / tramo de salida)
+        self._patrol_deadline: float | None = None
+        self._bay_final: str | None = None  # estado final propio de la bahía en curso (registro)
         self._on_round_end = on_round_end
         self._round = 1  # ronda en curso (o la que espera su INICIO)
         self._rounds_started = 0
@@ -323,7 +346,7 @@ class MissionRunner:
         finally:
             # Si una ronda quedó a medias por una excepción inesperada, cerrar su registro.
             with self._api_lock:
-                current = self._round_records.get(self._round)
+                current = self._round_records.get(self._record_key)
                 if current is not None and current.get("ended_at") is None:
                     current["ended_at"] = self._wall_clock().isoformat()
                     current["outcome"] = current.get("outcome") or "ABORTED"
@@ -347,10 +370,8 @@ class MissionRunner:
                 self._publish()
                 return self._outcome_with_rest_stop(outcome)
             self._rounds_started = number
-            self._start_round_record(number)
             self._recorder_call("start_round", number)
-            outcome = self._finish(self._drive_and_stop())
-            self._end_round_record(number, outcome)
+            outcome = self._run_patrol() if self._patrol is not None else self._run_single()
             self._recorder_call("end_round")
             if number == self._config.rounds or outcome != "ROUTE_COMPLETED" or self._arbiter():
                 break
@@ -363,6 +384,116 @@ class MissionRunner:
             self._begin_round(number + 1)
         self._idle_until_exit()
         return self._outcome_with_rest_stop(outcome)
+
+    def _run_single(self) -> str:
+        self._start_round_record()
+        outcome = self._finish(self._drive_and_stop())
+        self._end_round_record(outcome)
+        return outcome
+
+    # --- patrulla de varias bahías ------------------------------------------
+    def _run_patrol(self) -> str:
+        """Una ronda de patrulla: tramo → bahía → inspección, hasta la última (o la salida)."""
+        tracker, config = self._patrol, self._config.patrol
+        assert tracker is not None and config is not None
+        tracker.begin()
+        self._patrol_deadline = self._monotonic() + config.max_total_s
+        self._event(f"PATROL_START:{config.bays}")
+        try:
+            for n in range(1, config.bays + 1):
+                self._bay = n
+                last = n == config.bays and not config.return_to_exit
+                outcome, leg_s = self._patrol_leg(leave_station=n > 1)
+                if outcome != "ROUTE_COMPLETED" or self._arbiter():
+                    self._end_round_record(outcome)
+                    return self._close_patrol(self._finish(outcome))
+                inspect_from = self._monotonic()
+                outcome = self._inspect_at_station()
+                inspect_s = max(0.0, self._monotonic() - inspect_from)
+                tracker.bay_done(n, self._live.inspection, leg_s, inspect_s)
+                if outcome != "ROUTE_COMPLETED":
+                    self._end_round_record(outcome)
+                    self._discard_stale_starts()
+                    self._enter_stopped(outcome)
+                    return self._close_patrol(outcome)
+                if last:
+                    self._end_round_record("MISSION_COMPLETE")
+                    self._discard_stale_starts()
+                    self._enter_stopped("MISSION_COMPLETE")
+                    return self._close_patrol(outcome)
+                self._end_round_record(f"BAY_DONE:{self._station_id()}")
+                if config.wait_ack_on_incident and not self._wait_incident_ack():
+                    reason = self._stop_reason_text("EXIT_REQUESTED")
+                    self._enter_stopped(reason)
+                    return self._close_patrol(reason)
+                self._event(f"BAY_DONE:{self._station_id()}")
+            return self._patrol_exit_leg(tracker)
+        finally:
+            self._patrol_deadline = None
+
+    def _patrol_leg(self, *, leave_station: bool) -> tuple[str, float]:
+        """Un tramo hasta la marca siguiente; el registro (informe/API) es por bahía."""
+        self._next_leg()
+        self._start_round_record()
+        started = self._monotonic()
+        outcome = self._drive_and_stop(leave_station=leave_station)
+        return outcome, max(0.0, self._monotonic() - started)
+
+    def _patrol_exit_leg(self, tracker: PatrolTracker) -> str:
+        """Vuelta a la salida siguiendo la línea (marca de salida, sin inspección)."""
+        self._bay = 0
+        self._next_leg()
+        self._event("PATROL_RETURN")
+        started = self._monotonic()
+        outcome = self._drive_and_stop(leave_station=True)
+        leg_s = max(0.0, self._monotonic() - started)
+        if outcome == "ROUTE_COMPLETED" and not self._arbiter():
+            tracker.exit_reached(leg_s)
+            self._event("EXIT_REACHED")
+            self._discard_stale_starts()
+            self._enter_stopped("MISSION_COMPLETE")
+            return self._close_patrol(outcome)
+        if outcome == "ROUTE_COMPLETED":
+            outcome = self._stop_reason_text("STOPPED")
+        self._discard_stale_starts()
+        self._enter_stopped(outcome)
+        return self._close_patrol(outcome)
+
+    def _next_leg(self) -> None:
+        """Estado de conducción limpio para el tramo; conserva eventos y la incidencia sin revisar."""
+        live = self._live
+        live.command = None
+        live.drive_started = live.drive_ended = None
+        live.hold_since = live.station_hold_s = None
+        live.motion_label = None
+        live.hold_was_obstacle = False
+        live.inspection = _Inspection()
+        self._bay_final = None
+
+    def _close_patrol(self, outcome: str) -> str:
+        tracker = self._patrol
+        assert tracker is not None
+        if outcome == "ROUTE_COMPLETED" and not self._arbiter():
+            reason = "COMPLETA"
+        else:
+            reason = outcome if outcome != "ROUTE_COMPLETED" else self._stop_reason_text("STOPPED")
+        summary = tracker.finish(reason)
+        self._event(f"PATROL_{'COMPLETE' if summary.estado == 'COMPLETA' else 'INTERRUPTED'}")
+        for line in format_patrol_summary(summary).splitlines():
+            self._hooks.log(line)
+        self._publish()
+        return outcome
+
+    def _stop_reason_text(self, default: str) -> str:
+        latched = self._arbiter.latched
+        return f"STOPPED:{latched.source.value}" if latched else default
+
+    def _station_id(self) -> str:
+        if self._patrol is not None and self._bay >= 1:
+            return self._patrol.station_id(self._bay)
+        if self._patrol is not None:
+            return "SALIDA"
+        return self._hooks.station_id
 
     def _recorder_call(self, method: str, *args: Any) -> None:
         if self._recorder is None:
@@ -389,10 +520,11 @@ class MissionRunner:
         self._live.final_state = FINAL_REVIEWED
         self._live.incident_ack_at = self._wall_clock().isoformat()
         with self._api_lock:
-            record = self._round_records.get(self._round)
-            if record is not None:
-                record["final_state"] = FINAL_REVIEWED
-                record["incident_ack_at"] = self._live.incident_ack_at
+            # En patrulla puede haber varias bahías con incidencia: la revisión las cubre todas.
+            for record in self._round_records.values():
+                if record.get("final_state") == FINAL_OPEN:
+                    record["final_state"] = FINAL_REVIEWED
+                    record["incident_ack_at"] = self._live.incident_ack_at
         # IncidentLog.update_status solo cierra (retirada/descartada): revisar no es cerrar.
         self._event("INCIDENT_ACK")
         self._publish()
@@ -500,10 +632,16 @@ class MissionRunner:
         return False
 
     # --- conducción --------------------------------------------------------
-    def _drive_and_stop(self) -> str:
+    def _drive_and_stop(self, *, leave_station: bool = False) -> str:
         policy = self._policy_factory()
         outcome = "INTERNAL_ERROR"
         try:
+            if leave_station:
+                # Salir de la marca en la que está parado sin volver a contarla como bahía.
+                leave = getattr(policy, "leave_station", None)
+                if not callable(leave):
+                    raise RuntimeError("PATROL_POLICY_WITHOUT_LEAVE_STATION")
+                leave(self._config.patrol.min_gap_s if self._config.patrol else 2.0)
             # Primera lectura antes de armar: carga el SDK (lento) sin que el
             # supervisor esté exigiendo latidos todavía.
             self._read_distance_cm()
@@ -546,6 +684,9 @@ class MissionRunner:
             reason = self._stop_reason()
             if reason is not None:
                 return reason
+            if self._patrol_deadline is not None and self._monotonic() >= self._patrol_deadline:
+                self._arbiter.request(StopSource.MISSION, "PATROL_TIMEOUT")
+                continue
             if self._monotonic() - (self._live.drive_started or 0.0) >= self._config.drive_s:
                 if self._config.require_station:
                     self._arbiter.request(StopSource.MISSION, "STATION_NOT_REACHED")
@@ -763,21 +904,24 @@ class MissionRunner:
     # --- cierre e inspección -----------------------------------------------
     def _finish(self, outcome: str) -> str:
         if outcome == "ROUTE_COMPLETED" and not self._arbiter():
-            self._event("STATION_REACHED")
-            self._live.inspecting = True
-            self._record("INSPECTING")
-            self._publish()  # el panel ve el robot parado antes de la foto y la IA
-            self._inspect()
-            # Una parada durante la inspección (tecla, botón, panel) no se oculta.
-            latched = self._arbiter.latched
-            if latched is not None:
-                outcome = f"STOPPED:{latched.source.value}"
+            outcome = self._inspect_at_station()
             self._discard_stale_starts()
-            self._enter_stopped(outcome if latched else "MISSION_COMPLETE")
+            self._enter_stopped(outcome if outcome != "ROUTE_COMPLETED" else "MISSION_COMPLETE")
         else:
             self._discard_stale_starts()
             self._enter_stopped(outcome)
         return outcome
+
+    def _inspect_at_station(self) -> str:
+        """Foto + IA con el robot ya parado y desarmado; ``STOPPED:...`` si llegó una parada."""
+        self._event(f"STATION_REACHED:{self._station_id()}" if self._patrol is not None else "STATION_REACHED")
+        self._live.inspecting = True
+        self._record("INSPECTING")
+        self._publish()  # el panel ve el robot parado antes de la foto y la IA
+        self._inspect()
+        # Una parada durante la inspección (tecla, botón, panel) no se oculta.
+        latched = self._arbiter.latched
+        return f"STOPPED:{latched.source.value}" if latched is not None else "ROUTE_COMPLETED"
 
     def _discard_stale_starts(self) -> None:
         """Un INICIO pulsado durante la ronda es viejo: no debe arrancar la siguiente."""
@@ -847,7 +991,7 @@ class MissionRunner:
         result = inspect_station(
             capture=self._hooks.capture_photo, classify=self._hooks.classify,
             photos=self._hooks.station_photos, wait=self._wait, clock=self._wall_clock,
-            min_confidence=self._hooks.min_confidence, station_id=self._hooks.station_id,
+            min_confidence=self._hooks.min_confidence, station_id=self._station_id(),
             distance_obs=self._live.last_valid_observation,
             log_incident=self._hooks.log_incident, prepare_report=self._hooks.prepare_report,
         )
@@ -861,7 +1005,7 @@ class MissionRunner:
         requests = [r for r in (getattr(result, "report_requests", None) or ()) if r is not None]
         if not requests and getattr(result, "report_request", None) is not None:
             requests = [result.report_request]  # resultado sin solicitudes por foto: la representativa
-        self._record_round_inspection(self._round, result, requests)
+        self._record_round_inspection(self._record_key, result, requests)
         self._start_api_report(requests, getattr(result, "report_reason", None))
         self._publish()
 
@@ -873,6 +1017,9 @@ class MissionRunner:
             final = FINAL_OPEN
         else:
             return
+        self._bay_final = final
+        if final == FINAL_CLEAN and self._incident_unacked:
+            return  # patrulla: una bahía limpia no tapa la incidencia sin revisar de otra anterior
         self._live.final_state = final
         self._event(f"FINAL_STATE:{final}")
         if final == FINAL_OPEN:
@@ -922,8 +1069,8 @@ class MissionRunner:
                 return
             view = self._stamped(state, report)
             entries[position].update(_photo_fields(state, view, attempts, next_at))
-            if round_id != self._round:
-                return  # informe tardío de una ronda anterior: no pisa la actual
+            if round_id != self._record_key:
+                return  # informe tardío de una ronda (o bahía) anterior: no pisa la actual
             self._api_state, self._api_report, self._api_next_at = _summarize(entries)
             self._api_attempts = sum(entry["attempts"] for entry in entries)
             text = self._api_event_text()
@@ -969,11 +1116,16 @@ class MissionRunner:
                 break
             thread.join(timeout=remaining)
 
-    def _start_round_record(self, number: int) -> None:
+    def _start_round_record(self) -> None:
+        """Abre el registro de la ronda (o de la bahía en patrulla) y lo hace el actual."""
         with self._api_lock:
+            number = max(self._round_records, default=0) + 1
+            self._record_key = number
             self._round_records[number] = {
                 "round": number,
-                "station_id": self._hooks.station_id,
+                "mission_round": self._round,
+                "bay": self._bay if self._patrol is not None else None,
+                "station_id": self._station_id(),
                 "started_at": self._wall_clock().isoformat(),
                 "ended_at": None,
                 "outcome": None,
@@ -993,7 +1145,7 @@ class MissionRunner:
         req_sha = {getattr(r, "photo_index", None): getattr(r, "image_sha256", None) for r in requests}
         votes = [_vote_record(vote, req_sha.get(getattr(vote, "index", idx)))
                  for idx, vote in enumerate(getattr(result, "votes", None) or ())]
-        station_id = getattr(result, "station_id", None) or self._hooks.station_id
+        station_id = getattr(result, "station_id", None) or self._station_id()
         incident_id = getattr(result, "incident_id", None)
         with self._api_lock:
             rec = self._round_records.get(number)
@@ -1003,16 +1155,17 @@ class MissionRunner:
             rec["incident_id"] = incident_id if isinstance(incident_id, str) else None
             rec["votes"] = votes
 
-    def _end_round_record(self, number: int, outcome: str) -> None:
+    def _end_round_record(self, outcome: str) -> None:
         live = self._live
         inspection = live.inspection
         with self._api_lock:
-            rec = self._round_records.get(number)
+            rec = self._round_records.get(self._record_key)
             if rec is None:
                 return
             rec["ended_at"] = self._wall_clock().isoformat()
             rec["outcome"] = outcome
-            rec["final_state"] = live.final_state
+            # En patrulla cada registro lleva el estado de SU bahía (el panel muestra el global).
+            rec["final_state"] = self._bay_final if self._patrol is not None else live.final_state
             rec["incident_ack_at"] = live.incident_ack_at
             rec["local_decision"] = inspection.decision.value
             rec["local_category"] = inspection.category
@@ -1028,7 +1181,7 @@ class MissionRunner:
             self._set_api(ApiReportState.UNAVAILABLE,
                           {"reason": str(reason or "NO_REPORT_REQUEST")[:200], "latency_ms": None})
             return
-        round_id = self._round
+        round_id = self._record_key
         with self._api_lock:
             self._api_rounds[round_id] = [_new_photo_entry(position, request)
                                           for position, request in enumerate(requests)]
@@ -1205,7 +1358,7 @@ class MissionRunner:
         with self._api_lock:
             api_state, api_report = self._api_state, self._api_report
             api_attempts, api_next_at = self._api_attempts, self._api_next_at
-            api_reports = [_public_entry(entry) for entry in self._api_rounds.get(self._round, ())]
+            api_reports = [_public_entry(entry) for entry in self._api_rounds.get(self._record_key, ())]
         with self._battery_lock:
             battery_v, battery_low = self._battery_v, self._battery_low
         with self._events_lock:
@@ -1223,6 +1376,8 @@ class MissionRunner:
             "motion_reason": live.command.reason if live.command else "MOTORS_STOPPED",
             "elapsed_s": self._elapsed(),
             "ronda": self._round,
+            "station_id": self._station_id(),
+            "patrol": self._patrol.summary().to_dict() if self._patrol is not None else None,
             "waiting_round_confirmation": self._start_needs_confirmation(),
             "rondas": self._config.rounds,
             "station_hold_s": live.station_hold_s,
