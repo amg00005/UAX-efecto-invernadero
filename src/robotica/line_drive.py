@@ -41,7 +41,9 @@ from dataclasses import replace
 from robotica.autonomy import (
     MIN_SPEED, AutonomyConfig, AutonomyPolicy, DriveCommand, DriveMode, MotionState,
 )
-from robotica.line_follow import LineFollowPolicy, LineState
+from robotica.line_follow import (
+    DEFAULT_MAX_MARK_S, GATE_BLIND_REASON, GATE_STUCK_REASON, LineFollowPolicy, LineState,
+)
 
 GrayReadings = tuple[float | None, float | None, float | None]
 
@@ -85,14 +87,15 @@ class LineDrivePolicy:
         self._follow_since_s: float | None = None  # inicio del seguimiento continuo durante la recuperación
         self._last_side = 0  # +1 línea vista a la derecha, -1 a la izquierda, 0 desconocido
 
-    def leave_station(self, min_gap_s: float, clear_s: float = 0.3) -> None:
+    def leave_station(self, min_gap_s: float, clear_s: float = 0.3,
+                      max_mark_s: float = DEFAULT_MAX_MARK_S) -> None:
         """Cierra la compuerta de estación de la línea para salir de la bahía.
 
         No-op si ya está en STATION o BLOCKED enclavado (reanudar exige política nueva).
         """
         if self._blocked_reason is not None or self._station_reason is not None:
             return
-        self._line.leave_station(min_gap_s, clear_s)
+        self._line.leave_station(min_gap_s, clear_s, max_mark_s)
 
     def step(self, distance_cm: float | None, now_s: float, gray: GrayReadings | None = None) -> DriveCommand:
         if self._blocked_reason is not None:
@@ -112,6 +115,8 @@ class LineDrivePolicy:
         if recovering:
             self._line.reset()  # sin enclavar: se decide aquí si se sigue buscando
         line = self._line.step(left, center, right, now_s)
+        if line.reason == GATE_STUCK_REASON:
+            return self._block(GATE_STUCK_REASON, line)  # sin recuperación: no hay línea que buscar
         if self._recover_s > 0 and self._blind_budget_exhausted(line, recovering, now_s):
             return self._block("LINE_BLIND_BUDGET_EXHAUSTED", line)
         if recovering:
@@ -130,7 +135,8 @@ class LineDrivePolicy:
 
     def _blind_budget_exhausted(self, line, recovering: bool, now_s: float) -> bool:
         previous, self._last_now_s = self._last_now_s, now_s
-        if previous is not None and now_s > previous and (recovering or line.state is not LineState.FOLLOWING):
+        if previous is not None and now_s > previous and (recovering or line.state is not LineState.FOLLOWING
+                                                     or line.reason == GATE_BLIND_REASON):
             self._blind_total_s += now_s - previous
         return self._blind_total_s > self._blind_budget_s
 

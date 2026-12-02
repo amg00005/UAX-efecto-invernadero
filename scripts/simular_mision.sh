@@ -6,6 +6,9 @@
 # Uso: sh scripts/simular_mision.sh [--linea] [args extra para mission_cli...]
 #   (sin opción)  modo esperar: caja a 100 cm, estación tras 3 s ante la caja, 3 rondas, IA alterna
 #   --linea       modo línea: pista simulada (recta, curva de 60 cm de radio, banda de bahía)
+#   patrulla      sh scripts/simular_mision.sh --linea --patrulla 3 --patrulla-volver --rondas 1
+#                 (3 bahías seguidas y vuelta a la salida; --patrulla-esperar-ack, --patrulla-min-marca-s,
+#                 --patrulla-max-s; --duracion-s pasa a ser el límite de cada tramo)
 # Los args extra van al final y mandan sobre los valores de ensayo; ejemplos:
 #   --sim-retirar-caja-s 5   --sim-acelerar 3   --sim-ia incidencia   --rondas 1
 #   --sim-fotos DIR (subcarpetas limpio/ y residuo/ con JPEG)   --modelo-dir models/actual

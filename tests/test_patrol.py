@@ -207,11 +207,12 @@ class ToDictTests(unittest.TestCase):
         data = tr.finish("COMPLETA").to_dict()
         self.assertEqual(set(data), {"estado", "motivo", "bahias_previstas", "bahias_revisadas", "limpias",
                                      "incidencias", "residuos", "volver_salida", "salida_alcanzada",
-                                     "total_s", "bahias"})
+                                     "salida_trayecto_s", "total_s", "bahias"})
+        self.assertEqual(data["salida_trayecto_s"], 9.0)
         self.assertEqual((data["limpias"], data["incidencias"], data["residuos"]), (1, 1, ["plastico"]))
         self.assertEqual(set(data["bahias"][1]), {"n", "id", "decision", "categoria", "confianza", "fotos",
                                                   "incidencia_registrada", "trayecto_s", "inspeccion_s",
-                                                  "total_s"})
+                                                  "total_s", "motivo"})
         self.assertEqual(data["bahias"][1]["id"], "BAHIA-2")
         self.assertEqual(json.loads(json.dumps(data)), data)
 

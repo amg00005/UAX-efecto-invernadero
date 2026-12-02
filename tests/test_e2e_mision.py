@@ -330,6 +330,21 @@ class MisionE2ETests(unittest.TestCase):
         out, err = self.output()
         self.assertNotIn(TOKEN, out + err)
 
+    def test_a2_patrulla_tres_bahias_y_vuelta_a_la_salida(self) -> None:
+        client = self.launch(["--modo", "linea", "--duracion-s", "30", "--sim-ia", "alterna",
+                              "--sim-acelerar", "2", "--sim-caja-cm", "0", "--servo-verificado",
+                              "--patrulla", "3", "--patrulla-volver", "--patrulla-pausa-s", "1"])
+        self.start_mission(client, "e2e-patrulla-1")
+        final = self.wait_for(lambda s: (s.get("patrulla") or {}).get("estado") in ("COMPLETA", "INTERRUMPIDA"),
+                              "fin de la patrulla", 40)
+        patrol = final["patrulla"]
+        self.assertEqual(patrol["estado"], "COMPLETA", self._diagnostic(final) + str(final.get("events", [])[-12:]))
+        self.assertEqual([b["id"] for b in patrol["bahias"]], ["BAHIA-1", "BAHIA-2", "BAHIA-3"])
+        self.assertEqual([b["decision"] for b in patrol["bahias"]], ["OK", "INCIDENCIA", "OK"])
+        self.assertTrue(patrol["salida_alcanzada"])
+        self.assertEqual(patrol["incidencias"], 1)
+        self.wait_for(lambda s: s.get("final_state") == "INCIDENCIA_ABIERTA", "INCIDENCIA_ABIERTA", 10)
+
     def test_b_ia_incidencia_y_revisada(self) -> None:
         client = self.launch([*STATION_ARGS, "--sim-ia", "incidencia"])
         self.start_mission(client, "e2e-b-1")

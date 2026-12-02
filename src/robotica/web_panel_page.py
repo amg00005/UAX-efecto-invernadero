@@ -55,6 +55,11 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 #frec.ok{color:#0a6b2d;box-shadow:none}#frec.mal{color:#b00020;box-shadow:none}
 #bateria_baja,#avisos{color:#8a3a00;font-weight:700}
 #sim{background:#8a4300;color:#fff;padding:10px;font-size:20px;font-weight:700;text-align:center;border-radius:18px;margin:10px 0;border:3px dashed #fff}
+#patrulla_tabla{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px}
+#patrulla_tabla th{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;text-align:left;color:#4a4a52;padding:4px 6px}
+#patrulla_tabla td{padding:6px;border-top:1px solid #e4e4e0;word-break:break-word}
+#patrulla_tabla tr.p_ok td:nth-child(3){color:#0a6b2d;font-weight:700}
+#patrulla_tabla tr.p_inc td:nth-child(3){color:#b00020;font-weight:700}
 #msg{min-height:1.4em;font-size:15px;color:#5c3d00;font-weight:600;margin:6px 4px}
 </style>
 </head>
@@ -74,6 +79,7 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div class="caja" id="c_parada"><h2>Estado de parada</h2><div class="valor" id="parada_estado">-</div><div class="peq" id="parada_det"></div></div>
 <div class="caja"><h2>Misi&oacute;n</h2><div class="valor" id="fase">-</div><div class="peq" id="motivo"></div><div class="peq" id="mov"></div></div>
 </div>
+<div class="caja" id="c_patrulla" hidden><h2>Patrulla</h2><div class="valor" id="pat_res">-</div><div class="peq" id="pat_det"></div><table id="patrulla_tabla"><thead><tr><th>Bah&iacute;a</th><th>Trayecto</th><th>Decisi&oacute;n</th><th>Inspecci&oacute;n</th></tr></thead><tbody id="patrulla_cuerpo"></tbody></table></div>
 <div class="caja" id="c_api"><h2>API externa</h2><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
 <div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="frec">Frecuencia: esperando datos...</div></div>
 <div class="caja"><h2>Historial de eventos</h2><ol id="lista_ev"></ol><div class="peq" id="ev_txt">Sin eventos</div></div>
@@ -105,7 +111,7 @@ function call(method, path, body) {
   }, function (e) { clearTimeout(timer); throw e; });
 }
 
-var PHASE_CLASS = { "RAMPA": "f_aviso", "BAH\\u00cdA LIMPIA": "f_ok", "INCIDENCIA REVISADA": "f_ok", "INCIDENCIA ABIERTA": "f_mal", "PARADA": "f_mal", "OBST\\u00c1CULO": "f_aviso", "ESPERA": "f_aviso" };
+var PHASE_CLASS = { "RAMPA": "f_aviso", "BAH\\u00cdA LIMPIA": "f_ok", "INCIDENCIA REVISADA": "f_ok", "INCIDENCIA ABIERTA": "f_mal", "PARADA": "f_mal", "ESPERANDO INICIO PARA SEGUIR": "f_aviso", "OBST\\u00c1CULO": "f_aviso", "ESPERA": "f_aviso" };
 var WINDOW_MS = 60000, arrivals = [];
 
 function hhmmss(iso) {
@@ -160,6 +166,42 @@ function renderApi(s) {
   }
   put("api_det", txt ? txt + hora : "");
   mark("c_api", down ? "mal" : (s.api_state === "AVAILABLE" ? "ok" : "aviso"));
+}
+
+function secs(v) { return (typeof v === "number") ? v.toFixed(1).replace(".", ",") + " s" : "-"; }
+
+function patrolRow(b) {
+  var tr = document.createElement("tr"), dec = String(b.decision || "-");
+  var det = (dec === "INCIDENCIA" ? " " + (b.categoria || "") : "");
+  var cells = [b.id, secs(b.trayecto_s), dec + det, secs(b.inspeccion_s)];
+  tr.className = dec === "OK" ? "p_ok" : (dec === "INCIDENCIA" ? "p_inc" : "");
+  for (var i = 0; i < cells.length; i++) {
+    var td = document.createElement("td");
+    td.textContent = (cells[i] === undefined || cells[i] === null || cells[i] === "") ? "-" : String(cells[i]);
+    tr.appendChild(td);
+  }
+  return tr;
+}
+
+function bayStage(p) {
+  if (p.tramo === "TRAYECTO") { return "yendo a la bahía"; }
+  if (p.tramo === "INSPECCION") { return "inspeccionando bahía"; }
+  return "en la bahía";
+}
+
+function renderPatrol(s) {
+  var p = (s.patrulla && typeof s.patrulla === "object") ? s.patrulla : null;
+  show("c_patrulla", p !== null);
+  if (p === null) { return; }
+  var rows = Array.isArray(p.bahias) ? p.bahias : [], body = $("patrulla_cuerpo");
+  while (body.firstChild) { body.removeChild(body.firstChild); }
+  for (var i = 0; i < rows.length; i++) { body.appendChild(patrolRow(rows[i] || {})); }
+  var state = String(p.estado || "-") + (p.motivo ? " (" + p.motivo + ")" : "");
+  put("pat_res", "Bahías revisadas " + (p.bahias_revisadas || 0) + "/" + (p.bahias_previstas || 0));
+  put("pat_det", state + " · incidencias " + (p.incidencias || 0) + " · tiempo total " + secs(p.total_s)
+    + (typeof p.bahia_actual === "number" ? " · " + bayStage(p) + " " + p.bahia_actual : "")
+    + (p.volver_salida === true ? " · salida " + (p.salida_alcanzada === true ? "alcanzada" : "pendiente") : ""));
+  mark("c_patrulla", p.estado === "INTERRUMPIDA" ? "mal" : (p.estado === "COMPLETA" && !p.incidencias ? "ok" : "aviso"));
 }
 
 function renderHeader(s) {
@@ -237,7 +279,7 @@ function renderFreq() {
 
 function render(s) {
   show("sim", s.simulated === true);
-  renderHeader(s); renderEvents(s); renderAck(s); renderRamp(s); renderStopInfo(s); renderBattery(s);
+  renderHeader(s); renderEvents(s); renderAck(s); renderRamp(s); renderStopInfo(s); renderBattery(s); renderPatrol(s);
   put("fase", s.mission_phase);
   put("motivo", s.mission_reason);
   put("mov", "Movimiento: " + (s.motion_state || "-") + (typeof s.elapsed_s === "number" ? " | " + s.elapsed_s.toFixed(1) + " s" : ""));

@@ -23,6 +23,7 @@ MAX_BAYS = 9
 MIN_GAP_RANGE_S = (0.5, 30.0)
 MAX_TOTAL_RANGE_S = (30.0, 1800.0)
 MAX_PREFIX_LEN = 32
+RESUME_DELAY_RANGE_S = (0.0, 30.0)
 
 STATE_RUNNING = "EN_CURSO"
 STATE_COMPLETE = "COMPLETA"
@@ -54,6 +55,8 @@ class PatrolConfig:
     max_total_s: float = 300.0
     wait_ack_on_incident: bool = False
     station_prefix: str = "BAHIA"
+    # Pausa mínima, con el robot parado y cuenta atrás visible, antes de reanudar tras una bahía.
+    resume_delay_s: float = 3.0
 
     def __post_init__(self) -> None:
         if isinstance(self.bays, bool) or not isinstance(self.bays, int) or not 1 <= self.bays <= MAX_BAYS:
@@ -65,6 +68,8 @@ class PatrolConfig:
             raise ValueError("min_gap_s debe estar en [0.5, 30]")
         if not _in_range(self.max_total_s, MAX_TOTAL_RANGE_S):
             raise ValueError("max_total_s debe estar en [30, 1800]")
+        if not _in_range(self.resume_delay_s, RESUME_DELAY_RANGE_S):
+            raise ValueError("resume_delay_s debe estar en [0, 30]")
         prefix = self.station_prefix
         if not isinstance(prefix, str) or not prefix.strip() or len(prefix) > MAX_PREFIX_LEN:
             raise ValueError("station_prefix debe ser un texto no vacío")
@@ -89,7 +94,7 @@ class BayResult:
             "n": self.n, "id": self.station_id, "decision": self.decision, "categoria": self.category,
             "confianza": self.confidence, "fotos": self.photos,
             "incidencia_registrada": self.incident_logged, "trayecto_s": self.leg_s,
-            "inspeccion_s": self.inspect_s, "total_s": self.total_s,
+            "inspeccion_s": self.inspect_s, "total_s": self.total_s, "motivo": self.reason,
         }
 
 
@@ -102,7 +107,7 @@ class PatrolSummary:
     return_to_exit: bool | None = None
     exit_reached: bool = False
     total_s: float = 0.0
-    exit_leg_s: float | None = None  # solo para la consola; no forma parte de to_dict
+    exit_leg_s: float | None = None  # trayecto de vuelta a la salida (None si no se hizo)
 
     @property
     def reviewed(self) -> int:
@@ -126,7 +131,8 @@ class PatrolSummary:
             "estado": self.estado, "motivo": self.motivo, "bahias_previstas": self.planned,
             "bahias_revisadas": self.reviewed, "limpias": self.clean, "incidencias": self.incidents,
             "residuos": list(self.wastes), "volver_salida": self.return_to_exit,
-            "salida_alcanzada": self.exit_reached, "total_s": self.total_s,
+            "salida_alcanzada": self.exit_reached, "salida_trayecto_s": self.exit_leg_s,
+            "total_s": self.total_s,
             "bahias": [bay.to_dict() for bay in self.bays],
         }
 

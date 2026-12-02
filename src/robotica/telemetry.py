@@ -265,6 +265,7 @@ class TelemetryRecorder:
         self._phases: list[list[Any]] = []  # [etiqueta, inicio]
         self._ended_at: float | None = None
         self._full = False
+        self._patrol: Any = None  # última «patrulla» vista en las muestras
 
     @property
     def ok(self) -> bool:
@@ -349,6 +350,8 @@ class TelemetryRecorder:
             self._bytes += len(line)
             self._pending.append((path, line))
             self._times.append(now)
+            if isinstance(snapshot.get("patrulla"), dict):
+                self._patrol = snapshot["patrulla"]
             label = snapshot.get("phase_label")
             if not self._phases or self._phases[-1][0] != label:
                 self._phases.append([label, now])
@@ -392,9 +395,12 @@ class TelemetryRecorder:
         for index, (label, start) in enumerate(self._phases):
             end = self._phases[index + 1][1] if index + 1 < len(self._phases) else last
             phases.append({"fase": label, "duracion_s": round(max(0.0, end - start), 2)})
-        return {
+        summary = {
             "ronda": self._round, "muestras": len(self._times),
             "intervalo_medio_ms": round(sum(gaps) / len(gaps), 1) if gaps else None,
             "intervalo_max_ms": round(max(gaps), 1) if gaps else None,
             "fases": phases,
         }
+        if self._patrol is not None:
+            summary["patrulla"] = self._patrol
+        return summary

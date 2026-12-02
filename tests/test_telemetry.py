@@ -174,6 +174,30 @@ class TelemetryRecorderIoTests(unittest.TestCase):
             text = next(Path(tmp).glob("*.jsonl")).read_text(encoding="utf-8")
         self.assertIn('"resumen"', text.splitlines()[-1])
 
+    def _summary_line(self, source):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = TelemetryRecorder(tmp, source, interval_s=0.02)
+            recorder.start_round(1)
+            deadline = time.time() + 3.0
+            while time.time() < deadline and not recorder._times:
+                time.sleep(0.01)
+            recorder.end_round()
+            recorder.close()
+            lines = next(Path(tmp).glob("*.jsonl")).read_text(encoding="utf-8").splitlines()
+        return json.loads(lines[0]), json.loads(lines[-1])["resumen"]
+
+    def test_patrol_is_in_samples_and_round_summary(self):
+        patrol = {"estado": "EN_CURSO", "bahias_revisadas": 1, "bahias": [{"n": 1, "id": "BAHIA-1"}]}
+        sample, summary = self._summary_line(lambda: {"phase_label": "PARADA", "patrulla": patrol})
+        self.assertEqual(sample["patrulla"]["bahias"][0]["id"], "BAHIA-1")
+        self.assertEqual(summary["patrulla"]["bahias_revisadas"], 1)
+
+    def test_summary_has_no_patrol_without_patrol(self):
+        _, summary = self._summary_line(lambda: {"phase_label": "ESPERA", "patrulla": None})
+        self.assertNotIn("patrulla", summary)
+
 
 class TelemetryFailureWarningTests(unittest.TestCase):
     def test_write_failure_warns_visibly_and_reports_not_ok(self):

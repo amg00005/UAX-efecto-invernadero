@@ -370,6 +370,35 @@ class LeaveStationDriveTests(unittest.TestCase):
         commands = run(policy, [(150, self.MARKS)] * 10, start=t)
         self.assertEqual(commands[-1].state, MotionState.STATION)
 
+    def test_closed_gate_with_sustained_marks_blocks_station_gate_stuck(self):
+        policy = drive_policy()
+        t = started(policy)
+        policy.leave_station(0.5)
+        commands = run(policy, [(150, self.MARKS)] * 40, start=t)
+        self.assertEqual(commands[-1].state, MotionState.BLOCKED)
+        self.assertEqual(commands[-1].reason, "STATION_GATE_STUCK")
+        self.assertEqual(commands[-1].speed, 0.0)
+
+    def test_gate_stuck_is_not_recovered_even_with_recovery_enabled(self):
+        autonomy = AutonomyConfig(mode=DriveMode.LINEA, stop_cm=20, avoid_cm=40, clear_cm=60, clear_confirm_s=0.3)
+        line = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK))
+        policy = LineDrivePolicy(autonomy, line, recover_line_s=2.0)
+        t = started(policy)
+        run(policy, [(150, readings(0.0, 0.3, 1.0))] * 3, start=t)  # recuerda un lado
+        policy.leave_station(0.5)
+        commands = run(policy, [(150, self.MARKS)] * 50, start=t + 0.2)
+        self.assertEqual(commands[-1].reason, "STATION_GATE_STUCK")
+        self.assertNotIn("LINE_RECOVERING", [c.reason for c in commands])
+
+    def test_gate_mark_time_counts_in_blind_budget(self):
+        autonomy = AutonomyConfig(mode=DriveMode.LINEA, stop_cm=20, avoid_cm=40, clear_cm=60, clear_confirm_s=0.3)
+        line = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK))
+        policy = LineDrivePolicy(autonomy, line, recover_line_s=2.0, blind_budget_s=0.5)
+        t = started(policy)
+        policy.leave_station(0.5)
+        commands = run(policy, [(150, self.MARKS)] * 20, start=t)
+        self.assertEqual(commands[-1].reason, "LINE_BLIND_BUDGET_EXHAUSTED")
+
     def test_leave_station_is_noop_when_already_in_station(self):
         policy = drive_policy()
         t = started(policy)

@@ -66,6 +66,10 @@ from robotica.grayscale_calibration import (
 
 _WEIGHTS = (-1.0, 0.0, 1.0)
 _MAX_DERIVATIVE_DT_S = 0.5  # huecos mayores: no se deriva
+GATE_STUCK_REASON = "STATION_GATE_STUCK"
+GATE_BLIND_REASON = "STATION_GATE_BLIND"  # recto «a ciegas»: tres MARK con la compuerta cerrada
+DEFAULT_MAX_MARK_S = 1.5
+MAX_MARK_S_LIMIT = 10.0
 
 
 class LineState(str, Enum):
@@ -155,6 +159,8 @@ class LineFollowPolicy:
         self._gate_clear_s = 0.0
         self._gate_started_s: float | None = None
         self._gate_clear_since_s: float | None = None
+        self._gate_max_mark_s = DEFAULT_MAX_MARK_S
+        self._gate_mark_since_s: float | None = None
         self.reset()
 
     @property
@@ -174,19 +180,28 @@ class LineFollowPolicy:
         self._lost_since_s: float | None = None
         self._station_since_s: float | None = None
         self._gate_clear_since_s = None  # una lectura inválida rompe la continuidad
+        self._gate_mark_since_s = None
 
-    def leave_station(self, min_gap_s: float, clear_s: float = 0.3) -> None:
+    def leave_station(self, min_gap_s: float, clear_s: float = 0.3,
+                      max_mark_s: float = DEFAULT_MAX_MARK_S) -> None:
         """Cierra la compuerta de estación para salir de la bahía actual.
 
         Cerrada: no se evalúa la estación y los canales MARK cuentan como línea
         centrada (recto). Se abre cuando al menos un canal no-MARK se ve ``clear_s``
         seguidos Y han pasado ``min_gap_s`` desde el primer ``step`` tras cerrarla.
-        Sobrevive a ``reset()``; sin llamarla, el comportamiento no cambia.
+        Con la compuerta cerrada y los tres canales en MARK más de ``max_mark_s`` seguidos
+        el robot iría recto a ciegas: se enclava ``LINE_LOST`` con motivo ``STATION_GATE_STUCK``
+        (mientras tanto el motivo es ``STATION_GATE_BLIND`` para que quien llama lo cuente
+        como tiempo sin línea). Sobrevive a ``reset()``; sin llamarla, el comportamiento no cambia.
         """
         if not _in_range(min_gap_s, 0.0, 60.0):
             raise ValueError("min_gap_s debe estar en [0, 60]")
         if not _in_range(clear_s, 0.0, 5.0, low_open=True):
             raise ValueError("clear_s debe estar en (0, 5]")
+        if not _in_range(max_mark_s, 0.0, MAX_MARK_S_LIMIT, low_open=True):
+            raise ValueError(f"max_mark_s debe estar en (0, {MAX_MARK_S_LIMIT:g}]")
+        self._gate_max_mark_s = float(max_mark_s)
+        self._gate_mark_since_s = None
         self._gate_closed = True
         self._gate_min_gap_s = float(min_gap_s)
         self._gate_clear_s = float(clear_s)
@@ -202,13 +217,21 @@ class LineFollowPolicy:
             self._gate_started_s = now_s
         if all(k == SURFACE_MARK for k in classes):
             self._gate_clear_since_s = None
+            self._note_gate_mark(now_s)
             return
+        self._gate_mark_since_s = None
         if self._gate_clear_since_s is None or now_s < self._gate_clear_since_s:
             self._gate_clear_since_s = now_s
         if (now_s - self._gate_clear_since_s >= self._gate_clear_s
                 and now_s - self._gate_started_s >= self._gate_min_gap_s):
             self._gate_closed = False
             self._gate_started_s = self._gate_clear_since_s = None
+
+    def _note_gate_mark(self, now_s: float) -> None:
+        if self._gate_mark_since_s is None or now_s < self._gate_mark_since_s:
+            self._gate_mark_since_s = now_s
+        if now_s - self._gate_mark_since_s > self._gate_max_mark_s:
+            self._latched = _stop(LineState.LINE_LOST, GATE_STUCK_REASON)
 
     @property
     def state(self) -> LineState | None:
@@ -231,6 +254,8 @@ class LineFollowPolicy:
                           for c, v, k in zip(self._cal.channels, raw, classes))
         if self._gate_closed:
             self._update_gate(classes, now_s)
+        if self._latched is not None:
+            return self._latched
         if self._gate_closed:
             self._station_since_s = None
             station = None
@@ -241,7 +266,8 @@ class LineFollowPolicy:
         if all(k == SURFACE_FLOOR for k in classes):
             return self._lost(now_s)
         self._lost_since_s = None
-        return self._follow(positions, dt)
+        blind = self._gate_closed and all(k == SURFACE_MARK for k in classes)
+        return self._follow(positions, dt, blind)
 
     def _uses_mark(self) -> bool:
         return self._config.station_mode is StationMode.MARK
@@ -272,7 +298,7 @@ class LineFollowPolicy:
         return LineCommand(self._last_steer, config.lost_speed_factor, LineState.LINE_LOST,
                            "LINE_LOST_HOLDING_STEER")
 
-    def _follow(self, positions: tuple[float, ...], dt: float | None) -> LineCommand:
+    def _follow(self, positions: tuple[float, ...], dt: float | None, blind: bool = False) -> LineCommand:
         config = self._config
         total = sum(positions)
         error = sum(w * p for w, p in zip(_WEIGHTS, positions)) / total
@@ -289,6 +315,8 @@ class LineFollowPolicy:
         reason = "STATION_CONFIRMING" if self._station_since_s is not None else "LINE_TRACKED"
         if self._station_since_s is not None:
             factor = min(factor, config.min_speed_factor)
+        if blind:
+            reason = GATE_BLIND_REASON
         return LineCommand(steer, factor, LineState.FOLLOWING, reason, error)
 
 

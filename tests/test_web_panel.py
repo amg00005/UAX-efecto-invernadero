@@ -440,6 +440,18 @@ class PageContentTests(unittest.TestCase):
         self.assertNotIn("document.write", PAGE_HTML)
         self.assertIn("textContent", PAGE_HTML)
 
+    def test_page_has_hidden_patrol_block_built_with_text_nodes(self) -> None:
+        self.assertIn('id="c_patrulla" hidden', PAGE_HTML)
+        self.assertIn("function renderPatrol", PAGE_HTML)
+        self.assertIn('show("c_patrulla", p !== null)', PAGE_HTML)
+        self.assertIn("td.textContent", PAGE_HTML)
+
+    def test_page_distinguishes_inspecting_from_going_to_bay(self) -> None:
+        self.assertIn("inspeccionando bah", PAGE_HTML)
+        self.assertIn("yendo a la bah", PAGE_HTML)
+        self.assertIn("ESPERANDO INICIO PARA SEGUIR", PAGE_HTML)
+        self.assertIn('"INSPECCION"', PAGE_HTML)
+
     def test_page_has_no_external_dependencies(self) -> None:
         self.assertNotRegex(PAGE_HTML, r"(src|href)=[\"']https?://")
 
