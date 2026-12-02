@@ -806,6 +806,57 @@ class SilentFailureMessagesTests(unittest.TestCase):
 
 
 
+class WasteMapWiringTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def args(self, *extra):
+        return mission_cli._parser().parse_args(
+            ["--simulado", "--incidencias", str(self.dir / "inc.jsonl"), *extra])
+
+    def record(self, logger, station="BAHIA-1"):
+        from datetime import datetime, timezone
+
+        return logger(decision="INCIDENCIA", confidence=0.8, reason="WASTE_DETECTED", station_id=station,
+                      now=datetime(2026, 12, 1, tzinfo=timezone.utc), category="metal")
+
+    def test_live_pose_wins(self):
+        logger = mission_cli._incident_logger(self.args(), lambda: {"x_cm": 5, "y_cm": 6, "source": "odometria"})
+        self.assertEqual(self.record(logger).incident.position["source"], "odometria")
+
+    def test_without_pose_uses_the_bay_position(self):
+        result = self.record(mission_cli._incident_logger(self.args(), None))
+        self.assertEqual(result.incident.position["source"], "bahia")
+        self.assertAlmostEqual(result.incident.position["x_cm"], 137.0, delta=0.1)
+
+    def test_failing_pose_falls_back_to_the_bay(self):
+        def boom():
+            raise OSError("sin odometría")
+
+        result = self.record(mission_cli._incident_logger(self.args(), boom))
+        self.assertEqual(result.incident.position["source"], "bahia")
+
+    def test_unknown_bay_has_no_position(self):
+        result = self.record(mission_cli._incident_logger(self.args(), None), station="OTRA")
+        self.assertTrue(result.ok)
+        self.assertIsNone(result.incident.position)
+
+    def test_custom_and_invalid_track(self):
+        good = self.dir / "pista.json"
+        good.write_text(json.dumps({"tramos": [{"tipo": "recta", "cm": 300}], "bahias": [{"id": "BAHIA-1", "cm": 250}]}))
+        result = self.record(mission_cli._incident_logger(self.args("--pista", str(good)), None))
+        self.assertEqual(result.incident.position["x_cm"], 250.0)
+        bad = self.dir / "mala.json"
+        bad.write_text("{no es json")
+        with patch.object(mission_cli, "_log") as log:
+            self.assertIsNone(mission_cli._track(self.args("--pista", str(bad))))
+        self.assertIn("pista no válida", log.call_args[0][0])
+        source = mission_cli._waste_map(self.args("--pista", str(bad)))
+        self.assertIsNone(source.track_payload()["pista"])
+
+
 class RampOptionTests(unittest.TestCase):
     def validate(self, *extra):
         args = mission_cli._parser().parse_args(["--simulado", *extra])

@@ -30,6 +30,7 @@ from os import PathLike
 from pathlib import Path
 
 from robotica.camera_validation import validate_camera_image
+from robotica.track_map import clean_position
 from robotica.waste_classes import WASTE_CLASSES
 
 DEFAULT_LOG_PATH = Path("datos/incidencias.jsonl")
@@ -60,6 +61,8 @@ class Incident:
     status: str = STATUS_PENDING
     updated_at: datetime | None = None
     note: str | None = None
+    # Dónde se detectó (cm en el plano de la pista; ver track_map.py) o None.
+    position: dict | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -76,6 +79,7 @@ class Incident:
             "status": self.status,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
             "note": self.note,
+            "position": self.position,
         }
 
 
@@ -154,6 +158,7 @@ class IncidentLog:
         category: str | None = None,
         photo: str | PathLike[str] | None = None,
         model_sha256: str | None = None,
+        position: dict | None = None,
     ) -> LogResult:
         """Anota una INCIDENCIA. Una decisión OK o datos inválidos no se anotan (``ok=False``).
 
@@ -196,7 +201,7 @@ class IncidentLog:
             incident_id=f"INC-{now.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:6]}",
             created_at=now, station_id=station, category=category, confidence=value,
             reason=clean_reason, photo=photo_path, photo_sha256=photo_sha, photo_problem=problem,
-            model_sha256=model_sha256,
+            model_sha256=model_sha256, position=clean_position(position),
         )
         event = {"event": _EVENT_CREATED, **incident.to_dict()}
         for key in ("status", "updated_at", "note"):
@@ -264,6 +269,7 @@ class IncidentLog:
                             confidence=float(event["confidence"]), reason=str(event["reason"]),
                             photo=event.get("photo"), photo_sha256=event.get("photo_sha256"),
                             photo_problem=event.get("photo_problem"), model_sha256=event.get("model_sha256"),
+                            position=clean_position(event.get("position")),
                         )
                         if incident.incident_id in incidents:
                             raise ValueError("id repetido")
