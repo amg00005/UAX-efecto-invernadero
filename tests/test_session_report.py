@@ -78,6 +78,14 @@ class SessionReportTests(unittest.TestCase):
         self.assertIn("SIN_DATOS", markdown.read_text(encoding="utf-8"))
         self.assertEqual(json.loads(structured.read_text(encoding="utf-8"))["duracion_s"], SIN_DATOS)
 
+    def test_reads_incidents_inside_real_records_directory(self) -> None:
+        self.write_jsonl("registros/incidencias.jsonl", [
+            {"event": "creada", "incident_id": "I-2", "created_at": "2026-12-02T10:00:01+00:00",
+             "category": "textil", "verdict_source": "local"},
+        ])
+        report = build_session_report(self.session)
+        self.assertEqual(report["incidencias"]["por_categoria"], {"textil": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

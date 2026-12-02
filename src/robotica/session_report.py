@@ -75,12 +75,9 @@ def _read_jsonl(paths: Iterable[Path]) -> tuple[list[dict[str, Any]], int]:
 
 
 def _files(session: Path, *names: str) -> list[Path]:
-    found: list[Path] = []
-    for name in names:
-        candidate = session / name
-        if candidate.is_file():
-            found.append(candidate)
-    return found
+    """Localiza registros conocidos también dentro de ``registros/``."""
+    wanted = set(names)
+    return sorted(path for path in session.rglob("*.jsonl") if path.name in wanted)
 
 
 def _telemetry_files(session: Path) -> list[Path]:
