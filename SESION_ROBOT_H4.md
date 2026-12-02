@@ -50,13 +50,13 @@ Guía paso a paso para quien no estuvo en las sesiones anteriores. Va **después
 
 **Precondiciones:** robot sobre una caja, ruedas sin tocar el suelo, interruptor de la HAT al alcance, ninguna misión abierta. P1 es la **dirección**: la herramienta lo rechaza.
 
-Secuencia del programa: 0, +5, 0, −5, 0, +10, 0, −10, 0 (tope ±15°), con una pregunta tras cada posición. Respuestas: `a` arriba, `b` abajo, `i` izquierda, `d` derecha, `n` nada, `r` se movieron las ruedas (aborta), `q` salir.
+Secuencia del programa: 0, +5, 0, −5, 0, +10, 0, −10, 0 (tope ±15°), con una pregunta tras cada posición. Respuestas: `a` arriba, `b` abajo, `i` izquierda, `d` derecha, `n` nada, `t` tope (la cámara no se mueve, fuerza el servo o hace ruido: ese sentido se queda en el último ángulo bueno), `r` se movieron las ruedas (aborta), `q` salir. Con `--rango-amplio` se sigue después con ±20 y ±30° (tope duro 35°), necesario para que la vigilancia use tilt −30 y pan ±30; sin él la misión queda limitada a ±10°.
 
 - [ ] **1.1** Crear la carpeta de la sesión: `mkdir -p sesiones/AAAA-MM-DD/registros`
   Resultado/observaciones: ____
-- [ ] **1.2** Canal P0: `sh scripts/check_camera_servo.sh --canal P0 --persona NOMBRE --salida sesiones/AAAA-MM-DD/registros/verificacion_servo_camara.json` (contestad `s` a «ruedas en el aire»). Al final anotad el eje, el signo y el rango del resumen.
+- [ ] **1.2** Canal P0: `sh scripts/check_camera_servo.sh --canal P0 --rango-amplio --persona NOMBRE --salida sesiones/AAAA-MM-DD/registros/verificacion_servo_camara.json` (contestad `s` a «ruedas en el aire»). Al final anotad el eje, el signo y el rango del resumen.
   Resultado/observaciones (P0 es pan / tilt; signo; rango): ____
-- [ ] **1.3** Canal P2, mismo fichero (cada ejecución añade una entrada): `sh scripts/check_camera_servo.sh --canal P2 --persona NOMBRE --salida sesiones/AAAA-MM-DD/registros/verificacion_servo_camara.json`
+- [ ] **1.3** Canal P2, mismo fichero (cada ejecución añade una entrada): `sh scripts/check_camera_servo.sh --canal P2 --rango-amplio --persona NOMBRE --salida sesiones/AAAA-MM-DD/registros/verificacion_servo_camara.json`
   Resultado/observaciones (P2 es pan / tilt; signo; rango): ____
 - [ ] **1.4** Comprobar las dos entradas: `cat sesiones/AAAA-MM-DD/registros/verificacion_servo_camara.json`
   Resultado/observaciones: ____
@@ -112,7 +112,7 @@ Antes: `git pull` en el portátil. Desde la carpeta del repo, en Git Bash. El sc
   Resultado/observaciones: ____
 - [ ] **4.5** Patrulla de 3 bahías y vuelta: `sh scripts/ensayo_mision.sh --ensayo pat3v-1 --linea --persona NOMBRE --notas "patrulla 3 y volver" --sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE --patrulla 3 --patrulla-volver --duracion-s 30`. Esperado: tras la 3.ª bahía sigue la línea hasta la marca de salida y se para.
   Resultado/observaciones: ____
-- [ ] **4.6** Vigilancia de cámara en observar. Cambiad `PX` y `PY` por lo del 1.5 (si no, el programa no arranca): `sh scripts/ensayo_mision.sh --ensayo vig-obs-1 --linea --persona NOMBRE --notas "vigilancia observar" --sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE --patrulla 3 --patrulla-volver --duracion-s 30 --vigilancia-camara observar --pan-pin PX --tilt-pin PY --camara-verificada --verificacion-camara registros/verificacion_servo_camara.json`. Esperado: solo registra, no frena.
+- [ ] **4.6** Vigilancia de cámara en observar. Cambiad `PX` y `PY` por lo del 1.5 (si no, el programa no arranca): `sh scripts/ensayo_mision.sh --ensayo vig-obs-1 --linea --persona NOMBRE --notas "vigilancia observar" --sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE --patrulla 3 --patrulla-volver --duracion-s 30 --vigilancia-camara observar --pan-pin PX --tilt-pin PY --camara-verificada --verificacion-camara sesiones/AAAA-MM-DD/registros/verificacion_servo_camara.json`. Esperado: solo registra, no frena.
   Resultado/observaciones: ____
 - [ ] **4.7** Vigilancia en avisar: el mismo comando de 4.6 con `--ensayo vig-avi-1`, `--notas "vigilancia avisar"` y `--vigilancia-camara avisar`. Esperado: avisa y baja a ×0,6; no para.
   Resultado/observaciones: ____

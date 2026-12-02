@@ -373,6 +373,24 @@ class CameraVerificationOptionTests(unittest.TestCase):
         self.assertTrue(any("límites medidos" in line for line in logs), logs)
         self.assertTrue(any("AVISO" in line and "recortad" in line for line in logs), logs)  # tilt -30 > -5
 
+    def test_wide_measured_range_is_applied_and_clipping_hint_mentions_rango_amplio(self):
+        def entry(channel, axis, high, low):
+            return {"canal": channel, "eje": axis, "estado": "completa",
+                    "rango_util": {"positivo_deg": high, "negativo_deg": low, "minimo_visible_deg": 5.0},
+                    "conclusion": {"canal": channel, "eje": axis, "ok": True, "invertir_sugerido": False}}
+        with tempfile.TemporaryDirectory() as tmp:
+            wide = verification_file(tmp, extra=[entry("P0", "pan", 30.0, -30.0), entry("P2", "tilt", 30.0, -30.0)])
+            logs: list[str] = []
+            setup = build_floor(parse([*self.BASE, "--verificacion-camara", wide]), None, logs.append)
+            axes = setup.watch._servo._axes
+            self.assertEqual(axes["pan"].limits, (-30.0, 30.0))
+            self.assertEqual(axes["tilt"].limits, (-30.0, 30.0))
+            self.assertFalse(any("AVISO" in line for line in logs), logs)
+            narrow = verification_file(tmp)
+            logs = []
+            build_floor(parse([*self.BASE, "--verificacion-camara", narrow]), None, logs.append)
+        self.assertTrue(any("--rango-amplio" in line for line in logs), logs)
+
     def test_the_watch_gets_a_closed_motion_gate_until_the_runner_binds_it(self):
         args = parse(["--simulado", "--vigilancia-camara", "observar"])
         setup = build_floor(args, SimWorld(SimConfig()), lambda text: None)

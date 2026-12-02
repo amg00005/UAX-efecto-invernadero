@@ -227,7 +227,7 @@ def _real_servo(args: argparse.Namespace, log: Callable[[str], None]) -> Any:
     tilt_low, tilt_high = measured.tilt.limits
     if any(not pan_low <= pan <= pan_high for pan in pattern.pan_positions) or not tilt_low <= pattern.tilt_deg <= tilt_high:
         log("AVISO: el barrido pedido (--barrido-pan/--tilt-suelo) sale de los límites medidos en banco; "
-            "las poses se verán recortadas a ellos (ajustad las opciones o repetid la verificación con más rango)")
+            "las poses se verán recortadas a ellos (ajustad las opciones o repetid la verificación con más rango: repite check_camera_servo.sh con --rango-amplio)")
     return RobotHatCameraServo(
         args.pan_pin, args.tilt_pin, steering_channel=args.servo_direccion,
         invert_pan=measured.pan.invert, invert_tilt=measured.tilt.invert,

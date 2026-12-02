@@ -4,7 +4,9 @@ Se prueba UN canal cada vez (``--canal P0|P2``; P1 es la dirección y se rechaza
 Con las ruedas en el aire y los motores sin armar, el canal se mueve en la
 secuencia 0, +5, 0, -5, 0, +10, 0, -10, 0 (tope ±15°) con pasos de 2° cada 50 ms y
 1 s de pausa, y tras cada posición se pregunta qué hizo la cámara. Si responden
-«ruedas» se aborta y se vuelve a 0. Concluye eje (pan/tilt), signo y rango útil.
+«ruedas» se aborta y se vuelve a 0. Con ``--rango-amplio`` y la fase básica completa se
+continúa con ±20 y ±30 (tope duro 35°); si en un sentido responden «nada» o «t» (tope,
+forzado o ruido) ese sentido se queda en el último ángulo que sí se movió bien. Concluye eje (pan/tilt), signo y rango útil.
 
 Resultado: se AÑADE una entrada por ejecución a una lista JSON (por defecto
 ``registros/verificacion_servo_camara.json``, relativo a la raíz del proyecto).
@@ -17,6 +19,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from datetime import datetime, timezone
+from functools import partial
 import json
 from pathlib import Path
 import sys
@@ -28,7 +31,9 @@ from robotica.steering_check import save_entry
 
 DEFAULT_OUTPUT = "registros/verificacion_servo_camara.json"
 SEQUENCE_DEG = (0, 5, 0, -5, 0, 10, 0, -10, 0)
+WIDE_MAGNITUDES_DEG = (20, 30)
 MAX_BENCH_DEG = 15.0
+MAX_WIDE_DEG = 35.0
 STEP_DEG = 2.0
 STEP_PERIOD_S = 0.05
 PAUSE_S = 1.0
@@ -43,8 +48,8 @@ _DIRECTIONS = {
     "derecha": ("pan", 1), "izquierda": ("pan", -1),
 }
 _ANSWERS = {
-    "a": "arriba", "b": "abajo", "i": "izquierda", "d": "derecha", "n": "nada", "r": "ruedas",
-    **{word: word for word in (*_DIRECTIONS, "nada", "ruedas")},
+    "a": "arriba", "b": "abajo", "i": "izquierda", "d": "derecha", "n": "nada", "r": "ruedas", "t": "tope",
+    **{word: word for word in (*_DIRECTIONS, "nada", "ruedas", "tope")},
 }
 _SIGN_TEXT = {
     ("pan", 1): "positivo=derecha", ("pan", -1): "positivo=izquierda",
@@ -64,11 +69,12 @@ class _WheelsMoved(Exception):
     """El operador vio moverse las ruedas: el canal es la dirección."""
 
 
-def _default_factory(channel: str) -> CameraServoBackend:
+def _default_factory(channel: str, wide: bool = False) -> CameraServoBackend:
+    limit = MAX_WIDE_DEG if wide else MAX_BENCH_DEG
     other = next(c for c in CAMERA_CHANNELS if c != channel)  # el otro eje no se toca
     return RobotHatCameraServo(
         channel, other, steering_channel=STEERING_CHANNEL,
-        pan_limits=(-MAX_BENCH_DEG, MAX_BENCH_DEG), max_deg_per_s=STEP_DEG / STEP_PERIOD_S,
+        pan_limits=(-limit, limit), max_deg_per_s=STEP_DEG / STEP_PERIOD_S,
         step_deg=STEP_DEG)
 
 
@@ -95,6 +101,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--canal", type=_channel, required=True, help="canal a probar: P0 o P2 (un canal cada vez)")
     p.add_argument("--salida", default=DEFAULT_OUTPUT, help=f"JSON de resultados (por defecto {DEFAULT_OUTPUT})")
     p.add_argument("--persona", type=_person, default="", help="quién hace la verificación")
+    p.add_argument("--rango-amplio", action="store_true",
+                   help="tras la fase básica, prueba también ±20 y ±30 (tope duro 35°)")
     return p
 
 
@@ -122,7 +130,7 @@ def _confirm_bench(input_fn: InputFn, print_fn: PrintFn) -> bool:
 
 def _ask_observation(input_fn: InputFn, print_fn: PrintFn) -> str:
     prompt = ("¿Qué hizo la cámara? [a]rriba / a[b]ajo / [i]zquierda / [d]erecha / [n]ada / "
-              "[r]uedas (se movieron las ruedas) (q = salir):")
+              "[t]ope (nada/forzado/ruido) / [r]uedas (se movieron las ruedas) (q = salir):")
     while True:
         answer = _ANSWERS.get(_read(prompt, input_fn))
         if answer is not None:
@@ -141,6 +149,31 @@ def _run_sequence(servo: CameraServoBackend, steps: list[dict[str, Any]], input_
         steps.append({"angulo_deg": float(angle), "respuesta": answer})
         if answer == "ruedas":
             raise _WheelsMoved()
+
+
+def _run_wide(servo: CameraServoBackend, steps: list[dict[str, Any]], input_fn: InputFn,
+              print_fn: PrintFn, sleep_fn: Callable[[float], None]) -> None:
+    """Fase opcional ±20/±30: un sentido se corta en cuanto responden «nada» o «tope»."""
+    last_basic = {1 if s["angulo_deg"] > 0 else -1: s["respuesta"] in _DIRECTIONS
+                  for s in steps if abs(s["angulo_deg"]) == max(abs(a) for a in SEQUENCE_DEG)}
+    open_sense = {1: last_basic.get(1, False), -1: last_basic.get(-1, False)}
+    print_fn(f"\nFase de rango amplio (±{WIDE_MAGNITUDES_DEG[0]}, ±{WIDE_MAGNITUDES_DEG[-1]}°; tope duro {MAX_WIDE_DEG:g}°).")
+    for magnitude in WIDE_MAGNITUDES_DEG:
+        for sense in (1, -1):
+            if not open_sense[sense]:
+                continue
+            angle = float(sense * magnitude)
+            print_fn(f"\nRango amplio: {angle:+g}°")
+            servo.set_pan(angle)
+            sleep_fn(PAUSE_S)
+            answer = _ask_observation(input_fn, print_fn)
+            steps.append({"angulo_deg": angle, "respuesta": answer, "fase": "amplia"})
+            if answer == "ruedas":
+                raise _WheelsMoved()
+            if answer not in _DIRECTIONS:
+                open_sense[sense] = False
+            servo.set_pan(0.0)
+            sleep_fn(PAUSE_S)
 
 
 # ------------------------------------------------------------- conclusión
@@ -236,8 +269,10 @@ def _execute(args: argparse.Namespace, factory: ServoFactory, steps: list[dict[s
     status, code = "completa", 0
     try:
         servo = factory(args.canal)
-        print_fn(f"Verificación del canal {args.canal} (tope ±{MAX_BENCH_DEG:g}°). 'q' = abortar y volver a 0.")
+        print_fn(f"Verificación del canal {args.canal} (tope ±{(MAX_WIDE_DEG if args.rango_amplio else MAX_BENCH_DEG):g}°). 'q' = abortar y volver a 0.")
         _run_sequence(servo, steps, input_fn, print_fn, sleep_fn)
+        if args.rango_amplio:
+            _run_wide(servo, steps, input_fn, print_fn, sleep_fn)
     except _WheelsMoved:
         status, code = "abortada_ruedas", 1
         print_fn("\nSe movieron las RUEDAS: este canal es la dirección. Abortando y volviendo a 0.")
@@ -269,7 +304,7 @@ def main(
         print_fn("Sin confirmación de ruedas en el aire y motores sin armar. No arranco.")
         return 2
     steps: list[dict[str, Any]] = []
-    status, code = _execute(args, servo_factory or _default_factory, steps, input_fn, print_fn, sleep_fn)
+    status, code = _execute(args, servo_factory or partial(_default_factory, wide=args.rango_amplio), steps, input_fn, print_fn, sleep_fn)
     conclusion = build_conclusion(steps, args.canal)
     if status != "completa":
         extra = ["se movieron las ruedas: este canal es la dirección, no la cámara"] if status == "abortada_ruedas" else []
