@@ -85,7 +85,7 @@ class SteeringCheckTest(unittest.TestCase):
     def test_secuencia_coherente_sugiere_comando(self):
         code = self.run_main(coherent(), ["--offset", "2"])
         self.assertEqual(code, 0)
-        self.assertIn("--servo-direccion P2 --offset-direccion 2 --servo-verificado", self.text())
+        self.assertIn("--servo-direccion P1 --offset-direccion 2 --servo-verificado", self.text())
         self.assertNotIn("--invertir-direccion", self.text())
         entry = json.loads(self.out.read_text(encoding="utf-8"))[0]
         self.assertTrue(entry["conclusion"]["ok"])

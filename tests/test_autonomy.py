@@ -182,7 +182,7 @@ class SteeringBackendTests(unittest.TestCase):
         backend.set_steering(90)
         backend.set_steering(-90)
         backend.center()
-        self.assertEqual(sdk.servos[0].channel, "P2")
+        self.assertEqual(sdk.servos[0].channel, "P1")
         self.assertEqual(sdk.servos[0].angles, [25.0, -22.0, 3.0])
         self.assertEqual(loads, [1])
 
