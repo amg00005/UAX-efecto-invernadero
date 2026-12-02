@@ -42,6 +42,7 @@ class ApiReportState(str, Enum):
     AVAILABLE = "AVAILABLE"
     UNAVAILABLE = "UNAVAILABLE"
     RETRYING = "RETRYING"  # el envío falló por red/5xx y se reintenta en segundo plano
+    PARTIAL = "PARTIAL"  # una llamada por foto: llegaron algunos informes, no todos
 
 
 class DistanceState(str, Enum):
@@ -265,6 +266,11 @@ class TelemetryRecorder:
         self._phases: list[list[Any]] = []  # [etiqueta, inicio]
         self._ended_at: float | None = None
         self._full = False
+
+    @property
+    def stamp(self) -> str:
+        """Marca ``%Y%m%d-%H%M%S`` de los archivos; la misión la usa como ``mission_id``."""
+        return self._stamp
 
     @property
     def ok(self) -> bool:
