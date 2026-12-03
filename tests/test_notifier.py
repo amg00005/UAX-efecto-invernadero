@@ -55,6 +55,10 @@ class NotifierTests(unittest.TestCase):
             events.write_text(json.dumps({"event": "creada", "incident_id": "I", "station_id": "A", "category": "vidrio", "responsables": ["equipo"]}) + "\n", encoding="utf-8")
             self.assertEqual(notifications_from_jsonl(events), (Notification("I", "A", "vidrio", "/incidencias/I"),))
 
+    def test_rechaza_nombre_dns_que_simula_ser_lan(self) -> None:
+        with self.assertRaises(ValueError):
+            Notifier(enabled=True, webhook_url="http://10.evil.example/aviso")
+
 
 if __name__ == "__main__":
     unittest.main()

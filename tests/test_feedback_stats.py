@@ -36,6 +36,13 @@ class FeedbackStatsTests(unittest.TestCase):
             self.assertTrue(markdown.is_file())
             self.assertTrue(structured.is_file())
 
+    def test_no_recomienda_umbrales_solapados(self) -> None:
+        incidents = [{"event": "creada", "incident_id": "A", "confidence": .9},
+                     {"event": "creada", "incident_id": "B", "confidence": .8}]
+        app = [{"incident_id": "A", "status": "descartada"}, {"incident_id": "B", "status": "retirada"}]
+        report = build_feedback_stats(incidents, app, minimum_samples=2)
+        self.assertTrue(report["recomendacion_umbrales"].startswith(INSUFFICIENT))
+
 
 if __name__ == "__main__":
     unittest.main()

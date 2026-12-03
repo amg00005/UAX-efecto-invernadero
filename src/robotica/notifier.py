@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import time
 import urllib.request
@@ -115,8 +116,13 @@ def _parse(line: str) -> object:
 def _is_lan_url(value: str) -> bool:
     parsed = urlparse(value)
     host = parsed.hostname or ""
-    return parsed.scheme == "http" and (host == "localhost" or host.startswith("127.")
-                                         or host.startswith("10.") or host.startswith("192.168."))
+    if parsed.scheme != "http" or host == "localhost":
+        return parsed.scheme == "http" and host == "localhost"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_private
 
 
 def _post(url: str, body: bytes) -> None:

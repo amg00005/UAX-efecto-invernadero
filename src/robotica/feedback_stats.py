@@ -84,7 +84,10 @@ def _thresholds(rows: list[dict[str, Any]], minimum: int) -> dict[str, float | i
     removed = [row["confidence"] for row in rows if row["human"] == "RECOGIDA" and row["confidence"] is not None]
     if not dismissed or not removed:
         return f"{INSUFFICIENT} (n={len(values)})"
-    return {"low": round(max(dismissed), 4), "high": round(min(removed), 4), "n": len(values)}
+    low, high = round(max(dismissed), 4), round(min(removed), 4)
+    if low >= high:
+        return f"{INSUFFICIENT} (n={len(values)}; distribuciones solapadas)"
+    return {"low": low, "high": high, "n": len(values)}
 
 
 def build_feedback_stats(incidents: Iterable[Mapping[str, Any]], app_events: Iterable[Mapping[str, Any]], *,

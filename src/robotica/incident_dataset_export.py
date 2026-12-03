@@ -60,9 +60,11 @@ def _label(item: Mapping[str, Any]) -> str | None:
     return category if status == REMOVED and category in WASTE_CLASSES else None
 
 
-def export_feedback(log_path: Path | str, output_dir: Path | str, *, only_doubtful: bool = False) -> dict[str, int]:
+def export_feedback(log_path: Path | str, output_dir: Path | str, *, only_doubtful: bool = False,
+                    photo_root: Path | str = Path("capturas")) -> dict[str, int]:
     """Copia fotos cerradas, sin sobrescribir ni salir de la carpeta destino."""
     target = Path(output_dir).resolve()
+    allowed_root = Path(photo_root).resolve()
     target.mkdir(parents=True, exist_ok=True)
     known = {row["sha256"] for row in _manifest_rows(target / "manifest.csv") if row.get("sha256")}
     result = {"copiadas": 0, "duplicadas": 0, "omitidas": 0}
@@ -71,7 +73,9 @@ def export_feedback(log_path: Path | str, output_dir: Path | str, *, only_doubtf
         if only_doubtful and not item.get("local_api_disagree"):
             result["omitidas"] += 1; continue
         label, raw_photo = _label(item), item.get("photo")
-        photo = Path(raw_photo) if isinstance(raw_photo, str) else None
+        photo = Path(raw_photo).resolve() if isinstance(raw_photo, str) else None
+        if photo is not None and allowed_root not in photo.parents:
+            result["omitidas"] += 1; continue
         digest = _sha256(photo) if photo else None
         if label is None or digest is None:
             result["omitidas"] += 1; continue
