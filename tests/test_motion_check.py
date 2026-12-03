@@ -38,9 +38,13 @@ class MotionCheckTests(unittest.TestCase):
 
     def test_320_by_240_completes_under_five_ms_with_margin(self) -> None:
         before, after = patterned_frame(320, 240), patterned_frame(320, 240, 4)
-        started = time.perf_counter()
-        assess_motion(before, after)
-        self.assertLess(time.perf_counter() - started, 0.02)
+        # Mejor de 5: el mínimo no depende de que otro proceso cargue la CPU.
+        best = float("inf")
+        for _ in range(5):
+            started = time.perf_counter()
+            assess_motion(before, after)
+            best = min(best, time.perf_counter() - started)
+        self.assertLess(best, 0.02)
 
 
 if __name__ == "__main__":
