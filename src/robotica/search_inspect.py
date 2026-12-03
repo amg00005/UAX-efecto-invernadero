@@ -53,7 +53,8 @@ class Inspector:
                  api_log: Any = None, policy: DoubtPolicy = DoubtPolicy(), timeout_s: float = DEFAULT_TIMEOUT_S,
                  suppress: Callable[[tuple[float, float, float]], str | None] | None = None,
                  wall_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-                 judge_fn: Callable[..., Verdict] = judge, inline: bool = False) -> None:
+                 judge_fn: Callable[..., Verdict] = judge, inline: bool = False,
+                 on_incident: Callable[[str, str | None, str, tuple[str, ...]], Any] | None = None) -> None:
         self._photo_dir, self._save, self._classify = Path(photo_dir), save_photo, classify_photo
         self._log, self._zones, self._station = incident_log, zones, station_id
         self._api_config, self._send, self._api_log = api_config, send, api_log
@@ -62,6 +63,7 @@ class Inspector:
         self._work: _Work | None = None
         self._orphan: threading.Thread | None = None  # hilo de una inspección que venció y sigue vivo
         self._counter = 0
+        self._on_incident = on_incident
         self._inline = inline  # solo pruebas deterministas: sin hilo
 
     @property
@@ -75,6 +77,10 @@ class Inspector:
     def set_suppress(self, suppress: Callable[[tuple[float, float, float]], str | None] | None) -> None:
         """Política de supresión de incidencias repetidas (la pone el runner)."""
         self._suppress = suppress
+
+    def set_on_incident(self, callback: Callable[[str, str | None, str, tuple[str, ...]], Any] | None) -> None:
+        """Callback (id, categoría, zona, responsables) al anotar una incidencia; debe ser no bloqueante."""
+        self._on_incident = callback
 
     def recorded_locations(self) -> list[tuple[float, float, float]]:
         """(x, y, rumbo) de las incidencias PENDIENTES del registro que tienen ubicación estimada."""
@@ -176,5 +182,14 @@ class Inspector:
             LOGGER.error("no se pudo anotar la incidencia: %s", result.reason)
             return InspectOutcome(False, verdict, None, work.photo, verdict.keep_moving, api_failed,
                                   f"incidencia no anotada: {result.reason}")
+        self._announce(result.incident.incident_id, verdict.category, zone, tuple(assignees))
         return InspectOutcome(True, verdict, result.incident.incident_id, work.photo, verdict.keep_moving,
                               api_failed, note)
+
+    def _announce(self, incident_id: str, category: str | None, zone: str, assignees: tuple[str, ...]) -> None:
+        if self._on_incident is None:
+            return
+        try:
+            self._on_incident(incident_id, category, zone, assignees)
+        except Exception as error:  # noqa: BLE001 - el aviso es accesorio: jamás tumba el control
+            LOGGER.warning("el aviso de la incidencia falló: %s", type(error).__name__)

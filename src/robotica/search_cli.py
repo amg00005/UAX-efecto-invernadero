@@ -37,6 +37,26 @@ MIN_TOKEN_LENGTH = 16
 CONFIRMATIONS = ("cableado_verificado", "zona_despejada_confirmada", "interruptor_hat_accesible",
                  "avance_fisico_supervisado")
 START_POLL_S = 0.2
+PREFLIGHT_FILE = "preflight.json"
+EXAMPLE_ZONES = Path("config/zonas.example.json")
+PREFLIGHT_HELP = {  # qué falló -> cómo arreglarlo (se muestra al operador si el preflight bloquea el arranque)
+    "cámara": "la cámara no entrega fotogramas: revisa el cable plano y que ningún otro proceso la use",
+    "ultrasonido": "el ultrasonido da lecturas insuficientes o inestables: revisa TRIG/ECHO y que haya algo delante a pocos decímetros",
+    "grises": "faltan grises calibrados o su lectura: ejecuta la calibración y pasa --calibracion-grises",
+    "disco": "queda poco espacio: libera al menos 100 MB en la Pi",
+    "temperatura": "la CPU está caliente (>75 C): espera a que se enfríe",
+    "batería": "batería baja o sin lectura (<7,2 V): carga las 2 celdas 18650 y comprueba la Robot HAT",
+    "modelo": "no se encuentra model.tflite en --modelo-dir",
+    "zonas": "el JSON de zonas es inválido: revisa config/zonas.json (necesita «mapa» y «zonas»)",
+}
+
+
+class PreflightBlocked(Exception):
+    """El preflight tiene al menos un FALLO: el robot no arranca."""
+
+    def __init__(self, failures: list[str]) -> None:
+        super().__init__("PREFLIGHT_FALLO: " + ", ".join(failures))
+        self.failures = failures
 
 
 def _bounded(minimum: float, maximum: float):  # noqa: ANN202
@@ -94,11 +114,15 @@ def build_parser() -> argparse.ArgumentParser:
     hw.add_argument("--sin-supervisor-autorizado-por", metavar="NOMBRE")
     hw.add_argument("--sin-precipicio-autorizado-por", metavar="NOMBRE", default=None,
                     help="sin --calibracion-grises, quién autoriza ir sin protección de precipicio")
+    hw.add_argument("--sin-preflight-autorizado-por", metavar="NOMBRE", default=None,
+                    help="omite las comprobaciones previas (preflight); exige el nombre de quien lo autoriza")
     hw.add_argument("--registro-api", type=Path, default=Path("datos/informes_api.jsonl"))
     hw.add_argument("--sin-parada-teclado", dest="parada_teclado", action="store_false")
     hw.add_argument("--parada-boton-hat", action="store_true")
     for name in CONFIRMATIONS:
         hw.add_argument("--" + name.replace("_", "-"), action="store_true")
+    p.add_argument("--avisos-url", default=None, metavar="URL",
+                   help="avisa (solo id, tipo, zona, alias y ruta; sin fotos) con un POST a esta URL de la LAN")
     panel = p.add_argument_group("panel web de la misión (opcional: INICIO, PARADA y latido)")
     panel.add_argument("--panel", action="store_true", help=f"arranca el panel (necesita {TOKEN_ENV})")
     panel.add_argument("--panel-host", default="127.0.0.1", help="por defecto solo local; 0.0.0.0 lo abre a la red")
@@ -110,6 +134,9 @@ def build_parser() -> argparse.ArgumentParser:
     sim.add_argument("--sim-aviso-s", type=_bounded(0.5, 600), default=6.0, help="la «persona de la app» avisa tras S s")
     sim.add_argument("--sim-sin-aviso", action="store_true", help="nadie marca el aviso (prueba el tiempo máximo)")
     sim.add_argument("--sim-api-caida", action="store_true", help="la API simulada no responde")
+    sim.add_argument("--sim-bateria-inicial", type=_bounded(5.5, 8.4), default=8.2, help="voltaje inicial simulado (V)")
+    sim.add_argument("--sim-bateria-descarga", type=_bounded(0, 10), default=0.05,
+                     help="caída simulada en V por minuto (antes de acelerar)")
     sim.add_argument("--sim-semilla", type=int, default=1)
     return p
 
@@ -118,9 +145,15 @@ def _check_common(args: argparse.Namespace) -> str | None:
     """Validación igual en simulado y real: nombres que autorizan, puerto y token del panel."""
     from robotica.mission_cli import is_valid_authorizer_name
 
-    for name in (args.sin_supervisor_autorizado_por, args.sin_precipicio_autorizado_por):
+    for name in (args.sin_supervisor_autorizado_por, args.sin_precipicio_autorizado_por,
+                 args.sin_preflight_autorizado_por):
         if name is not None and not is_valid_authorizer_name(name):
             return "INVALID_AUTHORIZER_NAME"
+    if args.avisos_url is not None:
+        from robotica.notifier import _is_lan_url  # noqa: SLF001 - el mismo criterio que aplica el avisador
+
+        if not _is_lan_url(args.avisos_url):
+            return "INVALID_AVISOS_URL"  # solo http en localhost o red privada
     if not 1 <= args.panel_puerto <= 65535:
         return "INVALID_PANEL_PORT"
     if args.panel and len(os.environ.get(TOKEN_ENV, "").strip()) < MIN_TOKEN_LENGTH:
@@ -172,6 +205,90 @@ def _search_config(args: argparse.Namespace) -> SearchConfig:
     return SearchConfig(explore=explore, wait_for_ack=not args.busqueda_sin_esperar_aviso)
 
 
+def _zones_path(args: argparse.Namespace) -> Path:
+    if args.zonas is not None:
+        return Path(args.zonas)
+    return Path("config/zonas.json") if Path("config/zonas.json").is_file() else EXAMPLE_ZONES
+
+
+def _write_preflight(base: Path, data: dict) -> None:
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        (base / PREFLIGHT_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError as error:
+        _log(f"AVISO: no se pudo guardar {PREFLIGHT_FILE} ({type(error).__name__})")
+
+
+def _relative_path(value: str, base: Path) -> str:
+    """Ruta relativa al directorio de trabajo o de datos (nunca absoluta: podría incluir el usuario del sistema)."""
+    path = Path(value)
+    if not path.is_absolute():
+        return path.as_posix()
+    for root in (Path.cwd(), base.resolve()):
+        try:
+            return path.resolve().relative_to(root).as_posix()
+        except (ValueError, OSError):
+            continue
+    return path.name
+
+
+def _sanitize_paths(result: dict, base: Path) -> dict:
+    checks = []
+    for check in result.get("checks", []):
+        values = check.get("values") or {}
+        if isinstance(values.get("ruta"), str):
+            check = {**check, "values": {**values, "ruta": _relative_path(values["ruta"], base)}}
+        checks.append(check)
+    return {**result, "checks": checks}
+
+
+def run_preflight_gate(args: argparse.Namespace, base: Path, readers_factory: Any) -> dict:
+    """Comprobaciones previas del robot real. FALLO bloquea (``PreflightBlocked``); AVISO se registra y sigue.
+    ``--sin-preflight-autorizado-por`` las omite dejando constancia. Guarda el resultado en ``base``."""
+    from robotica.preflight_autonomia import Verdict, run_preflight
+
+    who = (args.sin_preflight_autorizado_por or "").strip()
+    if who:
+        _log(f"AVISO: preflight omitido (autorizado por {who})")
+        result = {"veredicto": "OMITIDO", "autorizado_por": who, "checks": []}
+        _write_preflight(base, result)
+        return result
+    report = run_preflight(readers_factory(), model_path=Path(args.modelo_dir) / "model.tflite",
+                           zones_path=_zones_path(args), require_grayscale=args.calibracion_grises is not None)
+    result = _sanitize_paths(report.to_dict(), base)
+    _write_preflight(base, result)
+    for check in report.checks:
+        if check.status == "AVISO":
+            _log(f"AVISO preflight {check.name}: {check.detail}")
+    failures = [check.name for check in report.checks if check.status == "FALLO"]
+    if report.verdict is Verdict.NO_GO:
+        for name in failures:
+            _log(f"FALLO preflight {name}: {PREFLIGHT_HELP.get(name, 'revisa este componente')}")
+        _log("el robot NO arranca. Arréglalo y repite; solo con autorización: --sin-preflight-autorizado-por NOMBRE")
+        raise PreflightBlocked(failures)
+    _log(f"preflight {report.verdict}: {len(report.checks)} comprobaciones")
+    return result
+
+
+def attach_incident_notifier(args: argparse.Namespace, inspector: Any, zones: Any, base: Path,
+                             closers: list) -> Any:
+    """Con --avisos-url, cada incidencia nueva se avisa en un hilo (cola acotada; el control no espera a la red).
+    El aviso lleva solo id, tipo, zona, alias de la zona y ruta relativa de la app: nunca fotos ni datos personales."""
+    if not args.avisos_url:
+        return None
+    from robotica.notifier import BackgroundNotifier, Notification, Notifier
+
+    background = BackgroundNotifier(
+        Notifier(enabled=True, webhook_url=args.avisos_url, file_path=base / "avisos.jsonl"), log=_log)
+    closers.append(background.close)
+
+    def on_incident(incident_id: str, category: str | None, zone: str, assignees: tuple[str, ...]) -> None:
+        alias = zones.alias_of(assignees[0]) if assignees else None
+        background.submit(Notification(incident_id, zone, category, f"/incidencias/{incident_id}", alias))
+    inspector.set_on_incident(on_incident)
+    return background
+
+
 def _install_signals(arbiter: StopArbiter, runner_ref: list[SearchRunner]) -> None:
     def handler(number: int, _frame: object) -> None:
         if runner_ref:
@@ -186,17 +303,25 @@ def _install_signals(arbiter: StopArbiter, runner_ref: list[SearchRunner]) -> No
 
 def _simulated_runner(args: argparse.Namespace, base: Path, arbiter: StopArbiter, voice: Any, zones: Any,
                       closers: list) -> SearchRunner:
+    from robotica import search_hardware as hw
     from robotica.search_sim import SearchWorld, default_layout
     from robotica.search_sim_ai import build_sim_runner
 
     world = SearchWorld(default_layout(invalid_prob=args.sim_fallo_us, accelerate=args.sim_acelerar,
                                        seed=args.sim_semilla), clock=time.monotonic)
     api_mode = None if args.sin_api else ("down" if args.sim_api_caida else "ok")
-    runner, _ = build_sim_runner(
+    runner, info = build_sim_runner(
         world, base, zones=zones, config=_search_config(args), voice=voice, arbiter=arbiter, clock=time.monotonic,
         wait=time.sleep, api_mode=api_mode, ack_delay_s=None if args.sim_sin_aviso else args.sim_aviso_s,
         rng=random.Random(args.sim_semilla), log=_log)
     runner.sim_world = world  # type: ignore[attr-defined]
+    _log("AVISO: preflight omitido en simulado (no hay hardware que comprobar)")
+    _write_preflight(base, {"veredicto": "OMITIDO", "motivo": "simulado", "checks": []})
+    hooks = info["hooks"]
+    battery = hw.SimulatedBattery(start_v=args.sim_bateria_inicial, drain_v_per_min=args.sim_bateria_descarga,
+                                  accelerate=args.sim_acelerar)
+    hooks.battery_state = hw.battery_state_provider(battery, min_interval_s=0.0)  # type: ignore[attr-defined]
+    attach_incident_notifier(args, hooks.inspector, zones, base, closers)
     return runner
 
 
@@ -220,6 +345,11 @@ def _real_runner(args: argparse.Namespace, base: Path, arbiter: StopArbiter, voi
     cliff, read_gray = hw.build_cliff(args, _log)
     if read_gray is not None:
         read_gray = hw.gated_reader(read_gray, gate)
+    read_distance = hw.gated_reader(hw.distance_cm_reader(args), gate)
+    read_battery = hw.battery_voltage_reader(gate)
+    run_preflight_gate(args, base, lambda: hw.preflight_readers(
+        args, grab=camera["grab"], read_distance=read_distance, read_gray=read_gray, read_battery=read_battery,
+        api_configured=api_config is not None))  # antes de abrir motores y del armado
     speed = _speed_calibration(base)
     store = AppStore(incidents_path=base / "incidencias.jsonl", app_path=base / "incidencias_app.jsonl", zones=zones)
     inspector = Inspector(photo_dir=args.fotos_dir, save_photo=camera["save_photo"],
@@ -230,13 +360,15 @@ def _real_runner(args: argparse.Namespace, base: Path, arbiter: StopArbiter, voi
                                   threaded=True, log=_log)
     closers.append(perception.close)
     hooks = SearchHooks(
-        read_distance=hw.gated_reader(hw.distance_cm_reader(args), gate),
+        read_distance=read_distance,
         drive=hw.GatedDrive(mission_cli._motion(), gate),  # noqa: SLF001
         steering=hw.GatedSteering(mission_cli._steering(args), gate),  # noqa: SLF001
         perception=perception, inspector=inspector, voice=voice,
         odometry=OdometryTracker(cm_per_s_at_speed=speed),
         state_writer=RobotStateWriter(base / "robot_estado.json"), is_acknowledged=store.is_acknowledged,
         read_grayscale=read_gray, cliff=cliff, aim_camera=camera["aim"], log=_log, **hw.build_supervisor(args, _log))
+    hooks.battery_state = hw.battery_state_provider(read_battery)  # type: ignore[attr-defined]
+    attach_incident_notifier(args, inspector, zones, base, closers)
     return SearchRunner(_search_config(args), hooks, arbiter)
 
 
@@ -281,6 +413,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         runner = (_simulated_runner(args, base, arbiter, voice, zones, closers) if args.simulado
                   else _real_runner(args, base, arbiter, voice, zones, api_config, closers))
+    except PreflightBlocked as blocked:
+        close_all(closers)
+        _close_voice(voice)
+        print(json.dumps({"tool": "busqueda", "outcome": "ERROR", "reason": "PREFLIGHT_FALLO",
+                          "fallos": blocked.failures}, ensure_ascii=False))
+        return 2
     except Exception as error:  # noqa: BLE001 - cualquier fallo de montaje: cerrar lo abierto y salir limpio
         close_all(closers)
         _close_voice(voice)

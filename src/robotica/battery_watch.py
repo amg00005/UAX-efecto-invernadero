@@ -17,6 +17,10 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
+# Umbrales para 2 celdas 18650 en serie (PiCar-X): 8,4 V llena (4,2 V/celda), 7,4 V nominal, corte de celda
+# ~3,0 V (6,0 V el pack; hoja de datos típica de 18650). BAJA = 7,0 V (3,5 V/celda, ~20 % restante) y
+# CRITICA = 6,6 V (3,3 V/celda): con carga de motores la tensión cae, así que se deja margen sobre 6,0 V.
+# Siguen siendo provisionales hasta medirlos con el paquete real.
 DEFAULT_LOW_V = 7.0
 DEFAULT_CRITICAL_V = 6.6
 DEFAULT_WINDOW_SIZE = 5

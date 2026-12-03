@@ -60,5 +60,21 @@ class NotifierTests(unittest.TestCase):
             Notifier(enabled=True, webhook_url="http://10.evil.example/aviso")
 
 
+class NetworkPolicyTests(unittest.TestCase):
+    def test_sin_proxy_del_entorno_y_link_local_rechazado(self) -> None:
+        import os
+        import urllib.request
+        from unittest import mock
+
+        from robotica import notifier
+
+        with mock.patch.dict(os.environ, {"http_proxy": "http://203.0.113.9:3128", "HTTP_PROXY": "http://203.0.113.9:3128"}):
+            self.assertTrue(urllib.request.getproxies())  # el entorno sí trae proxy
+            opener = notifier._build_opener()  # noqa: SLF001
+            self.assertFalse(any(isinstance(h, urllib.request.ProxyHandler) and h.proxies for h in opener.handlers))
+        self.assertTrue(notifier._is_lan_url("http://192.168.1.5:8091/x"))  # noqa: SLF001
+        self.assertFalse(notifier._is_lan_url("http://169.254.169.254/x"))  # noqa: SLF001
+
+
 if __name__ == "__main__":
     unittest.main()

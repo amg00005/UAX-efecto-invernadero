@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass
+from typing import Iterable
 
 from robotica.occupancy_grid import OccupancyGrid, Pose
 
@@ -28,14 +29,25 @@ def frontiers(grid: OccupancyGrid) -> tuple[Frontier, ...]:
     return tuple(groups)
 
 
-def best_frontier(pose: Pose, grid: OccupancyGrid) -> Frontier | None:
-    """Elige una frontera grande y próxima; la cobertura se integra arriba."""
+def ranked_frontiers(pose: Pose, grid: OccupancyGrid, excluded: Iterable[tuple[float, float]] = (),
+                     exclude_radius_cm: float = 30.0) -> tuple[Frontier, ...]:
+    """Fronteras puntuadas (mejor primero); descarta las cercanas a ``excluded`` (lista negra)."""
+    banned = tuple(excluded)
     options = []
     for frontier in frontiers(grid):
+        if any(math.hypot(frontier.x_cm - bx, frontier.y_cm - by) <= exclude_radius_cm for bx, by in banned):
+            continue
         distance = max(grid.cell_cm, math.hypot(frontier.x_cm - pose.x_cm, frontier.y_cm - pose.y_cm))
         options.append(Frontier(frontier.cells, frontier.x_cm, frontier.y_cm,
                                 round(len(frontier.cells) * grid.cell_cm / distance, 4)))
-    return max(options, key=lambda item: item.score, default=None)
+    return tuple(sorted(options, key=lambda item: item.score, reverse=True))
+
+
+def best_frontier(pose: Pose, grid: OccupancyGrid, excluded: Iterable[tuple[float, float]] = (),
+                  exclude_radius_cm: float = 30.0) -> Frontier | None:
+    """Elige una frontera grande y próxima; la cobertura se integra arriba."""
+    ranked = ranked_frontiers(pose, grid, excluded, exclude_radius_cm)
+    return ranked[0] if ranked else None
 
 
 def _cells(grid: OccupancyGrid):

@@ -33,7 +33,7 @@ class MemoryConfig:
     ttl_range_s: float = 40.0  # puntos del ultrasonido (medidos): duran más
     margin_cm: float = 5.0  # separación mínima exigida entre la huella y un punto recordado
     slow_margin_cm: float = 8.0  # por debajo se reduce la velocidad
-    slow_factor: float = 0.8
+    slow_factor: float = 0.5  # multiplicador de velocidad en el borde de la zona de parada (sube linealmente a 1 en slow_margin_cm)
     look_ahead_cm: float = 10.0
     step_cm: float = 2.0
     max_points: int = 120
@@ -71,6 +71,19 @@ class ObstacleMemory:
         kept = [p for p in self._points if p[2] >= now and math.hypot(p[0] - x, p[1] - y) > 3.0]
         kept.append((x, y, now + (self._cfg.ttl_s if ttl_s is None else ttl_s)))
         self._points = kept[-self._cfg.max_points:]
+
+    def points(self, now: float) -> list[tuple[float, float]]:
+        """Puntos (x, y) vigentes (no caducados) en la convención del mapa; copia: se puede iterar sin riesgo."""
+        return [(px, py) for px, py, t in self._points if t >= now]
+
+    def forget_near(self, pose: Pose, radius_cm: float) -> int:
+        """Olvida los puntos a menos de ``radius_cm`` de la pose (paso «olvidar» de la recuperación); devuelve cuántos."""
+        if not (math.isfinite(radius_cm) and all(math.isfinite(v) for v in pose)):
+            return 0
+        kept = [p for p in self._points if math.hypot(p[0] - pose[0], p[1] - pose[1]) > radius_cm]
+        removed = len(self._points) - len(kept)
+        self._points = kept
+        return removed
 
     def observe(self, now: float, pose: Pose, distance_cm: float | None, vision: object, pan_deg: float,
                 blocked_default_cm: float = 30.0) -> None:
@@ -124,21 +137,34 @@ class MotionGuard:
 
     def __init__(self, memory: ObstacleMemory, config: MemoryConfig = MemoryConfig()) -> None:
         self.memory, self._cfg = memory, config
-        self.vetoes = 0
+        self.vetoes = 0  # total de vetos
+        self.consecutive_vetoes = 0  # vetos seguidos sin una orden de movimiento aceptada (lo consulta el runner)
+        self.consecutive_stops = 0  # de ellos, los que acabaron en PARADA (sin alternativa: el robot no puede moverse)
+
+    def reset_vetoes(self) -> None:
+        self.consecutive_vetoes = 0
+        self.consecutive_stops = 0
 
     def review(self, now: float, pose: Pose, cmd: ExploreCommand) -> ExploreCommand:
-        if cmd.action not in (A_ADVANCE, A_TURN, A_BACK) or cmd.speed <= 0.0 or len(self.memory) == 0:
+        if len(self.memory) == 0:
+            self.reset_vetoes()
+            return cmd
+        if cmd.action not in (A_ADVANCE, A_TURN, A_BACK) or cmd.speed <= 0.0:
             return cmd
         steer = max(-MAX_STEER_DEG, min(MAX_STEER_DEG, cmd.steer_deg))
         reverse = cmd.action == A_BACK
         wanted, start = self.memory.clearance(now, pose, steer, reverse)
         if self._ok(wanted, start):
+            self.reset_vetoes()
             return self._slowed(cmd, wanted)
         choice = self._alternative(now, pose, steer, reverse)
         self.vetoes += 1
+        self.consecutive_vetoes += 1
         if choice is None:
+            self.consecutive_stops += 1
             return replace(cmd, action=A_STOP, speed=0.0, steer_deg=0.0,
                            reason="memoria: la huella rozaría un obstáculo recordado; parado")
+        self.consecutive_stops = 0  # hay alternativa: se mueve, aunque sea esquivando
         new_steer, new_reverse, clearance = choice
         speed = self._cfg.back_speed if new_reverse else max(self._cfg.min_speed, cmd.speed)
         action = A_BACK if new_reverse else (A_ADVANCE if cmd.action == A_ADVANCE else A_TURN)
@@ -149,9 +175,15 @@ class MotionGuard:
         return clearance >= self._cfg.margin_cm or (start < self._cfg.margin_cm and clearance >= start - 0.05)
 
     def _slowed(self, cmd: ExploreCommand, clearance: float) -> ExploreCommand:
-        if clearance < self._cfg.slow_margin_cm and cmd.action != A_BACK:
-            return replace(cmd, speed=max(self._cfg.min_speed, cmd.speed * self._cfg.slow_factor))
-        return cmd
+        """Zona de frenado (Collision Monitor de Nav2): entre el margen duro y el de lentitud la velocidad baja
+        linealmente; la parada solo ocurre en la zona mínima (sin alternativa en ``review``). Nunca sube la velocidad."""
+        cfg = self._cfg
+        if clearance >= cfg.slow_margin_cm or cmd.action == A_BACK:
+            return cmd
+        span = max(1e-6, cfg.slow_margin_cm - cfg.hard_margin_cm)
+        ratio = min(1.0, max(0.0, (clearance - cfg.hard_margin_cm) / span))
+        factor = cfg.slow_factor + (1.0 - cfg.slow_factor) * ratio
+        return replace(cmd, speed=min(cmd.speed, max(cfg.min_speed, cmd.speed * factor)))
 
     def _alternative(self, now: float, pose: Pose, steer: float, reverse: bool
                      ) -> tuple[float, bool, float] | None:

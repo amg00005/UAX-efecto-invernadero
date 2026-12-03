@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import ipaddress
 import json
+import logging
+import queue
+import threading
 import time
 import urllib.request
 from collections.abc import Callable
@@ -15,6 +19,8 @@ from urllib.parse import urlparse
 DEFAULT_FILE_PATH = Path("datos/avisos.jsonl")
 MAX_ATTEMPTS = 3
 INITIAL_DELAY_S = 0.1
+QUEUE_MAX = 16  # avisos pendientes: si la red va muy mal se descartan los nuevos, nunca se bloquea el control
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -23,10 +29,14 @@ class Notification:
     zone: str
     category: str | None
     relative_url: str
+    assignee: str | None = None  # alias de la zona (nunca nombre real ni foto)
 
     def payload(self) -> dict[str, str | None]:
-        return {"id": self.incident_id, "zona": self.zone, "categoria": self.category,
-                "ruta": self.relative_url}
+        data: dict[str, str | None] = {"id": self.incident_id, "zona": self.zone, "categoria": self.category,
+                                       "ruta": self.relative_url}
+        if self.assignee is not None:
+            data["asignado"] = self.assignee
+        return data
 
 
 @dataclass(frozen=True)
@@ -66,7 +76,7 @@ class Notifier:
             try:
                 self._sender(self._url, body)
                 return attempt
-            except OSError:
+            except (OSError, http.client.HTTPException, ValueError):
                 if attempt < MAX_ATTEMPTS:
                     self._sleep(INITIAL_DELAY_S * 2 ** (attempt - 1))
         return MAX_ATTEMPTS + 1
@@ -84,6 +94,41 @@ class Notifier:
             json.dumps(notice.payload(), sort_keys=True).encode()).hexdigest()}
         with self._file.open("a", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+class BackgroundNotifier:
+    """Envía avisos en un hilo daemon con cola acotada: ``submit`` nunca bloquea ni lanza (el bucle de control
+    no puede esperar a la red). Los fallos se registran y no afectan a la búsqueda."""
+
+    def __init__(self, notifier: Notifier, log: Callable[[str], None] = lambda text: None) -> None:
+        self._notifier, self._log = notifier, log
+        self._queue: queue.Queue[Notification | None] = queue.Queue(maxsize=QUEUE_MAX)
+        self._thread = threading.Thread(target=self._run, name="busqueda-avisos", daemon=True)
+        self._thread.start()
+
+    def submit(self, notice: Notification) -> bool:
+        try:
+            self._queue.put_nowait(notice)
+            return True
+        except queue.Full:
+            self._log("AVISO: cola de avisos llena; aviso descartado (la incidencia sigue en la app)")
+            return False
+
+    def _run(self) -> None:
+        while (notice := self._queue.get()) is not None:
+            try:
+                result = self._notifier.notify(notice)
+                if not result.sent:
+                    self._log(f"aviso {notice.incident_id} no enviado: {result.reason}")
+            except Exception as error:  # noqa: BLE001 - un fallo de red nunca debe afectar a la búsqueda
+                self._log(f"aviso {notice.incident_id} falló: {type(error).__name__}")
+
+    def close(self, timeout_s: float = 1.0) -> None:
+        try:
+            self._queue.put_nowait(None)
+        except queue.Full:
+            return  # el hilo es daemon: no retiene la salida del proceso
+        self._thread.join(timeout_s)
 
 
 def notifications_from_jsonl(path: Path) -> tuple[Notification, ...]:
@@ -122,12 +167,25 @@ def _is_lan_url(value: str) -> bool:
         address = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return address.is_loopback or address.is_private
+    return (address.is_loopback or address.is_private) and not address.is_link_local
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_args: object, **_kwargs: object) -> None:
+        return None  # una redirección podría sacar el aviso de la LAN
+
+
+# ProxyHandler({}) anula el proxy del entorno (http_proxy): el aviso «solo LAN» nunca sale por un proxy.
+def _build_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
+_NO_REDIRECT = _build_opener()
 
 
 def _post(url: str, body: bytes) -> None:
     request = urllib.request.Request(url, data=body, method="POST",
                                      headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=2) as response:
+    with _NO_REDIRECT.open(request, timeout=2) as response:
         if not 200 <= response.status < 300:
             raise OSError(f"HTTP {response.status}")

@@ -24,6 +24,7 @@ from robotica.floor_hazard import HazardLevel
 from robotica.obstacle_fusion import ObstacleView, RangeFilter, fuse
 from robotica.search_inspect import InspectOutcome
 from robotica.search_memory import MotionGuard, ObstacleMemory
+from robotica.search_nav import NavAssist, NavSignals
 from robotica.search_state import map_pose
 from robotica.search_types import (MAX_BACK_SPEED, MAX_FORWARD_SPEED, MAX_STEER_DEG, RESIDUE_AHEAD_CM,
                                     SearchConfig, SearchHooks, SearchStats, _LoopWatchdog, search_explore_config)
@@ -52,7 +53,13 @@ class SearchRunner:
         self._last_ack_poll = self._last_sup_poll = float("-inf")
         self._last_steer: float | None = None
         self._last_aim: tuple[float, float] | None = None
+        self._guard_blocked = False
         self._guard = MotionGuard(ObstacleMemory())
+        self._nav = NavAssist(config.nav, log=hooks.log) if config.nav.enabled else None
+        self._maneuver: tuple[str, str] | None = None
+        self._applied_pct = 0.0  # velocidad aplicada en el ciclo anterior (%), para el monitor de progreso
+        self._nav_extra: dict[str, Any] = {}
+        self._degraded_logged = False
         self.stop_confirmed = True
         self._cliff_failures = 0
         self._halted = False
@@ -106,7 +113,8 @@ class SearchRunner:
                 step()
             except Exception as error:  # noqa: BLE001
                 self._h.log(f"AVISO al cerrar: {type(error).__name__}")
-        self._h.state_writer.publish(self._pose(), "PARADO", self._pending, force=True)
+        self._h.state_writer.publish(self._pose(), "PARADO", self._pending, force=True,
+                                         extra=self._nav_extra)
 
     # ---- bucle ----
     def _loop(self) -> str:
@@ -194,14 +202,57 @@ class SearchRunner:
         if outcome is not None:
             self._handle_outcome(outcome, pose)
         self._guard.memory.observe(now, pose, view.distance_cm, seen.vision, self._pan())
-        cmd = self._explorer_step(now, view, seen.candidate, pose)
+        signals = self._nav_signals(now, pose, est, seen, view)
+        cmd = self._explorer_step(now, view, seen.candidate, pose, signals)
         self._after_command(cmd, view, pose)
+        self._track_maneuver(cmd)
         cmd = self._guard.review(now, pose, cmd)
-        self._publish(cmd, view, seen.vision, pose)
+        self._applied_pct = self._applied_percent(cmd)
+        self._publish(cmd, view, seen.vision, pose, now)
         return cmd
 
-    def _explorer_step(self, now: float, view: ObstacleView, candidate: bool, pose: tuple[float, float, float]
-                       ) -> ExploreCommand:
+    # ---- navegación (mapa, progreso, lado libre, frontera, ultrasonido degradado) ----
+    def _nav_signals(self, now: float, pose: tuple[float, float, float], est: Any, seen: Any, view: ObstacleView
+                     ) -> NavSignals:
+        """Señales para el Explorer. Nunca lanza: sin información (None/False) si algo falla."""
+        nav = self._cfg.nav
+        blocked = (self._guard.consecutive_stops >= nav.guard_block_cycles
+                   or self._guard.consecutive_vetoes >= nav.guard_veto_cycles)
+        if blocked:
+            self._guard.reset_vetoes()
+            self.stats.guard_blocks += 1
+        self._guard_blocked = blocked
+        if self._nav is None:
+            return NavSignals()
+        signals = self._nav.observe(
+            now, pose, distance_cm=view.distance_cm, quality=view.range_quality, invalid_streak=est.invalid_streak,
+            vision=seen.vision, frame=getattr(seen, "frame", None), applied_speed_pct=self._applied_pct,
+            memory_points=lambda: self._guard.memory.points(now))
+        self.stats.nav_errors, self.stats.max_nav_cost_s = self._nav.errors, self._nav.max_cost_s
+        self.stats.degraded_cycles += 1 if signals.range_degraded else 0
+        self._note_degraded(signals.range_degraded)
+        return signals
+
+    def _note_degraded(self, degraded: bool) -> None:
+        if degraded != self._degraded_logged:  # sin evento de voz adecuado en voice.py: solo registro
+            self._degraded_logged = degraded
+            self._h.log("ultrasonido poco fiable: la visión manda, más lento" if degraded
+                        else "ultrasonido recuperado")
+
+    def _track_maneuver(self, cmd: ExploreCommand) -> None:
+        key = (cmd.state, cmd.action)
+        if key != self._maneuver:
+            self._maneuver = key
+            if self._nav is not None:
+                self._nav.reset_progress()
+
+    def _applied_percent(self, cmd: ExploreCommand) -> float:
+        if cmd.action != A_ADVANCE or cmd.speed <= 0:
+            return 0.0
+        return 100.0 * min(MAX_FORWARD_SPEED, max(self._cfg.min_drive, cmd.speed))
+
+    def _explorer_step(self, now: float, view: ObstacleView, candidate: bool, pose: tuple[float, float, float],
+                       signals: NavSignals = NavSignals()) -> ExploreCommand:
         residue = self._post_residue
         self._post_residue = None
         if self._h.inspector.busy:
@@ -209,7 +260,10 @@ class SearchRunner:
         elif residue is None and candidate and not self._near_known(pose):
             residue = RESIDUE_CANDIDATE
         forced = self._force_dodge and self._pending is None and not self._h.inspector.busy
-        cmd = self._explorer.step(ExploreInputs(now, view, residue, self._pending is not None, None, forced))
+        cmd = self._explorer.step(ExploreInputs(
+            now, view, residue, self._pending is not None, None, forced, stuck_hint=signals.stuck_hint,
+            guard_blocked=self._guard_blocked, free_side=signals.free_side,
+            preferred_heading_deg=signals.preferred_heading_deg, range_degraded=signals.range_degraded))
         if forced and cmd.state == S_DODGE:
             self._force_dodge = False  # la esquiva pedida ya empezó (solo se AÑADE; nunca desbloquea)
         return cmd
@@ -222,6 +276,11 @@ class SearchRunner:
             stats.dodges += 1
         if cmd.speech == "ATASCADO":
             stats.unstuck += 1
+        stats.recoveries = max(stats.recoveries, cmd.recoveries)
+        if cmd.clear_memory:  # paso «olvidar» de la recuperación: fuera la memoria cercana (y los vetos acumulados)
+            forgotten = self._guard.memory.forget_near(pose, self._cfg.nav.forget_radius_cm)
+            self._guard.reset_vetoes()
+            self._h.log(f"recuperación: olvido {forgotten} puntos de memoria cercana")
         if cmd.reason.startswith("SIN_AVISO"):
             self._h.log("sin 'aviso recibido' a tiempo: sigo buscando")
             self._pending = None
@@ -371,9 +430,11 @@ class SearchRunner:
         except Exception as error:  # noqa: BLE001 - la voz nunca para el control
             self._h.log(f"aviso: voz {event} falló ({type(error).__name__})")
 
-    def _publish(self, cmd: ExploreCommand, view: ObstacleView, vision: Any, pose: tuple[float, float, float]) -> None:
+    def _publish(self, cmd: ExploreCommand, view: ObstacleView, vision: Any, pose: tuple[float, float, float],
+                 now: float) -> None:
         h = self._h
-        h.state_writer.publish(pose, cmd.state, self._pending)
+        self._refresh_nav_extra(now)
+        self._write_state(pose, cmd.state)
         if h.publish is None:
             return
         h.publish({
@@ -384,7 +445,37 @@ class SearchRunner:
             "obstaculo": {"veredicto": view.verdict, "factor": round(view.speed_factor, 2)},
             "vision": {"bloqueado": None if vision is None else vision.blocked,
                        "score": None if vision is None else round(vision.score, 2)},
+            "navegacion": dict(self._nav_extra),
             "incidencia_pendiente": self._pending})
+
+    def _write_state(self, pose: tuple[float, float, float], state: str) -> None:
+        try:
+            self._h.state_writer.publish(pose, state, self._pending, extra=self._nav_extra)
+        except Exception as error:  # noqa: BLE001 - publicar telemetría nunca para el control
+            self._h.log(f"aviso: no se pudo publicar el estado ({type(error).__name__})")
+
+    def _refresh_nav_extra(self, now: float) -> None:
+        """Telemetría de navegación; el mapa (y la fracción explorada, que recorre la rejilla) a ~1 Hz."""
+        stats = self.stats
+        extra = {"recuperaciones": stats.recoveries, "ultrasonido_degradado": self._degraded_logged,
+                 "guardian_vetos": self._guard.vetoes}
+        if self._nav is not None:
+            snapshot = self._nav.map_snapshot(now)
+            if snapshot is not None:
+                stats.explored_fraction = self._nav.explored_fraction()
+                self._publish_map(snapshot)
+            extra["explorado"] = stats.explored_fraction
+            extra["mapa"] = "robot_mapa.json"
+        self._nav_extra = extra
+
+    def _publish_map(self, snapshot: dict[str, Any]) -> None:
+        publisher = getattr(self._h.state_writer, "publish_map", None)
+        if publisher is None:
+            return
+        try:
+            publisher(snapshot)
+        except Exception as error:  # noqa: BLE001
+            self._h.log(f"aviso: no se pudo publicar el mapa ({type(error).__name__})")
 
 
 def _projected(pose: tuple[float, float, float]) -> tuple[float, float]:

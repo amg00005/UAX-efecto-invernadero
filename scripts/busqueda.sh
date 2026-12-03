@@ -2,7 +2,9 @@
 # Modo búsqueda autónoma: un comando explora, esquiva obstáculos, inspecciona residuos (modelo local +
 # API), crea la incidencia con foto, informe y ubicación, espera el «aviso recibido» de la app y sigue.
 # Parada: Ctrl+C, ESPACIO, PARADA del panel (opcional) o el supervisor externo; la física, el interruptor
-# de la HAT. Simulador en el PC: sh scripts/busqueda.sh --simulado --sim-acelerar 4
+# de la HAT. Antes de armar, el robot real pasa un preflight (cámara, ultrasonido, grises, batería, modelo,
+# zonas): un FALLO impide arrancar (omitir solo con --sin-preflight-autorizado-por NOMBRE). Opcional:
+# --avisos-url http://IP-LAN:PUERTO/ruta avisa de cada incidencia (sin fotos). Simulador en el PC: sh scripts/busqueda.sh --simulado --sim-acelerar 4
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 python_bin=${UAX_PYTHON:-python3}

@@ -15,10 +15,11 @@ import os
 import shutil
 import socket
 import subprocess
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from statistics import pstdev
+from statistics import median, pstdev
 from typing import Any
 
 MIN_BRIGHTNESS = 20.0
@@ -26,7 +27,13 @@ MAX_BRIGHTNESS = 235.0
 MIN_VALID_ULTRASONIC = 8
 MAX_ULTRASONIC_SPREAD_CM = 15.0
 MIN_DISK_BYTES = 100 * 1024 * 1024
-MIN_BATTERY_V = 7.0
+# 7,2 V: margen sobre el umbral BAJA de battery_watch (7,0 V); con 7,0 V el robot pasaba el preflight
+# y quedaba en BAJA nada más arrancar los motores (caída de tensión bajo carga).
+MIN_BATTERY_V = 7.2
+BATTERY_SAMPLES = 3
+ULTRASONIC_READINGS = 10
+ULTRASONIC_ATTEMPTS = 2  # intentos por lectura (HardwareBusy o eco perdido)
+ULTRASONIC_GAP_S = 0.06  # el HC-SR04 necesita ~60 ms entre disparos
 API_NAMES = ("UAX_API_PROVIDER", "UAX_API_MODEL", "UAX_API_KEY")
 
 
@@ -90,12 +97,38 @@ def _check_camera(reader: PreflightReaders) -> Check:
                  {"brillo": brightness, "ancho": width, "alto": height})
 
 
-def _check_ultrasonic(reader: PreflightReaders) -> Check:
-    values = [float(value) for _ in range(10) if (value := _safe(reader.ultrasonic)) and value > 0]
+def _read_ultrasonic(reader: PreflightReaders, sleep: Callable[[float], None]) -> float | None:
+    for attempt in range(ULTRASONIC_ATTEMPTS):
+        if attempt:
+            sleep(ULTRASONIC_GAP_S)
+        value = _safe(reader.ultrasonic)  # HardwareBusy u otra excepción = lectura inválida
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+            return float(value)
+    return None
+
+
+def _check_ultrasonic(reader: PreflightReaders, sleep: Callable[[float], None] = time.sleep) -> Check:
+    values: list[float] = []
+    for index in range(ULTRASONIC_READINGS):
+        if index:
+            sleep(ULTRASONIC_GAP_S)
+        if (value := _read_ultrasonic(reader, sleep)) is not None:
+            values.append(value)
     spread = round(max(values) - min(values), 2) if len(values) > 1 else None
     status = "OK" if len(values) >= MIN_VALID_ULTRASONIC and spread is not None and spread <= MAX_ULTRASONIC_SPREAD_CM else "FALLO"
     return Check("ultrasonido", status, "lecturas estables" if status == "OK" else "lecturas insuficientes o inestables",
                  {"validas": len(values), "dispersión_cm": spread})
+
+
+def _check_battery(reader: PreflightReaders, sleep: Callable[[float], None] = time.sleep) -> Check:
+    samples: list[float] = []
+    for index in range(BATTERY_SAMPLES):
+        if index:
+            sleep(ULTRASONIC_GAP_S)
+        value = _safe(reader.battery)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+            samples.append(float(value))
+    return _check_value("batería", median(samples) if samples else None, MIN_BATTERY_V, "voltios")
 
 
 def _check_grayscale(reader: PreflightReaders) -> Check:
@@ -134,12 +167,18 @@ def _check_zones(path: Path) -> Check:
     return Check("zonas", "OK" if valid else "FALLO", "formato válido" if valid else "zonas inválidas", {"ruta": str(path)})
 
 
-def run_preflight(readers: PreflightReaders, *, model_path: Path, zones_path: Path) -> PreflightReport:
-    """Ejecuta comprobaciones sin enviar órdenes físicas ni abrir red externa."""
+def run_preflight(readers: PreflightReaders, *, model_path: Path, zones_path: Path,
+                  require_grayscale: bool = True,
+                  sleep: Callable[[float], None] = time.sleep) -> PreflightReport:
+    """Ejecuta comprobaciones sin enviar órdenes físicas ni abrir red externa.
+
+    ``require_grayscale=False`` (precipicio sin grises, autorizado con nombre) degrada los grises a AVISO."""
+    grayscale = (_check_grayscale(readers) if require_grayscale
+                 else Check("grises", "AVISO", "omitidos: sin protección de precipicio autorizada", {}))
     checks = [
-        _check_camera(readers), _check_ultrasonic(readers), _check_grayscale(readers),
+        _check_camera(readers), _check_ultrasonic(readers, sleep), grayscale,
         _check_value("disco", _safe(readers.disk_free), MIN_DISK_BYTES, "bytes_libres"),
-        _check_temperature(readers), _check_value("batería", _safe(readers.battery), MIN_BATTERY_V, "voltios"),
+        _check_temperature(readers), _check_battery(readers, sleep),
         _check_path("modelo", model_path, ".tflite"),
         Check("api", "OK" if _safe(readers.api_configured) else "AVISO", "configurada" if _safe(readers.api_configured) else "no configurada", {}),
         Check("app", "OK" if _safe(readers.app_alive) else "AVISO", "escucha local" if _safe(readers.app_alive) else "no responde", {}),

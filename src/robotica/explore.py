@@ -6,9 +6,10 @@ aplica el comando a través del StopArbiter (esto nunca mueve nada por sí mismo
 
 Convención de ``steer_deg``: negativo = izquierda, positivo = derecha.
 Estados: AVANZAR, ESQUIVAR (PARAR -> RETROCEDER corto -> GIRAR), INSPECCIONAR,
-ESPERAR_AVISO y FIN (tiempo máximo o ATASCADO). La espera de aviso no consume
+ESPERAR_AVISO y FIN (solo tiempo máximo u orden externa). La espera de aviso no consume
 ``max_s`` y vence a los ``ack_timeout_s`` (SIN_AVISO: sigue buscando).
-Antiatasco escalonado: esquiva normal -> giro largo -> rumbo opuesto -> FIN.
+Antiatasco en rueda (nunca termina): esquiva normal -> maniobra en 3 puntos -> giro largo ->
+rumbo opuesto -> olvidar (``clear_memory``) -> espera corta -> vuelta a empezar.
 Un BLOQUEADO suelto se confirma en 2 ciclos (salvo precipicio o < stop_cm/2). ``speech`` va en una cola.
 """
 
@@ -34,9 +35,13 @@ RECENT_DODGE_S = 12.0  # una esquiva tan reciente cuenta como «el mismo apuro»
 MAX_REBACKS = 3  # veces que una misma esquiva puede volver a retroceder (maniobra en varios tiempos)
 MAX_STEER_DEG = 30.0
 CONFIRM_SPEED_FACTOR = 0.2  # velocidad mientras se confirma un posible obstáculo
-KIND_LONG, KIND_OPPOSITE, KIND_FAIL = "largo", "opuesto", "fallo"
+KIND_LONG, KIND_OPPOSITE = "largo", "opuesto"
+KIND_THREE, KIND_FORGET, KIND_WAIT = "tres_puntos", "olvido", "espera"
+RECOVERY_CYCLE = (KIND_THREE, KIND_LONG, KIND_OPPOSITE, KIND_FORGET, KIND_WAIT)
 KIND_LABEL = {None: "giro de esquiva", KIND_LONG: "giro largo antiatasco",
-              KIND_OPPOSITE: "cambio de rumbo opuesto"}
+              KIND_OPPOSITE: "cambio de rumbo opuesto", KIND_THREE: "maniobra en 3 puntos",
+              KIND_FORGET: "giro tras olvidar memoria cercana", KIND_WAIT: "giro tras espera corta"}
+SIGN_EPS = 1e-6
 OPPOSITE_TURN_FACTOR = 1.5
 SIDE_SLOW_FACTOR = 0.6  # más despacio mientras algo estorba por un lado: da tiempo a separarse
 SIDE_AVOID = 0.2  # fracción de «no suelo» lateral que hace separarse sin parar
@@ -60,6 +65,7 @@ class ExploreConfig:
     stop_s: float = 0.2
     back_s: float = 0.6
     back_speed: float = 0.3  # tope duro del runner: 0,35
+    max_back_budget_s: float = 3.0  # marcha atrás acumulada máxima por ventana stuck_window_s (no hay sensor detrás)
     turn_min_s: float = 0.8
     turn_max_s: float = 2.0
     turn_steer_deg: float = 30.0
@@ -69,7 +75,10 @@ class ExploreConfig:
     inspect_cooldown_s: float = 3.0
     stop_cm: float = 20.0  # < stop_cm/2 frena sin esperar confirmación
     too_close_cm: float = 17.0  # más cerca: la esquiva empieza marcha atrás en vez de girar hacia delante
-    escalation_rounds: int = 1  # rondas completas (largo + opuesto) antes de FIN
+    escalation_rounds: int = 1  # en desuso: el atasco ya no termina (se conserva por compatibilidad)
+    recovery_wait_s: float = 1.5  # espera corta del ciclo de recuperación
+    degraded_speed_factor: float = 0.7  # crucero con ultrasonido degradado (visión principal)
+    degraded_pan_deg: float = 20.0  # barrido de cámara más amplio con ultrasonido degradado
     progress_s: float = 5.0
     progress_max_cm: float = 150.0
     progress_min_cm: float = 3.0  # variación de distancia que cuenta como avance
@@ -85,6 +94,12 @@ class ExploreConfig:
         if not (0 < self.straight_min_s <= self.straight_max_s and 0 < self.turn_min_s <= self.turn_max_s
                 and 0 < self.curve_min_s <= self.curve_max_s):
             raise ValueError("los rangos de duración deben cumplir 0 < mínimo <= máximo")
+        if self.max_back_budget_s < 0.0:
+            raise ValueError("max_back_budget_s >= 0")
+        if not 0.0 < self.degraded_speed_factor <= 1.0 or self.recovery_wait_s < 0.0:
+            raise ValueError("degraded_speed_factor en (0, 1] y recovery_wait_s >= 0")
+        if not 0.0 <= self.degraded_pan_deg <= 35.0:
+            raise ValueError("degraded_pan_deg debe estar en [0, 35]")
         for steer in (self.curve_steer_deg, self.turn_steer_deg):
             if not 0.0 <= steer <= MAX_STEER_DEG:
                 raise ValueError("los ángulos de dirección deben estar en [0, 30]")
@@ -98,6 +113,11 @@ class ExploreInputs:
     ack_pending: bool
     progress_hint: float | None = None  # cm recorridos (odometría) desde el ciclo anterior
     forced_dodge: bool = False  # la API pide esquivar esta zona: gira sin retroceder a ciegas
+    stuck_hint: bool | None = None  # True: monitor externo confirma que no avanza; None: sin información
+    guard_blocked: bool = False  # el guardián de chasis vetó el avance varios ciclos: esquivar ya
+    free_side: float | None = None  # histograma polar: -1 izquierda, +1 derecha, 0 sin hueco delante
+    preferred_heading_deg: float | None = None  # rumbo relativo al objetivo (<0 izquierda), en grados
+    range_degraded: bool = False  # ultrasonido poco fiable: la visión manda (más lento, barrido amplio)
 
 
 @dataclass(frozen=True)
@@ -109,6 +129,8 @@ class ExploreCommand:
     state: str
     reason: str
     speech: str | None = None  # evento de voz, solo en transiciones
+    clear_memory: bool = False  # el runner debe olvidar la memoria cercana (paso «olvidar»)
+    recoveries: int = 0  # recuperaciones iniciadas hasta ahora (telemetría)
 
 
 class Explorer:
@@ -128,10 +150,15 @@ class Explorer:
         self._seg_end, self._seg_steer, self._seg_straight = 0.0, 0.0, False
         self._phase, self._phase_end = P_STOP, 0.0
         self._rebacks = 0
+        self._waited = False
+        self._stop_s = 0.0
         self._turn_steer, self._turn_s, self._turn_kind = 0.0, 0.0, None
         self._last_sign = 1.0
         self._blocks: deque[float] = deque()
         self._escalation = 0
+        self._recoveries = 0
+        self._force_back = False
+        self._back_log: deque[tuple[float, float]] = deque()  # (inicio, duración) de cada tramo atrás concedido
         self._last_block = float("-inf")
         self._block_pending = False
         self._prog_t: float | None = None
@@ -149,6 +176,7 @@ class Explorer:
         speech = self._speech_q.popleft() if self._speech_q else None
         prefix, self._prefix = self._prefix, ""
         cmd = replace(cmd, reason=prefix + cmd.reason) if prefix else cmd
+        cmd = replace(cmd, recoveries=self._recoveries)
         return replace(cmd, speech=speech) if speech else cmd
 
     def _step(self, inputs: ExploreInputs) -> ExploreCommand:
@@ -228,9 +256,10 @@ class Explorer:
         return None
 
     # ---- avance ----
-    def _camera(self, now: float) -> tuple[float, float]:
+    def _camera(self, now: float, degraded: bool = False) -> tuple[float, float]:
         phase = ((now - (self._start or 0.0)) % self._cfg.sweep_period_s) / self._cfg.sweep_period_s
-        return (self._cfg.pan_deg * (2.0 * abs(2.0 * phase - 1.0) - 1.0), self._cfg.floor_tilt_deg)
+        pan = self._cfg.degraded_pan_deg if degraded else self._cfg.pan_deg
+        return (pan * (2.0 * abs(2.0 * phase - 1.0) - 1.0), self._cfg.floor_tilt_deg)
 
     def _curve_sign(self, vision: object) -> float:
         left, right = getattr(vision, "left", 0.0), getattr(vision, "right", 0.0)
@@ -238,10 +267,12 @@ class Explorer:
             return 1.0 if left > right else -1.0  # curvar hacia el lado más despejado
         return self._rng.choice((-1.0, 1.0))
 
-    def _next_segment(self, now: float, vision: object = None) -> None:
+    def _next_segment(self, now: float, vision: object = None, heading: float | None = None) -> None:
         cfg, rng = self._cfg, self._rng
         if self._seg_straight:
-            self._seg_straight, self._seg_steer = False, self._curve_sign(vision) * cfg.curve_steer_deg
+            steer = (max(-MAX_STEER_DEG, min(MAX_STEER_DEG, heading)) if heading is not None
+                     else self._curve_sign(vision) * cfg.curve_steer_deg)
+            self._seg_straight, self._seg_steer = False, steer
             self._seg_end = now + rng.uniform(cfg.curve_min_s, cfg.curve_max_s)
         else:
             self._seg_straight, self._seg_steer = True, 0.0
@@ -264,6 +295,8 @@ class Explorer:
         ref, dist, cfg = self._prog_cm, view.distance_cm, self._cfg
         if hint is not None:
             stuck = self._prog_odo < cfg.progress_min_odo_cm
+        elif inputs.range_degraded:
+            stuck = False  # sin odometría y con ultrasonido poco fiable no se decide por distancia
         else:
             stuck = (dist is not None and ref is not None and dist < cfg.progress_max_cm
                      and abs(dist - ref) <= cfg.progress_min_cm)
@@ -274,27 +307,35 @@ class Explorer:
         near = view.distance_cm is not None and view.distance_cm < self._cfg.stop_cm / 2.0
         return view.cliff is not None or near
 
-    def _confirming(self, view: ObstacleView, now: float) -> ExploreCommand:
+    def _confirming(self, view: ObstacleView, now: float, degraded: bool = False) -> ExploreCommand:
         self._block_pending = True
-        return ExploreCommand(A_ADVANCE, self._cfg.cruise * CONFIRM_SPEED_FACTOR, 0.0, self._camera(now),
+        return ExploreCommand(A_ADVANCE, self._cfg.cruise * CONFIRM_SPEED_FACTOR, 0.0, self._camera(now, degraded),
                               S_ADVANCE, f"posible obstáculo: confirmo en el siguiente ciclo ({view.reason})")
 
     def _advance(self, inputs: ExploreInputs) -> ExploreCommand:
         now, view, cfg = inputs.now, inputs.view, self._cfg
         if inputs.forced_dodge:
             return self._start_dodge(inputs, "API_PIDE_ESQUIVAR")
+        if inputs.guard_blocked:
+            self._block_pending = False
+            return self._start_dodge(inputs, "GUARDIAN_BLOQUEA")
+        if now - self._last_block >= cfg.stuck_window_s:
+            self._escalation = 0
+        if inputs.stuck_hint is True:  # evidencia directa de no avanzar: vale aunque el veredicto sea intermitente
+            self._block_pending = False
+            self._reset_progress()
+            return self._start_dodge(inputs, "SIN_AVANCE_CONFIRMADO")
         if view.verdict == VERDICT_BLOCKED:
             if self._block_pending or self._is_immediate(view):
                 self._block_pending = False
                 return self._start_dodge(inputs, "obstáculo")
-            return self._confirming(view, now)
+            return self._confirming(view, now, inputs.range_degraded)
         self._block_pending = False
-        if now - self._last_block >= cfg.stuck_window_s:
-            self._escalation = 0
-        if self._no_progress(inputs):
+        no_progress = self._no_progress(inputs)
+        if no_progress:
             return self._start_dodge(inputs, "SIN_PROGRESO")
         if now >= self._seg_end:
-            self._next_segment(now, view.vision)
+            self._next_segment(now, view.vision, inputs.preferred_heading_deg)
         if now - self._last_search >= cfg.search_speech_s:
             self._last_search = now
             self._say("BUSCANDO")
@@ -302,7 +343,10 @@ class Explorer:
         steer, kind = self._advance_steer(view)
         reason = f"explorando ({kind}); {view.verdict} x{view.speed_factor:.2f}: {view.reason}"
         factor = view.speed_factor * (SIDE_SLOW_FACTOR if kind.startswith("separándome") else 1.0)
-        return ExploreCommand(A_ADVANCE, cfg.cruise * factor, steer, self._camera(now), S_ADVANCE, reason)
+        if inputs.range_degraded:
+            factor *= cfg.degraded_speed_factor
+        return ExploreCommand(A_ADVANCE, cfg.cruise * factor, steer, self._camera(now, inputs.range_degraded),
+                              S_ADVANCE, reason)
 
     def _advance_steer(self, view: ObstacleView) -> tuple[float, str]:
         vision = view.vision
@@ -315,7 +359,9 @@ class Explorer:
         return self._seg_steer, ("recto" if self._seg_steer == 0.0 else "curva suave")
 
     # ---- esquiva ----
-    def _pick_sign(self, view: ObstacleView, recent: bool = False) -> float:
+    def _pick_sign(self, view: ObstacleView, recent: bool = False, free_side: float | None = None) -> float:
+        if free_side is not None and abs(free_side) > SIGN_EPS:
+            return 1.0 if free_side > 0 else -1.0  # el histograma polar manda sobre todo lo demás
         hint = view.vision.side_hint if view.vision is not None else None
         # Si acaba de esquivar, seguir girando al mismo lado: alternar lados en un rincón deja al coche bailando.
         if recent:
@@ -325,6 +371,7 @@ class Explorer:
         return 1.0 if hint == SIDE_RIGHT else self._rng.choice((-1.0, 1.0))
 
     def _escalate(self, now: float) -> str | None:
+        """Tipo de recuperación en rueda (RECOVERY_CYCLE) si hay demasiadas esquivas seguidas."""
         cfg = self._cfg
         while self._blocks and now - self._blocks[0] > cfg.stuck_window_s:
             self._blocks.popleft()
@@ -332,46 +379,77 @@ class Explorer:
             return None
         self._blocks.clear()
         self._escalation += 1
-        if self._escalation > 2 * cfg.escalation_rounds:
-            return KIND_FAIL
-        return KIND_LONG if self._escalation % 2 == 1 else KIND_OPPOSITE
+        return RECOVERY_CYCLE[(self._escalation - 1) % len(RECOVERY_CYCLE)]
+
+    def _plan_dodge(self, inputs: ExploreInputs, cause: str, kind: str | None, recent: bool) -> str | None:
+        """Fija signo, duración y retroceso de la esquiva; devuelve el tipo final (3 puntos si no hay hueco)."""
+        cfg, view, free = self._cfg, inputs.view, inputs.free_side
+        unseen = cause in ("SIN_PROGRESO", "SIN_AVANCE_CONFIRMADO", "GUARDIAN_BLOQUEA")
+        if kind is None and free is not None and abs(free) <= SIGN_EPS and (unseen or self._too_close(view)):
+            kind = KIND_THREE  # sin hueco delante y pegado o atascado: atrás y adelante; si no, esquiva normal
+        flip = kind == KIND_OPPOSITE or (unseen and free is None)
+        sign = -self._last_sign if flip else self._pick_sign(view, recent, free)
+        # Nunca marcha atrás a ciegas si la API pide esquivar; el tope MAX_BACK_S se aplica al retroceder.
+        self._force_back = (unseen or kind == KIND_THREE) and not inputs.forced_dodge
+        self._last_sign, self._turn_kind = sign, kind
+        self._turn_steer = sign * cfg.turn_steer_deg
+        self._turn_s = {KIND_LONG: cfg.long_turn_s, KIND_OPPOSITE: cfg.long_turn_s * OPPOSITE_TURN_FACTOR
+                        }.get(kind, 0.0) or self._rng.uniform(cfg.turn_min_s, cfg.turn_max_s)
+        self._stop_s = cfg.recovery_wait_s if kind == KIND_WAIT else cfg.stop_s
+        return kind
 
     def _start_dodge(self, inputs: ExploreInputs, cause: str) -> ExploreCommand:
-        now, cfg, view = inputs.now, self._cfg, inputs.view
+        now, view = inputs.now, inputs.view
         recent = now - self._last_block < RECENT_DODGE_S
         self._last_block = now
         self._blocks.append(now)
-        kind = self._escalate(now)
-        if kind == KIND_FAIL:
-            return self._finish(f"ATASCADO: esquiva, giro largo y rumbo opuesto sin éxito ({cause})")
-        unseen = cause == "SIN_PROGRESO"  # algo frena el avance sin que lo vea ningún sensor: cambiar de lado
-        sign = -self._last_sign if (kind == KIND_OPPOSITE or unseen) else self._pick_sign(view, recent)
-        self._force_back = unseen
-        self._last_sign, self._turn_kind = sign, kind
-        self._turn_steer = sign * cfg.turn_steer_deg
-        self._turn_s = {None: self._rng.uniform(cfg.turn_min_s, cfg.turn_max_s), KIND_LONG: cfg.long_turn_s,
-                        KIND_OPPOSITE: cfg.long_turn_s * OPPOSITE_TURN_FACTOR}[kind]
-        self._state, self._phase, self._phase_end = S_DODGE, P_STOP, now + cfg.stop_s
-        self._rebacks = 0
+        escalated_kind = self._escalate(now)
+        kind = self._plan_dodge(inputs, cause, escalated_kind, recent)
+        self._state, self._phase, self._phase_end = S_DODGE, P_STOP, now + self._stop_s
+        self._rebacks, self._waited = 0, False
         self._reset_progress()
-        stuck = kind is not None or cause == "SIN_PROGRESO"
+        stuck = escalated_kind is not None or cause in ("SIN_PROGRESO", "SIN_AVANCE_CONFIRMADO", "GUARDIAN_BLOQUEA")
+        self._recoveries += 1 if stuck else 0
         self._say("ATASCADO" if stuck else ("PRECIPICIO" if view.cliff else "OBSTACULO"))
-        return ExploreCommand(A_STOP, 0.0, 0.0, None, S_DODGE, f"{cause}: paro ({view.reason})")
+        forget = kind == KIND_FORGET
+        why = f"{cause}: paro ({view.reason})" + ("; recuperación: olvido de memoria cercana" if forget else "")
+        if kind == KIND_WAIT:
+            why = f"{cause}: espera corta de recuperación ({view.reason})"
+        return ExploreCommand(A_STOP, 0.0, 0.0, None, S_DODGE, why, clear_memory=forget)
+
+    def _grant_back(self, now: float) -> float:
+        """Segundos de marcha atrás concedidos ahora (0 si se agotó el presupuesto de la ventana)."""
+        cfg = self._cfg
+        while self._back_log and now - self._back_log[0][0] > cfg.stuck_window_s:
+            self._back_log.popleft()
+        remaining = cfg.max_back_budget_s - sum(duration for _, duration in self._back_log)
+        grant = min(cfg.back_s, MAX_BACK_S, remaining)
+        if grant <= SIGN_EPS:
+            return 0.0
+        self._back_log.append((now, grant))
+        return grant
 
     def _dodge(self, inputs: ExploreInputs) -> ExploreCommand:
         now, cfg = inputs.now, self._cfg
         if self._phase == P_STOP and now >= self._phase_end:
             # Se gira hacia delante; solo se retrocede (a ciegas) si el obstáculo está pegado.
-            if self._force_back or self._too_close(inputs.view):
-                self._phase, self._phase_end = P_BACK, now + min(cfg.back_s, MAX_BACK_S)
+            needs_back = self._force_back or self._too_close(inputs.view)
+            granted = self._grant_back(now) if needs_back else 0.0
+            if granted > 0.0:
+                self._phase, self._phase_end = P_BACK, now + granted
+            elif needs_back and not self._waited:
+                # Presupuesto de marcha atrás agotado: espera corta parado (nunca avanzar pegado) y luego gira.
+                self._waited, self._phase_end = True, now + cfg.recovery_wait_s
             else:
                 self._phase, self._phase_end = P_TURN, now + self._turn_s
         if self._phase == P_BACK and now >= self._phase_end:
             self._phase, self._phase_end = P_TURN, now + self._turn_s
         if self._phase == P_TURN and self._too_close(inputs.view) and self._rebacks < MAX_REBACKS:
             # Un coche no gira parado: si sigue bloqueado, otro tramo atrás con la dirección contraria.
-            self._rebacks += 1
-            self._phase, self._phase_end = P_BACK, now + min(cfg.back_s, MAX_BACK_S)
+            granted = self._grant_back(now)
+            if granted > 0.0:
+                self._rebacks += 1
+                self._phase, self._phase_end = P_BACK, now + granted
         if self._phase == P_TURN and now >= self._phase_end:
             self._state = S_ADVANCE
             cmd = self._advance(inputs)

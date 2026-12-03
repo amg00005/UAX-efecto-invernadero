@@ -265,7 +265,8 @@ class EndTests(unittest.TestCase):
         explorer.step(inputs(2.0))
         self.assertEqual(explorer.step(inputs(2.1)).action, "FIN")
 
-    def test_antiatasco_giro_largo_y_luego_fin(self) -> None:
+    def test_antiatasco_giro_largo_y_nunca_fin(self) -> None:
+        # Cambio de diseño: el atasco ya no termina la búsqueda; las recuperaciones rotan sin fin.
         explorer = make(max_stuck=3, stuck_window_s=30.0, max_s=1000.0, long_turn_s=3.0)
         explorer.step(inputs(0.0))
         t = 0.0
@@ -278,8 +279,7 @@ class EndTests(unittest.TestCase):
             if cmd.action == "FIN":
                 final = cmd
         self.assertTrue(long_turn_seen)
-        self.assertIsNotNone(final)
-        self.assertIn("ATASCADO", final.reason)  # type: ignore[union-attr]
+        self.assertIsNone(final)
 
     def test_esquivas_espaciadas_no_atascan(self) -> None:
         explorer = make(max_stuck=3, stuck_window_s=10.0, max_s=1000.0)
@@ -361,12 +361,12 @@ class UserExtensionTests(unittest.TestCase):
                 break
         return steers, cmd
 
-    def test_escalado_giro_largo_luego_opuesto_luego_fin(self) -> None:
+    def test_escalado_giro_largo_luego_opuesto_y_sigue_sin_fin(self) -> None:
+        # Antes terminaba en FIN ATASCADO; ahora el ciclo de recuperaciones continúa.
         steers, last = self._escalation_turns()
         self.assertIn("giro largo antiatasco", steers)
         self.assertIn("cambio de rumbo opuesto", steers)
-        self.assertEqual(last.action, "FIN")
-        self.assertIn("ATASCADO", last.reason)
+        self.assertNotEqual(last.action, "FIN")
 
     def test_giro_opuesto_va_al_lado_contrario(self) -> None:
         steers, _ = self._escalation_turns()

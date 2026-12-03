@@ -89,6 +89,98 @@ class GuardTests(unittest.TestCase):
         self.assertLess(out.speed, 0.5)
 
 
+class MemoryQueryTests(unittest.TestCase):
+    def test_points_devuelve_solo_los_vigentes_como_copia(self) -> None:
+        memory = ObstacleMemory(MemoryConfig(ttl_s=5.0))
+        memory.add(0.0, 30.0, 0.0)
+        memory.add(0.0, 50.0, 10.0, ttl_s=100.0)
+        self.assertEqual(memory.points(1.0), [(30.0, 0.0), (50.0, 10.0)])
+        self.assertEqual(memory.points(10.0), [(50.0, 10.0)])  # el primero ya caducó
+        memory.points(1.0).clear()
+        self.assertEqual(len(memory), 2)  # es una copia
+
+    def test_forget_near_olvida_solo_lo_cercano(self) -> None:
+        memory = ObstacleMemory()
+        for x in (10.0, 20.0, 90.0):
+            memory.add(0.0, x, 0.0)
+        self.assertEqual(memory.forget_near(POSE, 30.0), 2)
+        self.assertEqual(memory.points(0.0), [(90.0, 0.0)])
+
+    def test_forget_near_ignora_entradas_no_finitas(self) -> None:
+        memory = ObstacleMemory()
+        memory.add(0.0, 10.0, 0.0)
+        self.assertEqual(memory.forget_near((float("nan"), 0.0, 0.0), 30.0), 0)
+        self.assertEqual(memory.forget_near(POSE, float("inf")), 0)
+        self.assertEqual(len(memory), 1)
+
+
+class SlowdownZoneTests(unittest.TestCase):
+    def guard_with(self, *points: tuple[float, float]) -> MotionGuard:
+        memory = ObstacleMemory()
+        for x, y in points:
+            memory.add(0.0, x, y)
+        return MotionGuard(memory)
+
+    def test_la_velocidad_baja_gradualmente_dentro_de_la_zona_de_frenado(self) -> None:
+        speeds = []
+        for lateral in (8.5 + 9.0, 8.5 + 7.0, 8.5 + 5.8, 8.5 + 5.2):  # separación 9; 7; 5,8; 5,2 cm (>= margen)
+            out = self.guard_with((0.0, lateral)).review(0.0, POSE, command(A_ADVANCE, 0.5, 0.0))
+            self.assertEqual(out.action, A_ADVANCE)
+            speeds.append(out.speed)
+        self.assertEqual(speeds, sorted(speeds, reverse=True))
+        self.assertLess(speeds[-1], speeds[0])
+        self.assertTrue(all(speed <= 0.5 for speed in speeds))
+
+    def test_nunca_sube_la_velocidad(self) -> None:
+        out = self.guard_with((0.0, 15.0)).review(0.0, POSE, command(A_ADVANCE, 0.1, 0.0))
+        self.assertLessEqual(out.speed, 0.1)
+
+    def test_fuera_de_la_zona_no_toca_la_velocidad(self) -> None:
+        out = self.guard_with((0.0, 40.0)).review(0.0, POSE, command(A_ADVANCE, 0.5, 0.0))
+        self.assertEqual(out.speed, 0.5)
+
+    def test_parada_solo_cuando_no_hay_alternativa(self) -> None:
+        guard = self.guard_with((0.0, 14.0))  # a 5,5 cm del costado: frena pero no para
+        self.assertEqual(guard.review(0.0, POSE, command(A_ADVANCE, 0.4, 0.0)).action, A_ADVANCE)
+        self.assertEqual(guard.consecutive_stops, 0)
+
+
+class VetoCounterTests(unittest.TestCase):
+    SURROUNDED = [(x, y) for x in (-14.0, 0.0, 14.0, 24.0) for y in (-14.0, 14.0)] + [(26.0, 0.0), (-14.0, 0.0)]
+
+    def guard(self, points) -> MotionGuard:  # noqa: ANN001
+        memory = ObstacleMemory()
+        for x, y in points:
+            memory.add(0.0, x, y)
+        return MotionGuard(memory)
+
+    def test_vetos_y_paradas_seguidas_se_acumulan(self) -> None:
+        guard = self.guard(self.SURROUNDED)
+        for expected in (1, 2, 3):
+            guard.review(0.0, POSE, command(A_ADVANCE, 0.4, 0.0))
+            self.assertEqual((guard.consecutive_vetoes, guard.consecutive_stops), (expected, expected))
+
+    def test_una_orden_aceptada_reinicia_la_racha(self) -> None:
+        guard = self.guard(self.SURROUNDED)
+        guard.review(0.0, POSE, command(A_ADVANCE, 0.4, 0.0))
+        guard.review(0.0, (500.0, 500.0, 0.0), command(A_ADVANCE, 0.4, 0.0))  # lejos de todo
+        self.assertEqual((guard.consecutive_vetoes, guard.consecutive_stops), (0, 0))
+
+    def test_un_veto_con_alternativa_no_cuenta_como_parada(self) -> None:
+        guard = self.guard([(16.0, 20.0)])
+        guard.review(0.0, POSE, command(A_TURN, 0.3, 25.0))
+        self.assertEqual((guard.consecutive_vetoes, guard.consecutive_stops), (1, 0))
+
+    def test_las_ordenes_sin_movimiento_no_reinician_y_reset_vetoes_si(self) -> None:
+        guard = self.guard(self.SURROUNDED)
+        guard.review(0.0, POSE, command(A_ADVANCE, 0.4, 0.0))
+        guard.review(0.0, POSE, command(A_STOP, 0.0, 0.0))
+        self.assertEqual(guard.consecutive_vetoes, 1)
+        guard.reset_vetoes()
+        self.assertEqual((guard.consecutive_vetoes, guard.consecutive_stops), (0, 0))
+        self.assertEqual(guard.vetoes, 1)  # el total no se toca
+
+
 def view(verdict: str = "LIBRE", cliff: str | None = None, distance: float = 200.0) -> ObstacleView:
     return ObstacleView(distance, "OK", None, cliff, verdict, 1.0, "t")
 

@@ -10,6 +10,7 @@ rampa duerme entre pasos y bloquearía el bucle de control.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -208,3 +209,100 @@ def build_supervisor(args: Any, log: Callable[[str], None]) -> dict[str, Any]:
             raise RuntimeError("ARM_FAILED")  # sin «armed» el supervisor no vigila la marcha: no se arranca
         log(f"aviso: no se pudo {'armar' if armed else 'desarmar'} (directorio de latidos)")
     return {"supervisor_ready": ready, "beat_control": control.beat, "set_armed": set_armed}
+
+
+# --- Batería -------------------------------------------------------------------------------------
+BATTERY_MIN_INTERVAL_S = 2.0  # el ADC de la HAT no se lee en cada ciclo de control
+SIM_BATTERY_START_V = 8.2
+SIM_BATTERY_DRAIN_V_PER_MIN = 0.05
+
+
+def battery_voltage_reader(gate: HardwareGate | None = None) -> Callable[[], float | None]:
+    """Voltaje del pack por ``robot_hat.get_battery_voltage``; cualquier fallo (o HAT ocupada) = None."""
+    from robotica.battery_watch import _robot_hat_reader  # noqa: SLF001 - el lector perezoso documentado
+
+    read = _robot_hat_reader()
+    if gate is None:
+        return read
+
+    def gated() -> float | None:
+        try:
+            return gate.call(read)
+        except Exception:  # noqa: BLE001 - HardwareBusy u otro: sin dato, no excepción
+            return None
+    return gated
+
+
+class SimulatedBattery:
+    """Lector falso que descarga linealmente con el tiempo (acelerable con la simulación)."""
+
+    def __init__(self, *, start_v: float = SIM_BATTERY_START_V, drain_v_per_min: float = SIM_BATTERY_DRAIN_V_PER_MIN,
+                 accelerate: float = 1.0, clock: Callable[[], float] | None = None) -> None:
+        import time
+
+        self._clock = clock or time.monotonic
+        self._start_v, self._drain_per_s = start_v, drain_v_per_min * accelerate / 60.0
+        self._t0 = self._clock()
+
+    def __call__(self) -> float:
+        return self._start_v - self._drain_per_s * (self._clock() - self._t0)
+
+
+def battery_state_provider(read_voltage: Callable[[], float | None], *, watch: Any = None,
+                           clock: Callable[[], float] | None = None,
+                           min_interval_s: float = BATTERY_MIN_INTERVAL_S) -> Callable[[], Any]:
+    """Fábrica de ``battery_state()`` -> ``BatteryState`` (media móvil) o None si el lector lanza.
+
+    Limita las lecturas a una cada ``min_interval_s``; entre lecturas devuelve el último estado."""
+    import time
+
+    from robotica.battery_watch import BatteryWatch
+
+    watch = watch or BatteryWatch()
+    now = clock or time.monotonic
+    cache: dict[str, Any] = {"at": None, "state": None}
+
+    def battery_state() -> Any:
+        moment = now()
+        if cache["at"] is not None and moment - cache["at"] < min_interval_s:
+            return cache["state"]
+        cache["at"] = moment
+        try:
+            cache["state"] = watch.update(read_voltage())
+        except Exception:  # noqa: BLE001 - sin lectura no hay estado; el runner decide qué hacer con None
+            cache["state"] = None
+        return cache["state"]
+    return battery_state
+
+
+CAMERA_WARMUP_S = 1.5  # la cámara recién abierta tarda en entregar el primer fotograma
+CAMERA_RETRY_S = 0.1
+
+
+# --- Lecturas para el preflight ---------------------------------------------------------------------
+def preflight_readers(args: Any, *, grab: Callable[[], Any], read_distance: Callable[[], float | None],
+                      read_gray: Callable[[], Any] | None, read_battery: Callable[[], float | None],
+                      api_configured: bool, sleep: Callable[[float], None] = time.sleep,
+                      monotonic: Callable[[], float] = time.monotonic) -> Any:
+    """``PreflightReaders`` con las lecturas reales del kit (solo lectura; nada se mueve)."""
+    from robotica import preflight_autonomia as pf
+
+    def camera() -> tuple[bytes, int, int] | None:
+        deadline = monotonic() + CAMERA_WARMUP_S
+        while True:
+            frame = grab()
+            if frame is not None:
+                return frame.rgb, frame.width, frame.height
+            if monotonic() >= deadline:
+                return None
+            sleep(CAMERA_RETRY_S)
+
+    def grayscale() -> tuple | None:
+        values = read_gray() if read_gray is not None else None
+        return tuple(values) if values is not None and all(v is not None for v in values) else None
+
+    return pf.PreflightReaders(
+        camera=camera, ultrasonic=read_distance, grayscale=grayscale,
+        calibration=lambda: args.calibracion_grises is not None, battery=read_battery,
+        disk_free=pf._disk_free, temperature=pf._temperature,  # noqa: SLF001
+        api_configured=lambda: api_configured, app_alive=pf._app_alive)  # noqa: SLF001

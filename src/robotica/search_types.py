@@ -29,8 +29,41 @@ def search_explore_config(*, cruise: float, max_s: float, ack_timeout_s: float =
 
 
 @dataclass(frozen=True)
+class NavConfig:
+    """Ayudas de navegación que se cablean al Explorer (``search_nav``). Todas degradan a «sin información»."""
+
+    enabled: bool = True
+    guard_block_cycles: int = 6  # PARADAS seguidas del guardián de chasis (sin alternativa) antes de pedir esquivar (~0,3 s)
+    guard_veto_cycles: int = 40  # vetos seguidos (aunque haya alternativa) antes de pedir esquivar (~2 s dando vueltas)
+    forget_radius_cm: float = 60.0  # radio de la memoria cercana que se olvida con ``clear_memory``
+    heading_refresh_s: float = 1.0  # cada cuánto se recalcula la frontera objetivo (se cachea; se alarga si es lenta)
+    free_side_refresh_s: float = 0.2  # cada cuánto se recalcula el lado libre (histograma polar)
+    stuck_min_speed_pct: float = 25.0  # por debajo (avance lento cerca de obstáculos) el monitor no decide: poca señal visual
+    free_side_min_points: int = 6  # menos puntos recordados que estos: el histograma no es fiable (sin información)
+    degraded_on_cycles: int = 30  # lecturas inválidas seguidas del ultrasonido para declarar «degradado» (~1,5 s)
+    degraded_off_cycles: int = 15  # lecturas válidas seguidas para volver a la normalidad (histéresis)
+    map_width_cm: float = 1000.0
+    map_height_cm: float = 1000.0
+    map_cell_cm: int = 10
+    map_progress_timeout_s: float = 15.0  # sin acercarse a una frontera en este tiempo se descarta
+    map_update_s: float = 0.1  # el mapa se alimenta como mucho a este ritmo (la Pi es ~10x más lenta)
+    map_publish_s: float = 1.0  # el mapa se publica a ~1 Hz
+    map_max_cells: int = 400  # celdas del mapa publicado (acotado: ~8 KiB)
+    low_obstacle_cm: float = 30.0  # distancia supuesta de un obstáculo bajo visto solo por la cámara
+    cost_budget_s: float = 0.01  # coste máximo por ciclo de la navegación; si se supera, se espacian los cálculos
+    log_every: int = 100  # los fallos repetidos de un módulo se registran 1 de cada ``log_every``
+
+    def __post_init__(self) -> None:
+        if self.guard_block_cycles < 1 or self.guard_veto_cycles < 1 or self.degraded_on_cycles < 1 or self.degraded_off_cycles < 1:
+            raise ValueError("los umbrales en ciclos deben ser >= 1")
+        if self.map_max_cells < 0 or self.log_every < 1:
+            raise ValueError("map_max_cells >= 0 y log_every >= 1")
+
+
+@dataclass(frozen=True)
 class SearchConfig:
     explore: ExploreConfig = ExploreConfig()
+    nav: NavConfig = NavConfig()
     period_s: float = 0.05
     stop_cm: float = 30.0
     slow_cm: float = 65.0
@@ -85,6 +118,12 @@ class SearchStats:
     suppressed: int = 0
     unstuck: int = 0
     api_failures: int = 0
+    recoveries: int = 0  # recuperaciones de atasco iniciadas por el Explorer
+    explored_fraction: float = 0.0
+    degraded_cycles: int = 0  # ciclos con el ultrasonido declarado poco fiable
+    nav_errors: int = 0  # excepciones de los módulos de navegación (degradadas a «sin información»)
+    guard_blocks: int = 0  # veces que el guardián bloqueó varios ciclos seguidos
+    max_nav_cost_s: float = 0.0
     states: dict[str, int] = field(default_factory=dict)
 
 

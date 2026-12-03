@@ -17,7 +17,7 @@ import math
 import random
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from robotica.camera_grabber import Frame
@@ -78,6 +78,11 @@ class SearchWorldConfig:
     accelerate: float = 1.0
     start: tuple[float, float, float] = (0.0, 0.0, 0.0)  # x, y del sensor y rumbo en grados
     seed: int = 1
+    # Escenarios de fallo (ver SCENARIOS): todo en segundos de tiempo SIMULADO desde el arranque.
+    vanishing: tuple[tuple[Rect, float], ...] = ()  # obstáculos ALTOS que desaparecen en t (s)
+    stuck_from_s: float | None = None  # desde t (s) las ruedas no avanzan hacia delante (alfombra)...
+    stuck_release_back_s: float = 2.0  # ...hasta acumular esta marcha atrás ordenada (s)
+    us_dead: bool = False  # el ultrasonido siempre devuelve None
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.invalid_prob <= 1.0:
@@ -101,6 +106,64 @@ def default_layout(*, invalid_prob: float = 0.3, accelerate: float = 1.0, seed: 
         residues=(SimResidue(120, -60, "plastico"), SimResidue(170, 100, "vidrio", True),
                   SimResidue(50, 105, "metal")),
         blackouts=(Rect(100, -150, 160, -30),), invalid_prob=invalid_prob, accelerate=accelerate, seed=seed)
+
+
+CELL_CM = 20.0  # celda de cobertura
+
+
+def _scenario(name: str, invalid_prob: float, accelerate: float, seed: int, **fields: object) -> SearchWorldConfig:
+    return SearchWorldConfig(invalid_prob=invalid_prob, accelerate=accelerate, seed=seed, **fields)  # type: ignore[arg-type]
+
+
+def _rincon_u(invalid_prob: float, accelerate: float, seed: int) -> SearchWorldConfig:
+    """Pasillo en U largo y estrecho abierto hacia atrás: delante solo hay fondo, sin salida."""
+    return _scenario("rincon_u", invalid_prob, accelerate, seed, tall=u_corner(x_back=270.0, depth=170.0, half_width=48.0),
+                     residues=(SimResidue(60, 105, "metal"), SimResidue(180, -110, "plastico")))
+
+
+def _caja_baja_lateral(invalid_prob: float, accelerate: float, seed: int) -> SearchWorldConfig:
+    """Obstáculos bajos (invisibles al ultrasonido) a ambos lados del recorrido recto."""
+    return _scenario("caja_baja_lateral", invalid_prob, accelerate, seed,
+                     low=(Rect(60, 22, 85, 42), Rect(130, -48, 155, -26), Rect(210, 20, 235, 40)),
+                     residues=(SimResidue(180, 90, "plastico"), SimResidue(90, -90, "vidrio", True)))
+
+
+def _rueda_bloqueada(invalid_prob: float, accelerate: float, seed: int) -> SearchWorldConfig:
+    """A los 30 s las ruedas dejan de avanzar (alfombra) y el ultrasonido da None hasta que se retrocede 2 s."""
+    return _scenario("rueda_bloqueada", invalid_prob, accelerate, seed, stuck_from_s=30.0,
+                     tall=(Rect(200, -100, 225, -72),), low=(Rect(140, 30, 160, 44),),
+                     residues=(SimResidue(120, -60, "plastico"), SimResidue(50, 105, "metal")))
+
+
+def _obstaculo_retirado(invalid_prob: float, accelerate: float, seed: int) -> SearchWorldConfig:
+    """Un muro a todo lo ancho a 60 cm de la salida que desaparece a los 45 s: no vale rendirse ni esperar quieto."""
+    return _scenario("obstaculo_retirado", invalid_prob, accelerate, seed,
+                     vanishing=((Rect(60, -150, 80, 150), 45.0),),
+                     residues=(SimResidue(30, 100, "metal"), SimResidue(200, 0, "plastico"),
+                               SimResidue(250, -100, "vidrio", True)))
+
+
+def _ultrasonido_roto(invalid_prob: float, accelerate: float, seed: int) -> SearchWorldConfig:
+    """Ultrasonido siempre None: solo la cámara protege."""
+    base = default_layout(invalid_prob=invalid_prob, accelerate=accelerate, seed=seed)
+    return replace(base, us_dead=True)
+
+
+def _defecto(invalid_prob: float, accelerate: float, seed: int) -> SearchWorldConfig:
+    return default_layout(invalid_prob=invalid_prob, accelerate=accelerate, seed=seed)
+
+
+SCENARIOS: dict[str, Callable[[float, float, int], SearchWorldConfig]] = {
+    "defecto": _defecto, "rincon_u": _rincon_u, "caja_baja_lateral": _caja_baja_lateral,
+    "rueda_bloqueada": _rueda_bloqueada, "obstaculo_retirado": _obstaculo_retirado,
+    "ultrasonido_roto": _ultrasonido_roto}
+
+
+def scenario_layout(name: str, *, invalid_prob: float = 0.3, accelerate: float = 1.0, seed: int = 1) -> SearchWorldConfig:
+    """Mundo del escenario ``name`` (reproducible por ``seed``). ValueError si no existe."""
+    if name not in SCENARIOS:
+        raise ValueError(f"escenario desconocido {name!r}; válidos: {', '.join(SCENARIOS)}")
+    return SCENARIOS[name](invalid_prob, accelerate, seed)
 
 
 def _ray_rect(ox: float, oy: float, dx: float, dy: float, rect: Rect) -> float | None:
@@ -155,6 +218,11 @@ class SearchWorld:
         self.min_clearance_cm = math.inf
         self.low_min_clearance_cm = math.inf
         self.orders: list[tuple[str, float]] = []
+        self.sim_time_s = 0.0  # tiempo simulado transcurrido (solo avanza en update)
+        self._stuck_released = False
+        self._back_s = 0.0
+        self.visited_cells: set[tuple[int, int]] = set()
+        self._mark_visited(self._rx, self._ry, self._theta)
 
     # --- órdenes -----------------------------------------------------------------
     def drive_forward(self, speed_fraction: float) -> None:
@@ -218,8 +286,14 @@ class SearchWorld:
 
     def _step(self, dt: float) -> None:
         self._steer_actual += (1.0 - math.exp(-dt / SERVO_TAU_S)) * (self._steer_cmd - self._steer_actual)
+        self.sim_time_s += dt
         v = self.speed_cm_s
         if v == 0:
+            return
+        if self.wheel_stuck:
+            if v < 0:
+                self._back_s += dt
+                self._stuck_released = self._back_s >= self.config.stuck_release_back_s
             return
         theta = self._theta - v / WHEELBASE_CM * math.tan(math.radians(self._steer_actual)) * dt
         rx, ry = self._rx + v * math.cos(theta) * dt, self._ry + v * math.sin(theta) * dt
@@ -233,9 +307,33 @@ class SearchWorld:
             return
         self._in_contact = False
         self._rx, self._ry, self._theta = rx, ry, theta
+        self._mark_visited(rx, ry, theta)
         self.travelled_cm += abs(v) * dt
         self.min_clearance_cm = min(self.min_clearance_cm, clearance)
         self.low_min_clearance_cm = min(self.low_min_clearance_cm, low)
+
+    @property
+    def wheel_stuck(self) -> bool:
+        """True si el escenario «rueda_bloqueada» tiene al robot atrapado ahora mismo."""
+        start = self.config.stuck_from_s
+        return start is not None and not self._stuck_released and self.sim_time_s >= start
+
+    def _tall_now(self) -> tuple[Rect, ...]:
+        gone = tuple(rect for rect, until in self.config.vanishing if self.sim_time_s < until)
+        return self.config.tall + gone
+
+    def _mark_visited(self, rx: float, ry: float, theta: float) -> None:
+        mid = (BODY_FRONT_CM + BODY_REAR_CM) / 2.0  # centro del chasis
+        x, y = rx + mid * math.cos(theta), ry + mid * math.sin(theta)
+        room = self.config.room
+        if room.contains(x, y):
+            self.visited_cells.add((math.floor((x - room.x0) / CELL_CM), math.floor((y - room.y0) / CELL_CM)))
+
+    def coverage_fraction(self) -> float:
+        """Fracción de celdas de 20 cm de la sala pisadas por el centro del chasis."""
+        room = self.config.room
+        total = math.ceil((room.x1 - room.x0) / CELL_CM) * math.ceil((room.y1 - room.y0) / CELL_CM)
+        return len(self.visited_cells) / max(1, total)
 
     @staticmethod
     def _sensor_point(rx: float, ry: float, theta: float) -> tuple[float, float]:
@@ -252,7 +350,7 @@ class SearchWorld:
         room = self.config.room
         best = min(min(x - room.x0, room.x1 - x, y - room.y0, room.y1 - y) for x, y in corners)
         low_best = math.inf
-        for rect in self.config.tall + self.config.low:
+        for rect in self._tall_now() + self.config.low:
             distance = self._body_to_rect(rx, ry, theta, corners, rect)
             best = min(best, distance)
             if rect in self.config.low:
@@ -277,7 +375,7 @@ class SearchWorld:
         with self._lock:
             self.update()
             sx, sy = self._sensor_point(self._rx, self._ry, self._theta)
-            if any(b.contains(sx, sy) for b in self.config.blackouts):
+            if self.config.us_dead or self.wheel_stuck or any(b.contains(sx, sy) for b in self.config.blackouts):
                 return None
             if self._rng.random() < self.config.invalid_prob:
                 return None
@@ -289,7 +387,7 @@ class SearchWorld:
     def _beam(self, sx: float, sy: float, offset_deg: float) -> float | None:
         angle = self._theta + math.radians(offset_deg)
         dx, dy = math.cos(angle), math.sin(angle)
-        hits = [t for rect in self.config.tall if (t := _ray_rect(sx, sy, dx, dy, rect)) is not None]
+        hits = [t for rect in self._tall_now() if (t := _ray_rect(sx, sy, dx, dy, rect)) is not None]
         wall, incidence = _ray_room(sx, sy, dx, dy, self.config.room)
         if incidence <= US_MAX_INCIDENCE_DEG:
             hits.append(wall)
@@ -328,7 +426,7 @@ class SearchWorld:
     def _column_hit(self, sx: float, sy: float, angle: float) -> tuple[float, str] | None:
         dx, dy = math.cos(angle), math.sin(angle)
         hits: list[tuple[float, str]] = []
-        for kind, rects in (("alto", self.config.tall), ("bajo", self.config.low),
+        for kind, rects in (("alto", self._tall_now()), ("bajo", self.config.low),
                             ("residuo", tuple(r.rect() for r in self.config.residues))):
             hits.extend((t, kind) for rect in rects if (t := _ray_rect(sx, sy, dx, dy, rect)) is not None)
         wall, _ = _ray_room(sx, sy, dx, dy, self.config.room)

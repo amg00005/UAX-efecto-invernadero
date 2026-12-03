@@ -21,6 +21,13 @@ class FrontierTests(unittest.TestCase):
         self.assertIsNotNone(selected)
         self.assertGreater(selected.score, 0)
 
+    def test_lista_negra_excluye_fronteras_cercanas(self) -> None:
+        grid = OccupancyGrid(60, 60)
+        grid.update(Pose(5, 30, 0), 20, "OK")
+        selected = best_frontier(Pose(5, 30, 0), grid)
+        self.assertIsNone(best_frontier(Pose(5, 30, 0), grid, excluded=[(selected.x_cm, selected.y_cm)],
+                                        exclude_radius_cm=1000))
+
 
 if __name__ == "__main__":
     unittest.main()
