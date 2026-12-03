@@ -79,6 +79,7 @@ class GuardTests(unittest.TestCase):
 
     def test_no_se_veta_alejarse_de_algo_ya_cercano(self) -> None:
         guard = self.guard_with((0.0, 12.0))  # pegado al costado derecho
+        guard.memory.observe(0.0, POSE, 60.0, None, 0.0)  # delante se ha mirado: libre
         out = guard.review(0.0, POSE, command(A_ADVANCE, 0.4, -10.0))  # hacia la izquierda: se aleja
         self.assertEqual(out.action, A_ADVANCE)
 
@@ -87,6 +88,34 @@ class GuardTests(unittest.TestCase):
         out = guard.review(0.0, POSE, command(A_ADVANCE, 0.5, 0.0))
         self.assertEqual(out.action, A_ADVANCE)
         self.assertLess(out.speed, 0.5)
+
+
+class UnobservedAdvanceTests(unittest.TestCase):
+    def test_el_guardian_frena_el_avance_nuevo_hacia_un_sitio_no_observado(self) -> None:
+        memory = ObstacleMemory()
+        memory.add(0.0, 16.0, 20.0)  # esquina delante a la derecha: veta el giro a la derecha
+        out = MotionGuard(memory).review(0.0, POSE, command(A_TURN, 0.3, 25.0))
+        if out.action not in (A_BACK, A_STOP) and out.steer_deg != 25.0:
+            self.assertLess(out.speed, 0.3)  # nunca a la misma velocidad hacia donde nadie ha mirado
+
+    def test_si_se_miro_hacia_ese_lado_el_cambio_hacia_delante_vale(self) -> None:
+        memory = ObstacleMemory()
+        memory.add(0.0, 16.0, 20.0)
+        memory.observe(0.0, POSE, 60.0, VisionAssessment(False, 0.0, None, "t"), -25.0)  # cámara mirando a la izquierda
+        out = MotionGuard(memory).review(0.0, POSE, command(A_TURN, 0.3, 25.0))
+        self.assertNotEqual((out.action, out.steer_deg), (A_TURN, 25.0))
+
+    def test_observado_caduca_y_exige_mirar_hacia_ese_rumbo(self) -> None:
+        memory = ObstacleMemory()
+        memory.observe(0.0, POSE, 60.0, None, 0.0)
+        self.assertTrue(memory.observed(1.0, POSE, 0.0))
+        self.assertFalse(memory.observed(1.0, POSE, -25.0))  # giro marcado: apunta fuera del haz mirado
+        self.assertFalse(memory.observed(60.0, POSE, 0.0))
+
+    def test_lo_que_ve_la_camara_a_los_lados_persiste_mas(self) -> None:
+        memory = ObstacleMemory()
+        memory.observe(0.0, POSE, None, VisionAssessment(False, 0.0, None, "t", left=0.0, right=0.3), 0.0)
+        self.assertEqual(len(memory.points(7.0)), 1)  # sigue vivo pasado ttl_s (6 s)
 
 
 class MemoryQueryTests(unittest.TestCase):

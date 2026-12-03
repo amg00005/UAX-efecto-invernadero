@@ -10,6 +10,8 @@ body{margin:0;font:16px/1.4 system-ui,sans-serif;background:#f4f6f8;color:#1b1b1
 header{position:sticky;top:0;z-index:2;background:#0d47a1;color:#fff;padding:10px 14px}
 header h1{margin:0;font-size:1.15rem}
 .status{display:flex;gap:8px;align-items:center;font-size:.9rem}
+#stats{font-size:.85rem;flex-wrap:wrap;margin-top:2px}
+#stats .warn{background:#ffb300;color:#000;border-radius:10px;padding:1px 8px;font-weight:700}
 .dot{width:12px;height:12px;border-radius:50%;display:inline-block}
 .dot.on{background:#66bb6a}.dot.off{background:#ef5350}
 main{padding:10px;max-width:760px;margin:0 auto}
@@ -42,6 +44,7 @@ _BODY = """
 <header>
  <h1 id="hello">App de incidencias</h1>
  <div class="status"><span id="count"></span><span class="dot off" id="dot"></span><span id="dottext">Sin conexión</span></div>
+ <div class="status" id="stats" aria-live="polite"></div>
 </header>
 <main>
  <p id="login" role="alert"><span id="logintext">Abre el enlace con tu clave personal (?clave=...)</span></p>
@@ -51,7 +54,8 @@ _BODY = """
   <p id="more" class="note" hidden></p>
   <svg id="map" role="img" aria-label="Mapa de la zona con las incidencias" viewBox="0 0 400 300"></svg>
   <p class="note">Posición estimada por odometría. Rojo: nueva. Ámbar: aviso recibido. Verde: recogida.
-   Gris: descartada. Borde negro grueso: asignada a ti. «?»: dudosa. Triángulo azul: robot.</p>
+   Gris: descartada. Borde negro grueso: asignada a ti. «?»: dudosa. Triángulo azul: robot. Mapa de búsqueda: gris claro libre, gris oscuro ocupado,
+   cruz morada objetivo.</p>
   <div id="tabs" role="group" aria-label="Filtros"></div>
   <p id="empty" hidden>No hay incidencias en este filtro.</p>
   <div id="list"></div>

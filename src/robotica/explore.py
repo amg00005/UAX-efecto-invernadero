@@ -42,6 +42,7 @@ KIND_LABEL = {None: "giro de esquiva", KIND_LONG: "giro largo antiatasco",
               KIND_OPPOSITE: "cambio de rumbo opuesto", KIND_THREE: "maniobra en 3 puntos",
               KIND_FORGET: "giro tras olvidar memoria cercana", KIND_WAIT: "giro tras espera corta"}
 SIGN_EPS = 1e-6
+BLIND_CLOSE_SCORE = 0.8  # = vision_stop_score del runner: obstáculo casi llenando la imagen
 OPPOSITE_TURN_FACTOR = 1.5
 SIDE_SLOW_FACTOR = 0.6  # más despacio mientras algo estorba por un lado: da tiempo a separarse
 SIDE_AVOID = 0.2  # fracción de «no suelo» lateral que hace separarse sin parar
@@ -66,6 +67,8 @@ class ExploreConfig:
     back_s: float = 0.6
     back_speed: float = 0.3  # tope duro del runner: 0,35
     max_back_budget_s: float = 3.0  # marcha atrás acumulada máxima por ventana stuck_window_s (no hay sensor detrás)
+    unstick_back_s: float = 2.0  # marcha atrás seguida al soltarse de un atasco (SIN_PROGRESO / SIN_AVANCE_CONFIRMADO)
+    unstick_budget_s: float = 6.0  # presupuesto propio de esa marcha atrás por ventana stuck_window_s
     turn_min_s: float = 0.8
     turn_max_s: float = 2.0
     turn_steer_deg: float = 30.0
@@ -76,7 +79,11 @@ class ExploreConfig:
     stop_cm: float = 20.0  # < stop_cm/2 frena sin esperar confirmación
     too_close_cm: float = 17.0  # más cerca: la esquiva empieza marcha atrás en vez de girar hacia delante
     escalation_rounds: int = 1  # en desuso: el atasco ya no termina (se conserva por compatibilidad)
-    recovery_wait_s: float = 1.5  # espera corta del ciclo de recuperación
+    recovery_wait_s: float = 0.5  # espera corta del ciclo de recuperación (antes 1,5 s: tiempo parado sin motivo)
+    soft_stop_s: float = 0.0  # parada al abrir una esquiva con el obstáculo aún lejos (cuenta como parado sin motivo)
+    look_s: float = 0.3  # «mirar antes de girar»: parada breve con la cámara apuntando al lado del giro (vista degradada)
+    blind_turn_factor: float = 0.6  # giro hacia delante sin vista concluyente del lado: más despacio
+    creep_turn_factor: float = 0.5  # giro lento hacia delante pegado a un obstáculo sin presupuesto de marcha atrás
     degraded_speed_factor: float = 0.7  # crucero con ultrasonido degradado (visión principal)
     degraded_pan_deg: float = 20.0  # barrido de cámara más amplio con ultrasonido degradado
     progress_s: float = 5.0
@@ -153,12 +160,16 @@ class Explorer:
         self._waited = False
         self._stop_s = 0.0
         self._turn_steer, self._turn_s, self._turn_kind = 0.0, 0.0, None
+        self._look = False  # esta esquiva se decide sin ultrasonido fiable: mirar antes de girar
+        self._looked = False
         self._last_sign = 1.0
         self._blocks: deque[float] = deque()
         self._escalation = 0
         self._recoveries = 0
         self._force_back = False
         self._back_log: deque[tuple[float, float]] = deque()  # (inicio, duración) de cada tramo atrás concedido
+        self._unstick_log: deque[tuple[float, float]] = deque()  # ídem, de los tramos para soltarse de un atasco
+        self._unstick = False  # la esquiva actual es por falta de avance (rueda bloqueada, no obstáculo visto)
         self._last_block = float("-inf")
         self._block_pending = False
         self._prog_t: float | None = None
@@ -395,8 +406,19 @@ class Explorer:
         self._turn_steer = sign * cfg.turn_steer_deg
         self._turn_s = {KIND_LONG: cfg.long_turn_s, KIND_OPPOSITE: cfg.long_turn_s * OPPOSITE_TURN_FACTOR
                         }.get(kind, 0.0) or self._rng.uniform(cfg.turn_min_s, cfg.turn_max_s)
-        self._stop_s = cfg.recovery_wait_s if kind == KIND_WAIT else cfg.stop_s
+        self._unstick = cause in ("SIN_PROGRESO", "SIN_AVANCE_CONFIRMADO") and not inputs.forced_dodge
+        self._look, self._looked = (inputs.range_degraded or view.distance_cm is None) and not inputs.forced_dodge, False
+        self._stop_s = self._initial_stop_s(view, kind)
         return kind
+
+    def _initial_stop_s(self, view: ObstacleView, kind: str | None) -> float:
+        """Parada al abrir la esquiva: larga solo con el obstáculo pegado; breve para mirar si la vista es dudosa."""
+        cfg = self._cfg
+        if kind == KIND_WAIT:
+            return cfg.recovery_wait_s
+        if self._is_immediate(view) or self._too_close(view):
+            return cfg.stop_s
+        return cfg.look_s if self._look else cfg.soft_stop_s
 
     def _start_dodge(self, inputs: ExploreInputs, cause: str) -> ExploreCommand:
         now, view = inputs.now, inputs.view
@@ -418,15 +440,19 @@ class Explorer:
         return ExploreCommand(A_STOP, 0.0, 0.0, None, S_DODGE, why, clear_memory=forget)
 
     def _grant_back(self, now: float) -> float:
-        """Segundos de marcha atrás concedidos ahora (0 si se agotó el presupuesto de la ventana)."""
+        """Segundos de marcha atrás concedidos ahora (0 si se agotó el presupuesto de la ventana).
+
+        Soltarse de un atasco por falta de avance usa un presupuesto propio y tramos de hasta ``unstick_back_s``
+        (una rueda trabada necesita ~2 s seguidos); el resto, el tramo corto de siempre (<= MAX_BACK_S)."""
         cfg = self._cfg
-        while self._back_log and now - self._back_log[0][0] > cfg.stuck_window_s:
-            self._back_log.popleft()
-        remaining = cfg.max_back_budget_s - sum(duration for _, duration in self._back_log)
-        grant = min(cfg.back_s, MAX_BACK_S, remaining)
+        log, budget, step = ((self._unstick_log, cfg.unstick_budget_s, cfg.unstick_back_s) if self._unstick
+                             else (self._back_log, cfg.max_back_budget_s, min(cfg.back_s, MAX_BACK_S)))
+        while log and now - log[0][0] > cfg.stuck_window_s:
+            log.popleft()
+        grant = min(step, budget - sum(duration for _, duration in log))
         if grant <= SIGN_EPS:
             return 0.0
-        self._back_log.append((now, grant))
+        log.append((now, grant))
         return grant
 
     def _dodge(self, inputs: ExploreInputs) -> ExploreCommand:
@@ -437,13 +463,14 @@ class Explorer:
             granted = self._grant_back(now) if needs_back else 0.0
             if granted > 0.0:
                 self._phase, self._phase_end = P_BACK, now + granted
-            elif needs_back and not self._waited:
-                # Presupuesto de marcha atrás agotado: espera corta parado (nunca avanzar pegado) y luego gira.
+            elif needs_back and inputs.view.cliff is not None and not self._waited:
+                # Precipicio y sin marcha atrás: espera corta parado (nunca avanzar). Pegado a un obstáculo se gira
+                # despacio en vez de esperar (la espera solo sumaba tiempo parado sin motivo).
                 self._waited, self._phase_end = True, now + cfg.recovery_wait_s
             else:
-                self._phase, self._phase_end = P_TURN, now + self._turn_s
+                self._begin_turn(inputs, now)
         if self._phase == P_BACK and now >= self._phase_end:
-            self._phase, self._phase_end = P_TURN, now + self._turn_s
+            self._begin_turn(inputs, now)
         if self._phase == P_TURN and self._too_close(inputs.view) and self._rebacks < MAX_REBACKS:
             # Un coche no gira parado: si sigue bloqueado, otro tramo atrás con la dirección contraria.
             granted = self._grant_back(now)
@@ -457,21 +484,57 @@ class Explorer:
                 self._say("SIGO")
             return cmd
         if self._phase == P_STOP:
-            return ExploreCommand(A_STOP, 0.0, 0.0, None, S_DODGE, "esquivando: parado antes de maniobrar")
+            why = ("esquivando: mirando hacia el lado del giro antes de girar" if self._look
+                   else "esquivando: parado antes de maniobrar")
+            return ExploreCommand(A_STOP, 0.0, 0.0, self._look_camera(), S_DODGE, why)
         if self._phase == P_BACK:
             # Marcha atrás con la dirección CONTRARIA: así el morro gira hacia el lado de la esquiva.
-            return ExploreCommand(A_BACK, cfg.back_speed, -self._turn_steer, None, S_DODGE,
+            return ExploreCommand(A_BACK, cfg.back_speed, -self._turn_steer, self._look_camera(), S_DODGE,
                                   f"esquivando: retroceso corto (<= {MAX_BACK_S} s, sin sensor trasero)")
-        return self._turn_command(inputs.view)
+        return self._turn_command(inputs.view, now)
+
+    def _look_camera(self) -> tuple[float, float] | None:
+        """Cámara hacia el lado del giro (+ = derecha) mientras la esquiva se decide sin ultrasonido fiable."""
+        if not self._look:
+            return None
+        sign = 1.0 if self._turn_steer > 0 else -1.0
+        return (sign * self._cfg.degraded_pan_deg, self._cfg.floor_tilt_deg)
+
+    def _begin_turn(self, inputs: ExploreInputs, now: float) -> None:
+        """Empieza el giro. Con vista degradada, si la cámara (apuntando al lado del giro) ve obstáculo, gira al otro."""
+        self._phase, self._phase_end = P_TURN, now + self._turn_s
+        vision = inputs.view.vision
+        if self._look and not self._looked and vision is not None and vision.blocked is True:
+            self._turn_steer, self._last_sign = -self._turn_steer, -self._last_sign
+            self._prefix = "lado del giro ocupado según la cámara: "
+        self._looked = True
 
     def _too_close(self, view: ObstacleView) -> bool:
         close = view.distance_cm is not None and view.distance_cm < self._cfg.too_close_cm
-        return view.cliff is not None or close
+        vision = view.vision
+        # Sin ultrasonido, la cámara llena de obstáculo (score alto) es la única señal de «pegado».
+        blind_close = (view.distance_cm is None and vision is not None and vision.blocked is True
+                       and vision.score >= BLIND_CLOSE_SCORE)
+        return view.cliff is not None or close or blind_close
 
-    def _turn_command(self, view: ObstacleView) -> ExploreCommand:
+    def _can_creep(self, view: ObstacleView, now: float) -> bool:
+        """Pegado pero sin marcha atrás posible (presupuesto o tramos agotados): girar muy despacio, no quedarse parado."""
+        log, budget = ((self._unstick_log, self._cfg.unstick_budget_s) if self._unstick
+                       else (self._back_log, self._cfg.max_back_budget_s))
+        remaining = budget - sum(d for t, d in log if now - t <= self._cfg.stuck_window_s)
+        exhausted = remaining <= SIGN_EPS or self._rebacks >= MAX_REBACKS
+        near = view.distance_cm is not None and view.distance_cm < self._cfg.stop_cm / 2.0
+        return exhausted and view.cliff is None and view.distance_cm is not None and not near  # sin eco no se repta
+
+    def _turn_command(self, view: ObstacleView, now: float) -> ExploreCommand:
+        cfg = self._cfg
         side = "derecha" if self._turn_steer > 0 else "izquierda"
-        speed = self._cfg.turn_speed * (CONFIRM_SPEED_FACTOR * 3 if view.verdict == VERDICT_BLOCKED else 1.0)
+        speed = cfg.turn_speed * (CONFIRM_SPEED_FACTOR * 3 if view.verdict == VERDICT_BLOCKED else 1.0)
+        if self._look and (view.vision is None or view.vision.blocked is None):
+            speed *= cfg.blind_turn_factor  # lado no observado: no avanzar a ciegas a la misma velocidad
         if self._too_close(view):
-            speed = 0.0  # pegado a un obstáculo o con precipicio: nunca hacia delante
-        return ExploreCommand(A_TURN, speed, self._turn_steer, None, S_DODGE,
+            # Pegado a un obstáculo o con precipicio: nunca hacia delante a velocidad normal; sin marcha atrás
+            # disponible solo se repta despacio (el giro parado no mueve el coche y acababa en un atasco).
+            speed = cfg.turn_speed * cfg.creep_turn_factor if self._can_creep(view, now) else 0.0
+        return ExploreCommand(A_TURN, speed, self._turn_steer, self._look_camera(), S_DODGE,
                               f"{KIND_LABEL[self._turn_kind]} hacia la {side}")

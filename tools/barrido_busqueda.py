@@ -23,6 +23,7 @@ sys.path.insert(0, str(RAIZ / "src"))
 
 from robotica.explore import S_INSPECT, S_WAIT  # noqa: E402
 from robotica.search_runner import SearchConfig, search_explore_config  # noqa: E402
+from robotica.search_types import HomingConfig  # noqa: E402
 from robotica.search_sim import SCENARIOS, SearchWorld, SearchWorldConfig, scenario_layout  # noqa: E402
 from robotica.search_sim_ai import build_sim_runner  # noqa: E402
 from robotica.stop_arbiter import StopArbiter  # noqa: E402
@@ -109,7 +110,9 @@ def ejecutar_semilla(semilla: int, *, escenario: str = "defecto", segundos: floa
     layout = replace(base, seed=semilla)
     reloj, voz = _Reloj(), _Voz()
     mundo = SearchWorld(layout, clock=reloj)
-    config = SearchConfig(explore=search_explore_config(cruise=0.5, max_s=segundos))
+    # Sin vuelta a la salida: el barrido mide la búsqueda (parado, roces, cobertura).
+    config = SearchConfig(explore=search_explore_config(cruise=0.5, max_s=segundos),
+                          homing=HomingConfig(enabled=False))
     runner, kit = build_sim_runner(mundo, Path(tempfile.mkdtemp(prefix="barrido-busqueda-")),
                                    zones=load_zones(ZONAS), config=config, voice=voz, arbiter=StopArbiter(),
                                    clock=reloj, wait=reloj.esperar, inline=True, rng=random.Random(semilla))

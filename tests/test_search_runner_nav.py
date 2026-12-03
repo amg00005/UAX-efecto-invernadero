@@ -14,7 +14,7 @@ from robotica.odometry_tracker import OdometryTracker
 from robotica.search_nav import NavSignals
 from robotica.search_runner import SearchConfig, SearchHooks, SearchRunner
 from robotica.search_state import MAP_FILE_NAME, MAP_MAX_BYTES, RobotStateWriter
-from robotica.search_types import NavConfig
+from robotica.search_types import HomingConfig, NavConfig
 from robotica.search_vision import SearchPerception
 from robotica.stop_arbiter import StopArbiter
 from test_search_runner import Clock, Drive, NoInspector, Steering, Voice
@@ -49,7 +49,7 @@ def build(*, nav: NavConfig = NavConfig(), distance=lambda: 200.0, max_s: float 
         odometry=OdometryTracker(monotonic=clock), state_writer=RobotStateWriter(base / "robot_estado.json",
                                                                                   monotonic=clock),
         log=hook_overrides.pop("log", lambda text: None), **hook_overrides)
-    config = SearchConfig(explore=ExploreConfig(cruise=0.5, max_s=max_s), nav=nav)
+    config = SearchConfig(explore=ExploreConfig(cruise=0.5, max_s=max_s), nav=nav, homing=HomingConfig(enabled=False))  # estos tests son de navegación: sin vuelta
     runner = SearchRunner(config, hooks, StopArbiter(), clock=clock, wait=clock.wait, rng=random.Random(3))
     if spy is not None:
         runner._explorer = spy  # noqa: SLF001

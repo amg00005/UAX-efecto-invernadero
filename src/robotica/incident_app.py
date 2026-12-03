@@ -61,7 +61,11 @@ LOGGER = logging.getLogger(__name__)
 TOKEN_HEADER = "X-App-Token"
 DEFAULT_PORT = 8091
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
-MAX_STATE_BYTES = 4096
+MAX_STATE_BYTES = 4096  # el estado ampliado (unos 400 B) cabe de sobra
+MAP_FILENAME = "robot_mapa.json"  # nombre fijo, junto a robot_estado.json
+MAX_MAP_BYTES = 64 * 1024
+MAX_MAP_CELLS = 4000
+MAX_MAP_DIM_CM = 100_000.0
 MAX_ID_CHARS = 80
 DEFAULT_LIMIT = 200  # incidencias que devuelve /api/incidencias por defecto (las más recientes)
 MAX_LIMIT = 1000
@@ -71,7 +75,7 @@ MAX_TRACKED_IPS = 1024
 _PHOTO_SUFFIXES = (".jpg", ".jpeg")
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PHOTO_DIRS = (_REPO_ROOT / "capturas", _REPO_ROOT / "datos")
-_GET_ROUTES = ("/", "/api/yo", "/api/incidencias", "/api/mapa", "/api/foto")
+_GET_ROUTES = ("/", "/api/yo", "/api/incidencias", "/api/mapa", "/api/mapa_busqueda", "/api/foto")
 _POST_ROUTES = ("/api/aviso", "/api/recogida", "/api/descartar")
 _HTTP_BY_CODE = {CODE_OK: 200, CODE_NOT_FOUND: 404, CODE_FORBIDDEN: 403, CODE_STATE: 409,
                  CODE_BAD_NOTE: 400, CODE_BAD_USER: 400, CODE_IO: 500}
@@ -138,15 +142,59 @@ def _finite(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+class _TooBig(Exception):
+    """El fichero supera el límite o no es un fichero regular."""
+
+
+def _read_regular(path: Path, limit: int) -> bytes:
+    """Lee un fichero regular de <= limit bytes con un solo open (sin TOCTOU).
+
+    O_NONBLOCK evita colgarse con un FIFO; O_NOFOLLOW rechaza symlinks; fstat descarta
+    dispositivos y ficheros grandes. Lanza OSError (p. ej. FileNotFoundError) o _TooBig.
+    """
+    flags = (os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_BINARY", 0))
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise _TooBig(path.name)
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise _TooBig(path.name)
+    return data
+
+
+def _count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10**9
+
+
+def _extra_state(data: dict[str, Any]) -> dict[str, Any]:
+    """Campos opcionales del estado ampliado; los inválidos se omiten."""
+    extra: dict[str, Any] = {}
+    for key in ("recuperaciones", "guardian_vetos"):
+        if _count(data.get(key)):
+            extra[key] = data[key]
+    fraction = data.get("explorado")
+    if _finite(fraction) and 0 <= fraction <= 1:
+        extra["explorado"] = float(fraction)
+    if isinstance(data.get("ultrasonido_degradado"), bool):
+        extra["ultrasonido_degradado"] = data["ultrasonido_degradado"]
+    battery = data.get("bateria")
+    if _finite(battery) and 0 <= battery <= 1000:
+        extra["bateria"] = float(battery)
+    if isinstance(data.get("mapa"), str):
+        extra["mapa"] = data["mapa"][:64]
+    return extra
+
+
 def read_robot_state(path: Path | None) -> dict[str, Any] | None:
-    """Estado publicado por la misión ({x_cm, y_cm, rumbo_deg, estado, hora}) o None."""
+    """Estado publicado por la misión ({x_cm, y_cm, rumbo_deg, estado, hora, ...}) o None."""
     if path is None:
         return None
     try:
-        if path.stat().st_size > MAX_STATE_BYTES:
-            return None
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(_read_regular(path, MAX_STATE_BYTES).decode("utf-8"))
+    except (OSError, ValueError, _TooBig):
         return None
     if not isinstance(data, dict) or not all(_finite(data.get(k)) for k in _ROBOT_KEYS):
         return None
@@ -154,7 +202,62 @@ def read_robot_state(path: Path | None) -> dict[str, Any] | None:
     for key in ("estado", "hora"):
         value = data.get(key)
         clean[key] = str(value)[:64] if value is not None else None
+    clean.update(_extra_state(data))
     return clean
+
+
+def _coord(value: object) -> bool:
+    return _finite(value) and abs(value) <= MAX_MAP_DIM_CM  # type: ignore[operator]
+
+
+def _point(value: object) -> bool:
+    return isinstance(value, list) and len(value) == 2 and all(_coord(v) for v in value)
+
+
+def _valid_cells(cells: object) -> list[list[float]] | None:
+    if not isinstance(cells, list) or len(cells) > MAX_MAP_CELLS:
+        return None
+    clean: list[list[float]] = []
+    for cell in cells:
+        if (not isinstance(cell, list) or len(cell) != 3 or not _coord(cell[0]) or not _coord(cell[1])
+                or isinstance(cell[2], bool) or cell[2] not in (1, -1)):
+            return None
+        clean.append([float(cell[0]), float(cell[1]), int(cell[2])])
+    return clean
+
+
+def sanitize_search_map(data: object) -> dict[str, Any] | None:
+    """Valida y normaliza el mapa de búsqueda; None si algo no cumple el formato."""
+    if not isinstance(data, dict):
+        return None
+    dims = [data.get(k) for k in ("width_cm", "height_cm", "cell_cm")]
+    if not all(_finite(v) and 0 < v <= MAX_MAP_DIM_CM for v in dims):
+        return None
+    cells = _valid_cells(data.get("cells"))
+    target = data.get("target")
+    if cells is None or not (target is None or _point(target)) or not _count(data.get("blacklist", 0)):
+        return None
+    return {"width_cm": float(dims[0]), "height_cm": float(dims[1]), "cell_cm": float(dims[2]),
+            "cells": cells, "target": [float(v) for v in target] if target else None,
+            "blacklist": data.get("blacklist", 0)}
+
+
+def read_search_map(path: Path | None) -> tuple[str, dict[str, Any] | None]:
+    """('ok', mapa) | ('ausente', None) | ('invalido', None). Solo lee el fichero fijo dado."""
+    if path is None:
+        return "ausente", None
+    try:
+        raw = _read_regular(path, MAX_MAP_BYTES)
+    except FileNotFoundError:
+        return "ausente", None
+    except (OSError, _TooBig) as error:
+        LOGGER.warning("App incidencias: no se pudo leer %s (%s).", path.name, type(error).__name__)
+        return "invalido", None
+    try:
+        clean = sanitize_search_map(json.loads(raw.decode("utf-8")))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return "invalido", None
+    return ("ok", clean) if clean is not None else ("invalido", None)
 
 
 class IncidentAppServer:
@@ -174,6 +277,8 @@ class IncidentAppServer:
         self.limiter = FailedAttemptLimiter(max_failed_attempts, failed_window_s)
         self._clock = clock
         self._robot_state_path = Path(robot_state_path) if robot_state_path else None
+        self._search_map_path = (self._robot_state_path.parent / MAP_FILENAME
+                                 if self._robot_state_path else None)
         dirs = DEFAULT_PHOTO_DIRS if photo_dirs is None else tuple(Path(d) for d in photo_dirs)
         self._photo_dirs = tuple(d.resolve() for d in dirs)
         self._httpd = _BoundedThreadingServer((host, port), _make_handler(self))
@@ -216,6 +321,9 @@ class IncidentAppServer:
                 "hay_mas": total > len(items), "lectura_truncada": self.store.truncated,
                 "generado": self.now().astimezone().isoformat(),
                 "robot": read_robot_state(self._robot_state_path)}
+
+    def search_map(self) -> tuple[str, dict[str, Any] | None]:
+        return read_search_map(self._search_map_path)
 
     def act(self, action: str, user: str, incident_id: str, note: object) -> tuple[int, dict[str, Any]]:
         """Aplica aviso/recogida/descartar y traduce el AppResult a (HTTP, cuerpo)."""
@@ -372,6 +480,8 @@ def _make_handler(app: IncidentAppServer) -> type[BaseHTTPRequestHandler]:
                 self._json(200, {"usuario": user, "alias": alias, "es_operador": user == OPERATOR})
             elif path == "/api/mapa":
                 self._json(200, app.zones.to_dict())
+            elif path == "/api/mapa_busqueda":
+                self._get_search_map()
             elif path == "/api/incidencias":
                 limit = _parse_limit(query.get("limite"))
                 if limit is None:
@@ -380,6 +490,15 @@ def _make_handler(app: IncidentAppServer) -> type[BaseHTTPRequestHandler]:
                 self._json(200, app.incidents_payload(user, only_mine=query.get("mias") == ["1"], limit=limit))
             else:
                 self._get_photo(query, user)
+
+        def _get_search_map(self) -> None:
+            status, data = app.search_map()
+            if data is not None:
+                self._json(200, data)
+            elif status == "ausente":
+                self._error(404, "MAPA_AUSENTE", "el robot aún no ha publicado un mapa")
+            else:
+                self._error(422, "MAPA_INVALIDO", "el mapa publicado no es válido")
 
         def _get_photo(self, query: dict[str, list[str]], user: str) -> None:
             ids = query.get("id", [])

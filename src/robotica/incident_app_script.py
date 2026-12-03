@@ -11,6 +11,8 @@ SCRIPT_JS = r"""
 'use strict';
 const SVG_NS = 'http' + '://www.w3.org/2000/svg';
 const REFRESH_MS = 2000;
+const MAP_REFRESH_MS = 4000;
+const MAX_DRAW_CELLS = 4000;
 const REQUEST_TIMEOUT_MS = 5000;
 const COLORS = {NUEVA: '#d32f2f', AVISO_RECIBIDO: '#f9a825', RECOGIDA: '#2e7d32', DESCARTADA: '#757575'};
 const STATE_TEXT = {NUEVA: 'Nueva', AVISO_RECIBIDO: 'Aviso recibido', RECOGIDA: 'Recogida', DESCARTADA: 'Descartada'};
@@ -23,7 +25,7 @@ const FINAL = ['RECOGIDA', 'DESCARTADA'];
 const FILTERS = [['mias', 'Mis asignadas'], ['todas', 'Todas'], ['pendientes', 'Pendientes'], ['cerradas', 'Cerradas']];
 
 const S = {token: null, me: null, map: null, items: [], robot: null, filter: 'mias', selected: null,
-  seen: new Set(), controller: null, photos: new Map(), detailSig: '', alerted: false};
+  seen: new Set(), search: null, mapBusy: false, controller: null, photos: new Map(), detailSig: '', alerted: false};
 const $ = (id) => document.getElementById(id);
 
 function el(tag, text, cls) {
@@ -76,6 +78,16 @@ function renderHeader() {
   $('hello').textContent = 'Hola, ' + S.me.alias;
   const pending = S.items.filter((i) => mine(i) && isOpen(i)).length;
   $('count').textContent = pending + (pending === 1 ? ' pendiente asignada' : ' pendientes asignadas');
+  renderStats();
+}
+function renderStats() {
+  const box = $('stats'), rb = S.robot;
+  box.replaceChildren();
+  if (!rb) return;
+  if (typeof rb.explorado === 'number') box.appendChild(el('span', 'Explorado: ' + Math.round(rb.explorado * 100) + ' %'));
+  if (typeof rb.recuperaciones === 'number') box.appendChild(el('span', 'Recuperaciones: ' + rb.recuperaciones));
+  if (typeof rb.bateria === 'number') box.appendChild(el('span', 'Batería: ' + rb.bateria));
+  if (rb.ultrasonido_degradado === true) box.appendChild(el('span', 'Sensor de distancia degradado', 'warn'));
 }
 function renderTabs() {
   const box = $('tabs');
@@ -109,8 +121,10 @@ function mapBounds() {
   const m = S.map.mapa, zs = S.map.zonas;
   const xs = [0, m.ancho_cm], ys = [-m.alto_cm / 2, m.alto_cm / 2];
   for (const z of zs) { xs.push(z.x_cm[0], z.x_cm[1]); ys.push(z.y_cm[0], z.y_cm[1]); }
+  if (S.search) for (const c of S.search.cells) { xs.push(c[0]); ys.push(c[1]); }
   const pad = 20, x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad;
-  return {x0, y0, w: Math.max(...xs) + pad - x0, h: Math.max(...ys) + pad - y0};
+  const b = {x0, y0, w: Math.max(...xs) + pad - x0, h: Math.max(...ys) + pad - y0};
+  return [b.x0, b.y0, b.w, b.h].every(Number.isFinite) && b.w > 0 && b.h > 0 ? b : null;
 }
 function drawZones(root, b) {
   const fs = Math.max(b.w, b.h) / 28;
@@ -127,6 +141,26 @@ function drawZones(root, b) {
   root.appendChild(svg('text', {x: fs / 3, y: -fs / 2, 'font-size': fs * 0.9, fill: '#1565c0'}, 'salida del robot (0,0)'));
   root.appendChild(svg('text', {x: b.w / 6 + fs / 3, y: fs / 3, 'font-size': fs * 0.8, fill: '#1565c0'}, 'x'));
   root.appendChild(svg('text', {x: fs / 3, y: b.h / 6 + fs, 'font-size': fs * 0.8, fill: '#1565c0'}, 'y'));
+}
+function drawSearch(root, b) {
+  const sm = S.search;
+  if (!sm) return;
+  const cs = sm.cell_cm;
+  const free = svg('g', {fill: '#cfd8dc', 'fill-opacity': '0.7'});
+  const busy = svg('g', {fill: '#455a64', 'fill-opacity': '0.85'});
+  sm.cells.slice(0, MAX_DRAW_CELLS).forEach((c) => {
+    (c[2] === 1 ? busy : free).appendChild(svg('rect', {x: c[0] - cs / 2, y: c[1] - cs / 2, width: cs, height: cs}));
+  });
+  root.appendChild(free);
+  root.appendChild(busy);
+  if (sm.target) {
+    const t = sm.target, k = Math.max(cs, Math.max(b.w, b.h) / 60);
+    const cross = svg('g', {stroke: '#7b1fa2', 'stroke-width': k / 3});
+    cross.appendChild(svg('line', {x1: t[0] - k, y1: t[1] - k, x2: t[0] + k, y2: t[1] + k}));
+    cross.appendChild(svg('line', {x1: t[0] - k, y1: t[1] + k, x2: t[0] + k, y2: t[1] - k}));
+    cross.appendChild(svg('title', {}, 'Objetivo de frontera'));
+    root.appendChild(cross);
+  }
 }
 function drawMarker(root, item, r) {
   const loc = item.location;
@@ -158,12 +192,31 @@ function drawRobot(root, r) {
 function renderMap() {
   if (!S.map) return;
   const b = mapBounds(), root = $('map');
-  root.setAttribute('viewBox', [b.x0, b.y0, b.w, b.h].join(' '));
-  root.replaceChildren();
-  drawZones(root, b);
-  const r = Math.max(b.w, b.h) / 55;
-  S.items.forEach((item) => drawMarker(root, item, r));
-  drawRobot(root, r);
+  if (!b) return;
+  try {
+    root.setAttribute('viewBox', [b.x0, b.y0, b.w, b.h].join(' '));
+    root.replaceChildren();
+    drawZones(root, b);
+    drawSearch(root, b);
+    const r = Math.max(b.w, b.h) / 55;
+    S.items.forEach((item) => drawMarker(root, item, r));
+    drawRobot(root, r);
+  } catch (e) { /* un dato raro no debe romper el refresco del resto de la página */ }
+}
+
+async function refreshSearchMap() {
+  // Solo si el estado del robot anuncia un mapa; no bloquea: una petición a la vez y con plazo.
+  if (!S.token || !S.me || S.mapBusy || !S.robot || !S.robot.mapa) { return; }
+  S.mapBusy = true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await api('/api/mapa_busqueda', {signal: controller.signal});
+    S.search = response.ok ? await response.json() : null;
+    renderMap();
+  } catch (e) { /* se conserva el último mapa */ }
+  clearTimeout(timer);
+  S.mapBusy = false;
 }
 
 function select(id) {
@@ -347,6 +400,7 @@ async function start() {
   renderTabs();
   await refresh();
   setInterval(refresh, REFRESH_MS);
+  setInterval(refreshSearchMap, MAP_REFRESH_MS);
 }
 window.addEventListener('pagehide', () => { if (S.controller) S.controller.abort(); });
 start();

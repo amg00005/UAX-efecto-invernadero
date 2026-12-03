@@ -134,6 +134,110 @@ class ListTests(AppTestCase):
         self.assertEqual(self.jcall("GET", "/api/incidencias?mias=1", OPERATOR)[1]["incidencias"], [])
 
 
+class SearchMapTests(AppTestCase):
+    def setUp(self):
+        super().setUp()
+        self.map_path = self.base / "robot_mapa.json"
+
+    def valid_map(self):
+        return {"width_cm": 400, "height_cm": 300, "cell_cm": 10,
+                "cells": [[0, 0, -1], [10, 0, 1], [20, -10, 1]], "target": [30, 5], "blacklist": 2}
+
+    def test_requires_token(self):
+        self.map_path.write_text(json.dumps(self.valid_map()))
+        self.assertEqual(self.call("GET", "/api/mapa_busqueda")[0], 401)
+        self.assertEqual(self.call("GET", "/api/mapa_busqueda", headers={"X-App-Token": "mal"})[0], 401)
+
+    def test_absent_is_404(self):
+        self.assertEqual(self.jcall("GET", "/api/mapa_busqueda", "R1")[0], 404)
+
+    def test_valid_map_is_served(self):
+        self.map_path.write_text(json.dumps(self.valid_map()))
+        status, data = self.jcall("GET", "/api/mapa_busqueda", "R1")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["cells"]), 3)
+        self.assertEqual(data["target"], [30.0, 5.0])
+        self.assertEqual(data["blacklist"], 2)
+        self.assertNotIn("secreto", data)
+
+    def test_null_target_is_valid(self):
+        mapa = self.valid_map()
+        mapa["target"] = None
+        self.map_path.write_text(json.dumps(mapa))
+        self.assertIsNone(self.jcall("GET", "/api/mapa_busqueda", "R1")[1]["target"])
+
+    def test_invalid_json_and_types_are_422(self):
+        bad = [self.valid_map() | {"cells": [[1, 2, 5]]}, self.valid_map() | {"cells": [[1, 2]]},
+               self.valid_map() | {"cell_cm": 0}, self.valid_map() | {"width_cm": "a"},
+               self.valid_map() | {"target": [1]}, self.valid_map() | {"blacklist": -1},
+               self.valid_map() | {"cells": [[1, 2, True]]}, [1, 2]]
+        for content in ["{no json"] + [json.dumps(b) for b in bad]:
+            self.map_path.write_text(content)
+            self.assertEqual(self.jcall("GET", "/api/mapa_busqueda", "R1")[0], 422, content)
+
+    def test_too_many_cells_and_too_big_file_are_422(self):
+        self.map_path.write_text(json.dumps(self.valid_map() | {"cells": [[0, 0, 1]] * 4001}))
+        self.assertEqual(self.jcall("GET", "/api/mapa_busqueda", "R1")[0], 422)
+        self.map_path.write_text(json.dumps(self.valid_map() | {"relleno": "x" * 70000}))
+        self.assertEqual(self.jcall("GET", "/api/mapa_busqueda", "R1")[0], 422)
+
+    def test_typical_large_map_is_served(self):
+        cells = [[x * 10, y * 10, 1 if (x + y) % 3 else -1] for x in range(-30, 30) for y in range(-30, 30)]
+        self.map_path.write_text(json.dumps(self.valid_map() | {"cells": cells}))
+        self.assertEqual(len(self.jcall("GET", "/api/mapa_busqueda", "R1")[1]["cells"]), 3600)
+
+    def test_huge_coordinates_are_422(self):
+        for mapa in (self.valid_map() | {"cells": [[1e308, 0, 1]]}, self.valid_map() | {"target": [0, -1e308]}):
+            self.map_path.write_text(json.dumps(mapa))
+            self.assertEqual(self.jcall("GET", "/api/mapa_busqueda", "R1")[0], 422)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "sin mkfifo (Windows)")
+    def test_fifo_map_and_state_do_not_block(self):
+        os.mkfifo(self.map_path)
+        self.assertEqual(self.jcall("GET", "/api/mapa_busqueda", "R1")[0], 422)
+        self.map_path.unlink()
+        os.mkfifo(self.state_path)
+        self.assertIsNone(self.jcall("GET", "/api/incidencias", "R1")[1]["robot"])
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "sin O_NOFOLLOW (Windows)")
+    def test_symlinked_map_is_rejected(self):
+        real = self.base / "otro.json"
+        real.write_text(json.dumps(self.valid_map()))
+        self.map_path.symlink_to(real)
+        self.assertEqual(self.jcall("GET", "/api/mapa_busqueda", "R1")[0], 422)
+
+    def test_directory_as_map_is_422(self):
+        self.map_path.mkdir()
+        self.assertEqual(self.jcall("GET", "/api/mapa_busqueda", "R1")[0], 422)
+
+    def test_client_cannot_choose_path(self):
+        self.map_path.write_text(json.dumps(self.valid_map()))
+        self.assertEqual(self.call("GET", "/api/mapa_busqueda?ruta=../../etc/passwd", "R1")[0], 200)
+
+    def test_extended_state_is_published_and_fits(self):
+        state = {"x_cm": 10, "y_cm": -5, "rumbo_deg": 90, "estado": "BUSCANDO", "hora": "t",
+                 "recuperaciones": 2, "explorado": 0.42, "ultrasonido_degradado": True,
+                 "guardian_vetos": 3, "mapa": "robot_mapa.json", "bateria": 7.4, "secreto": 1}
+        self.state_path.write_text(json.dumps(state))
+        self.assertLess(self.state_path.stat().st_size, 4096)
+        robot = self.jcall("GET", "/api/incidencias", "R1")[1]["robot"]
+        self.assertEqual(robot["recuperaciones"], 2)
+        self.assertEqual(robot["explorado"], 0.42)
+        self.assertIs(robot["ultrasonido_degradado"], True)
+        self.assertEqual(robot["guardian_vetos"], 3)
+        self.assertEqual(robot["mapa"], "robot_mapa.json")
+        self.assertEqual(robot["bateria"], 7.4)
+        self.assertNotIn("secreto", robot)
+
+    def test_bad_extended_fields_are_dropped(self):
+        state = {"x_cm": 1, "y_cm": 1, "rumbo_deg": 0, "recuperaciones": -1, "explorado": 7,
+                 "ultrasonido_degradado": "si", "bateria": "x"}
+        self.state_path.write_text(json.dumps(state))
+        robot = self.jcall("GET", "/api/incidencias", "R1")[1]["robot"]
+        for key in ("recuperaciones", "explorado", "ultrasonido_degradado", "bateria"):
+            self.assertNotIn(key, robot)
+
+
 class ActionTests(AppTestCase):
     def test_collect_by_unassigned_is_403(self):
         status, data = self.jcall("POST", "/api/recogida", "R2", {"id": self.inc})

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from robotica.incident_log import IncidentLog
 from robotica.search_runner import SearchConfig, search_explore_config
+from robotica.search_types import HomingConfig
 from robotica.search_sim import Rect, SearchWorld, SearchWorldConfig, SimResidue, default_layout, u_corner
 from robotica.search_sim_ai import build_sim_runner
 from robotica.stop_arbiter import StopArbiter, StopSource
@@ -57,7 +58,10 @@ class Sim:
         self.base = Path(tempfile.mkdtemp(prefix="uax-e2e-busqueda-"))
         self.arbiter = StopArbiter()
         self.voice = RecordingVoice(self.clock, lambda: self.world.orders)
-        config = SearchConfig(explore=search_explore_config(cruise=0.5, max_s=max_s))
+        # La vuelta a la salida tiene sus propias pruebas (test_search_runner_home.py);
+        # aquí se mide solo la búsqueda, que termina por tiempo.
+        config = SearchConfig(explore=search_explore_config(cruise=0.5, max_s=max_s),
+                              homing=HomingConfig(enabled=False))
         self.runner, self.kit = build_sim_runner(
             self.world, self.base, zones=load_zones(ZONES), config=config, voice=self.voice, arbiter=self.arbiter,
             clock=self.clock, wait=self.clock.wait, api_mode=api_mode, ack_delay_s=ack_delay_s, inline=True,

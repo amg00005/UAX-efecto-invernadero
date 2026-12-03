@@ -42,6 +42,12 @@ class PageTests(unittest.TestCase):
         for tab in ("Mis asignadas", "Todas", "Pendientes", "Cerradas"):
             self.assertIn(tab, PAGE_HTML)
 
+    def test_search_map_and_header_stats(self):
+        self.assertIn('<svg id="map"', PAGE_HTML)
+        for needle in ("/api/mapa_busqueda", "explorado", "recuperaciones", "ultrasonido_degradado",
+                       "bateria", 'id="stats"', "createElementNS", "target", "AVISO_RECIBIDO"):
+            self.assertIn(needle, PAGE_HTML)
+
     @unittest.skipUnless(shutil.which("node"), "node no está instalado")
     def test_inline_scripts_are_valid_javascript(self):
         scripts = re.findall(r"<script>(.*?)</script>", PAGE_HTML, re.S)

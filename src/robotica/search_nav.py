@@ -54,8 +54,11 @@ class NavAssist:
         self._cfg, self._log, self._perf = cfg, log, perf
         self._map = SearchMap(cfg.map_width_cm, cfg.map_height_cm, cfg.map_cell_cm,
                               progress_timeout_s=cfg.map_progress_timeout_s)
-        self._progress = ProgressMonitor()
-        self._prev_frame: Any = None
+        self._progress = ProgressMonitor(window_s=cfg.progress_window_s)
+        self._prev_frame: Any = None  # fotograma de referencia del voto visual
+        self._prev_at = float("-inf")
+        self._last_seen_frame: Any = None  # último fotograma recibido (la percepción repite el mismo objeto entre capturas)
+        self._stuck_since: float | None = None  # desde cuándo «no avanza» con ultrasonido degradado
         self._stuck: bool | None = None
         self._vote = _Throttle(0.0)
         self._map_gate, self._side_gate = _Throttle(cfg.map_update_s), _Throttle(cfg.free_side_refresh_s)
@@ -79,7 +82,7 @@ class NavAssist:
     # ---- API del runner ----
     def reset_progress(self) -> None:
         """Al cambiar de maniobra: el monitor y el fotograma de referencia empiezan de nuevo."""
-        self._prev_frame, self._stuck = None, None
+        self._prev_frame, self._last_seen_frame, self._stuck, self._stuck_since = None, None, None, None
         self._guarded("reset", self._progress.reset, None)
 
     def observe(self, now: float, pose: Pose, *, distance_cm: float | None, quality: str, invalid_streak: int,
@@ -88,14 +91,29 @@ class NavAssist:
         began = self._perf()
         degraded = self._update_degraded(quality, invalid_streak)
         self._guarded("mapa", lambda: self._feed_map(now, pose, distance_cm, quality, vision), None)
-        stuck = self._guarded("progreso", lambda: self._progress_step(now, distance_cm, frame, applied_speed_pct), None)
-        if degraded:
-            stuck = None  # sin ultrasonido fiable el «no avanza» descansaría solo en la visión: sin información
+        stuck = self._guarded("progreso", lambda: self._progress_step(now, distance_cm, frame, applied_speed_pct, degraded), None)
+        stuck = self._degraded_stuck(now, stuck) if degraded else stuck
         side = self._guarded("lado libre", lambda: self._free_side(now, pose, memory_points), None)
         heading = self._guarded("frontera", lambda: self._heading(now, pose), None)
         cost = self._perf() - began
         self.last_cost_s, self.max_cost_s = cost, max(self.max_cost_s, cost)
         return NavSignals(stuck, side, heading, degraded)
+
+    # ---- acceso de solo lectura al mapa (vuelta a la salida) ----
+    @property
+    def map_extent_cm(self) -> tuple[float, float]:
+        return self._map.width_cm, self._map.height_cm
+
+    @property
+    def cell_cm(self) -> int:
+        return self._map.cell_cm
+
+    def occupied_points(self) -> list[tuple[float, float]] | None:
+        """Centros (x, y en cm, convención del runner: la salida es (0, 0)) de las celdas ocupadas; None si falla."""
+        data = self._guarded("mapa ocupado", lambda: self._map.to_json(10 ** 9), None)
+        if not isinstance(data, dict):
+            return None
+        return [(float(x), float(y)) for x, y, state in data["cells"] if state == 1]
 
     def map_snapshot(self, now: float) -> dict[str, Any] | None:
         """El mapa acotado para publicar, como mucho a ``map_publish_s``; None si no toca o falla."""
@@ -133,13 +151,25 @@ class NavAssist:
         finally:  # aunque falle, no se reintenta en el siguiente ciclo
             self._map_gate.done(now, self._perf() - began)
 
-    def _progress_step(self, now: float, distance_cm: float | None, frame: Any, speed_pct: float) -> bool | None:
+    def _degraded_stuck(self, now: float, stuck: bool | None) -> bool | None:
+        """Con el ultrasonido degradado el «no avanza» es solo visual: se exige que se mantenga ``degraded_stuck_confirm_s``.
+        (Anularlo del todo dejaba sin detección el caso rueda bloqueada + ultrasonido muerto.)"""
+        if stuck is not True:
+            self._stuck_since = None
+            return None if stuck is None else stuck
+        if self._stuck_since is None:
+            self._stuck_since = now
+        return True if now - self._stuck_since >= self._cfg.degraded_stuck_confirm_s else None
+
+    def _progress_step(self, now: float, distance_cm: float | None, frame: Any, speed_pct: float,
+                       degraded: bool = False) -> bool | None:
         moving = None
-        if speed_pct < self._cfg.stuck_min_speed_pct:
+        if speed_pct < (self._cfg.degraded_min_speed_pct if degraded else self._cfg.stuck_min_speed_pct):
             speed_pct = 0.0  # arrastrándose: casi no hay cambio visual, un «no avanza» sería un falso positivo
         if speed_pct <= 0.0:
-            self._prev_frame = None
-        elif frame is not None and frame is not self._prev_frame:
+            self._prev_frame = self._last_seen_frame = None
+        elif frame is not None and frame is not self._last_seen_frame:
+            self._last_seen_frame = frame
             moving = self._vote_from(now, frame)
         status = self._progress.update(now, speed_pct, moving, distance_cm)
         self._stuck = status.stuck
@@ -148,13 +178,13 @@ class NavAssist:
     def _vote_from(self, now: float, frame: Any) -> bool | None:
         previous = self._prev_frame
         if previous is None:
-            self._prev_frame = frame  # primer fotograma de la maniobra: solo referencia
+            self._prev_frame, self._prev_at = frame, now  # primer fotograma de la maniobra: solo referencia
             return None
-        if not self._vote.ready(now):
-            return None  # el cálculo anterior fue lento: no se consume el fotograma, se compara más tarde
+        if now - self._prev_at < self._cfg.stuck_vote_gap_s or not self._vote.ready(now):
+            return None  # demasiado reciente (a poca velocidad no se nota) o el cálculo anterior fue lento: se compara más tarde
         began = self._perf()
         moving = moving_from_frames(previous, frame)  # no lanza: devuelve None si el fotograma no sirve
-        self._prev_frame = frame
+        self._prev_frame, self._prev_at = frame, now
         self._vote.done(now, self._perf() - began)
         return moving
 

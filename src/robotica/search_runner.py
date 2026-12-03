@@ -7,6 +7,10 @@ máximo) y sigue. Todo movimiento pasa por el StopArbiter y el supervisor, que s
 principio del ciclo y justo antes de mover. REGLA DE SEGURIDAD: ni la API ni el veredicto
 ``keep_moving`` pueden desbloquear nada; solo pueden AÑADIR una esquiva. El camino de parada
 (árbitro, supervisor, precipicio, BLOQUEADO) nunca los consulta.
+
+Fin de la búsqueda: al agotarse el tiempo, con la batería BAJA o por petición externa el robot VUELVE A LA SALIDA
+(``search_homing``) sin inspeccionar más basura; con la batería CRÍTICA se para en el acto. La posición de la salida
+es ESTIMADA por odometría (sin encoders, deriva no acotada): ``DONE:EN_SALIDA`` significa «estimo estar a menos de X cm».
 """
 
 from __future__ import annotations
@@ -18,10 +22,13 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-from robotica.explore import (A_ADVANCE, A_BACK, A_TURN, RESIDUE_CANDIDATE, S_DODGE, S_END, ExploreCommand, ExploreInputs,
+from robotica.explore import (A_ADVANCE, A_BACK, A_STOP, A_TURN, RESIDUE_CANDIDATE, S_DODGE, S_END, ExploreCommand, ExploreInputs,
                               Explorer)
+from robotica.battery_watch import BatteryLevel
 from robotica.floor_hazard import HazardLevel
 from robotica.obstacle_fusion import ObstacleView, RangeFilter, fuse
+from robotica.search_homing import (DONE_ARRIVED, FAIL_TIMEOUT, REASON_BATTERY, REASON_EXTERNAL,
+                                    REASON_TIME, HomeNavigator, HomeSignals)
 from robotica.search_inspect import InspectOutcome
 from robotica.search_memory import MotionGuard, ObstacleMemory
 from robotica.search_nav import NavAssist, NavSignals
@@ -34,6 +41,8 @@ __all__ = ["MAX_BACK_SPEED", "MAX_FORWARD_SPEED", "SearchConfig", "SearchHooks",
            "search_explore_config"]
 STOP_ATTEMPTS = 3  # como la misión: el primer intento puede fallar por un bus ocupado
 STOP_RETRY_PAUSE_S = 0.02
+HOME_INSPECT_WAIT_S = 30.0  # al empezar la vuelta, como mucho esto esperando a que acabe una inspección en curso
+BATTERY_LOG_EVERY = 30  # «sin dato de batería» se registra 1 de cada tantas lecturas
 
 
 class SearchRunner:
@@ -41,6 +50,7 @@ class SearchRunner:
                  clock: Callable[[], float] = time.monotonic, wait: Callable[[float], None] = time.sleep,
                  rng: Any = None) -> None:
         self._cfg, self._h, self._arbiter, self._clock, self._wait = config, hooks, arbiter, clock, wait
+        self._rng = rng
         explore = replace(config.explore, inspect_max_s=max(config.explore.inspect_max_s, 20.0))
         self._explorer = Explorer(explore, rng=rng)
         self._range = RangeFilter(monotonic=clock)
@@ -60,6 +70,18 @@ class SearchRunner:
         self._applied_pct = 0.0  # velocidad aplicada en el ciclo anterior (%), para el monitor de progreso
         self._nav_extra: dict[str, Any] = {}
         self._degraded_logged = False
+        self._last_battery_poll = float("-inf")
+        self._battery_level: str | None = None
+        self._battery_volts: float | None = None
+        self._battery_critical = False
+        self._battery_low_said = False
+        self._battery_nodata = 0
+        self._battery_errors = 0
+        self._home: HomeNavigator | None = None
+        self._home_request: str | None = None
+        self._last_home_poll = float("-inf")
+        self._home_started_at = 0.0
+        self._home_candidate_seen = False
         self.stop_confirmed = True
         self._cliff_failures = 0
         self._halted = False
@@ -124,10 +146,16 @@ class SearchRunner:
             self._watchdog.touch()
             if self._stop_requested(began):
                 return self._halt()
+            if self._battery_tick(began):
+                return self._battery_halt()
             if self._h.on_cycle:
                 self._h.on_cycle()
             cmd = self._cycle(began, n)
-            if cmd.action == S_END:
+            if self._home is not None and self._home.finished:
+                return self._finish_home(self._home.finished)
+            if cmd.action == S_END and self._begin_home(began, REASON_TIME, cmd.reason):
+                cmd = replace(cmd, speech=None)  # sigue la vuelta: el FIN de voz no se dice
+            elif cmd.action == S_END:
                 return self._finish(cmd)
             self._apply(cmd)
             n += 1
@@ -203,13 +231,138 @@ class SearchRunner:
             self._handle_outcome(outcome, pose)
         self._guard.memory.observe(now, pose, view.distance_cm, seen.vision, self._pan())
         signals = self._nav_signals(now, pose, est, seen, view)
-        cmd = self._explorer_step(now, view, seen.candidate, pose, signals)
+        self._poll_home_request(now)
+        if self._home is not None:
+            cmd = self._home_command(now, pose, view, seen, signals)
+        else:
+            cmd = self._explorer_step(now, view, seen.candidate, pose, signals)
         self._after_command(cmd, view, pose)
         self._track_maneuver(cmd)
         cmd = self._guard.review(now, pose, cmd)
         self._applied_pct = self._applied_percent(cmd)
         self._publish(cmd, view, seen.vision, pose, now)
         return cmd
+
+    # ---- batería ----
+    def _battery_tick(self, now: float) -> bool:
+        """Consulta la batería cada ``battery_poll_s``. True si es CRÍTICA (hay que parar). Nunca lanza."""
+        if self._h.battery_state is None or now - self._last_battery_poll < self._cfg.battery_poll_s:
+            return self._battery_critical
+        self._last_battery_poll = now
+        try:
+            state = self._h.battery_state()
+        except Exception as error:  # noqa: BLE001 - sin lectura = sin dato, el control sigue
+            self._battery_errors += 1
+            if self._battery_errors % BATTERY_LOG_EVERY == 1:  # sin inundar el log
+                self._h.log(f"aviso: fallo leyendo la batería ({type(error).__name__}), {self._battery_errors} veces")
+            state = None
+        level = self._level_of(state)
+        volts = getattr(state, "voltage_v", None)
+        volts = getattr(state, "average_v", None) if volts is None else volts
+        self._battery_volts = float(volts) if isinstance(volts, (int, float)) and math.isfinite(volts) else None
+        self._battery_level = level
+        if level == BatteryLevel.CRITICA:
+            self._battery_critical = True
+        elif level == BatteryLevel.BAJA:
+            self._on_battery_low()
+        elif level == BatteryLevel.SIN_DATO:
+            self._battery_nodata += 1
+            if self._battery_nodata % BATTERY_LOG_EVERY == 1:
+                self._h.log(f"aviso: sin dato de batería ({self._battery_nodata} lecturas): sigo")
+        return self._battery_critical
+
+    @staticmethod
+    def _level_of(state: Any) -> str:
+        raw = getattr(getattr(state, "level", None), "value", getattr(state, "level", None))
+        text = str(raw).upper() if raw is not None else BatteryLevel.SIN_DATO.value
+        return text if text in {item.value for item in BatteryLevel} else BatteryLevel.SIN_DATO.value
+
+    def _on_battery_low(self) -> None:
+        if not self._battery_low_said:
+            self._battery_low_said = True
+            self._say("BATERIA_BAJA")
+            self._h.log("batería baja: vuelvo a la salida")
+        if self._home is None and self._home_request is None:
+            self._home_request = REASON_BATTERY
+
+    def _battery_halt(self) -> str:
+        """Batería crítica: parada inmediata y enclavada (por el árbitro, como cualquier otra parada)."""
+        self.emergency_stop()
+        self._arbiter.request(StopSource.MISSION, "BATERIA_CRITICA")
+        if not self._halted:
+            self._halted = True
+            self._say("BATERIA_CRITICA")
+        return "STOPPED:BATERIA_CRITICA"
+
+    # ---- vuelta a la salida ----
+    def _poll_home_request(self, now: float) -> None:
+        """Petición externa (hook) y arranque de la vuelta pedida por batería baja. Nunca lanza."""
+        if self._home is not None:
+            return
+        if (self._home_request is None and self._h.home_requested is not None
+                and now - self._last_home_poll >= self._cfg.battery_poll_s):
+            self._last_home_poll = now
+            try:
+                if self._h.home_requested():
+                    self._home_request = REASON_EXTERNAL
+            except Exception as error:  # noqa: BLE001
+                self._h.log(f"aviso: fallo leyendo la petición de vuelta ({type(error).__name__})")
+        if self._home_request is not None:
+            self._begin_home(now, self._home_request, "")
+
+    def _begin_home(self, now: float, reason: str, detail: str) -> bool:
+        """Empieza la vuelta (una sola vez). False si no se puede (desactivada o sin mapa): se sigue como antes."""
+        cfg = self._cfg.homing
+        if self._home is not None:
+            return True
+        if not cfg.enabled or self._nav is None:
+            self._home_request = None
+            return False
+        try:
+            self.emergency_stop()
+            explore = replace(self._cfg.explore, max_s=10.0 ** 9, inspect_max_s=1.0)
+            width, height = self._nav.map_extent_cm
+            self._home = HomeNavigator(
+                cfg, now=now, reason=reason, cruise=self._cfg.explore.cruise, occupied=self._nav.occupied_points,
+                extent_cm=(width, height), cell_cm=self._nav.cell_cm, explorer=Explorer(explore, rng=self._rng),
+                floor_tilt_deg=self._cfg.explore.floor_tilt_deg, avoid_steer_deg=self._cfg.explore.curve_steer_deg,
+                log=self._h.log)
+        except Exception as error:  # noqa: BLE001 - un fallo montando la vuelta no rompe el ciclo
+            self._h.log(f"aviso: no se pudo iniciar la vuelta ({type(error).__name__}): sigo como antes")
+            self._home, self._home_request = None, None
+            return False
+        self._home_started_at = now
+        self._pending = None  # en la vuelta no se espera ningún «aviso recibido»
+        self.stats.home_reason = reason
+        self._h.log(f"vuelta a la salida por {reason}{': ' + detail if detail else ''} (posición estimada)")
+        self._say("VUELTA_SALIDA")
+        return True
+
+    def _home_command(self, now: float, pose: tuple[float, float, float], view: ObstacleView, seen: Any,
+                      signals: NavSignals) -> ExploreCommand:
+        """Orden de la vuelta. Sin inspecciones nuevas: la basura que se ve solo se cuenta (no se para a fotografiarla)."""
+        home = self._home
+        assert home is not None
+        self.stats.home_cycles += 1
+        if seen.candidate and not self._home_candidate_seen:
+            self.stats.home_skipped_candidates += 1
+        self._home_candidate_seen = bool(seen.candidate)
+        if self._h.inspector.busy and now - self._home_started_at < HOME_INSPECT_WAIT_S:
+            return ExploreCommand(A_STOP, 0.0, 0.0, None, "VOLVER_SALIDA", "esperando a que acabe la inspección en curso")
+        return home.step(now, pose, view, HomeSignals(
+            guard_blocked=self._guard_blocked, stuck_hint=signals.stuck_hint, free_side=signals.free_side,
+            range_degraded=signals.range_degraded))
+
+    def _finish_home(self, result: str) -> str:
+        self.emergency_stop()
+        if result == DONE_ARRIVED:
+            self._say("EN_SALIDA")
+            self._h.log("en la salida (posición ESTIMADA por odometría, sin encoders)")
+            return "DONE:EN_SALIDA"
+        self._say("SALIDA_NO_ENCONTRADA")
+        reason = "TIEMPO_DE_VUELTA" if result == FAIL_TIMEOUT else "SIN_RUTA"
+        self._h.log(f"no encuentro la salida ({reason}); sin encoders la deriva no está acotada")
+        return f"FIN:SALIDA_NO_ENCONTRADA ({reason})"
 
     # ---- navegación (mapa, progreso, lado libre, frontera, ultrasonido degradado) ----
     def _nav_signals(self, now: float, pose: tuple[float, float, float], est: Any, seen: Any, view: ObstacleView
@@ -234,10 +387,12 @@ class SearchRunner:
         return signals
 
     def _note_degraded(self, degraded: bool) -> None:
-        if degraded != self._degraded_logged:  # sin evento de voz adecuado en voice.py: solo registro
+        if degraded != self._degraded_logged:
             self._degraded_logged = degraded
             self._h.log("ultrasonido poco fiable: la visión manda, más lento" if degraded
                         else "ultrasonido recuperado")
+            if degraded:
+                self._say("SENSOR_DEGRADADO")  # una vez por activación
 
     def _track_maneuver(self, cmd: ExploreCommand) -> None:
         key = (cmd.state, cmd.action)
@@ -459,6 +614,12 @@ class SearchRunner:
         stats = self.stats
         extra = {"recuperaciones": stats.recoveries, "ultrasonido_degradado": self._degraded_logged,
                  "guardian_vetos": self._guard.vetoes}
+        if self._h.battery_state is not None:  # contrato de la app: ``bateria`` es un número (V); el nivel va aparte
+            extra["bateria"] = self._battery_volts
+            extra["bateria_nivel"] = self._battery_level
+        if self._home is not None:
+            extra["vuelta_salida"] = self._home.reason
+            extra["puntos_restantes"] = self._home.waypoints_left
         if self._nav is not None:
             snapshot = self._nav.map_snapshot(now)
             if snapshot is not None:

@@ -22,6 +22,7 @@ BODY_REAR_CM, BODY_FRONT_CM, BODY_HALF_W_CM = -10.0, 15.0, 8.5  # chasis ~25 x 1
 SIDE_COLUMN_DEG = 30.0  # rumbo de las columnas laterales de la cámara respecto a su eje
 MIN_SIDE_FRACTION = 0.05
 MAX_STEER_DEG = 25.0
+UNOBSERVED_STEER_DELTA_DEG = 5.0  # cambio de dirección a partir del cual el avance se considera «nuevo»
 WING_CM = 4.0  # un eco es un punto: se supone el obstáculo al menos así de ancho a cada lado
 
 Pose = tuple[float, float, float]
@@ -41,6 +42,11 @@ class MemoryConfig:
     back_speed: float = 0.3
     min_speed: float = 0.2
     hard_margin_cm: float = 3.5  # si ninguna opción llega al margen, la mejor que supere esto (despacio)
+    ttl_side_s: float = 8.0  # lo que la cámara ve a los lados persiste algo más (6 s). Con 14 s saturaba la memoria y daba roces
+    ray_ttl_s: float = 5.0  # cuánto cuenta un «ya miré hacia ahí»
+    ray_half_fov_deg: float = 28.0  # semiapertura de lo observado por cámara o ultrasonido
+    ray_origin_cm: float = 25.0  # el sitio desde el que se miró no puede estar más lejos que esto
+    ray_depth_cm: float = 14.0  # alcance mínimo observado para dar por vista la zona a la que se avanzaría
 
 
 def _rect_distance(px: float, py: float) -> float:
@@ -61,6 +67,7 @@ class ObstacleMemory:
     def __init__(self, config: MemoryConfig = MemoryConfig()) -> None:
         self._cfg = config
         self._points: list[tuple[float, float, float]] = []  # x, y, caducidad
+        self._rays: list[tuple[float, float, float, float, float]] = []  # (caducidad, x, y, rumbo, alcance)
 
     def __len__(self) -> int:
         return len(self._points)
@@ -90,6 +97,12 @@ class ObstacleMemory:
         """Guarda lo que ven el ultrasonido (delante) y la cámara (centro y laterales, con su orientación)."""
         x, y, heading = pose
         sx, sy = _advance(pose, 0.0, SENSOR_AHEAD_CM)[:2]
+        if distance_cm is not None and distance_cm >= 0.0:
+            self._add_ray(now, sx, sy, heading, distance_cm)
+        if vision is not None and getattr(vision, "blocked", None) is not None:
+            near = distance_cm if distance_cm is not None else blocked_default_cm
+            seen = near if getattr(vision, "blocked", None) is True else self._cfg.ray_depth_cm * 2.0
+            self._add_ray(now, sx, sy, heading + pan_deg, seen)
         if distance_cm is not None and 0.0 < distance_cm < self._cfg.max_range_cm:
             self._add_wide(now, sx, sy, heading, distance_cm)
         if vision is None:
@@ -100,7 +113,25 @@ class ObstacleMemory:
             self._add_polar(now, sx, sy, facing, min(near, blocked_default_cm * 1.5))
         for fraction, sign in ((getattr(vision, "left", 0.0), -1.0), (getattr(vision, "right", 0.0), 1.0)):
             if fraction >= MIN_SIDE_FRACTION:
-                self._add_polar(now, sx, sy, facing + sign * SIDE_COLUMN_DEG, max(25.0, 70.0 - 120.0 * fraction))
+                self._add_polar(now, sx, sy, facing + sign * SIDE_COLUMN_DEG, max(25.0, 70.0 - 120.0 * fraction),
+                                ttl_s=self._cfg.ttl_side_s)
+
+    def _add_ray(self, now: float, sx: float, sy: float, bearing_deg: float, reach_cm: float) -> None:
+        if not all(math.isfinite(v) for v in (sx, sy, bearing_deg, reach_cm)):
+            return
+        self._rays = [r for r in self._rays if r[0] >= now][-23:] + [(now + self._cfg.ray_ttl_s, sx, sy,
+                                                                      bearing_deg, reach_cm)]
+
+    def observed(self, now: float, pose: Pose, steer_deg: float) -> bool:
+        """¿Se ha mirado hace poco hacia donde llevaría avanzar con esta dirección (cámara o ultrasonido)?"""
+        cfg = self._cfg
+        ex, ey, eh = _advance(pose, steer_deg, cfg.look_ahead_cm + 2.0)
+        for expiry, rx, ry, bearing, reach in self._rays:
+            diff = abs((eh - bearing + 180.0) % 360.0 - 180.0)
+            if (expiry >= now and diff <= cfg.ray_half_fov_deg and reach >= cfg.ray_depth_cm
+                    and math.hypot(rx - ex, ry - ey) <= cfg.ray_origin_cm + reach):
+                return True
+        return False
 
     def _add_wide(self, now: float, sx: float, sy: float, bearing_deg: float, dist: float) -> None:
         rad = math.radians(bearing_deg)
@@ -166,6 +197,10 @@ class MotionGuard:
                            reason="memoria: la huella rozaría un obstáculo recordado; parado")
         self.consecutive_stops = 0  # hay alternativa: se mueve, aunque sea esquivando
         new_steer, new_reverse, clearance = choice
+        if not new_reverse and abs(new_steer - steer) > UNOBSERVED_STEER_DELTA_DEG                 and not self.memory.observed(now, pose, new_steer):
+            # Avance nuevo hacia un sitio que nadie ha mirado: solo despacio (descartarlo del todo obligaba a
+            # alternativas hacia atrás a ciegas y daba más roces en la simulación).
+            clearance = min(clearance, self._cfg.hard_margin_cm)
         speed = self._cfg.back_speed if new_reverse else max(self._cfg.min_speed, cmd.speed)
         action = A_BACK if new_reverse else (A_ADVANCE if cmd.action == A_ADVANCE else A_TURN)
         return self._slowed(replace(cmd, action=action, speed=speed, steer_deg=new_steer,

@@ -46,9 +46,16 @@ PHRASES: dict[str, str] = {
     "PARADA": "Parada",
     "INFORME_ENVIADO": "Informe enviado a la app",
     "API_FALLO": "Sin respuesta de la API. Decido con el modelo local",
+    "SENSOR_DEGRADADO": "El sensor de distancia falla. Sigo con la cámara, más despacio",
+    "BATERIA_BAJA": "Batería baja. Vuelvo a la salida",
+    "BATERIA_CRITICA": "Batería crítica. Me detengo",
+    "VUELTA_SALIDA": "Vuelvo a la salida",
+    "EN_SALIDA": "He llegado a la salida",
+    "SALIDA_NO_ENCONTRADA": "No encuentro la salida. Me detengo, venid a por mí",
 }
 EVENTS = tuple(PHRASES)
-HIGH_PRIORITY = frozenset({"PARADA", "PRECIPICIO", "OBSTACULO"})
+HIGH_PRIORITY = frozenset({"PARADA", "PRECIPICIO", "OBSTACULO", "BATERIA_CRITICA",
+                           "SALIDA_NO_ENCONTRADA"})
 
 CATEGORY_LABELS: dict[str, str] = {
     "sin_residuo": "sin residuo",

@@ -59,6 +59,31 @@ def make(backend: FakeBackend, clock: Clock | None = None, **kw: object) -> Voic
 
 
 class PhraseTests(unittest.TestCase):
+    def test_return_to_exit_events_present(self) -> None:
+        expected = {
+            "SENSOR_DEGRADADO": "El sensor de distancia falla. Sigo con la cámara, más despacio",
+            "BATERIA_BAJA": "Batería baja. Vuelvo a la salida",
+            "BATERIA_CRITICA": "Batería crítica. Me detengo",
+            "VUELTA_SALIDA": "Vuelvo a la salida",
+            "EN_SALIDA": "He llegado a la salida",
+            "SALIDA_NO_ENCONTRADA": "No encuentro la salida. Me detengo, venid a por mí",
+        }
+        for event, text in expected.items():
+            self.assertIn(event, EVENTS)
+            self.assertEqual(render_phrase(event, {}), text)
+
+    def test_no_phrase_starts_with_dash_or_is_empty(self) -> None:
+        for event in EVENTS:
+            text = render_phrase(event, {"categoria": "metal"})
+            self.assertTrue(text and not text.lstrip().startswith("-"), event)
+
+    def test_unknown_event_does_not_raise(self) -> None:
+        voice = make(FakeBackend())
+        with self.assertLogs("robotica.voice", level="WARNING"):
+            self.assertFalse(voice.say("NO_EXISTE"))
+        self.assertFalse(voice.say(None))  # type: ignore[arg-type]
+        voice.close()
+
     def test_every_event_has_text(self) -> None:
         for event in EVENTS:
             self.assertTrue(render_phrase(event, {}))

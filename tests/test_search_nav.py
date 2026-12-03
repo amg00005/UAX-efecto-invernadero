@@ -59,6 +59,69 @@ class DegradedTests(unittest.TestCase):
         self.assertIsNone(out.stuck_hint)
 
 
+class DegradedStuckTests(unittest.TestCase):
+    """Rueda bloqueada con el ultrasonido muerto: la única evidencia es visual y debe poder detectarse."""
+
+    def run_blind(self, *, speed: float, seconds: float = 8.0, confirm: float = 1.0) -> list:
+        nav = NavAssist(NavConfig(degraded_on_cycles=1, degraded_stuck_confirm_s=confirm))
+        out = []
+        for i in range(int(seconds / 0.1)):
+            out.append(observe(nav, i * 0.1, distance=None, quality="SIN_DATO", streak=i + 1,
+                               frame=frame(100), speed=speed))
+        return out
+
+    def test_degradado_con_fotogramas_inmoviles_acaba_dando_stuck_hint(self) -> None:
+        signals = self.run_blind(speed=20.0)  # el avance con ultrasonido degradado es lento (min_drive = 20 %)
+        self.assertTrue(all(s.range_degraded for s in signals))
+        first = next(i for i, s in enumerate(signals) if s.stuck_hint is True)
+        self.assertGreaterEqual(first * 0.1, 2.0)  # ventana de 2,5 s + confirmación: no es instantáneo
+
+    def test_la_confirmacion_extra_retrasa_la_senal(self) -> None:
+        fast = next(i for i, s in enumerate(self.run_blind(speed=20.0, confirm=0.0)) if s.stuck_hint is True)
+        slow = next(i for i, s in enumerate(self.run_blind(speed=20.0, confirm=2.0)) if s.stuck_hint is True)
+        self.assertGreater(slow, fast)
+
+    def test_sin_degradar_a_esa_velocidad_el_monitor_sigue_sin_decidir(self) -> None:
+        nav = NavAssist(NavConfig())
+        hints = [observe(nav, i * 0.1, frame=frame(100), speed=20.0).stuck_hint for i in range(80)]
+        self.assertNotIn(True, hints)  # la puerta de 25 % protege el avance lento cerca de obstáculos
+
+    def test_con_movimiento_visual_no_hay_falso_atasco_degradado(self) -> None:
+        nav = NavAssist(NavConfig(degraded_on_cycles=1))
+        hints = [observe(nav, i * 0.1, distance=None, quality="SIN_DATO", streak=i + 1, speed=20.0,
+                         frame=frame(40 if i % 2 else 200)).stuck_hint for i in range(80)]
+        self.assertNotIn(True, hints)
+
+    def test_el_voto_compara_con_un_fotograma_de_hace_stuck_vote_gap_s(self) -> None:
+        nav = NavAssist(NavConfig(stuck_vote_gap_s=0.5))
+        with mock.patch("robotica.search_nav.moving_from_frames", return_value=False) as votes:
+            for i in range(11):
+                observe(nav, i * 0.1, frame=frame(i), speed=50.0)
+        self.assertLessEqual(votes.call_count, 2)  # ~1 s / 0,5 s
+
+
+class OccupiedPointsTests(unittest.TestCase):
+    def test_sin_obstaculos_no_hay_puntos_y_expone_la_geometria(self) -> None:
+        nav = NavAssist(NavConfig(map_width_cm=400.0, map_height_cm=300.0, map_cell_cm=10))
+        self.assertEqual(nav.occupied_points(), [])
+        self.assertEqual(nav.map_extent_cm, (400.0, 300.0))
+        self.assertEqual(nav.cell_cm, 10)
+
+    def test_un_obstaculo_visto_aparece_en_coordenadas_del_runner(self) -> None:
+        nav = NavAssist(NavConfig())
+        for i in range(3):
+            observe(nav, i * 0.2, distance=60.0)  # pared 60 cm delante de la salida (x = 60, y = 0)
+        points = nav.occupied_points()
+        self.assertTrue(points)
+        self.assertTrue(any(abs(x - 60.0) <= 10.0 and abs(y) <= 10.0 for x, y in points), points)
+
+    def test_si_el_mapa_falla_devuelve_none_sin_lanzar(self) -> None:
+        nav = NavAssist(NavConfig())
+        with mock.patch.object(nav._map, "to_json", side_effect=RuntimeError("x")):  # noqa: SLF001
+            self.assertIsNone(nav.occupied_points())
+        self.assertEqual(nav.errors, 1)
+
+
 class ProgressTests(unittest.TestCase):
     def run_progress(self, frames, *, speed=50.0, distance=lambda i: 100.0, seconds=4.0) -> list:  # noqa: ANN001
         nav = NavAssist(NavConfig())
@@ -194,6 +257,9 @@ class MapSnapshotTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_cost_budget_s_ya_no_existe(self) -> None:
+        self.assertFalse(hasattr(NavConfig(), "cost_budget_s"))  # estaba sin efecto: se eliminó en lugar de fingir control
+
     def test_umbrales_invalidos_se_rechazan(self) -> None:
         for bad in ({"guard_block_cycles": 0}, {"degraded_on_cycles": 0}, {"map_max_cells": -1}, {"log_every": 0}):
             with self.assertRaises(ValueError):
