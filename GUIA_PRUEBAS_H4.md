@@ -1,10 +1,15 @@
 # Guía de pruebas H4: todo lo nuevo, en el robot y en el PC
 
 **Para:** estudiantes que van a trabajar con el robot PiCar-X, el portátil y los móviles.
-**Base:** código del repo en `d0ec6d3` (origin/main). Cada comando, flag, puerto y valor por defecto se ha sacado del código o se ha comprobado con `--help` en el PC.
+**Base:** código del repo en `65c5b6c` o posterior (incluye `d121893`: búsqueda con mapa, preflight, batería y vuelta a la salida). Cada comando, flag, puerto y valor por defecto se ha sacado del código o se ha comprobado con `--help` en el PC. Lo que aún no está comprobado en el robot se marca **POR VERIFICAR**.
 **Antes de empezar:** leed [SESION_ROBOT_H4.md](SESION_ROBOT_H4.md). Esa guía cubre la patrulla, la cámara, la odometría y la búsqueda básica (pasos 0 a 7). **Esta guía no repite esos pasos**: los enlaza. Aquí están las pruebas nuevas (mando, app de incidencias, voz, calibraciones nuevas, simuladores y las fases a-l de la búsqueda).
 
 **Cómo usarla:** `- [ ]` marcad lo hecho. `____` y las tablas vacías se rellenan con lo medido, nunca con ejemplos. `AAAA-MM-DD` es la fecha de la sesión, `NOMBRE` es quien supervisa, `PX`/`PY` son los canales de cámara medidos (P0 o P2, según la calibración 1.5 de SESION). `<TOKEN>` y `<CLAVE>` son secretos: no se escriben en ningún fichero del repo, ni en capturas, ni en el grupo.
+
+> **AVISO DE SEGURIDAD: el modo búsqueda en SUELO está BLOQUEADO.**
+> - No se mueve el robot en suelo en modo autónomo hasta completar el **banco obligatorio (§7.A)** con resultados correctos **y** aplicar los arreglos de código posteriores a `65c5b6c` (en curso). Sin esas medidas no se autoriza movimiento autónomo en suelo (§7.B).
+> - Riesgo residual **sin arreglo de código**: si el proceso Python muere, el MCU de la HAT mantiene el último PWM, que puede ser marcha atrás. Sin supervisor validado (§11), **lo único que para el robot es el interruptor de la HAT**. Mano en el interruptor **siempre**.
+> - Ninguna prueba de §7 se hace sin mano en el interruptor, ni con alguien dentro del radio de las ruedas.
 
 ---
 
@@ -16,12 +21,13 @@
 |---|---|---|---|
 | 0 | Pi | Puesta a punto: git, supervisor y servicios (solo comprobar) | 20 min |
 | 1 | Pi | Preparación: paquetes, suite, secretos | 30 min |
-| 2 | Pi | Calibraciones (servos, grises, velocidad, visión, zonas, audio) | 90-120 min |
-| 3 | PC | Simuladores (búsqueda, barrido, mando, app, misión en búsqueda) | 40 min (puede hacerlo otra persona a la vez) |
+| 2 | Pi | Calibraciones (servos, grises, velocidad, visión, zonas, audio, batería) | 100-130 min |
+| 3 | PC | Simuladores (búsqueda, barrido, vuelta, batería simulada, mando, app) | 45-60 min (puede hacerlo otra persona a la vez) |
 | 4 | Pi + móvil | Mando: ruedas en el aire, después suelo | 60 min |
-| 5 | Pi + 3 móviles | App de incidencias: usuarios y permisos | 30 min |
-| 6 | Pi | Voz en banco | 15 min |
-| 7 | Pi + móvil | Búsqueda autónoma, fases a-l | 3-4 h (repartidas en 2 bloques) |
+| 5 | Pi + 3 móviles | App de incidencias: usuarios, permisos y mapa de búsqueda | 35 min |
+| 6 | Pi | Voz en banco (incluye frases nuevas) | 20 min |
+| 7.A | Pi | **Banco obligatorio** de la búsqueda (ruedas en el aire, a-f) | 60-90 min |
+| 7.B | Pi + móvil | Búsqueda en suelo (solo tras 7.A y con arreglos aplicados), fases a-m | 3-4 h (repartidas en 2 bloques) |
 | 8 | Consulta | Problemas típicos (códigos de error) | - |
 | 9 | Pi | Evidencias | 20 min |
 | 10 | Lectura | Límites conocidos (no prometer lo que no hay) | 5 min |
@@ -32,6 +38,8 @@
 - El bloque 2 (calibraciones) **antes** del 4 y del 7: el mando y la búsqueda piden los canales de cámara y el fichero de grises.
 - Una sola cosa con la cámara a la vez: mando y búsqueda **no** pueden usarla al mismo tiempo. Antes de lanzar uno, parad el otro.
 - Supervisor DESACTIVADO (reglas de SESION). Toda orden de movimiento lleva `--sin-supervisor-autorizado-por NOMBRE`.
+- El **preflight** (§7.0) corre antes de armar en el robot real: un FALLO impide arrancar. No se salta con `--sin-preflight-autorizado-por` salvo decisión de quien supervisa, anotada.
+- Orden: 3 (simuladores) → 7.A (banco) → 7.B (suelo). Sin 7.A completa, no se pasa a 7.B.
 
 ### 0.2 Puertos y hosts (verificados en el código)
 
@@ -46,7 +54,7 @@
 - [ ] **0.a** Ver los cambios locales (solo lectura): `cd ~/UAX-efecto-invernadero && git status --short`. Esperado: `M` solo en `src/robotica/autonomy.py` y `src/robotica/mission_cli.py`. Si sale algo más, avisad antes de seguir.
 - [ ] **0.b** Descartar esos cambios antiguos: `git checkout -- src/robotica/autonomy.py src/robotica/mission_cli.py`
 - [ ] **0.c** Actualizar: `git pull` (si pide passphrase o da `Permission denied`: paso 1.3 de `SESION_ROBOT_H3.md`).
-- [ ] **0.d** Comprobar el commit: `git log --oneline -1`. Debe ser `d0ec6d3` o posterior. Resultado: ____
+- [ ] **0.d** Comprobar el commit: `git log --oneline -3`. Debe aparecer `65c5b6c` (o posterior, con los arreglos de seguridad del aviso inicial). Resultado: ____
 - [ ] **0.e** Supervisor y servicios, **solo comprobar**: `sh scripts/preparar_sesion.sh --persona NOMBRE`. Si pide sudo para instalar o habilitar algo, contestad `n`. No ejecutéis `scripts/install_services.sh` ni `systemctl enable`: Decisión del 3-dic: los servicios **no** se instalan para las pruebas de suelo; la validación en banco es opcional y va al final (§11). Resultado: ____
 - [ ] **0.f** Hora correcta: `date`. Si no es hoy: `sudo timedatectl set-ntp true`, esperar 20 s y repetir.
 
@@ -106,6 +114,7 @@ Tabla resumen. Las marcadas **nueva** no están en SESION_ROBOT_H4.md. Las demá
 | 2.7 | `RESIDUE_AHEAD_CM` = 65 | **Sí** | Ubicación del residuo en el mapa | Medida con cinta | Error anotado en la tabla |
 | 2.8 | Volumen y canal de audio | **Sí** | Que se oiga la voz | `aplay -l`, `amixer` | Se oye a 2 m con ruido |
 | 2.9 | Zonas reales del aula | **Sí** | Responsable y zona de cada incidencia | `config/zonas.json` | Carga sin error y medidas anotadas |
+| 2.10 | Batería: lectura frente a polímetro | **Sí** | Umbrales BAJA/CRÍTICA y preflight de 7,2 V | Polímetro + lectura del robot | Diferencia anotada; umbrales **sin validar** |
 
 ### 2.1 Servos de cámara (SESION §1)
 
@@ -249,6 +258,29 @@ Convención (de `zones.py` y `SESION_ROBOT_H4.md` §7): origen en la **salida de
 
 **Nota:** `OPERADOR` no es un id de `zonas.json`: es un nombre fijo que ve todas las incidencias (ver bloque 5).
 
+### 2.10 Batería: lectura y calibración (nueva)
+
+Lo que hace el código (`battery_watch.py`, `search_runner.py`, `preflight_autonomia.py`):
+
+| Nivel | Condición (media móvil de 5 lecturas, una cada 2 s) | Qué hace el robot |
+|---|---|---|
+| OK | media > 7,0 V | Sigue buscando |
+| BAJA | media ≤ **7,0 V** | Dice `Batería baja. Vuelvo a la salida` y **vuelve a la salida** (vuelta por `BATERIA_BAJA`) |
+| CRÍTICA | media ≤ **6,6 V** | **Para en el acto** (`STOPPED:BATERIA_CRITICA`), enclavado. No vuelve |
+| SIN_DATO | no hay lectura | Registra el aviso y **sigue**. Ver aviso de 7.A (lectura prolongada sin dato → fin ordenado) |
+
+Mínimo para arrancar (preflight, mediana de 3 lecturas): **7,2 V**. Si la lectura no llega, el preflight da FALLO y el robot **no arranca** (`batería` en `PREFLIGHT_FALLO`).
+
+**Umbrales provisionales:** están pensados para 2 celdas 18650, pero **no están validados en el robot real**. No los deis por buenos hasta medirlos aquí.
+
+- [ ] **2.10.a** Con la búsqueda y el mando **parados** (la HAT no admite dos lectores a la vez), leed la batería con el lector del código: `PYTHONPATH=src python3 -m robotica.battery_watch --cada 2`. Sale una línea por lectura: `batería=X V; media=Y V; estado=…`. Cortad con Ctrl+C.
+- [ ] **2.10.b** Medid los bornes del pack con el polímetro (con el robot en reposo, sin motores). Anotad: ____ V
+- [ ] **2.10.c** Comparad: diferencia = lectura del robot − polímetro: ____ V. Si la diferencia supera 0,2 V, no uséis los umbrales sin revisarlos (el repo no contiene ninguna calibración de la lectura de tensión).
+- [ ] **2.10.d** Repetid 2.10.a-b **con motores girando en el aire** (ruedas sin tocar el suelo, mando al 30 %) y anotad cuánto cae la lectura: ____ V. La caída con carga es la razón del margen de 7,2 V.
+- [ ] **2.10.e** Anotad el valor de `estado` cuando la lectura está por debajo de 7,0 V y por debajo de 6,6 V (si podéis bajarlo con una fuente regulable, mejor): ____
+
+Nota: `python3 -m robotica.preflight_autonomia` **no** sirve como comprobación de campo: sin lectores de hardware da FALLO en cámara y ultrasonido. Usad el preflight de la búsqueda (§7.0).
+
 ---
 
 ## 3. Simuladores en el PC (antes de tocar el robot)
@@ -267,7 +299,9 @@ En el PC, `python3` es el alias de la Microsoft Store y **no funciona**. Por eso
 - [ ] **3.1.b** Mirad: `visión calibrada`; `Inspeccionando`; `Basura encontrada: ...`; `Esperando aviso recibido`; al pasar 6 s (`--sim-aviso-s`) el aviso se marca y sigue.
 - [ ] **3.1.c** La última línea es JSON: `outcome`, `ciclos`, `esquivas`, `atascos`, `incidencias`, `fallos_api`. Anotad: ____
 
-Verificado en el PC (15 s, `--sim-sin-aviso`): aparece `incidencia INC-...`, `Esperando aviso recibido` y, al vencer el tiempo, `sin 'aviso recibido' a tiempo: sigo buscando`. Aparece también el error `aviso: no se pudo leer el registro de incidencias (TypeError)`: es un bug conocido (`search_inspect.py`, línea 82: `load().pending` se usa sin paréntesis). Mientras no se corrija, la comprobación de duplicados contra incidencias de ejecuciones anteriores no funciona. Anotadlo si aparece en el banco.
+Verificado en el PC (15 s, `--sim-sin-aviso`): aparece `incidencia INC-...`, `Esperando aviso recibido` y, al vencer el tiempo, `sin 'aviso recibido' a tiempo: sigo buscando`. El fallo `TypeError` que se citaba antes (`load().pending`) está corregido en el código actual (`search_inspect.py` llama `pending()`). Si vuelve a salir `aviso: no se pudo leer el registro de incidencias`, anotadlo.
+
+**Qué es y qué no es el simulador:** es un mundo 2D con reloj falso. No prueba la cámara, el ultrasonido, la batería real ni el suelo. Sirve para ver la lógica de decisión. Un resultado bueno aquí **no** autoriza movimiento en suelo.
 
 ### 3.2 Búsqueda simulada: fallos del ultrasonido
 
@@ -285,17 +319,65 @@ Verificado en el PC (15 s, `--sim-sin-aviso`): aparece `incidencia INC-...`, `Es
 - [ ] **3.4.a** `sh scripts/busqueda.sh --simulado --sim-acelerar 4 --busqueda-max-s 90 --sim-sin-aviso --busqueda-aviso-max-s 10`
 - [ ] **3.4.b** Esperado: tras 10 s, `sin 'aviso recibido' a tiempo: sigo buscando`. Medid el tiempo en el log: ____ s (criterio: ~10 s).
 
-### 3.5 Barrido de semillas (tabla)
+### 3.5 Barrido de escenarios (simulador, `tools/barrido_busqueda.py`)
 
-- [ ] **3.5.a** `python -I -B tools/barrido_busqueda.py --semillas 8 --segundos 240 --fallos 0.3`. Tarda varios minutos. En la Pi se usa `python3` (el script no lee `UAX_PYTHON`).
-- [ ] **3.5.b** Rellenad la tabla con la salida (columnas del script):
+Ejecuta cada escenario con N semillas sobre el mundo simulado (reloj falso, 240 s simulados por semilla, sin vuelta a la salida: mide la búsqueda). **Es simulación, no robot.**
 
-| Semilla | choques | sep_global (cm) | sep_bajos (cm) | esquivas | atascos | incid | cobertura % | recorrido (cm) | fin |
-|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | |
-| | | | | | | | | | |
+Escenarios (`--escenario`, separados por coma, o `todos`):
 
-- [ ] **3.5.c** La línea `RESUMEN` del script indica cuántas semillas tienen separación < 5 cm o un choque. Anotad: ____. Dato del equipo (no re-medido aquí): 2 de 16 semillas quedan por debajo de 5 cm.
+| Escenario | Qué prueba |
+|---|---|
+| `defecto` | Sala de ensayo: caja alta, obstáculos bajos, 3 residuos, U y tramo ciego |
+| `rincon_u` | Pasillo en U largo y estrecho, sin salida hacia delante |
+| `caja_baja_lateral` | Obstáculos bajos a ambos lados (el ultrasonido no los ve) |
+| `rueda_bloqueada` | A los 30 s las ruedas no avanzan (alfombra) hasta retroceder 2 s |
+| `obstaculo_retirado` | Muro a 60 cm de la salida que desaparece a los 45 s |
+| `ultrasonido_roto` | El ultrasonido nunca da lectura: solo protege la cámara |
+
+- [ ] **3.5.a** Barrido completo (ejecutad en el PC, carpeta del repo; en la Pi el mismo script con `python3`):
+  `python -I -B tools/barrido_busqueda.py --semillas 8 --segundos 240 --fallos 0.3 --json datos/barrido_h4.json`
+  (`datos/` está en `.gitignore`. Sin `--escenario` corre `todos`: 6 escenarios × 8 semillas. Tardó unos 5 min en el PC de referencia.) Tiempo real: ____ min.
+- [ ] **3.5.b** Un escenario concreto: `python -I -B tools/barrido_busqueda.py --escenario rueda_bloqueada --semillas 8`.
+- [ ] **3.5.c** Rellenad la tabla con la salida (una fila por escenario; columnas del script):
+
+| escenario | sem | atasc | esq | recup | parado_s | parado_max | contactos | sep_min | cob% | basuras | 1a_s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | | |
+
+Cómo leer las columnas:
+- **atasc**: semillas que acaban en `ATASCADO` (debe ser 0; ya no existe ese fin, así que cualquier valor es un fallo del código).
+- **esq / recup**: esquivas y recuperaciones de media por semilla. Muchas recuperaciones con poca cobertura = el robot da vueltas.
+- **parado_s / parado_max**: segundos **de media** y **máximo** parado **sin motivo** (sin inspeccionar, sin esperar aviso y sin fin). Es el número que vigila «parado sin motivo».
+- **contactos**: choques con obstáculo en total (suma de todas las semillas). Objetivo 0.
+- **sep_min**: distancia mínima a un obstáculo en cm. Por debajo de 5 cm cuenta como roce.
+- **cob%**: porcentaje del área explorada (celdas de 20 cm).
+- **basuras**: media encontradas / total del escenario.
+- **1a_s**: segundos hasta la primera basura (media). Un `-` en la columna = ninguna.
+
+**Referencia actual** (8 semillas, 240 s, según el commit `65c5b6c`; si el código cambia, manda la medida nueva):
+
+| Escenario | Referencia | Qué mirar |
+|---|---|---|
+| `defecto` | parado sin motivo ~5 s de media; 0 contactos | Si sube mucho, hay una parada sin motivo nueva |
+| `rueda_bloqueada` | parado máximo ~21 s | Debe soltarse en menos de ~20 s |
+| `ultrasonido_roto` | 1 contacto (en 8 semillas); cobertura ~11 % | El contacto es el peor caso: la cámara no basta siempre |
+
+Última ejecución de referencia (8 semillas, 240 s, `--fallos 0.3`, código de `65c5b6c`; tardó 5 min 8 s):
+
+| escenario | atasc | esq | recup | parado_s | parado_max | contactos | sep_min | cob% |
+|---|---|---|---|---|---|---|---|---|
+| defecto | 0 | 9.75 | 16.12 | 5.22 | 0.55 | 0 | 5.1 | 21.12 |
+| rincon_u | 0 | 18.38 | 11.12 | 5.06 | 0.55 | 0 | 3.7 | 23.25 |
+| caja_baja_lateral | 0 | 10.75 | 13.75 | 5.52 | 0.55 | 0 | 3.4 | 24.66 |
+| rueda_bloqueada | 0 | 7.25 | 12.5 | 12.44 | 20.75 | 0 | 2.5 | 26.45 |
+| obstaculo_retirado | 0 | 13.12 | 11.62 | 5.03 | 0.55 | 0 | 1.5 | 22.19 |
+| ultrasonido_roto | 0 | 11.25 | 31.88 | 33.75 | 4.8 | 1 | 0.1 | 10.75 |
+
+Lectura: `sep_min` < 5 cm aparece en 5 de 6 escenarios (roces según el criterio de la guía). El ultrasonido roto es el único con contacto y el único con parada sin motivo alta (media 33,75 s). La simulación usa reloj falso y semillas fijas: si repetís el comando con el mismo código, debe salir lo mismo. Si no sale, el código ha cambiado o hay una diferencia de entorno: anotadlo.
+
+Nota: el barrido **no** sustituye al banco de §7.A: no mide cm/s, grises, batería ni la cámara real.
+
+- [ ] **3.5.d** Anotad vuestros resultados frente a la referencia: ____ (si una columna se aparta, no pasa a 7.B sin avisar a quien supervisa).
 
 ### 3.6 Mando simulado en el navegador
 
@@ -322,6 +404,17 @@ Con el log en tubería (sin terminal) la clave **no** se imprime (regla del cód
 
 - [ ] **3.9.a** `python -I -S -B -c "import sys,unittest;sys.path.insert(0,'src');unittest.main(module=None,argv=['x','discover','-s','tests','-t','tests','-p','test_e2e_busqueda.py'])"`
 - [ ] **3.9.b** Resultado: ____ (la línea `METRICAS e2e` da la separación mínima y las intervenciones humanas del simulador).
+
+### 3.10 Batería y vuelta a la salida en simulado
+
+Usan la batería simulada (`--sim-bateria-inicial`, voltios de arranque; el mínimo es 5,5 V) y el mismo código de niveles que en el robot (§2.10).
+
+Comprobado en el PC (con `UAX_PYTHON=python`, en el código de `65c5b6c`). En la consola de Windows las tildes salen mal (p. ej. «bater�a»): es solo la codificación.
+
+- [ ] **3.10.a** Batería CRÍTICA desde el arranque: `sh scripts/busqueda.sh --simulado --sim-acelerar 4 --busqueda-max-s 60 --sim-bateria-inicial 6.5`. **Verificado:** JSON con `"outcome": "STOPPED:BATERIA_CRITICA"`, 0 ciclos, código de salida 0. Resultado: S / N ____
+- [ ] **3.10.b** Batería BAJA desde el arranque: `... --sim-bateria-inicial 6.9`. **Verificado:** `Batería baja. Vuelvo a la salida` → `vuelta a la salida por BATERIA_BAJA` → `DONE:EN_SALIDA`. Aviso: en el simulador el robot **empieza en la salida**, así que llega al instante. Esta prueba solo comprueba los avisos y el enrutado, no la vuelta. Resultado: S / N ____
+- [ ] **3.10.c** Vuelta por tiempo: `... --busqueda-max-s 20`. **Verificado:** al agotarse el tiempo empieza la vuelta (no hay `FIN:TIEMPO_AGOTADO`). En ese mundo el robot **no encuentra ruta** (`sin ruta a la salida (NO_RUTA)`), dice `Estoy atascado` varias veces y termina en `FIN:SALIDA_NO_ENCONTRADA (TIEMPO_DE_VUELTA)`, con código 0 y la voz `No encuentro la salida. Me detengo, venid a por mí`. Ese final es **el esperado** en este caso. Resultado: ____
+- [ ] **3.10.d** Criterio: en el log aparece el motivo de la vuelta y el tiempo máximo (120 s por defecto, `max_return_s`). Ninguna de estas pruebas en el simulador autoriza el movimiento en suelo.
 
 ---
 
@@ -448,6 +541,24 @@ Reglas de `app_store.py`:
 - [ ] **5.3.c** Refresco: sin tocar nada, la lista se actualiza sola (cada 2 s). Resultado: S / N
 - [ ] **5.3.d** Rotación del móvil: horizontal y vertical, la página se ve. Resultado: ____
 
+### 5.4 Mapa de la búsqueda y cabecera (nueva)
+
+Con la búsqueda en marcha, la app muestra:
+- **Mapa** (`/api/mapa_busqueda`, de `datos/robot_mapa.json`): celdas libres (gris claro), ocupadas (gris oscuro), **cruz morada** = objetivo actual, y las incidencias por estado (mismos colores que §5.3). Triángulo azul = robot (posición **estimada**).
+- **Cabecera**: `Explorado: X %`, `Recuperaciones: N`, `Batería: V` (en voltios, sin nivel) y `Sensor de distancia degradado` en ámbar cuando el ultrasonido no es fiable.
+
+- [ ] **5.4.a** Con la búsqueda en `--simulado` o en banco, abrid la app y anotad que el mapa aparece y se mueve: S / N
+- [ ] **5.4.b** Anotad la cabecera a los 60 s: explorado ____ %, recuperaciones ____, batería ____ V.
+- [ ] **5.4.c** Tapad el ultrasonido (7.B, fase d) y comprobad que aparece el aviso ámbar: S / N
+- [ ] **5.4.d** Criterio: la app solo **informa**; no manda nada al robot. Si el mapa no aparece, no es fallo de seguridad: anotadlo.
+
+### 5.5 Avisos por la LAN (opcional)
+
+`--avisos-url http://IP-LAN:PUERTO/ruta` en la búsqueda envía un POST por cada incidencia nueva. Solo acepta `http` en `localhost` o en red privada (si no: `INVALID_AVISOS_URL`, salida 2). El cuerpo lleva solo id, categoría, zona, alias de la zona y ruta relativa: **sin fotos y sin nombres reales**. Cada aviso enviado queda registrado en `datos/avisos.jsonl` (sin fotos). No se usa proxy.
+
+- [ ] **5.5.a** Con un receptor de prueba en la misma LAN (no en Internet), comprobad que llega un aviso por incidencia: S / N
+- [ ] **5.5.b** Anotad que el cuerpo no tiene fotos ni nombres reales: S / N
+
 ---
 
 ## 6. Voz en banco (nueva)
@@ -475,6 +586,15 @@ Sin motores. Altavoz de la HAT (ver 2.8).
 | PARADA | Parada | | | |
 | INFORME_ENVIADO | Informe enviado a la app | | | |
 | API_FALLO | Sin respuesta de la API. Decido con el modelo local | | | |
+| SENSOR_DEGRADADO | El sensor de distancia falla. Sigo con la cámara, más despacio | | | |
+| BATERIA_BAJA | Batería baja. Vuelvo a la salida | | | |
+| BATERIA_CRITICA | Batería crítica. Me detengo | | | |
+| VUELTA_SALIDA | Vuelvo a la salida | | | |
+| EN_SALIDA | He llegado a la salida | | | |
+| SALIDA_NO_ENCONTRADA | No encuentro la salida. Me detengo, venid a por mí | | | |
+| AYUDA_NECESARIA | No consigo salir. Necesito ayuda | | | |
+
+`AYUDA_NECESARIA` está **POR VERIFICAR**: el arreglo que la añade todavía no está en `65c5b6c`. Si `probar_voz.sh --frase AYUDA_NECESARIA` dice «frase no válida», el arreglo no está aplicado: no hagáis 7.B.
 
 ### 6.2 Categorías en BASURA
 
@@ -519,9 +639,89 @@ BUSQ="sh scripts/busqueda.sh --ultrasonido D2:D3 --modelo-dir models/actual --se
 
 Antes de cada fase: robot en la salida (o donde toque), panel o app abiertos, mano en el interruptor de la HAT, nadie en la pista. Parada: Ctrl+C, Espacio o la HAT.
 
+### 7.0.b Preflight (comprobaciones antes de armar)
+
+Antes de abrir motores, el robot real pasa un preflight de solo lectura. Lo escribe en `datos/preflight.json` (veredicto `GO`, `AVISO` o `NO_GO`, y cada comprobación).
+
+| Comprobación | Criterio | Si falla (mensaje del programa) |
+|---|---|---|
+| cámara | Entrega fotogramas; brillo entre 20 y 235 (fuera = AVISO) | FALLO: «la cámara no entrega fotogramas: revisa el cable plano y que ningún otro proceso la use» |
+| ultrasonido | Al menos 8 de 10 lecturas válidas y dispersión ≤ 15 cm | FALLO: «revisa TRIG/ECHO y que haya algo delante a pocos decímetros» |
+| grises | Solo si hay `--calibracion-grises` (si no, AVISO) | FALLO: «ejecuta la calibración y pasa --calibracion-grises» |
+| disco | ≥ 100 MB libres | FALLO: «libera al menos 100 MB en la Pi» |
+| temperatura | < 75 °C (sin lectura = AVISO) | FALLO: «la CPU está caliente: espera a que se enfríe» |
+| batería | Mediana de 3 lecturas ≥ 7,2 V | FALLO: «batería baja o sin lectura: carga las 2 celdas y comprueba la Robot HAT» |
+| modelo | Existe `model.tflite` en `--modelo-dir` | FALLO: «no se encuentra model.tflite» |
+| zonas | JSON válido con `mapa` y `zonas` | FALLO: «revisa config/zonas.json» |
+| API | Variables definidas (si no, AVISO) | AVISO: decide el modelo local |
+| app | Escucha en `127.0.0.1:8091` (si no, AVISO) | AVISO: la búsqueda sigue, sin la app |
+
+Qué hacer:
+- **FALLO**: el robot **no arranca** (`PREFLIGHT_FALLO`, salida 2). Arreglad el punto indicado y repetid. No uséis `--sin-preflight-autorizado-por` salvo que quien supervisa lo autorice por escrito: queda registrado como `OMITIDO` en `preflight.json`.
+- **AVISO**: arranca y lo anota en el log.
+- Anotad el veredicto y los valores (brillo, dispersión, batería): ____
+
+### 7.A Banco obligatorio (ruedas en el aire)
+
+**Bloqueado hasta completarlo:** el modo búsqueda en suelo no se usa hasta que 7.A esté completo con resultados correctos y los arreglos de seguridad estén aplicados (ver el aviso al inicio).
+
+Montaje: robot sobre una caja, **ruedas sin tocar el suelo**, velocidad `--velocidad 0.3`, **mano en el interruptor de la HAT** en todo momento, vídeo grabando, nadie al alcance de las ruedas. Comando base: `$BUSQ --velocidad 0.3 --busqueda-max-s 60` (sin supervisor, como en 7.0).
+
+- [ ] **7.A.a** **Muerte del proceso.** Arrancad la búsqueda y, con las ruedas girando, `kill -9` al proceso Python (PID con `pgrep -af busqueda.sh`). Hacedlo dos veces: una en **AVANZAR** y otra en **RETROCEDER** (provocad la marcha atrás con una caja cerca; el estado está en `exploracion.estado` de `datos/robot_estado.json`).
+  - ¿Siguen girando las ruedas tras el kill? S / N (AVANZAR) ____ / (RETROCEDER) ____
+  - Tiempo hasta cortar (con el interruptor, si siguen): ____ s / ____ s
+  - Si siguen girando, **cortad con el interruptor de la HAT al momento** y anotad. Es el riesgo residual del aviso inicial.
+- [ ] **7.A.b** **Falso atasco con obstáculo fijo.** Caja a **15 cm** delante con las ruedas en el aire. Con las ruedas en el aire la imagen no cambia y el robot cree que está atascado. Dejad correr 40 s.
+  - Duración de cada tramo de RETROCEDER seguido: ____ s, ____ s, ____ s, …
+  - Total de marcha atrás en los 40 s: ____ s
+  - Criterio: **ningún tramo > 1 s seguido** y **total ≤ 3 s en 40 s**. Si no se cumple: no pasar a 7.B.
+- [ ] **7.A.c** **Grises tapados (precipicio).** Con la calibración cargada, tapad los tres sensores de grises (cartón negro o la mano, sin tocar nada más). Criterio: **ninguna orden de AVANZAR ni GIRAR con velocidad > 0** (vídeo: las ruedas no giran hacia delante). Comprobad también que sale `Cuidado. Suelo peligroso` y que **no reanuda al destapar** (enclavado). Resultado: S / N (avance) ____ / S / N (enclavado) ____
+- [ ] **7.A.d** **Latencia de parada.** Medid con el cronómetro del vídeo el tiempo desde la orden hasta que las ruedas paran, en tres situaciones: durante una **esquiva**, durante un **reptar** (avance lento pegado a un obstáculo) y durante la **vuelta a la salida**.
+
+| Situación | Ctrl+C (s) | ESPACIO (s) | PARADA del panel (s) |
+|---|---|---|---|
+| Esquiva | | | |
+| Reptar | | | |
+| Vuelta a la salida | | | |
+
+- [ ] **7.A.e** **Batería (fuente regulable, si la hay).** Bajad la tensión de la alimentación y anotad:
+  - Al bajar de 7,0 V (media): aparece `Batería baja` y **vuelve a la salida**. Resultado: S / N
+  - Al bajar de 6,6 V (media): **para** (`STOPPED:BATERIA_CRITICA`). Resultado: S / N
+  - Con el ADC desconectado (lectura sin dato): qué hace y cuánto tarda: ____ (el código sigue mientras haya datos; una lectura sin dato **prolongada** debe acabar en fin ordenado: **POR VERIFICAR**)
+  - Sin fuente regulable: anotad «no hecho» y seguid; la batería se mide en 2.10.
+- [ ] **7.A.f** **Fin por tiempo.** Con `--busqueda-max-s 40`, al agotarse: ¿sigue moviéndose (vuelta a la salida) o se para? Sigue: S / N. Con `--sin-vuelta` (**POR VERIFICAR**, flag en curso) debe parar sin volver: S / N.
+
+Criterio de 7.A: **todos** los puntos a-f con resultado correcto. Si uno falla: parad, no pasáis a 7.B, y avisáis a quien supervisa.
+
+### 7.B Gates de suelo (solo tras 7.A)
+
+Sin estas medidas **no se autoriza movimiento autónomo en suelo**. Estas medidas van con el robot en el suelo, velocidad 0,3 como máximo, nadie al alcance de las ruedas, mano en el interruptor.
+
+- [ ] **7.B.g** **Velocidad real** (cm/s) a 0,20, 0,30, 0,35 y 0,60 con cinta en el suelo (tramo recto de 4 s) y **distancia real de un tramo de marcha atrás**:
+
+| Velocidad | cm recorridos (cinta) | cm/s | Tramo de marcha atrás (cm) |
+|---|---|---|---|
+| 0,20 | | | |
+| 0,30 | | | |
+| 0,35 | | | |
+| 0,60 | | | |
+
+- [ ] **7.B.h** **Distancia de frenado** desde que los grises detectan: escalón de **5 cm** en el suelo (un tablón o similar; **nunca una mesa**), a 0,3 y a 0,6. Medid con cinta desde el borde hasta donde para:
+
+| Velocidad | Distancia de frenado (cm) | Para antes del escalón (S/N) |
+|---|---|---|
+| 0,3 | | |
+| 0,6 | | |
+
+- [ ] **7.B.i** **Marcha atrás hacia el escalón**: el robot retrocede hacia el escalón desde 30 cm. ¿Cae o no llega? Anotad: ____ (si cae: no se autoriza; anotad la distancia del escalón).
+- [ ] **7.B.j** **Pierna o zapato simulado** (un palo rígido de madera, **NUNCA una persona**): ponedlo en la trayectoria a baja velocidad. Anotad tiempo de contacto ____ s y número de reaproximaciones ____. Criterio: si no puede salir, acaba en `FIN:AYUDA_NECESARIA` con la voz `No consigo salir. Necesito ayuda` (**POR VERIFICAR**). Sin ese fin: no se autoriza.
+- [ ] **7.B.k** **Error de llegada de la vuelta tras 5 min.** `$BUSQ --busqueda-max-s 300`; al terminar la vuelta, medid con cinta la distancia real a la salida y comparadla con `x_cm`/`y_cm` de `datos/robot_estado.json`. Error: ____ cm.
+
 ### 7.1 Fases
 
 Cada fase tiene: montaje, comando, qué mirar, criterio medible y evidencia. El criterio de «sale solo» significa que el robot se libera sin que nadie lo toque.
+
+**Antes de cualquier fase de suelo (b-m):** 7.A completo y 7.B g-h hechos. Hasta entonces, las velocidades de las fases (0,4-0,6) **no** se usan: 0,3 como máximo.
 
 **Fase a) Banco, ruedas en el aire.** Ya en SESION §7.3.
 - Montaje: robot en caja, ruedas sin tocar el suelo.
@@ -601,6 +801,27 @@ Cada fase tiene: montaje, comando, qué mirar, criterio medible y evidencia. El 
 - Criterio: métrica de intervenciones (7.2): 0 en 10 minutos.
 - Evidencia: vídeo completo, JSON final, `datos/telemetria/`, `datos/robot_estado.json` (última pose).
 
+**Fase m) Vuelta a la salida y batería en suelo.** Ya medidas 7.A.e-f y 7.B.k en banco y suelo; aquí la prueba completa.
+- Montaje: zona de 2 x 2 m, salida marcada con cinta (0,0), 2 residuos. Batería con fuente regulable si la hay.
+- Comando: `$BUSQ --velocidad 0.3 --busqueda-max-s 180`
+- Criterio: al agotarse el tiempo, la frase `Vuelvo a la salida` y luego `DONE:EN_SALIDA` o `FIN:SALIDA_NO_ENCONTRADA (TIEMPO_DE_VUELTA)` / `(SIN_RUTA)`. La salida es **ESTIMADA** (sin encoders): el robot puede decir `He llegado a la salida` estando lejos de la marca. Medid la distancia real a la marca con cinta: ____ cm (error de la fase m).
+- Criterio de seguridad: si `SALIDA_NO_ENCONTRADA`, el robot **para y dice** `No encuentro la salida`. No se busca otra salida a mano sin parar antes.
+- Evidencia: vídeo, JSON final (`outcome`), `datos/robot_estado.json` (`vuelta_salida`, `puntos_restantes`).
+
+### 7.3 Conductas nuevas a observar (qué apuntar)
+
+| Conducta | Cómo se ve | Qué apuntar |
+|---|---|---|
+| **No se rinde** | No aparece `FIN:ATASCADO` (ya no existe). Entra en recuperaciones: `maniobra en 3 puntos`, `giro largo antiatasco`, `cambio de rumbo opuesto`, `olvido` de memoria cercana, `espera corta` | Número de recuperaciones (`recuperaciones` en `robot_estado.json`): ____. ¿Salió solo? S/N |
+| **Ciclo de recuperaciones sin progreso** | Repite el ciclo; si no avanza tras 2 ciclos, debe terminar en `FIN:AYUDA_NECESARIA` con la voz `No consigo salir. Necesito ayuda` (**POR VERIFICAR**) | Ciclos hechos: ____. Sale `AYUDA_NECESARIA`: S/N |
+| **Mira antes de girar sin ultrasonido** | El log dice `esquivando: mirando hacia el lado del giro antes de girar`; para un instante con la cámara hacia ese lado | ¿Gira sin mirar? S/N (si sí: fallo) |
+| **Marcha atrás para soltarse** | Motivos `SIN_PROGRESO` o `SIN_AVANCE_CONFIRMADO`; marcha atrás de hasta 2 s, con presupuesto por ventana | Duración de la marcha atrás: ____ s. Zona trasera libre y sin borde: S/N |
+| **Modo ultrasonido degradado** | Log `ultrasonido poco fiable: la visión manda, más lento`; voz `El sensor de distancia falla...`; cabecera de la app en ámbar | Tiempo en degradado: ____ s. ¿Va más despacio? S/N |
+| **Rueda bloqueada** (alfombra, objeto bajo) | Las ruedas no avanzan y la cámara tampoco ve cambio. Debe detectarlo y soltarse | Tiempo hasta soltarse: ____ s (criterio: < ~20 s, referencia de §3.5) |
+| **Batería** | `Batería baja` → vuelta; `Batería crítica` → parada | Nivel y tensión al cambiar: ____ V |
+
+Nota: sin sensor trasero, la marcha atrás es **a ciegas**. Antes de cada fase: zona trasera despejada y **sin borde de mesa** detrás del robot.
+
 ### 7.2 Métrica clave: INTERVENCIONES HUMANAS por cada 10 minutos (objetivo 0)
 
 Una intervención es cualquier toque al robot, recolocación, quitar un obstáculo o parar con PARADA/Espacio por riesgo (no por prueba). El cálculo es `intervenciones / (minutos / 10)`.
@@ -615,6 +836,10 @@ Una intervención es cualquier toque al robot, recolocación, quitar un obstácu
 | h | | | | | | | | | | |
 | i | | | | | | | | | | |
 | l (10 min) | 10 | | | | | | | | | |
+| m (vuelta y batería) | | | | | | | | | | |
+| 7.A.b (banco, 40 s) | 0,67 | | | | | | | | | |
+
+Para la fila «7.A.b»: en la columna de minutos poned 0,67 (40 s). Las columnas de «Esquivas» a «Intervenciones» se rellenan con lo medido; la métrica de 10 min se calcula igual.
 
 Notas:
 - Roce = contacto sin detención. Choque = impacto con parada.
@@ -651,6 +876,13 @@ Códigos sacados del código. Si no aparece aquí, avisad al grupo con el log co
 | `SIN_MODELO` | mando | Falta el modelo (`model.tflite` o `labels.txt`) | `--modelo-dir` correcto |
 | `API_FALLO` (voz y log) | búsqueda | La API no responde | Normal si la red falla: decide el modelo local (3.3, fase j) |
 | `CLIFF_UNAVAILABLE` | misión (salida 2) | `--precipicio-grises parar` no se puede activar | Repetid 2.3 |
+| `PREFLIGHT_FALLO` (lista `fallos`) | búsqueda (salida 2) | El preflight tiene un FALLO; el robot no arranca | Leed el mensaje `FALLO preflight <nombre>` de §7.0.b y `datos/preflight.json` |
+| `INVALID_AVISOS_URL` | búsqueda (salida 2) | `--avisos-url` no es http en localhost o red privada | Usad una IP de la LAN con `http://` (5.5) |
+| `STOPPED:BATERIA_CRITICA` | búsqueda (salida 0) | Batería media ≤ 6,6 V: parada enclavada | Cargad la batería (2.10). No es un error de código |
+| `DONE:EN_SALIDA` | búsqueda (salida 0) | Vuelta terminada: la posición **estimada** está a menos de 30 cm de la salida | Medid el error real (7.B.k). No es prueba de llegada física |
+| `FIN:SALIDA_NO_ENCONTRADA (TIEMPO_DE_VUELTA)` o `(SIN_RUTA)` | búsqueda (salida 0) | La vuelta no llegó en 120 s o no hay ruta en el mapa. Se para y lo dice | Si sigue moviéndose, parad con el interruptor de la HAT; luego recoged el robot a mano y anotad la causa |
+| `FIN:AYUDA_NECESARIA` | búsqueda (salida 0) | **POR VERIFICAR** (arreglo en curso): dos ciclos de recuperación sin progreso. Voz `No consigo salir. Necesito ayuda` | Recoged el robot, miradlo en el vídeo y anotad la causa en 7.3 |
+| `--sin-vuelta` | búsqueda | **POR VERIFICAR** (flag en curso): el fin por tiempo para sin volver a la salida | Ver 7.A.f |
 
 ### 8.2 Salidas y códigos de salida
 
@@ -725,9 +957,14 @@ Antes de subir cualquier cosa: `grep -rl "clave=" <carpeta>` y `grep -rl "UAX_PA
 
 ## 10. Límites conocidos (no prometer lo que no hay)
 
-- **Posición estimada por odometría**, sin encoders. La deriva crece con el recorrido. La velocidad es una medida a 0,30 extrapolada linealmente a otras velocidades. Ver 2.5 para el error real.
-- **Roces todavía posibles** en esquinas que no se ven. Dato del equipo (simulador, no re-medido aquí): 2 de 16 semillas bajan de 5 cm de separación.
-- **La cámara no detecta agua ni cristal.** Y no detecta bordes: solo los grises paran ante un hueco.
+- **Modo búsqueda en suelo BLOQUEADO** hasta completar 7.A con resultados correctos y los arreglos de seguridad aplicados. Riesgo residual sin arreglo de código: si el proceso muere, el MCU mantiene el último PWM (puede ser marcha atrás). Lo único seguro es el interruptor de la HAT.
+- **Posición estimada por odometría**, sin encoders. La deriva crece con el recorrido. La velocidad es una medida a 0,30 extrapolada linealmente a otras velocidades (7.B.g la comprueba a otras velocidades). Ver 2.5 para el error real.
+- **La salida es ESTIMADA.** `DONE:EN_SALIDA` significa «la odometría estima estar a menos de 30 cm de (0, 0)», no que el robot esté sobre la marca. Medid el error (7.B.k y fase m).
+- **Umbrales de batería sin validar en el robot.** BAJA 7,0 V, CRÍTICA 6,6 V y el mínimo de arranque 7,2 V son provisionales (2.10). Sin calibración de la lectura de tensión en el repo.
+- **Cobertura baja sin ultrasonido.** Con el ultrasonido roto la cámara sola protege, pero el barrido da ~11 % de cobertura y al menos un contacto en 8 semillas (3.5). No es seguro en suelo sin el ultrasonido.
+- **La detección de atasco (`motion_check`) depende de la textura del suelo.** Un suelo liso o sin dibujo puede dar falsos atascos o no detectarlos. Por eso 7.A.b mide el falso atasco con obstáculo fijo.
+- **Roces todavía posibles** en esquinas que no se ven. El barrido (3.5) da la separación mínima por escenario; no es una garantía.
+- **La cámara no detecta agua ni cristal.** Y no detecta bordes: solo los grises paran ante un hueco. Con los grises tapados, el avance debe quedar impedido (7.A.c).
 - **El token viaja sin cifrar por la Wi-Fi** (HTTP), tanto en el mando como en la app. Solo en una red WPA2 privada.
 - **El mando abre la LAN por defecto** (`--host 0.0.0.0`). Para pruebas en local, `--host 127.0.0.1`.
 - **No hay sensor trasero.** La marcha atrás es a ciegas (ver SESION §7).
