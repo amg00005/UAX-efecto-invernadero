@@ -54,6 +54,9 @@ class EscenariosTests(unittest.TestCase):
         world, clock = mundo(scenario_layout("ultrasonido_roto", invalid_prob=0.0))
         self.assertTrue(all(world.read_distance() is None for _ in range(20)))
 
+    def test_cono_ultrasonido_por_defecto_es_de_quince_grados(self) -> None:
+        self.assertEqual(SearchWorldConfig().us_cone_deg, 15.0)
+
     def test_obstaculo_retirado_desaparece(self) -> None:
         world, clock = mundo(scenario_layout("obstaculo_retirado", invalid_prob=0.0))
         self.assertLess(world.read_distance(), 80.0)

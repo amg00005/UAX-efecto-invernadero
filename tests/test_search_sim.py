@@ -22,6 +22,22 @@ def world(**kw) -> tuple[SearchWorld, Clock]:  # noqa: ANN003
 
 
 class SearchWorldTests(unittest.TestCase):
+    def test_textura_reproducible_cambia_al_avanzar(self) -> None:
+        w, clock = world(invalid_prob=0.0)
+        first = w.grab_frame()
+        w.drive_forward(0.5)
+        clock.t += 1.0
+        second = w.grab_frame()
+        self.assertNotEqual(first.rgb, second.rgb)
+
+    def test_contacto_hace_derivar_odometria_sin_avance_real(self) -> None:
+        w, clock = world(tall=(Rect(30, -20, 40, 20),), invalid_prob=0.0)
+        w.drive_forward(1.0)
+        for _ in range(20):
+            clock.t += 0.1
+            w.update()
+        self.assertGreater(w.odometry_cm, w.travelled_cm)
+
     def test_ultrasonido_ve_la_pared_y_el_obstaculo_alto(self) -> None:
         w, _ = world(tall=(Rect(100, -10, 110, 10),))
         self.assertAlmostEqual(w.read_distance(), 100.0, delta=1.0)

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="180mm" viewBox="0 0 180 180">
+  <rect width="180" height="180" fill="white"/><rect x="15" y="15" width="150" height="150" fill="black"/>
+  <rect x="35" y="35" width="110" height="110" fill="white"/><rect x="55" y="55" width="70" height="70" fill="black"/>
+  <text x="90" y="174" text-anchor="middle" font-family="sans-serif" font-size="7">MARCADOR SALIDA · medir 150 mm</text>
+</svg>
