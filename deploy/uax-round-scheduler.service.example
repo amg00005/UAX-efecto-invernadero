@@ -1,0 +1,6 @@
+[Unit]
+Description=Propuesta de ronda UAX (sin actuacion directa)
+[Service]
+Type=oneshot
+WorkingDirectory=/home/admin/UAX-efecto-invernadero
+ExecStart=/usr/bin/python3 tools/lanzar_ronda.py --config config/rondas.json --preflight-ok --bateria-ok --operador-presente
