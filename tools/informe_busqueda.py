@@ -36,6 +36,26 @@ def _points(events: list[dict]) -> list[tuple[float, float]]:
     return points
 
 
+def _stopped_s(events: list[dict]) -> float:
+    total = 0.0
+    for previous, current in zip(events, events[1:]):
+        earlier, later = _time(previous), _time(current)
+        state = str(previous.get("motion_state", previous.get("estado", ""))).upper()
+        if earlier and later and state in {"HOLD", "STOPPED", "PARAR"}:
+            total += max(0.0, (later - earlier).total_seconds())
+    return round(total, 2)
+
+
+def _coverage(session: Path) -> float | None:
+    path = session / "robot_mapa.json"
+    try:
+        grid = json.loads(path.read_text(encoding="utf-8"))
+        total = (float(grid["width_cm"]) / float(grid["cell_cm"])) * (float(grid["height_cm"]) / float(grid["cell_cm"]))
+        return round(100 * len(grid.get("cells", [])) / total, 2) if total else None
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
 def _svg(points: list[tuple[float, float]]) -> str:
     if not points: return '<svg viewBox="0 0 300 180"><text x="10" y="30">Sin trayectoria</text></svg>'
     xs, ys = zip(*points); span = max(max(xs)-min(xs), max(ys)-min(ys), 1.0)
@@ -46,6 +66,7 @@ def _svg(points: list[tuple[float, float]]) -> str:
 
 def build_report(session: Path, output: Path) -> dict:
     events = read_jsonl(session); points = _points(events)
+    stopped, coverage = _stopped_s(events), _coverage(session)
     kinds = Counter(str(event.get("event") or event.get("estado") or "muestra") for event in events)
     incidents = [event for event in events if event.get("incident_id")]
     interventions = sum("ACK" in key.upper() or "STOP" in key.upper() for key in kinds)
@@ -54,10 +75,11 @@ def build_report(session: Path, output: Path) -> dict:
     body = ("<!doctype html><meta charset=utf-8><title>Informe búsqueda H4</title>"
             "<style>body{font-family:sans-serif;max-width:900px;margin:auto}svg{border:1px solid #aaa;width:100%}</style>"
             f"<h1>Informe de búsqueda H4</h1>{_svg(points)}<h2>Métricas</h2><ul><li>Eventos: {len(events)}</li>"
-            f"<li>Trayectoria: {len(points)} puntos</li><li>Intervenciones humanas: {interventions}</li></ul>"
+            f"<li>Trayectoria: {len(points)} puntos</li><li>Parado: {stopped} s</li><li>Cobertura: {coverage}%</li><li>Intervenciones humanas: {interventions}</li></ul>"
             f"<h2>Línea de tiempo</h2><ul>{rows}</ul><h2>Incidencias</h2><ul>{incident_rows or '<li>Sin incidencias</li>'}</ul>")
     output.parent.mkdir(parents=True, exist_ok=True); output.write_text(body, encoding="utf-8")
-    return {"events": len(events), "trajectory_points": len(points), "incidents": len(incidents), "interventions": interventions}
+    return {"events": len(events), "trajectory_points": len(points), "incidents": len(incidents), "interventions": interventions,
+            "stopped_s": stopped, "coverage_pct": coverage}
 
 
 def main() -> int:
