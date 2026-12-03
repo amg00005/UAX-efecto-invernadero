@@ -104,7 +104,7 @@ units_list="uax-mcu-hold.service uax-supervisor.service"
 
 if [ "$uninstall" -eq 1 ]; then
     for unit in uax-supervisor.service uax-mcu-hold.service; do
-        run "$SYSTEMCTL" disable "$unit" || true
+        run "$SYSTEMCTL" disable --now "$unit" || true
     done
     for unit in $units_list; do run rm -f "$UNIT_DIR/$unit"; done
     for s in $scripts_list; do run rm -f "$LIB_DIR/$s"; done
@@ -160,5 +160,6 @@ quedará en reset con latch BOOT. Para operar:
   1. Ejecute ANTES los ensayos de banco: sh scripts/bench_stop_tests.sh
   2. Rearme manual:
      sudo /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por SU_NOMBRE
-Para arrancar ya solo el supervisor (sin tocar GPIO5): sudo systemctl start uax-supervisor
+Arrancar ya: sudo systemctl start uax-supervisor (OJO: arrastra uax-mcu-hold por
+Wants=, que da el pulso en GPIO5, pone D4/D5 en pull-down y crea el latch BOOT).
 EOT

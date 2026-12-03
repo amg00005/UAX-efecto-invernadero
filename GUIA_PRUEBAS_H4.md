@@ -25,6 +25,7 @@
 | 8 | Consulta | Problemas típicos (códigos de error) | - |
 | 9 | Pi | Evidencias | 20 min |
 | 10 | Lectura | Límites conocidos (no prometer lo que no hay) | 5 min |
+| 11 | Banco | Supervisor y servicios: validación opcional, solo al final | 40 min |
 
 **Reglas de orden:**
 - El bloque 3 (PC) **antes** de tocar la búsqueda (7). Los simuladores no mueven nada.
@@ -46,7 +47,7 @@
 - [ ] **0.b** Descartar esos cambios antiguos: `git checkout -- src/robotica/autonomy.py src/robotica/mission_cli.py`
 - [ ] **0.c** Actualizar: `git pull` (si pide passphrase o da `Permission denied`: paso 1.3 de `SESION_ROBOT_H3.md`).
 - [ ] **0.d** Comprobar el commit: `git log --oneline -1`. Debe ser `d0ec6d3` o posterior. Resultado: ____
-- [ ] **0.e** Supervisor y servicios, **solo comprobar**: `sh scripts/preparar_sesion.sh --persona NOMBRE`. Si pide sudo para instalar o habilitar algo, contestad `n`. No ejecutéis `scripts/install_services.sh` ni `systemctl enable`: SESION lo prohíbe hasta que lo indique Lorenzo. Resultado: ____
+- [ ] **0.e** Supervisor y servicios, **solo comprobar**: `sh scripts/preparar_sesion.sh --persona NOMBRE`. Si pide sudo para instalar o habilitar algo, contestad `n`. No ejecutéis `scripts/install_services.sh` ni `systemctl enable`: Decisión del 3-dic: los servicios **no** se instalan para las pruebas de suelo; la validación en banco es opcional y va al final (§11). Resultado: ____
 - [ ] **0.f** Hora correcta: `date`. Si no es hoy: `sudo timedatectl set-ntp true`, esperar 20 s y repetir.
 
 ---
@@ -591,7 +592,7 @@ Cada fase tiene: montaje, comando, qué mirar, criterio medible y evidencia. El 
 **Fase k) PARADA desde el panel o la HAT, y pérdida del supervisor.**
 - PARADA desde el panel: `$BUSQ --panel --esperar-inicio --velocidad 0.3 --busqueda-max-s 60` con `UAX_PANEL_TOKEN` del bloque 1.3. Pulsad PARADA en el panel; criterio: para y **no** reanuda sola.
 - PARADA por la HAT: añadid `--parada-boton-hat`; pulsad el botón USR. Criterio: para.
-- Pérdida del supervisor: **no aplicable mientras el supervisor esté desactivado** (SESION). Anotad: no aplica / pendiente de Lorenzo.
+- Pérdida del supervisor: **no aplicable mientras el supervisor esté desactivado** (SESION). Anotad: no aplica (se valida aparte en §11).
 - Tiempo de parada: ____ s (cronómetro del vídeo).
 
 **Fase l) Ronda larga de 10 minutos a 0,5-0,6.**
@@ -732,3 +733,47 @@ Antes de subir cualquier cosa: `grep -rl "clave=" <carpeta>` y `grep -rl "UAX_PA
 - **No hay sensor trasero.** La marcha atrás es a ciegas (ver SESION §7).
 - **El ultrasonido no ve obstáculos bajos ni laterales.**
 - **Nada de esto está probado aún en el robot real** salvo lo que cada prueba anote en esta guía.
+
+## 11. Supervisor y servicios de arranque: validación en banco (opcional, al final)
+
+**Decisión (3-dic, revisión de operaciones y de seguridad):** para las pruebas de suelo del H4 los servicios **no** se instalan. Motivos:
+- el arreglo del incidente del 30-nov (rueda que giró sola con el supervisor activo) sigue **sin validar en banco**;
+- al disparar, el supervisor solo mata `uax-mision.service`; la búsqueda y el mando se lanzan desde terminal y su proceso sigue vivo, peleándose con el supervisor por D4/D5;
+- aunque se use `--sin-supervisor-autorizado-por`, si el supervisor está instalado puede dar el pulso de reset a mitad de una prueba;
+- `uax-mcu-hold` crea el latch BOOT en cada arranque y obliga a rearmar a mano.
+
+`uax-mision.service` **no se instala nunca** (es plantilla y lleva `--zona-despejada-confirmada --avance-fisico-supervisado` escritos).
+
+Este bloque solo se hace **después** de todas las pruebas H4 y si sobra tiempo. Su único objetivo es saber si el supervisor para el robot de verdad.
+
+**Condiciones obligatorias:** robot sobre una caja con las ruedas en el aire, mano en el interruptor de la HAT, vídeo grabando, nadie cerca, nada sobre una mesa, velocidad 0.3 como máximo, ningún otro programa del robot en marcha.
+
+- [ ] **11.1** Revisar sin tocar nada: `sh scripts/install_services.sh --simular`.
+- [ ] **11.2** Instalar y reiniciar: `sudo sh scripts/install_services.sh --confirmo --grupo admin` y `sudo reboot`.
+- [ ] **11.3** Verificar:
+  - `systemctl status uax-mcu-hold uax-supervisor`: los dos `active`.
+  - `journalctl -b -u uax-mcu-hold -u uax-supervisor --no-pager`: «pulso de reset dado y latch BOOT creado» y «supervisor en marcha».
+  - `ls -ld /run/uax-robot/ctl`: `drwxrwx--T root admin`.
+  - `pinctrl get 5,23,24,25`: GPIO5 `hi`; 23 y 24 `ip pd`; 25 `ip pu`. Resultado: ____
+- [ ] **11.4** Con el latch BOOT puesto, lanzar la búsqueda o el mando: **nada debe moverse**. Resultado: S / N
+- [ ] **11.5** Ensayos B1-B3: `sh scripts/bench_stop_tests.sh`; guardar el `bench_stop_*.txt`. Rearme manual: `sudo /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`.
+- [ ] **11.6** Prueba de parada real. Lanzar la búsqueda o el mando **sin** `--sin-supervisor-autorizado-por`, con las ruedas girando a 0.3. Hacer cada caso por separado, rearmando entre uno y otro:
+
+| Caso | Acción | Tiempo hasta rueda parada (vídeo) | ¿Gira algo en 30 s? | `pinctrl get 5,23,24` |
+|---|---|---|---|---|
+| a | `kill -9 PID` del Python | ____ | ____ | ____ |
+| b | `kill -STOP PID` (cuelgue) | ____ | ____ | ____ |
+| c | Botón USR | ____ | ____ | ____ |
+| d | `sudo systemctl stop uax-supervisor` | ____ | ____ | ____ |
+
+  En a y b, GPIO23 y 24 deben seguir en `ip pd` después de la parada.
+- [ ] **11.7** Paradas en falso: 5 minutos de búsqueda en banco con el supervisor activo. Objetivo: **0**. Cuenta: ____
+
+**Criterio:** el supervisor se da por bueno si los cuatro casos paran y nada gira después (incluido tras el pulso de reset, que es el fallo del 30-nov), y si no hay paradas en falso. **Cualquier giro espontáneo** obliga a cortar con el interruptor, desinstalar y no usar el supervisor. Aunque todo salga bien, el supervisor no sustituye al interruptor de la HAT ni cubre obstáculos, precipicios o la pérdida del móvil.
+
+**Revertir (siempre al acabar el bloque, salga bien o mal):**
+- `sudo sh scripts/install_services.sh --desinstalar --confirmo` (ya para y deshabilita los dos servicios).
+- `sudo rm -f /run/uax-robot/stop.latch` o reiniciar.
+- Comprobar: `systemctl is-enabled uax-supervisor uax-mcu-hold` (`not-found` o `disabled`) y `ls /usr/local/lib/uax-robot` (no existe). `/etc/default/uax-robot` se conserva: es lo esperado.
+
+Ojo: `sudo systemctl start uax-supervisor` arranca también `uax-mcu-hold` (pulso en GPIO5 y latch BOOT).

@@ -18,7 +18,7 @@ Guía paso a paso para quien no estuvo en las sesiones anteriores. Va **después
 
 ## Reglas que no cambian
 
-- **Supervisor DESACTIVADO.** Toda misión lleva al final `--sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE` (lo que va después del `--` son opciones de la misión). No ejecutéis `install_services.sh` ni `systemctl enable` hasta que lo indique Lorenzo.
+- **Supervisor DESACTIVADO.** Toda misión lleva al final `--sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE` (lo que va después del `--` son opciones de la misión). No ejecutéis `install_services.sh` ni `systemctl enable` para las pruebas de suelo (decisión del 3-dic tras revisión de operaciones y seguridad: el arreglo del incidente del 30-nov está sin validar y el supervisor no mata la búsqueda ni el mando lanzados desde terminal). La validación en banco es opcional y aparte: GUIA_PRUEBAS_H4.md §11.
 - Mano en el interruptor de la HAT siempre que haya motores. **Nunca encima de una mesa.** En banco, ruedas en el aire. En moqueta, 200–400 g sobre las ruedas traseras.
 - **Terminal de la misión: no escribir nada.** S, P o espacio paran el robot. Entre rondas solo **R** (robot colocado) y **A** (incidencia revisada).
 - **Panel:** URL completa con `?clave=…`. Sin la clave da 403. Usadlo en el móvil, en primer plano.
@@ -200,13 +200,13 @@ Código: `search_runner.py` (bucle), `search_inspect.py` (foto + modelo + juez e
 
 ### 7.3 Banco, ruedas en el aire (el robot NO toca el suelo)
 
-Requisitos ya hechos en bloques anteriores: dirección medida (1.x), servos de cámara verificados, calibración de grises si queréis precipicio, supervisor instalado.
+Requisitos ya hechos en bloques anteriores: dirección medida (1.x), servos de cámara verificados, calibración de grises si queréis precipicio. Supervisor **no** instalado (ver línea 21).
 
-- [ ] Comando (sustituid PX/PY por los pines verificados; si **no** hay supervisor instalado, añadid `--sin-supervisor-autorizado-por NOMBRE`, porque sin él no arranca):
+- [ ] Comando (sustituid PX/PY por los pines verificados; añadid siempre `--sin-supervisor-autorizado-por NOMBRE` (supervisor desactivado), porque sin él no arranca):
   `sh scripts/busqueda.sh --ultrasonido D2:D3 --modelo-dir models/actual --servo-verificado --pan-pin PX --tilt-pin PY --camara-verificada --calibracion-grises calibracion_grises.json --velocidad 0.3 --busqueda-max-s 60 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado`
 - [ ] Observar: las ruedas giran hacia delante; al acercar la mano al ultrasonido paran y hacen una maniobra (marcha atrás con la dirección contraria y giro); la dirección gira hacia el lado correcto (negativo = izquierda); la cámara barre poco (±8°); acercar una lata a la cámara dispara «Inspeccionando» y la incidencia aparece en la app con foto.
 - [ ] Tapar el ultrasonido con un trapo: el robot **no** debe pararse en seco; debe ir más lento apoyándose en la cámara.
-- [ ] Probar PARADA: ESPACIO y Ctrl+C paran las ruedas en menos de un ciclo (~50 ms) y dicen «Parada». Apagar el supervisor (o quitar `supervisor.hb`) también debe parar.
+- [ ] Probar PARADA: ESPACIO y Ctrl+C paran las ruedas en menos de un ciclo (~50 ms) y dicen «Parada». (La parada por pérdida del supervisor solo se prueba en GUIA §11, con el supervisor instalado.)
 
 ### 7.4 Suelo a 0.4, y después a 0.6
 
