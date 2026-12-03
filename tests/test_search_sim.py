@@ -23,12 +23,18 @@ def world(**kw) -> tuple[SearchWorld, Clock]:  # noqa: ANN003
 
 class SearchWorldTests(unittest.TestCase):
     def test_textura_reproducible_cambia_al_avanzar(self) -> None:
-        w, clock = world(invalid_prob=0.0)
+        w, clock = world(invalid_prob=0.0, floor_texture="moteado")
         first = w.grab_frame()
         w.drive_forward(0.5)
         clock.t += 1.0
         second = w.grab_frame()
         self.assertNotEqual(first.rgb, second.rgb)
+
+    def test_textura_moteada_difiere_de_liso_con_la_misma_pose(self) -> None:
+        liso, _ = world(invalid_prob=0.0)
+        moteado, _ = world(invalid_prob=0.0, floor_texture="moteado")
+        self.assertEqual(SearchWorldConfig().floor_texture, "liso")
+        self.assertNotEqual(liso.grab_frame().rgb, moteado.grab_frame().rgb)
 
     def test_contacto_hace_derivar_odometria_sin_avance_real(self) -> None:
         w, clock = world(tall=(Rect(30, -20, 40, 20),), invalid_prob=0.0)

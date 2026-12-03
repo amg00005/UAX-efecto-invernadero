@@ -25,13 +25,22 @@ class Sighting:
 
 def locate_residue(u: float, v: float, pan_deg: float, tilt_deg: float, pose: MapPose,
                    calibration: CameraCalibration, odometry_uncertainty_cm: float) -> Sighting:
-    """Convierte un centro de detección a coordenadas globales, y positiva a la derecha."""
+    """Convierte un centro de detección a coordenadas del mapa de la búsqueda.
+
+    Marco del mapa (search_state.map_pose / search_map): x hacia delante desde la
+    salida, y POSITIVA A LA DERECHA, ``heading_deg`` en grados HORARIOS con 0 = +x.
+    ``floor_projection`` devuelve (adelante, derecha) respecto al robot (bearing
+    positivo hacia la derecha), que ya es el mismo sentido que el mapa; por eso la
+    rotación horaria es: adelante = (cos h, sin h), derecha = (-sin h, cos h).
+    Con h = 90 el robot mira a +y y su derecha apunta a -x.
+    """
     floor = calibration.pixel_to_floor(u, v, pan_deg=pan_deg, tilt_deg=tilt_deg)
     if floor is None:
         raise ValueError("el píxel no intersecta el suelo")
-    angle = math.radians(pose.heading_deg)
-    x = pose.x_cm + floor[0] * math.cos(angle) - floor[1] * math.sin(angle)
-    y = pose.y_cm + floor[0] * math.sin(angle) + floor[1] * math.cos(angle)
+    angle = math.radians(pose.heading_deg)  # horario, 0 = +x
+    forward, right = floor
+    x = pose.x_cm + forward * math.cos(angle) - right * math.sin(angle)
+    y = pose.y_cm + forward * math.sin(angle) + right * math.cos(angle)
     uncertainty = max(0.0, odometry_uncertainty_cm) + 0.08 * math.hypot(*floor)
     return Sighting(round(x, 3), round(y, 3), round(uncertainty, 3))
 

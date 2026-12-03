@@ -11,7 +11,14 @@ class BankTests(unittest.TestCase):
         self.assertEqual(report["veredicto"], "NO PASA"); self.assertEqual(report["movimientos_con_precipicio"],[2])
 
     def test_accepts_short_safe_span(self):
-        self.assertEqual(tool().analyse([{ "t":0,"action":"RETROCEDER","speed":.2},{"t":.5,"action":"PARAR","speed":0}])["veredicto"],"PASA")
+        events=[{"t":0,"action":"RETROCEDER","speed":.2,"cliff":None},
+                {"t":.5,"action":"PARAR","speed":0,"cliff":None,"stop_requested_at":.4,"stop_applied_at":.45}]
+        self.assertEqual(tool().analyse(events)["veredicto"],"PASA")
+
+    def test_missing_critical_fields_is_incomplete_not_pass(self):
+        report=tool().analyse([{ "t":0,"action":"RETROCEDER","speed":.2},{"t":.5,"action":"PARAR","speed":0}])
+        self.assertEqual(report["veredicto"],"INCOMPLETO")
+        self.assertEqual(tool().analyse([])["veredicto"],"INCOMPLETO")
 
     def test_rejects_three_reverse_spans_in_same_window_and_reports_missing_data(self):
         events = [{"t": 0, "action": "RETROCEDER", "speed": .2}, {"t": 1, "action": "PARAR", "speed": 0},

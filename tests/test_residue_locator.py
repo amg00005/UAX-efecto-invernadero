@@ -17,6 +17,19 @@ class ResidueLocatorTests(unittest.TestCase):
         self.assertAlmostEqual(sighting.y_cm, 65, delta=1)
         self.assertGreater(sighting.uncertainty_cm, 4)
 
+    def test_rumbo_90_horario_mira_a_y_y_su_derecha_es_x_negativo(self) -> None:
+        # Robot en (100, 50) mirando a +y (a la derecha del mapa); objeto 60 cm delante y 15 a su derecha.
+        pixel = self.camera.floor_to_pixel(60, 15, pan_deg=0, tilt_deg=-30)
+        sighting = locate_residue(pixel[0], pixel[1], 0, -30, MapPose(100, 50, 90), self.camera, 4)
+        self.assertAlmostEqual(sighting.x_cm, 85, delta=1)   # 100 - 15
+        self.assertAlmostEqual(sighting.y_cm, 110, delta=1)  # 50 + 60
+
+    def test_rumbo_180_invierte_adelante_y_derecha(self) -> None:
+        pixel = self.camera.floor_to_pixel(60, 15, pan_deg=0, tilt_deg=-30)
+        sighting = locate_residue(pixel[0], pixel[1], 0, -30, MapPose(100, 50, 180), self.camera, 4)
+        self.assertAlmostEqual(sighting.x_cm, 40, delta=1)
+        self.assertAlmostEqual(sighting.y_cm, 35, delta=1)
+
     def test_fusiona_cercanas_y_separa_lejanas(self) -> None:
         camera = self.camera
         first = locate_residue(*camera.floor_to_pixel(50, 0, pan_deg=0, tilt_deg=-30), 0, -30, MapPose(0, 0, 0), camera, 2)

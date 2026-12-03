@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-ACTIVE = frozenset({"incidencias.jsonl", "incidencias_app.jsonl", "app_usuarios.json", "robot_estado.json", "robot_mapa.json"})
+from robotica.protected_files import PROTECTED_NAMES as ACTIVE, is_protected
 
 
 @dataclass(frozen=True)
@@ -19,7 +19,7 @@ class ArchivePlan:
 def plan(root: Path, archive: Path) -> ArchivePlan:
     root = root.resolve(); selected = []
     for path in root.rglob("*"):
-        if path.is_file() and path.name not in ACTIVE and path.resolve() != archive.resolve():
+        if path.is_file() and not is_protected(path) and path.resolve() != archive.resolve():
             selected.append(path)
     return ArchivePlan(tuple(sorted(selected)), archive)
 
@@ -37,6 +37,7 @@ def apply(plan_data: ArchivePlan, root: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(); parser.add_argument("--datos", type=Path, default=Path("datos")); parser.add_argument("--archivo", type=Path, required=True); parser.add_argument("--confirmo", action="store_true")
     args = parser.parse_args(); planned = plan(args.datos, args.archivo)
+    for item in planned.files: print(item)
     print(f"SIMULACIÓN: {len(planned.files)} ficheros -> {planned.archive}")
     if args.confirmo: print(f"ARCHIVADOS: {apply(planned, args.datos)}")
     return 0

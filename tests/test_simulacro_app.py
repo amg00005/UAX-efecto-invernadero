@@ -23,3 +23,19 @@ class SimulacroAppTests(unittest.TestCase):
         self.assertEqual(report["forbidden_collect_rejected"], 3)
         self.assertEqual(report["acknowledged"], 3)
         self.assertEqual(report["collected"], 3)
+
+    def test_refuses_directory_with_real_incidents(self) -> None:
+        tool = drill()
+        with TemporaryDirectory() as directory:
+            real = Path(directory) / "incidencias.jsonl"; real.write_text("real\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                tool.run_drill(Path(directory))
+            self.assertEqual(real.read_text(encoding="utf-8"), "real\n")
+            self.assertEqual(tool.main(["--salida", str(Path(directory) / "informe.json")]), 2)
+            self.assertFalse((Path(directory) / "informe.json").exists())
+
+    def test_main_uses_temp_dir_and_leaves_output_folder_clean(self) -> None:
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / "informe.json"
+            self.assertEqual(drill().main(["--salida", str(out)]), 0)
+            self.assertEqual(sorted(p.name for p in Path(directory).iterdir()), ["informe.json"])

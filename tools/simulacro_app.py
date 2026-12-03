@@ -4,7 +4,9 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import sys
 import time
+from tempfile import TemporaryDirectory
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,6 +38,8 @@ def _add_incidents(path: Path, zones) -> list[str]:
 
 def run_drill(base: Path, *, seed: int = 1) -> dict[str, object]:
     """Ejecuta tres flujos concurrentes y devuelve métricas reproducibles."""
+    if (base / "incidencias.jsonl").exists():
+        raise ValueError(f"{base} contiene incidencias.jsonl reales; el simulacro no escribe ahí")
     zones = _zones(); base.mkdir(parents=True, exist_ok=True)
     ids = _add_incidents(base / "incidencias.jsonl", zones)
     store = AppStore(incidents_path=base / "incidencias.jsonl", app_path=base / "app.jsonl", zones=zones)
@@ -58,9 +62,13 @@ def run_drill(base: Path, *, seed: int = 1) -> dict[str, object]:
             "response_mean_ms": round(sum(response_ms) / len(response_ms), 3)}
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(); parser.add_argument("--salida", type=Path, required=True); parser.add_argument("--seed", type=int, default=1)
-    args = parser.parse_args(); report = run_drill(args.salida.parent, seed=args.seed)
+    args = parser.parse_args(argv)
+    if (args.salida.parent / "incidencias.jsonl").exists() or args.salida.name == "incidencias.jsonl":
+        print("RECHAZADO: el destino contiene incidencias.jsonl reales", file=sys.stderr); return 2
+    with TemporaryDirectory(prefix="simulacro_app_") as work:
+        report = run_drill(Path(work), seed=args.seed)
     args.salida.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False)); return 0
 

@@ -54,8 +54,16 @@ class EscenariosTests(unittest.TestCase):
         world, clock = mundo(scenario_layout("ultrasonido_roto", invalid_prob=0.0))
         self.assertTrue(all(world.read_distance() is None for _ in range(20)))
 
-    def test_cono_ultrasonido_por_defecto_es_de_quince_grados(self) -> None:
-        self.assertEqual(SearchWorldConfig().us_cone_deg, 15.0)
+    def test_cono_ultrasonido_por_defecto_conserva_mas_menos_diez_grados(self) -> None:
+        self.assertEqual(SearchWorldConfig().us_cone_deg, 20.0)
+
+    def test_cono_ancho_ve_obstaculo_lateral_que_el_estrecho_no_ve(self) -> None:
+        # Obstaculo a ~100 cm y ~8,5-14 grados de la proa: solo lo alcanza el rayo de +-10 grados.
+        lateral = (Rect(100, 15, 110, 25),)
+        ancho, _ = mundo(SearchWorldConfig(tall=lateral, invalid_prob=0.0, us_cone_deg=20.0))
+        estrecho, _ = mundo(SearchWorldConfig(tall=lateral, invalid_prob=0.0, us_cone_deg=10.0))
+        self.assertLess(ancho.read_distance(), 110.0)
+        self.assertGreater(estrecho.read_distance() or 1e9, 150.0)
 
     def test_obstaculo_retirado_desaparece(self) -> None:
         world, clock = mundo(scenario_layout("obstaculo_retirado", invalid_prob=0.0))

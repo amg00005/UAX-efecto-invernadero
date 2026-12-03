@@ -37,3 +37,45 @@ class EditorZonasTests(unittest.TestCase):
             target = Path(directory) / "zonas.json"
             tool.save_zones(target, zones())
             self.assertEqual(json.loads(target.read_text(encoding="utf-8"))["zonas"][0]["id"], "uno")
+
+
+class EditorHttpTests(unittest.TestCase):
+    def _serve(self, path: Path, token: str = "tok"):
+        import threading
+        from http.server import ThreadingHTTPServer
+        server = ThreadingHTTPServer(("127.0.0.1", 0), editor().make_handler(path, token))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+        return server.server_port
+
+    def _req(self, port, method, url, body=None, headers=None):
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request(method, url, body=body, headers=headers or {})
+        response = conn.getresponse(); data = response.read().decode("utf-8")
+        result = (response.status, response.getheader("Content-Type"), data); conn.close(); return result
+
+    def test_root_is_html_and_requires_token(self) -> None:
+        with TemporaryDirectory() as directory:
+            port = self._serve(Path(directory) / "z.json")
+            status, ctype, _ = self._req(port, "GET", "/?token=tok")
+            self.assertEqual(status, 200); self.assertIn("text/html", ctype)
+            self.assertEqual(self._req(port, "GET", "/?token=mal")[0], 403)
+
+    def test_missing_file_is_clean_404(self) -> None:
+        with TemporaryDirectory() as directory:
+            port = self._serve(Path(directory) / "z.json")
+            self.assertEqual(self._req(port, "GET", "/api/zonas", headers={"X-Editor-Token": "tok"})[0], 404)
+
+    def test_post_needs_token_json_type_and_local_host(self) -> None:
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / "z.json"; port = self._serve(target); body = json.dumps(zones())
+            ok = {"X-Editor-Token": "tok", "Content-Type": "application/json"}
+            self.assertEqual(self._req(port, "POST", "/api/zonas", body, {"Content-Type": "application/json"})[0], 403)
+            self.assertEqual(self._req(port, "POST", "/api/zonas", body, {"X-Editor-Token": "tok", "Content-Type": "text/plain"})[0], 415)
+            self.assertEqual(self._req(port, "POST", "/api/zonas", body, {**ok, "Origin": "http://evil.example"})[0], 403)
+            self.assertEqual(self._req(port, "POST", "/api/zonas", body, {**ok, "Host": "evil.example"})[0], 403)
+            self.assertFalse(target.exists())
+            self.assertEqual(self._req(port, "POST", "/api/zonas", body, ok)[0], 200)
+            self.assertFalse(target.with_name("z.json.tmp").exists())
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8"))["zonas"][0]["id"], "uno")

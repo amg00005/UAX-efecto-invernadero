@@ -82,8 +82,10 @@ class SearchWorldConfig:
     stuck_from_s: float | None = None  # desde t (s) las ruedas no avanzan hacia delante (alfombra)...
     stuck_release_back_s: float = 2.0  # ...hasta acumular esta marcha atrás ordenada (s)
     us_dead: bool = False  # el ultrasonido siempre devuelve None
-    us_cone_deg: float = 15.0
-    floor_texture: str = "moteado"
+    # Valores por defecto = comportamiento anterior (barridos antiguos comparables):
+    # cono total 20 grados (rayos 0 y +-10) y suelo liso. Lo nuevo es opcional.
+    us_cone_deg: float = 20.0  # apertura total del cono del ultrasonido
+    floor_texture: str = "liso"  # "moteado" añade textura reproducible al suelo
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.invalid_prob <= 1.0:
@@ -218,7 +220,9 @@ class SearchWorld:
         self.collision_events: list[tuple[float, float, float, float]] = []  # (x, y, rumbo, velocidad) de cada choque
         self._in_contact = False
         self.travelled_cm = 0.0
-        self.odometry_cm = 0.0  # estima rueda-tiempo, incluso si el chasis queda en contacto
+        # Contador de odometría (|velocidad| * dt) aunque el chasis esté en contacto: NO simula
+        # deslizamiento de ruedas, solo permite comparar lo ordenado con lo recorrido (travelled_cm).
+        self.odometry_cm = 0.0
         self.min_clearance_cm = math.inf
         self.low_min_clearance_cm = math.inf
         self.orders: list[tuple[str, float]] = []

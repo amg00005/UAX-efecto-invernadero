@@ -31,10 +31,20 @@ def analyse(events: list[dict]) -> dict:
     durations = [round(end - start, 3) for start, end in reverse_spans]
     window_total = _max_reverse_window(reverse_spans)
     passed = max(durations, default=0) <= 1 and window_total <= 3 and not unsafe
-    return {"veredicto": "PASA" if passed else "NO PASA", "retrocesos_s": durations,
+    critical_missing = _critical_missing(events)
+    verdict = "NO PASA" if not passed else ("INCOMPLETO" if critical_missing else "PASA")
+    return {"veredicto": verdict, "retrocesos_s": durations,
             "retroceso_max_40s": window_total, "movimientos_con_precipicio": unsafe,
             "latencias_parada_s": stops, "recuperaciones": recoveries, "ayudas": helps,
             "campos_faltantes": sorted(missing)}
+
+
+def _critical_missing(events: list[dict]) -> set[str]:
+    """Campos sin los que no se puede afirmar que la prueba pase."""
+    if not events: return {"eventos"}
+    missing = {key for key in ("action", "speed", "cliff") if any(key not in event for event in events)}
+    missing |= {key for key in ("stop_requested_at", "stop_applied_at") if not any(key in event for event in events)}
+    return missing
 
 
 def _missing_fields(events: list[dict]) -> set[str]:
