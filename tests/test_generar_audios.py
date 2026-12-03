@@ -23,3 +23,14 @@ class AudioGenerationTests(unittest.TestCase):
             result = tool().generate(Path(directory), phrases={"A": "Hola"}, runner=runner)
             self.assertEqual(result["files"], 1); self.assertEqual(calls[0][0][:2], ["espeak-ng", "--stdout"])
             self.assertTrue((Path(directory) / "A.wav").exists())
+            self.assertEqual(calls[0][0][-2:], ["--", "Hola"])
+            self.assertEqual([p.name for p in Path(directory).iterdir()], ["A.wav"])
+
+    def test_failed_synthesis_keeps_previous_wav_and_leaves_no_temp(self) -> None:
+        def runner(args, **kwargs): raise OSError("espeak roto")
+        with TemporaryDirectory() as directory:
+            old = Path(directory) / "A.wav"; old.write_bytes(b"viejo")
+            with self.assertRaises(OSError):
+                tool().generate(Path(directory), phrases={"A": "Hola"}, runner=runner)
+            self.assertEqual(old.read_bytes(), b"viejo")
+            self.assertEqual([p.name for p in Path(directory).iterdir()], ["A.wav"])

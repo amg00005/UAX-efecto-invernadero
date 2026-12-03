@@ -10,6 +10,8 @@ from robotica.camera_grabber import Frame
 DEFAULT_STEP = 4
 MIN_CHROMA_DELTA = 35
 MIN_BRIGHT_DELTA = 45
+# Objetos oscuros: umbral mayor que el claro para no confundir sombras suaves (-60) con residuos.
+MIN_DARK_DELTA = 80
 
 
 @dataclass(frozen=True)
@@ -64,7 +66,7 @@ def _mask(frame: Frame, model: GroundModel, step: int) -> tuple[set[tuple[int, i
 def _different(pixel: tuple[int, int, int], model: GroundModel) -> bool:
     brightness = sum(pixel) / 3 - (model.red + model.green + model.blue) / 3
     chroma = abs((pixel[0] - pixel[1]) - (model.red - model.green)) + abs((pixel[2] - pixel[1]) - (model.blue - model.green))
-    return chroma >= MIN_CHROMA_DELTA or brightness >= MIN_BRIGHT_DELTA
+    return chroma >= MIN_CHROMA_DELTA or brightness >= MIN_BRIGHT_DELTA or brightness <= -MIN_DARK_DELTA
 
 
 def _groups(mask: set[tuple[int, int]], columns: int, rows: int):

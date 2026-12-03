@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+MIN_UNCERTAINTY_CM = 2.0  # una marca no puede dejar la pose con incertidumbre ~0
+
 
 @dataclass(frozen=True)
 class PoseEstimate:
@@ -51,8 +53,10 @@ class LandmarkCorrector:
         if abs(delta) > self._max_jump:
             return None
         gain = min(0.95, max(0.5, confidence))
+        # Incertidumbre: baja con la ganancia, pero no por debajo del suelo (salvo que ya estuviera por debajo).
+        reduced = max(pose.uncertainty_cm * (1 - gain), min(pose.uncertainty_cm, MIN_UNCERTAINTY_CM))
         new_value = current + delta * gain
-        corrected = PoseEstimate(new_value, pose.y_cm, pose.heading_deg, pose.uncertainty_cm * (1 - gain)) if mark.axis == "x" else PoseEstimate(pose.x_cm, new_value, pose.heading_deg, pose.uncertainty_cm * (1 - gain))
+        corrected = PoseEstimate(new_value, pose.y_cm, pose.heading_deg, reduced) if mark.axis == "x" else PoseEstimate(pose.x_cm, new_value, pose.heading_deg, reduced)
         return PoseCorrection(mark.identifier, corrected, round(new_value - current, 3), confidence)
 
 

@@ -19,9 +19,17 @@ def read_events(path: Path) -> list[dict]:
     return events
 
 
-def replay(events: list[dict], output: Path, speed: float, sleep=time.sleep) -> int:
+def _check_output(output: Path, overwrite: bool) -> None:
+    if output.name == "robot_estado.json":
+        raise ValueError("no se escribe en robot_estado.json (estado vivo del robot)")
+    if output.exists() and not overwrite:
+        raise ValueError(f"{output} ya existe; usa --sobrescribir para reemplazarlo")
+
+
+def replay(events: list[dict], output: Path, speed: float, sleep=time.sleep, *, overwrite: bool = False) -> int:
     if speed <= 0:
         raise ValueError("la velocidad debe ser positiva")
+    _check_output(output, overwrite)
     output.parent.mkdir(parents=True, exist_ok=True)
     previous: float | None = None
     for event in events:
@@ -42,8 +50,12 @@ def main() -> int:
     parser.add_argument("--telemetria", type=Path, required=True)
     parser.add_argument("--salida", type=Path, required=True)
     parser.add_argument("--velocidad", type=float, default=1.0)
+    parser.add_argument("--sobrescribir", action="store_true")
     args = parser.parse_args()
-    count = replay(read_events(args.telemetria), args.salida, args.velocidad)
+    try:
+        count = replay(read_events(args.telemetria), args.salida, args.velocidad, overwrite=args.sobrescribir)
+    except ValueError as error:
+        parser.error(str(error))
     print(json.dumps({"replayed": count, "state_file": str(args.salida)}))
     return 0
 

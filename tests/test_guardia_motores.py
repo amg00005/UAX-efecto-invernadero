@@ -4,12 +4,23 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import subprocess
+import sys
+
+from robotica import guardia_motores
+import subprocess
+
+from robotica import guardia_motores
 from robotica.guardia_motores import GuardiaConfig, GuardiaMotores
+from robotica.robot_hat_motion_backend import RobotHatV4MotionBackend
+from robotica.robot_hat_motion_backend import RobotHatV4MotionBackend
 
 
 class BackendFalso:
     def __init__(self) -> None:
         self.stops = 0
+        self.motors_initialized = True
+        self.motors_initialized = True
 
     def stop(self) -> None:
         self.stops += 1
@@ -53,3 +64,49 @@ class GuardiaMotoresTests(unittest.TestCase):
         self.heartbeat.write_text("no-numero", encoding="ascii")
         self.assertEqual(self.guardia().check_once().reason, "HEARTBEAT_INVALID")
         self.assertEqual(self.backend.stops, 1)
+
+    def test_backend_sin_motores_inicializados_falla_y_no_registra_parada(self) -> None:
+        guardia = GuardiaMotores(GuardiaConfig(42, self.heartbeat, self.log), RobotHatV4MotionBackend(),
+                                 process_alive=lambda _: False, clock=lambda: 10.0)
+        result = guardia.check_once()
+        self.assertFalse(result.stopped)
+        self.assertTrue(result.reason.startswith("STOP_FAILED"))
+        self.assertFalse(self.log.exists())
+
+    def test_main_esta_bloqueada_sin_flag_experimental(self) -> None:
+        self.assertEqual(guardia_motores.main(["--pid", "1", "--heartbeat", "x", "--registro", "y", "--backend", "robot-hat-v4"]), 2)
+
+    def test_no_carga_modulos_arbitrarios(self) -> None:
+        with self.assertRaises(ValueError):
+            guardia_motores._load_backend("os:system")
+
+    def test_script_se_niega_sin_flag(self) -> None:
+        try:
+            done = subprocess.run(["sh", "scripts/guardia_motores.sh", "--pid", "1"], capture_output=True, text=True)
+        except FileNotFoundError:
+            self.skipTest("sh no disponible")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("BLOQUEADA", done.stderr)
+
+    def test_backend_sin_motores_inicializados_falla_y_no_registra_parada(self) -> None:
+        guardia = GuardiaMotores(GuardiaConfig(42, self.heartbeat, self.log), RobotHatV4MotionBackend(),
+                                 process_alive=lambda _: False, clock=lambda: 10.0)
+        result = guardia.check_once()
+        self.assertFalse(result.stopped)
+        self.assertTrue(result.reason.startswith("STOP_FAILED"))
+        self.assertFalse(self.log.exists())
+
+    def test_main_esta_bloqueada_sin_flag_experimental(self) -> None:
+        self.assertEqual(guardia_motores.main(["--pid", "1", "--heartbeat", "x", "--registro", "y", "--backend", "robot-hat-v4"]), 2)
+
+    def test_no_carga_modulos_arbitrarios(self) -> None:
+        with self.assertRaises(ValueError):
+            guardia_motores._load_backend("os:system")
+
+    def test_script_se_niega_sin_flag(self) -> None:
+        try:
+            done = subprocess.run(["sh", "scripts/guardia_motores.sh", "--pid", "1"], capture_output=True, text=True)
+        except FileNotFoundError:
+            self.skipTest("sh no disponible")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("BLOQUEADA", done.stderr)

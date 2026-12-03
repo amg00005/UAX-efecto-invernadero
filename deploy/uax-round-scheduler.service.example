@@ -1,3 +1,10 @@
+# =============================== AVISO DE SEGURIDAD ===============================
+# NUNCA conectar este ExecStart al lanzador de busqueda (scripts/busqueda.sh).
+# Los flags --preflight-ok --bateria-ok --operador-presente son DE PRUEBA: afirman
+# condiciones que este servicio no comprueba. Solo debe NOTIFICAR a un humano, que
+# hace el preflight real, verifica bateria y esta presente antes de lanzar la ronda.
+# lanzar_ronda.py solo imprime una propuesta; nunca ejecuta el comando que sugiere.
+# ==================================================================================
 [Unit]
 Description=Propuesta de ronda UAX (sin actuacion directa)
 [Service]

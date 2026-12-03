@@ -20,6 +20,11 @@ class LandmarkCorrectionTests(unittest.TestCase):
         self.assertIsNotNone(correction)
         self.assertLess(correction.corrected.y_cm, 42)
 
+    def test_incertidumbre_no_baja_del_suelo(self) -> None:
+        corrector = LandmarkCorrector((Landmark("cinta-x", "x", 100.0),), max_jump_cm=30)
+        correction = corrector.observe_gray_crossing(PoseEstimate(110, 0, 0, 10), 1.0)
+        self.assertGreaterEqual(correction.corrected.uncertainty_cm, 2.0)
+
 
 if __name__ == "__main__":
     unittest.main()

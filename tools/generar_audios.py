@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -21,8 +22,13 @@ def generate(directory: Path, *, phrases: dict[str, str] = PHRASES, runner=subpr
     for event, phrase in phrases.items():
         validate_phrase(phrase)
         output = directory / f"{event}.wav"
-        with output.open("wb") as handle:
-            runner(["espeak-ng", "--stdout", "-v", "es", phrase], stdout=handle, check=True)
+        temporary = output.with_name(output.name + ".tmp")
+        try:
+            with temporary.open("wb") as handle:
+                runner(["espeak-ng", "--stdout", "-v", "es", "--", phrase], stdout=handle, check=True)
+            os.replace(temporary, output)
+        finally:
+            temporary.unlink(missing_ok=True)
         total += output.stat().st_size
     return {"files": len(phrases), "bytes": total, "directory": str(directory)}
 

@@ -32,6 +32,12 @@ class BlobCandidatesTests(unittest.TestCase):
         self.assertEqual(find_candidates(shadow, step=2, min_area_px=20), ())
         self.assertEqual(find_candidates(tiles, step=2, min_area_px=20), ())
 
+    def test_detecta_objeto_oscuro_pero_no_sombra_suave(self) -> None:
+        dark = frame(80, 60, (120, 120, 120), [(20, 10, 40, 30, (15, 15, 15))])
+        found = find_candidates(dark, step=2, min_area_px=20)
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0].x <= 20 <= found[0].x + found[0].width)
+
     def test_320x240_es_rapido(self) -> None:
         image = frame(320, 240, (110, 110, 110), [(140, 100, 180, 140, (240, 30, 20))])
         started = time.perf_counter()

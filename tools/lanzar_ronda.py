@@ -21,7 +21,7 @@ def main() -> int:
     decision = should_start(schedule, datetime.now(), preflight_ok=args.preflight_ok,
                             battery_ok=args.bateria_ok, operator_present=args.operador_presente)
     print(json.dumps({"should_start": decision.should_start, "reason": decision.reason,
-                      "command": "sh scripts/busqueda.sh" if decision.should_start else None}))
+                      "command": "sh scripts/busqueda.sh" if decision.should_start else None, "nota": "solo propuesta: notificar a un humano; no se ejecuta"}))
     return 0
 
 
