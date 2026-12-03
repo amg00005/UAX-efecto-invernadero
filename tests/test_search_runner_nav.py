@@ -88,6 +88,45 @@ class SignalsReachExplorerTests(unittest.TestCase):
         self.assertEqual(sum("poco fiable" in line for line in logs), 1)  # una vez, no por ciclo
 
 
+class _Cliff:
+    """Detector de suelo doble: ve hueco mientras ``active`` sea True."""
+
+    def __init__(self, active: bool = True) -> None:
+        self.active = active
+
+    def update(self, readings):  # noqa: ANN001, ANN201
+        from robotica.floor_hazard import HazardLevel, HazardVerdict
+        level = HazardLevel.STOP if self.active else HazardLevel.NONE
+        return self, HazardVerdict(level, "CLIFF_DETECTED" if self.active else "")
+
+
+class CliffMemoryWiringTests(unittest.TestCase):
+    def test_un_precipicio_se_recuerda_en_la_memoria_y_en_el_mapa(self) -> None:
+        detector = _Cliff(True)
+        runner, _, clock = build(spy=SpyExplorer(advance(), limit=5), cliff=detector, read_grayscale=lambda: (0, 0, 0))
+        runner._start()  # noqa: SLF001
+        runner._cycle(clock(), 0)  # noqa: SLF001
+        detector.active = False  # el chasis se aleja y el detector ya no ve el hueco
+        memory = runner._guard.memory  # noqa: SLF001
+        self.assertTrue(memory.points(clock() + 300.0))  # TTL largo
+        occupied = runner._nav.occupied_points()  # noqa: SLF001
+        self.assertTrue(any(abs(y) <= 15.0 and 5.0 <= x <= 40.0 for x, y in occupied), occupied)
+
+    def test_sin_lectura_de_grises_no_se_inventa_un_borde(self) -> None:
+        def broken() -> tuple[int, int, int]:
+            raise OSError("sin ADC")
+
+        runner, _, clock = build(spy=SpyExplorer(advance(), limit=60), cliff=_Cliff(False), read_grayscale=broken)
+        runner.run()
+        self.assertEqual(len(runner._guard.memory), 0)  # noqa: SLF001
+        self.assertFalse([p for p in runner._nav.occupied_points() if p[0] < 100.0])  # noqa: SLF001 - solo el eco lejano
+
+    def test_sin_precipicio_no_hay_puntos(self) -> None:
+        runner, _, clock = build(spy=SpyExplorer(advance(), limit=10), cliff=_Cliff(False),
+                                 read_grayscale=lambda: (0, 0, 0))
+        runner.run()
+        self.assertEqual(len(runner._guard.memory), 0)  # noqa: SLF001
+
 class ClearMemoryTests(unittest.TestCase):
     def test_clear_memory_olvida_la_memoria_cercana_y_reinicia_los_vetos(self) -> None:
         spy = SpyExplorer(advance(), advance(clear_memory=True, recoveries=2), advance())

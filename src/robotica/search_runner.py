@@ -50,6 +50,7 @@ STOP_ATTEMPTS = 3  # como la misión: el primer intento puede fallar por un bus 
 STOP_RETRY_PAUSE_S = 0.02
 HOME_INSPECT_WAIT_S = 30.0  # al empezar la vuelta, como mucho esto esperando a que acabe una inspección en curso
 BATTERY_LOG_EVERY = 30  # «sin dato de batería» se registra 1 de cada tantas lecturas
+CLIFF_NO_READING = "SENSOR_DE_SUELO_SIN_LECTURA"  # pseudo-precipicio por fallo de los grises: no hay borde que anotar
 NO_RETURN_SUFFIX = "_SIN_VUELTA"  # fin ordenado: hay que volver (batería) y no se puede
 
 
@@ -166,7 +167,7 @@ class SearchRunner:
             cmd = self._cycle(began, n)
             if self._abort_reason:
                 return self._finish(ExploreCommand(S_END, 0.0, 0.0, None, S_END, self._abort_reason,
-                                                   speech="SALIDA_NO_ENCONTRADA"))
+                                                   speech="BATERIA_SIN_VUELTA"))
             if self._home is not None and self._home.finished:
                 return self._finish_home(self._home.finished)
             if (cmd.action == S_END and not cmd.reason.startswith(AYUDA)
@@ -243,6 +244,7 @@ class SearchRunner:
         view = fuse(est, seen.vision, self._cliff_state(), stop_cm=self._cfg.stop_cm, slow_cm=self._cfg.slow_cm,
                     vision_stop_score=self._cfg.vision_stop_score)
         self._cliff_active = view.cliff is not None
+        self._remember_cliff(now, pose, view)
         self._poll_ack(now)
         outcome = h.inspector.poll()
         if outcome is not None:
@@ -260,6 +262,16 @@ class SearchRunner:
         self._applied_pct = self._applied_percent(cmd)
         self._publish(cmd, view, seen.vision, pose, now)
         return cmd
+
+    def _remember_cliff(self, now: float, pose: tuple[float, float, float], view: ObstacleView) -> None:
+        """Un precipicio REAL (los grises ven hueco) se anota delante del chasis, en la memoria del guardián (TTL largo) y como
+        ocupado en el mapa: al destaparse el detector el explorador no vuelve al mismo borde. Un sensor de suelo sin lectura
+        no localiza ningún borde: no se anota nada."""
+        if view.cliff is None or view.cliff == CLIFF_NO_READING:
+            return
+        self._guard.memory.add_cliff(now, pose)
+        if self._nav is not None:
+            self._nav.mark_cliff(pose, self._guard.memory.cliff_ahead_cm)
 
     # ---- batería ----
     def _battery_tick(self, now: float) -> bool:
@@ -284,7 +296,8 @@ class SearchRunner:
         if level == BatteryLevel.CRITICA:
             self._battery_critical = True
         elif level == BatteryLevel.BAJA:
-            self._on_battery_low(REASON_BATTERY, "BATERIA_BAJA", "batería baja: vuelvo a la salida")
+            self._on_battery_low(REASON_BATTERY, "BATERIA_BAJA", "batería baja: vuelvo a la salida",
+                                 "BATERIA_BAJA_PARO", "batería baja y sin vuelta posible: me detengo")
         elif level == BatteryLevel.SIN_DATO:
             self._battery_nodata += 1
             if self._battery_nodata % BATTERY_LOG_EVERY == 1:
@@ -301,7 +314,8 @@ class SearchRunner:
         if self._nodata_since is None:
             self._nodata_since = now
         if (self._battery_seen or cfg.battery_required) and now - self._nodata_since >= cfg.battery_nodata_s:
-            self._on_battery_low(REASON_BATTERY_NODATA, "BATERIA_SIN_DATO", "sin lectura de batería: vuelvo a la salida")
+            self._on_battery_low(REASON_BATTERY_NODATA, "BATERIA_SIN_DATO", "sin lectura de batería: vuelvo a la salida",
+                                 "BATERIA_SIN_DATO_PARO", "sin lectura de batería y sin vuelta posible: me detengo")
 
     @staticmethod
     def _level_of(state: Any) -> str:
@@ -309,11 +323,16 @@ class SearchRunner:
         text = str(raw).upper() if raw is not None else BatteryLevel.SIN_DATO.value
         return text if text in {item.value for item in BatteryLevel} else BatteryLevel.SIN_DATO.value
 
-    def _on_battery_low(self, reason: str, event: str, text: str) -> None:
+    def _can_return_home(self) -> bool:
+        """¿Hay vuelta posible? (activada, con mapa y sin fallo de montaje). Solo para no PROMETER por voz lo que no se hará."""
+        return self._cfg.homing.enabled and self._nav is not None and not self._home_impossible
+
+    def _on_battery_low(self, reason: str, event: str, text: str, stop_event: str, stop_text: str) -> None:
         if not self._battery_low_said:
             self._battery_low_said = True
-            self._say(event)
-            self._h.log(text)
+            returning = self._can_return_home()
+            self._say(event if returning else stop_event)
+            self._h.log(text if returning else stop_text)
         if self._home is None and self._home_request is None and not self._home_impossible:
             self._home_request = reason
         elif self._home_impossible and self._abort_reason is None:
@@ -511,7 +530,7 @@ class SearchRunner:
             if self._cliff_failures in (1, self._cfg.max_cliff_failures):  # sin inundar el log a 20 Hz
                 self._h.log(f"aviso: fallo en los grises ({type(error).__name__}), {self._cliff_failures} seguidos")
             if self._cliff_failures >= self._cfg.max_cliff_failures:
-                return "SENSOR_DE_SUELO_SIN_LECTURA"  # sin sensor no hay protección: se trata como precipicio
+                return CLIFF_NO_READING  # sin sensor no hay protección: se trata como precipicio
             return None
         self._cliff_failures = 0
         return verdict.reason if verdict.level is HazardLevel.STOP else None

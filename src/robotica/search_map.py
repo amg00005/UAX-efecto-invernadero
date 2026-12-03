@@ -13,7 +13,7 @@ import math
 from typing import Any
 
 from robotica.frontiers import ranked_frontiers
-from robotica.occupancy_grid import FREE_THRESHOLD, OCCUPIED_THRESHOLD, OccupancyGrid, Pose, Zone
+from robotica.occupancy_grid import FREE_THRESHOLD, MAX_LOG_ODDS, OCCUPIED_THRESHOLD, OccupancyGrid, Pose, Zone
 
 REFRESH_S = 0.5            # recalcular fronteras como mucho cada 0,5 s
 SAME_TARGET_CM = 30.0
@@ -22,6 +22,8 @@ PROGRESS_MIN_CM = 15.0
 BLACKLIST_TTL_S = 180.0
 MAX_SELECT_ATTEMPTS = 4   # fronteras descartadas como máximo por llamada
 SWITCH_RATIO = 1.3         # histéresis: la nueva debe puntuar 30 % más
+MAX_PINNED_CELLS = 64     # celdas de precipicio ancladas como mucho (acotado)
+CLIFF_HALF_WIDTH_CM = 8.0  # el borde tiene ancho: se ancla también a cada lado
 
 
 def _num(value: Any) -> bool:
@@ -46,6 +48,7 @@ class SearchMap:
         self._best_dist = math.inf
         self._improved_at = 0.0
         self._blacklist: list[tuple[float, float, float]] = []  # x, y (rejilla), caducidad
+        self._pinned: list[tuple[int, int]] = []  # celdas de precipicio: siempre ocupadas (un eco libre no las borra)
 
     def _to_grid(self, pose: Any) -> Pose | None:
         if not (isinstance(pose, (tuple, list)) and len(pose) == 3 and all(_num(v) for v in pose)):
@@ -57,6 +60,7 @@ class SearchMap:
         if grid_pose is None or not _num(distance_cm) or distance_cm <= 0 or not isinstance(quality, str):
             return
         self._grid.update(grid_pose, float(distance_cm), quality)
+        self._reassert_pinned()
         self._version += 1
 
     def mark_low_obstacle(self, pose: Any, distance_cm: Any) -> None:
@@ -65,6 +69,26 @@ class SearchMap:
             return
         self._grid.mark_low_obstacle(grid_pose, float(distance_cm))
         self._version += 1
+
+    def mark_cliff(self, pose: Any, ahead_cm: Any) -> None:
+        """Ancla como OCUPADO el borde de un precipicio ``ahead_cm`` por delante de la pose (y a sus lados): fronteras, A* de
+        la vuelta y guardián lo evitan aunque el detector ya no lo vea. Entradas raras: no hace nada."""
+        grid_pose = self._to_grid(pose)
+        if grid_pose is None or not _num(ahead_cm) or ahead_cm <= 0:
+            return
+        heading = math.radians(grid_pose.heading_deg)
+        for offset in (-CLIFF_HALF_WIDTH_CM, 0.0, CLIFF_HALF_WIDTH_CM):
+            x = grid_pose.x_cm + ahead_cm * math.cos(heading) - offset * math.sin(heading)
+            y = grid_pose.y_cm + ahead_cm * math.sin(heading) + offset * math.cos(heading)
+            cell = self._grid._cell(x, y)  # noqa: SLF001
+            if self._grid._in_bounds(cell) and cell not in self._pinned:  # noqa: SLF001
+                self._pinned = [*self._pinned, cell][-MAX_PINNED_CELLS:]
+        self._reassert_pinned()
+        self._version += 1
+
+    def _reassert_pinned(self) -> None:
+        for cell in self._pinned:
+            self._grid._cells[cell] = MAX_LOG_ODDS  # noqa: SLF001 - misma lectura privada que ``_points_where``
 
     def explored_fraction(self) -> float:
         return self._grid.explored_fraction(Zone("todo", 0.0, 0.0, self.width_cm, self.height_cm))

@@ -68,10 +68,19 @@ class PhraseTests(unittest.TestCase):
             "VUELTA_SALIDA": "Vuelvo a la salida",
             "EN_SALIDA": "He llegado a la salida",
             "SALIDA_NO_ENCONTRADA": "No encuentro la salida. Me detengo, venid a por mí",
+            "BATERIA_BAJA_PARO": "Batería baja. Me detengo",
+            "BATERIA_SIN_DATO_PARO": "No leo la batería. Me detengo",
+            "BATERIA_SIN_VUELTA": "No puedo volver a la salida. Me detengo, venid a por mí",
         }
         for event, text in expected.items():
             self.assertIn(event, EVENTS)
             self.assertEqual(render_phrase(event, {}), text)
+
+    def test_paro_por_bateria_sin_vuelta_es_alta_prioridad_y_no_promete_volver(self) -> None:
+        from robotica.voice import HIGH_PRIORITY
+        self.assertIn("BATERIA_SIN_VUELTA", HIGH_PRIORITY)
+        for event in ("BATERIA_BAJA_PARO", "BATERIA_SIN_DATO_PARO", "BATERIA_SIN_VUELTA"):
+            self.assertNotIn("Vuelvo", render_phrase(event, {}))
 
     def test_ayuda_necesaria_frase_y_alta_prioridad(self) -> None:
         from robotica.voice import HIGH_PRIORITY

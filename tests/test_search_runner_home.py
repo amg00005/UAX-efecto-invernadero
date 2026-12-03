@@ -79,6 +79,32 @@ class BatteryTests(unittest.TestCase):
         self.assertEqual(outcome, "DONE:EN_SALIDA")
         self.assertNotIn("FIN", voice.events)
 
+    def test_bateria_baja_sin_vuelta_no_dice_que_vuelve_y_termina_con_su_propio_evento(self) -> None:
+        runner, drive, voice, _, _, _ = build(max_s=600.0, battery_state=lambda: battery(BatteryLevel.BAJA, 6.9),
+                                              homing=HomingConfig(enabled=False))
+        self.assertEqual(runner.run(), "FIN:BATERIA_BAJA_SIN_VUELTA")
+        self.assertIn("BATERIA_BAJA_PARO", voice.events)
+        self.assertEqual(voice.events.count("BATERIA_BAJA_PARO"), 1)
+        self.assertIn("BATERIA_SIN_VUELTA", voice.events)
+        for engano in ("BATERIA_BAJA", "VUELTA_SALIDA", "SALIDA_NO_ENCONTRADA"):
+            self.assertNotIn(engano, voice.events)
+        self.assertEqual(last_motion(drive), ("S", 0.0))
+
+    def test_sin_dato_prolongado_sin_vuelta_tampoco_promete_volver(self) -> None:
+        runner, _, voice, _, _, _ = build(max_s=600.0, battery_state=lambda: battery(BatteryLevel.SIN_DATO, None),
+                                          homing=HomingConfig(enabled=False))
+        self.assertEqual(runner.run(), "FIN:BATERIA_SIN_DATO_SIN_VUELTA")
+        self.assertIn("BATERIA_SIN_DATO_PARO", voice.events)
+        self.assertNotIn("BATERIA_SIN_DATO", voice.events)
+        self.assertNotIn("SALIDA_NO_ENCONTRADA", voice.events)
+
+    def test_bateria_baja_con_vuelta_posible_sigue_diciendo_que_vuelve(self) -> None:
+        runner, _, voice, _, _, _ = build(max_s=600.0, battery_state=lambda: battery(BatteryLevel.BAJA, 6.9))
+        runner.run()
+        self.assertIn("BATERIA_BAJA", voice.events)
+        self.assertNotIn("BATERIA_BAJA_PARO", voice.events)
+        self.assertNotIn("BATERIA_SIN_VUELTA", voice.events)
+
     def test_sin_dato_o_none_o_excepcion_sigue_buscando_y_el_log_es_limitado(self) -> None:
         # 50 s < battery_nodata_s (60 s): todavía no cuenta como «sin lectura prolongada»; sin vuelta el fin es el de siempre.
         for provider in (lambda: None, lambda: battery(BatteryLevel.SIN_DATO, None), mock.Mock(side_effect=OSError)):

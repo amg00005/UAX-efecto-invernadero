@@ -50,6 +50,9 @@ PHRASES: dict[str, str] = {
     "BATERIA_BAJA": "Batería baja. Vuelvo a la salida",
     "BATERIA_CRITICA": "Batería crítica. Me detengo",
     "BATERIA_SIN_DATO": "No leo la batería. Vuelvo a la salida",
+    "BATERIA_BAJA_PARO": "Batería baja. Me detengo",  # batería baja y NO hay vuelta (--sin-vuelta o vuelta imposible)
+    "BATERIA_SIN_DATO_PARO": "No leo la batería. Me detengo",
+    "BATERIA_SIN_VUELTA": "No puedo volver a la salida. Me detengo, venid a por mí",  # fin ordenado sin vuelta
     "VUELTA_SALIDA": "Vuelvo a la salida",
     "EN_SALIDA": "He llegado a la salida",
     "SALIDA_NO_ENCONTRADA": "No encuentro la salida. Me detengo, venid a por mí",
@@ -57,7 +60,7 @@ PHRASES: dict[str, str] = {
 }
 EVENTS = tuple(PHRASES)
 HIGH_PRIORITY = frozenset({"PARADA", "PRECIPICIO", "OBSTACULO", "BATERIA_CRITICA",
-                           "SALIDA_NO_ENCONTRADA", "AYUDA_NECESARIA"})
+                           "SALIDA_NO_ENCONTRADA", "BATERIA_SIN_VUELTA", "AYUDA_NECESARIA"})
 
 CATEGORY_LABELS: dict[str, str] = {
     "sin_residuo": "sin residuo",

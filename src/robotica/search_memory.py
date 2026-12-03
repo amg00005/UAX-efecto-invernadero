@@ -39,6 +39,9 @@ class MemoryConfig:
     slow_factor: float = 0.5  # multiplicador de velocidad en el borde de la zona de parada (sube linealmente a 1 en slow_margin_cm)
     look_ahead_cm: float = 10.0
     step_cm: float = 2.0
+    maneuver_look_ahead_cm: float = 4.0  # a velocidad de maniobra el chasis avanza ~0,4 cm por ciclo: basta mirar esto por delante
+    creep_margin_cm: float = 7.0  # reptando se exige MÁS holgura que en marcha normal (la memoria puede ir algo desfasada)
+    maneuver_max_speed: float = 0.0  # 0 = reptar DESACTIVADO (por defecto: causó un roce con la pared en el barrido); 0,31 = giros de maniobra
     max_points: int = 120
     max_range_cm: float = 130.0  # puntos más lejos del robot no cuentan
     back_speed: float = 0.3
@@ -50,6 +53,15 @@ class MemoryConfig:
     ray_origin_cm: float = 25.0  # el sitio desde el que se miró no puede estar más lejos que esto
     full_frame_cm: float = 20.0  # distancia supuesta a un obstáculo que llena la imagen aunque el eco diga más lejos
     ray_depth_cm: float = 14.0  # alcance mínimo observado para dar por vista la zona a la que se avanzaría
+    clear_enabled: bool = False  # DESACTIVADO por defecto: en el e2e acercó el chasis a 2,4 cm de una pared y no mejoró el barrido
+    clear_half_beam_deg: float = 5.0  # semiapertura del haz del ultrasonido que da por libre lo de delante
+    clear_margin_cm: float = 20.0  # un punto solo se borra si el eco llega al menos esto MÁS lejos que él
+    clear_confirm: int = 5  # lecturas lejanas coincidentes (en ``clear_window_s``) que hacen falta para borrarlo
+    clear_window_s: float = 1.5
+    cliff_ttl_s: float = 600.0  # un precipicio (borde del suelo) se recuerda mucho más que un obstáculo: no se mueve
+    cliff_ahead_cm: float = 17.0  # del eje trasero al borde detectado por los grises delanteros (morro a 15 cm + 2)
+    cliff_half_width_cm: float = 8.0  # el borde tiene ancho: puntos a este lado y al otro
+    max_cliff_points: int = 40
 
 
 def _rect_distance(px: float, py: float) -> float:
@@ -71,20 +83,75 @@ class ObstacleMemory:
         self._cfg = config
         self._points: list[tuple[float, float, float]] = []  # x, y, caducidad
         self._rays: list[tuple[float, float, float, float, float]] = []  # (caducidad, x, y, rumbo, alcance)
+        self._range_xy: set[tuple[float, float]] = set()  # puntos medidos por el ultrasonido (los únicos que un eco libre borra)
+        self._contra: dict[tuple[float, float], tuple[int, float]] = {}  # punto -> (lecturas que lo contradicen, última)
+        self._cliffs: list[tuple[float, float, float]] = []  # x, y, caducidad: aparte, no los desplaza ni los borra nada
 
     def __len__(self) -> int:
-        return len(self._points)
+        return len(self._points) + len(self._cliffs)
 
-    def add(self, now: float, x: float, y: float, *, ttl_s: float | None = None) -> None:
+    @property
+    def cliff_ahead_cm(self) -> float:
+        return self._cfg.cliff_ahead_cm
+
+    def add_cliff(self, now: float, pose: Pose) -> None:
+        """Recuerda un precipicio delante del chasis (``pose`` = eje trasero) con TTL largo. No lo borran ni el olvido de la
+        recuperación, ni la saturación de puntos normales, ni un eco libre: el borde sigue ahí aunque el detector ya no lo vea."""
+        if not all(math.isfinite(v) for v in pose):
+            return
+        cfg = self._cfg
+        fresh = [c for c in self._cliffs if c[2] >= now]
+        for offset in (-cfg.cliff_half_width_cm, 0.0, cfg.cliff_half_width_cm):
+            heading = math.radians(pose[2])
+            x = pose[0] + cfg.cliff_ahead_cm * math.cos(heading) - offset * math.sin(heading)
+            y = pose[1] + cfg.cliff_ahead_cm * math.sin(heading) + offset * math.cos(heading)
+            fresh = [c for c in fresh if math.hypot(c[0] - x, c[1] - y) > 3.0]
+            fresh.append((x, y, now + cfg.cliff_ttl_s))
+        self._cliffs = fresh[-cfg.max_cliff_points:]
+
+    def add(self, now: float, x: float, y: float, *, ttl_s: float | None = None, measured: bool = False) -> None:
         if not (math.isfinite(x) and math.isfinite(y)):
             return
         kept = [p for p in self._points if p[2] >= now and math.hypot(p[0] - x, p[1] - y) > 3.0]
         kept.append((x, y, now + (self._cfg.ttl_s if ttl_s is None else ttl_s)))
         self._points = kept[-self._cfg.max_points:]
+        if measured:
+            self._range_xy.add((x, y))
+        if len(self._range_xy) > 2 * self._cfg.max_points:  # solo los que siguen en la memoria
+            alive = {(p[0], p[1]) for p in self._points}
+            self._range_xy &= alive
+            self._contra = {k: v for k, v in self._contra.items() if k in alive}
+
+    def _clear_seen_free(self, now: float, sx: float, sy: float, heading: float, distance_cm: float) -> None:
+        """Un eco que llega bastante MÁS lejos que un punto medido por el ultrasonido, dentro del haz y de forma sostenida
+        (varias lecturas seguidas), lo desmiente: el obstáculo ya no está (retirado) y esperar a que caduque (40 s) dejaba al
+        guardián vetando maniobras contra una pared fantasma. Lo visto solo por la cámara (bajo, invisible al eco) no se toca."""
+        cfg = self._cfg
+        if not cfg.clear_enabled:
+            return
+        gone = []
+        for px, py, expiry in self._points:
+            if (px, py) not in self._range_xy or expiry < now:
+                continue
+            dx, dy = px - sx, py - sy
+            off = abs((math.degrees(math.atan2(dy, dx)) - heading + 180.0) % 360.0 - 180.0)
+            if off > cfg.clear_half_beam_deg or math.hypot(dx, dy) > distance_cm - cfg.clear_margin_cm:
+                continue
+            count, last = self._contra.get((px, py), (0, now))
+            count = count + 1 if now - last <= cfg.clear_window_s else 1
+            self._contra[(px, py)] = (count, now)
+            if count >= cfg.clear_confirm:
+                gone.append((px, py))
+        if gone:
+            drop = set(gone)
+            self._points = [p for p in self._points if (p[0], p[1]) not in drop]
+            for key in drop:
+                self._range_xy.discard(key)
+                self._contra.pop(key, None)
 
     def points(self, now: float) -> list[tuple[float, float]]:
         """Puntos (x, y) vigentes (no caducados) en la convención del mapa; copia: se puede iterar sin riesgo."""
-        return [(px, py) for px, py, t in self._points if t >= now]
+        return [(px, py) for px, py, t in (*self._points, *self._cliffs) if t >= now]
 
     def forget_near(self, pose: Pose, radius_cm: float, keep_cm: float = 0.0) -> int:
         """Olvida los puntos a menos de ``radius_cm`` de la pose (paso «olvidar» de la recuperación); devuelve cuántos.
@@ -105,6 +172,7 @@ class ObstacleMemory:
         sx, sy = _advance(pose, 0.0, SENSOR_AHEAD_CM)[:2]
         if distance_cm is not None and distance_cm >= 0.0:
             self._add_ray(now, sx, sy, heading, distance_cm)
+            self._clear_seen_free(now, sx, sy, heading, distance_cm)
         if vision is not None and getattr(vision, "blocked", None) is not None:
             near = distance_cm if distance_cm is not None else blocked_default_cm
             seen = near if getattr(vision, "blocked", None) is True else self._cfg.ray_depth_cm * 2.0
@@ -131,10 +199,10 @@ class ObstacleMemory:
         self._rays = [r for r in self._rays if r[0] >= now][-23:] + [(now + self._cfg.ray_ttl_s, sx, sy,
                                                                       bearing_deg, reach_cm)]
 
-    def observed(self, now: float, pose: Pose, steer_deg: float) -> bool:
+    def observed(self, now: float, pose: Pose, steer_deg: float, ahead_cm: float | None = None) -> bool:
         """¿Se ha mirado hace poco hacia donde llevaría avanzar con esta dirección (cámara o ultrasonido)?"""
         cfg = self._cfg
-        ex, ey, eh = _advance(pose, steer_deg, cfg.look_ahead_cm + 2.0)
+        ex, ey, eh = _advance(pose, steer_deg, (cfg.look_ahead_cm if ahead_cm is None else ahead_cm) + 2.0)
         for expiry, rx, ry, bearing, reach in self._rays:
             diff = abs((eh - bearing + 180.0) % 360.0 - 180.0)
             if (expiry >= now and diff <= cfg.ray_half_fov_deg and reach >= cfg.ray_depth_cm
@@ -146,23 +214,26 @@ class ObstacleMemory:
         rad = math.radians(bearing_deg)
         px, py = sx + dist * math.cos(rad), sy + dist * math.sin(rad)
         for offset in (-WING_CM, 0.0, WING_CM):
-            self.add(now, px - offset * math.sin(rad), py + offset * math.cos(rad), ttl_s=self._cfg.ttl_range_s)
+            self.add(now, px - offset * math.sin(rad), py + offset * math.cos(rad), ttl_s=self._cfg.ttl_range_s,
+                     measured=True)
 
     def _add_polar(self, now: float, sx: float, sy: float, bearing_deg: float, dist: float,
                    ttl_s: float | None = None) -> None:
         rad = math.radians(bearing_deg)
         self.add(now, sx + dist * math.cos(rad), sy + dist * math.sin(rad), ttl_s=ttl_s)
 
-    def clearance(self, now: float, pose: Pose, steer_deg: float, reverse: bool) -> tuple[float, float]:
+    def clearance(self, now: float, pose: Pose, steer_deg: float, reverse: bool,
+                  look_ahead_cm: float | None = None) -> tuple[float, float]:
         """(separación mínima a lo largo de la trayectoria, separación en el sitio actual), en cm."""
         cfg = self._cfg
-        live = [(px, py) for px, py, t in self._points if t >= now
+        look = cfg.look_ahead_cm if look_ahead_cm is None else look_ahead_cm
+        live = [(px, py) for px, py, t in (*self._points, *self._cliffs) if t >= now
                 and math.hypot(px - pose[0], py - pose[1]) <= cfg.max_range_cm]
         if not live:
             return math.inf, math.inf
         sign = -1.0 if reverse else 1.0
         best, start = math.inf, math.inf
-        for i in range(int(cfg.look_ahead_cm / cfg.step_cm) + 1):
+        for i in range(int(look / cfg.step_cm) + 1):
             cx, cy, ch = _advance(pose, steer_deg, sign * i * cfg.step_cm)
             c, s = math.cos(math.radians(ch)), math.sin(math.radians(ch))
             here = min(_rect_distance((px - cx) * c + (py - cy) * s, -(px - cx) * s + (py - cy) * c)
@@ -206,6 +277,10 @@ class MotionGuard:
         self.vetoes += 1
         self.consecutive_vetoes += 1
         if choice is None:
+            creeping = self._creep(now, pose, cmd, steer, reverse)
+            if creeping is not None:
+                self.reset_vetoes()  # se mueve (poco a poco): no hay atasco del guardián
+                return creeping
             self.consecutive_stops += 1
             return replace(cmd, action=A_STOP, speed=0.0, steer_deg=0.0,
                            reason="memoria: la huella rozaría un obstáculo recordado; parado")
@@ -220,6 +295,22 @@ class MotionGuard:
         action = A_BACK if new_reverse else (A_ADVANCE if cmd.action == A_ADVANCE else A_TURN)
         return self._slowed(replace(cmd, action=action, speed=speed, steer_deg=new_steer,
                                     reason=f"memoria: cambio de maniobra para no rozar ({cmd.reason[:60]})"), clearance)
+
+    def _creep(self, now: float, pose: Pose, cmd: ExploreCommand, steer: float, reverse: bool) -> ExploreCommand | None:
+        """Último recurso ANTES de parar (ninguna alternativa cumple el margen en ``look_ahead_cm``): una maniobra lenta
+        hacia delante (giro de esquiva, reptar; velocidad <= ``maneuver_max_speed``) solo exige el margen en los próximos
+        ``maneuver_look_ahead_cm`` (a esa velocidad el chasis avanza ~0,4 cm por ciclo). Así pegado a una pared se gira poco a
+        poco en vez de quedarse parado hasta que caduque la memoria. El margen es el MISMO (``margin_cm``) en cada ciclo y
+        solo si se ha mirado hacia ahí hace poco (``observed``), con ``creep_margin_cm``; nunca se invierte el sentido; crucero y marcha atrás (sin sensor trasero) no entran aquí."""
+        cfg = self._cfg
+        if reverse or cmd.action not in (A_TURN, A_ADVANCE) or cmd.speed > cfg.maneuver_max_speed + 1e-9:
+            return None
+        if not self.memory.observed(now, pose, steer, cfg.maneuver_look_ahead_cm):
+            return None  # hacia donde nadie ha mirado hace poco no se repta (lo bajo solo lo ve la cámara)
+        wanted, start = self.memory.clearance(now, pose, steer, False, cfg.maneuver_look_ahead_cm)
+        if not (wanted >= cfg.creep_margin_cm or (start < cfg.creep_margin_cm and wanted >= start - 0.05)):
+            return None
+        return self._slowed(replace(cmd, reason=f"memoria: avanzo poco a poco para no rozar ({cmd.reason[:60]})"), wanted)
 
     def _ok(self, clearance: float, start: float) -> bool:
         return clearance >= self._cfg.margin_cm or (start < self._cfg.margin_cm and clearance >= start - 0.05)

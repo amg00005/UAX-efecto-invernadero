@@ -60,6 +60,7 @@ OPPOSITE_TURN_FACTOR = 1.5
 SIDE_SLOW_FACTOR = 0.6  # más despacio mientras algo estorba por un lado: da tiempo a separarse
 SIDE_AVOID = 0.2  # fracción de «no suelo» lateral que hace separarse sin parar
 SIDE_LEFT, SIDE_RIGHT = "IZQUIERDA", "DERECHA"
+CAMERA_STEER_GAP_S = 1.5  # sin dirigir por la cámara tanto tiempo seguido se reinicia la cuenta de camera_steer_max_s
 
 
 @dataclass(frozen=True)
@@ -98,6 +99,7 @@ class ExploreConfig:
     blind_turn_factor: float = 0.7  # giro hacia delante sin vista concluyente del lado: más despacio (0,7*0,3 >= min_move_speed)
     min_move_speed: float = 0.2  # por debajo los motores no mueven el coche (= SearchConfig.min_drive): un giro que debe
     # mover el coche pide al menos esto; lo que quede por debajo (reptar, giro a ciegas pegado) va marcado ``slow`` y se para
+    creep_min_cm: float = 8.0  # reptar solo con eco válido y a más de esto del obstáculo (por debajo, quieto: el morro está a ~3 cm del sensor)
     creep_turn_factor: float = 0.5  # giro lento hacia delante pegado a un obstáculo sin presupuesto de marcha atrás
     degraded_speed_factor: float = 0.7  # crucero con ultrasonido degradado (visión principal)
     degraded_pan_deg: float = 20.0  # barrido de cámara más amplio con ultrasonido degradado
@@ -113,6 +115,7 @@ class ExploreConfig:
     footprint_corridor_cm: float = 6.0  # el centro del chasis debe quedar a menos de esto de un punto de la huella
     footprint_gap_cm: float = 2.0  # separación mínima entre dos puntos de la huella
     back_cm_per_s: float = 10.0  # avance supuesto de la marcha atrás (a propósito por encima de lo real: 0,3 ~ 5-8 cm/s)
+    camera_steer_max_s: float = 6.0  # avanzar dirigido por la cámara (separarse/evitar) tanto tiempo seguido = no se despega: esquivar
     help_progress_cm: float = 60.0  # alejarse tanto (odometría) del punto donde empezó la serie de recuperaciones = progreso real
 
     def __post_init__(self) -> None:
@@ -123,6 +126,8 @@ class ExploreConfig:
         if not (0 < self.straight_min_s <= self.straight_max_s and 0 < self.turn_min_s <= self.turn_max_s
                 and 0 < self.curve_min_s <= self.curve_max_s):
             raise ValueError("los rangos de duración deben cumplir 0 < mínimo <= máximo")
+        if self.camera_steer_max_s <= 0.0:
+            raise ValueError("camera_steer_max_s > 0")
         if self.max_back_budget_s < 0.0:
             raise ValueError("max_back_budget_s >= 0")
         if self.help_rotations < 1 or self.help_window_s <= 0 or self.help_progress_cm <= 0:
@@ -210,6 +215,8 @@ class Explorer:
         self._marks: deque[float] = deque()  # instantes de los pasos del ciclo de recuperación (ventana help_window_s)
         self._unstick = False  # la esquiva actual es por falta de avance (rueda bloqueada, no obstáculo visto)
         self._last_block = float("-inf")
+        self._cam_since: float | None = None  # desde cuándo avanza dirigido por la cámara (separarse/evitar) sin interrupción
+        self._cam_last = float("-inf")
         self._block_pending = False
         self._prog_t: float | None = None
         self._prog_cm: float | None = None
@@ -448,12 +455,30 @@ class Explorer:
             self._say("BUSCANDO")
         self._state = S_ADVANCE
         steer, kind = self._advance_steer(view)
+        if self._camera_steer_stuck(now, kind):
+            return self._start_dodge(inputs, "SIN_PROGRESO")
         reason = f"explorando ({kind}); {view.verdict} x{view.speed_factor:.2f}: {view.reason}"
         factor = view.speed_factor * (SIDE_SLOW_FACTOR if kind.startswith("separándome") else 1.0)
         if inputs.range_degraded:
             factor *= cfg.degraded_speed_factor
         return ExploreCommand(A_ADVANCE, cfg.cruise * factor, steer, self._camera(now, inputs.range_degraded),
                               S_ADVANCE, reason)
+
+    def _camera_steer_stuck(self, now: float, kind: str) -> bool:
+        """Rozando algo bajo que solo ve la cámara, ``separándome``/``evitando`` a velocidad lenta no despega al coche y el
+        monitor de progreso no decide por debajo de su velocidad mínima: sin este límite se quedaba así minutos (medido en el
+        simulador: 122 s tocando una caja baja). Pasado ``camera_steer_max_s`` seguidos se trata como falta de avance."""
+        if not kind.startswith(("separándome", "evitando")):
+            if now - self._cam_last > CAMERA_STEER_GAP_S:
+                self._cam_since = None
+            return False
+        if self._cam_since is None or now - self._cam_last > CAMERA_STEER_GAP_S:
+            self._cam_since = now
+        self._cam_last = now
+        if now - self._cam_since < self._cfg.camera_steer_max_s:
+            return False
+        self._cam_since = None
+        return True
 
     def _advance_steer(self, view: ObstacleView) -> tuple[float, str]:
         vision = view.vision
@@ -681,7 +706,7 @@ class Explorer:
         remaining = self._cfg.max_back_budget_s - sum(d for t, d in self._back_log
                                                       if now - (t + d) <= self._cfg.stuck_window_s)
         exhausted = remaining <= SIGN_EPS or self._rebacks >= MAX_REBACKS
-        near = view.distance_cm is not None and view.distance_cm < self._cfg.stop_cm / 2.0
+        near = view.distance_cm is not None and view.distance_cm < self._cfg.creep_min_cm
         return exhausted and view.cliff is None and view.distance_cm is not None and not near  # sin eco no se repta
 
     def _turn_command(self, view: ObstacleView, now: float) -> ExploreCommand:

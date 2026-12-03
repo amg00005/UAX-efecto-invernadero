@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from robotica.explore import A_ADVANCE, A_BACK, A_STOP, A_TURN, ExploreCommand, ExploreConfig, ExploreInputs, Explorer
 from robotica.obstacle_fusion import ObstacleView
-from robotica.search_memory import MemoryConfig, MotionGuard, ObstacleMemory
+from robotica.search_memory import MemoryConfig, MotionGuard, ObstacleMemory, _advance
 from robotica.vision_obstacle import VisionAssessment
 
 POSE = (0.0, 0.0, 0.0)  # eje trasero en el origen, mirando a +x
@@ -46,6 +46,188 @@ class MemoryTests(unittest.TestCase):
         memory.add(0.0, float("nan"), 1.0)
         self.assertEqual(len(memory), 0)
 
+
+CREEP = MemoryConfig(maneuver_max_speed=0.31)
+
+
+class CreepLookAheadTests(unittest.TestCase):
+    """A velocidad de maniobra (<= 0,3) basta mirar unos cm por delante: pegado a una pared se puede girar poco a poco."""
+
+    def guard_with(self, *points: tuple[float, float]) -> MotionGuard:
+        memory = ObstacleMemory(CREEP)  # reptar es opt-in
+        memory.observe(0.0, POSE, 60.0, None, 0.0)  # se miró hacia delante hace un momento (lejos: no hay pared a la vista)
+        memory.observe(0.0, POSE, 60.0, None, 0.0)
+        for x, y in points:
+            memory.add(0.0, x, y)
+        return MotionGuard(memory, CREEP)
+
+    WALL_AHEAD = tuple((29.0, y) for y in range(-20, 21, 4))  # pared a 14 cm del morro, a todo lo ancho
+
+    def test_pegado_a_una_pared_el_giro_de_maniobra_avanza_poco_a_poco_en_vez_de_parar(self) -> None:
+        guard = self.guard_with(*self.WALL_AHEAD)
+        out = guard.review(0.0, POSE, command(A_TURN, 0.3, 25.0))
+        self.assertEqual((out.action, out.steer_deg), (A_TURN, 25.0))
+        self.assertGreater(out.speed, 0.0)
+        self.assertLessEqual(out.speed, 0.3)
+        self.assertIn("poco a poco", out.reason)
+        self.assertEqual((guard.consecutive_vetoes, guard.consecutive_stops), (0, 0))
+
+    def test_el_avance_de_crucero_pegado_a_una_pared_sigue_parando(self) -> None:
+        guard = self.guard_with(*self.WALL_AHEAD)
+        out = guard.review(0.0, POSE, command(A_ADVANCE, 0.5, 0.0))
+        self.assertEqual((out.action, out.speed), (A_STOP, 0.0))
+        self.assertEqual(guard.consecutive_stops, 1)
+
+    def test_si_ni_la_mirada_corta_cumple_el_margen_para(self) -> None:
+        guard = self.guard_with(*[(18.0, y) for y in range(-20, 21, 4)])  # el morro ya a 3 cm de la pared
+        out = guard.review(0.0, POSE, command(A_TURN, 0.3, 25.0))
+        self.assertEqual((out.action, out.speed), (A_STOP, 0.0))
+
+    def test_reptando_nunca_se_baja_del_margen_en_el_sitio(self) -> None:
+        guard = self.guard_with(*self.WALL_AHEAD)
+        pose, margin, worst = POSE, MemoryConfig().margin_cm, math.inf
+        for _ in range(400):
+            out = guard.review(0.0, pose, command(A_TURN, 0.3, 25.0))
+            if out.speed > 0.0 and out.action != A_STOP:
+                pose = _advance(pose, out.steer_deg, -0.4 if out.action == A_BACK else 0.4)
+            worst = min(worst, guard.memory.clearance(0.0, pose, 0.0, False)[1])
+        self.assertGreaterEqual(worst, margin - 0.5)
+
+    def test_reptar_esta_desactivado_por_defecto(self) -> None:
+        memory = ObstacleMemory()
+        memory.observe(0.0, POSE, 60.0, None, 0.0)
+        memory.observe(0.0, POSE, 60.0, None, 0.0)
+        for x, y in self.WALL_AHEAD:
+            memory.add(0.0, x, y)
+        out = MotionGuard(memory).review(0.0, POSE, command(A_TURN, 0.3, 25.0))
+        self.assertEqual((out.action, out.speed), (A_STOP, 0.0))
+
+    def test_hacia_donde_nadie_ha_mirado_no_se_repta(self) -> None:
+        memory = ObstacleMemory(CREEP)
+        for x, y in self.WALL_AHEAD:
+            memory.add(0.0, x, y)  # puntos conocidos, pero ningún rayo observado hacia ahí
+        out = MotionGuard(memory, CREEP).review(0.0, POSE, command(A_TURN, 0.3, 25.0))
+        self.assertEqual((out.action, out.speed), (A_STOP, 0.0))
+
+    def test_marcha_atras_nunca_usa_la_mirada_corta(self) -> None:
+        guard = self.guard_with(*[(-24.0, y) for y in range(-20, 21, 4)])
+        out = guard.review(0.0, POSE, command(A_BACK, 0.3, 0.0))
+        self.assertEqual((out.action, out.speed), (A_STOP, 0.0))
+
+class FreeRayTests(unittest.TestCase):
+    """Un eco nuevo que ve libre lo que un punto del ultrasonido daba por ocupado lo borra (obstáculo retirado)."""
+
+    def wall(self) -> ObstacleMemory:
+        memory = ObstacleMemory(MemoryConfig(clear_enabled=True))
+        memory.observe(0.0, POSE, 30.0, None, 0.0)  # pared a 30 cm del sensor (eje trasero + 12): puntos en x = 42
+        return memory
+
+    def see_free(self, memory: ObstacleMemory, start: float, cycles: int = 6, distance: float = 150.0,
+                 pose: tuple[float, float, float] = POSE, step: float = 0.05) -> None:
+        for i in range(cycles):
+            memory.observe(start + i * step, pose, distance, None, 0.0)
+
+    def test_eco_lejano_sostenido_borra_los_puntos_viejos_de_delante(self) -> None:
+        memory = self.wall()
+        self.assertTrue(any(abs(x - 42.0) < 1.0 for x, _ in memory.points(1.0)))
+        self.see_free(memory, 1.0)
+        self.assertFalse([p for p in memory.points(2.0) if p[0] < 100.0 and abs(p[1]) < 1.0])  # el punto central ya no está
+
+    def test_una_sola_lectura_lejana_no_borra_nada(self) -> None:
+        memory = self.wall()
+        self.see_free(memory, 1.0, cycles=1)
+        self.assertTrue([p for p in memory.points(2.0) if abs(p[0] - 42.0) < 1.0])
+
+    def test_lecturas_esporadicas_separadas_en_el_tiempo_no_borran(self) -> None:
+        memory = self.wall()
+        for t in (1.0, 5.0, 9.0, 13.0):  # un eco rebotado suelto cada varios segundos no es evidencia
+            self.see_free(memory, t, cycles=1)
+        self.assertTrue([p for p in memory.points(14.0) if abs(p[0] - 42.0) < 1.0])
+
+    def test_desactivado_por_defecto(self) -> None:
+        memory = ObstacleMemory()
+        memory.observe(0.0, POSE, 30.0, None, 0.0)
+        self.see_free(memory, 1.0, cycles=10)
+        self.assertTrue([p for p in memory.points(2.0) if abs(p[0] - 42.0) < 1.0])
+
+    def test_no_borra_lo_que_esta_fuera_del_haz(self) -> None:
+        memory = ObstacleMemory(MemoryConfig(clear_enabled=True))
+        memory.add(0.0, 30.0, 40.0, ttl_s=40.0)  # punto a un lado (no del ultrasonido)
+        memory.observe(0.0, POSE, 30.0, None, 0.0)
+        self.see_free(memory, 1.0)
+        self.assertTrue([p for p in memory.points(2.0) if p[1] > 30.0])
+        side = ObstacleMemory(MemoryConfig(clear_enabled=True))
+        side._add_wide(0.0, 12.0, 0.0, 90.0, 30.0)  # noqa: SLF001 - pared del ultrasonido a 90 grados del haz de ahora
+        self.see_free(side, 1.0)
+        self.assertTrue([p for p in side.points(2.0) if p[1] > 25.0])
+
+    def test_no_borra_puntos_mas_cerca_que_el_eco_menos_margen(self) -> None:
+        memory = self.wall()
+        self.see_free(memory, 1.0, distance=35.0)  # el eco llega a 35: la pared a 30 sigue ahí (menos de 20 cm de margen)
+        self.assertTrue([p for p in memory.points(2.0) if abs(p[0] - 42.0) < 1.0])
+
+    def test_lo_visto_por_la_camara_no_se_borra_con_el_ultrasonido(self) -> None:
+        memory = ObstacleMemory(MemoryConfig(clear_enabled=True))
+        vision = VisionAssessment(True, 0.9, None, "t", left=0.0, right=0.0)
+        memory.observe(0.0, POSE, None, vision, 0.0)  # obstáculo bajo, invisible al ultrasonido
+        camera_points = len(memory.points(0.5))
+        self.assertGreater(camera_points, 0)
+        self.see_free(memory, 0.1, distance=150.0)
+        self.assertGreaterEqual(len([p for p in memory.points(0.6) if p[0] < 100.0]), camera_points)
+
+class CliffMemoryTests(unittest.TestCase):
+    """Un precipicio se recuerda delante del chasis con TTL largo: al destaparse no se vuelve al mismo borde."""
+
+    def test_precipicio_se_guarda_delante_del_chasis_y_dura_mucho(self) -> None:
+        memory = ObstacleMemory()
+        memory.add_cliff(0.0, POSE)
+        self.assertGreaterEqual(len(memory), 3)  # el borde tiene ancho: varios puntos
+        points = memory.points(300.0)
+        self.assertTrue(points)
+        self.assertTrue(all(x > 15.0 for x, _ in points))  # delante del morro (BODY_FRONT_CM = 15)
+        self.assertEqual(memory.points(MemoryConfig().cliff_ttl_s + 1.0), [])
+
+    def test_ttl_del_precipicio_es_configurable(self) -> None:
+        memory = ObstacleMemory(MemoryConfig(cliff_ttl_s=20.0))
+        memory.add_cliff(0.0, POSE)
+        self.assertTrue(memory.points(19.0))
+        self.assertEqual(memory.points(21.0), [])
+
+    def test_el_olvido_la_saturacion_y_los_rayos_libres_no_borran_el_precipicio(self) -> None:
+        memory = ObstacleMemory()
+        memory.add_cliff(0.0, POSE)
+        before = len(memory.points(1.0))
+        for i in range(300):  # satura la memoria normal (max_points = 120)
+            memory.add(1.0, 50.0 + i, 40.0)
+        memory.forget_near(POSE, 60.0, 0.0)
+        memory.observe(2.0, (-5.0, 0.0, 0.0), 150.0, None, 0.0)  # eco lejano libre justo hacia el borde
+        memory.observe(2.1, (-5.0, 0.0, 0.0), 150.0, None, 0.0)
+        near = [p for p in memory.points(3.0) if 15.0 < p[0] < 25.0 and abs(p[1]) < 10.0]
+        self.assertEqual(len(near), before)
+
+    def test_duplicados_y_tope_de_puntos(self) -> None:
+        memory = ObstacleMemory(MemoryConfig(max_cliff_points=6))
+        memory.add_cliff(0.0, POSE)
+        count = len(memory)
+        memory.add_cliff(1.0, POSE)
+        self.assertEqual(len(memory), count)  # el mismo borde no se duplica
+        for i in range(10):
+            memory.add_cliff(2.0, (100.0 * (i + 1), 0.0, 0.0))
+        self.assertLessEqual(len(memory), 6)
+
+    def test_pose_no_finita_se_ignora(self) -> None:
+        memory = ObstacleMemory()
+        memory.add_cliff(0.0, (float("nan"), 0.0, 0.0))
+        self.assertEqual(len(memory), 0)
+
+    def test_el_guardian_no_deja_volver_al_borde_tras_retroceder(self) -> None:
+        guard = MotionGuard(ObstacleMemory())
+        guard.memory.add_cliff(0.0, POSE)
+        retrocedido = (-6.0, 0.0, 0.0)  # tras retroceder, el detector ya no ve el hueco
+        out = guard.review(5.0, retrocedido, command(A_ADVANCE, 0.3, 0.0))
+        self.assertEqual(out.action, A_STOP)
+        back = guard.review(5.0, retrocedido, command(A_BACK, 0.3, 0.0))
+        self.assertEqual(back.action, A_BACK)  # alejarse sigue permitido
 
 class GuardTests(unittest.TestCase):
     def guard_with(self, *points: tuple[float, float]) -> MotionGuard:
@@ -141,11 +323,11 @@ class BestClearanceTests(unittest.TestCase):
         def __len__(self) -> int:
             return 1
 
-        def clearance(self, now, pose, steer, reverse):  # noqa: ANN001, ANN201
+        def clearance(self, now, pose, steer, reverse, look_ahead_cm=None):  # noqa: ANN001, ANN201
             value = self.table.get(round(steer, 1), self.default)
             return value, 20.0
 
-        def observed(self, now, pose, steer):  # noqa: ANN001, ANN201
+        def observed(self, now, pose, steer, ahead_cm=None):  # noqa: ANN001, ANN201
             return True
 
     def review(self, table: dict[float, float], steer: float = 25.0, default: float = 1.0):  # noqa: ANN201

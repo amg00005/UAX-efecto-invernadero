@@ -118,6 +118,10 @@ class NavAssist:
         data = self._guarded("mapa libre", self._map.free_points, None)
         return data if isinstance(data, list) else None
 
+    def mark_cliff(self, pose: Pose, ahead_cm: float) -> None:
+        """Ancla un precipicio en el mapa (ocupado fijo). Nunca lanza."""
+        self._guarded("mapa precipicio", lambda: self._map.mark_cliff(pose, ahead_cm), None)
+
     def map_snapshot(self, now: float) -> dict[str, Any] | None:
         """El mapa acotado para publicar, como mucho a ``map_publish_s``; None si no toca o falla."""
         if not self._publish_gate.ready(now):

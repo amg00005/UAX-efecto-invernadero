@@ -15,6 +15,31 @@ def cell_state(sm, x, y):
     return 0
 
 
+class CliffPinTests(unittest.TestCase):
+    """El precipicio queda como ocupado y los rayos libres posteriores no lo borran (fronteras y A* lo evitan)."""
+
+    def test_precipicio_ocupado_delante_de_la_pose_y_aguanta_rayos_libres(self) -> None:
+        sm = SearchMap(1000, 1000, 10)
+        sm.mark_cliff((0.0, 0.0, 0.0), 20.0)
+        self.assertTrue(any(abs(x - 20.0) <= 10 and abs(y) <= 15 for x, y in sm.occupied_points()))
+        for _ in range(30):  # un eco largo y bueno atraviesa la celda: sin anclaje la liberaría
+            sm.update((-30.0, 0.0, 0.0), 150.0, "OK")
+        self.assertTrue(any(abs(x - 20.0) <= 10 and abs(y) <= 15 for x, y in sm.occupied_points()))
+        self.assertNotIn((25, 5), sm.free_points())
+        self.assertIn((25, 5), sm.occupied_points())
+
+    def test_entradas_raras_no_lanzan_ni_marcan(self) -> None:
+        sm = SearchMap(1000, 1000, 10)
+        for pose, ahead in (("x", 20.0), ((0.0, 0.0), 20.0), ((0.0, 0.0, 0.0), float("nan")), ((0.0, 0.0, 0.0), -3.0)):
+            sm.mark_cliff(pose, ahead)
+        self.assertEqual(sm.occupied_points(), [])
+
+    def test_tope_de_celdas_ancladas(self) -> None:
+        sm = SearchMap(1000, 1000, 10)
+        for i in range(500):
+            sm.mark_cliff((float(i % 40) * 10 - 200, float(i // 40) * 10 - 50, 0.0), 20.0)
+        self.assertLessEqual(len(sm._pinned), 64)  # noqa: SLF001
+
 class CellListsTests(unittest.TestCase):
     """C2: acceso eficiente a las celdas (sin construir el JSON completo) con el mismo resultado que ``to_json``."""
 

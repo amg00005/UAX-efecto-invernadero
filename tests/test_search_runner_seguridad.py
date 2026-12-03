@@ -210,7 +210,8 @@ class HomeReasonAndSetupTests(unittest.TestCase):
         self.assertEqual(nav.call_count, 1)  # un solo intento: «vuelta imposible»
         self.assertEqual(outcome, "FIN:BATERIA_BAJA_SIN_VUELTA")
         self.assertEqual(drive.calls[-1], ("S", 0.0))
-        self.assertIn("SALIDA_NO_ENCONTRADA", voice.events)
+        self.assertIn("BATERIA_SIN_VUELTA", voice.events)  # fin con su propio evento (antes SALIDA_NO_ENCONTRADA)
+        self.assertNotIn("SALIDA_NO_ENCONTRADA", voice.events)
 
     def test_con_la_vuelta_desactivada_y_bateria_baja_se_termina_ordenado(self) -> None:
         runner, drive, voice, _, _, _ = build(max_s=600.0, battery_state=lambda: battery(BatteryLevel.BAJA, 6.9),
