@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Protocol
 
+from robotica.heartbeat import boot_clock
+
 
 class StopBackend(Protocol):
     def stop(self) -> None: ...
@@ -54,7 +56,7 @@ class GuardiaMotores:
     """Comprueba una vez; solo detiene al detectar muerte o bloqueo."""
     def __init__(self, config: GuardiaConfig, backend: StopBackend, *,
                  process_alive: Callable[[int], bool] = _pid_alive,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = boot_clock) -> None:
         if config.pid < 1 or config.max_heartbeat_age_s <= 0:
             raise ValueError("configuración de guardia inválida")
         self._config, self._backend = config, backend
