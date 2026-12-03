@@ -254,8 +254,9 @@ Módulos: `stop_arbiter.py` (parada enclavada con fuente y motivo, rearme nomina
 ### Estado final, API diferida, telemetría y batería
 
 - **Estado final decidido por la IA** (el robot sigue parado): OK → `BAHIA_LIMPIA`; INCIDENCIA → `INCIDENCIA_ABIERTA`, que bloquea la siguiente ronda (`INCIDENT_NOT_ACKNOWLEDGED`) hasta pulsar «Incidencia revisada» en el panel (`POST /api/revisada`) o la tecla **A** en la terminal. Ninguna de las dos mueve el robot.
-- **API diferida:** si la API falla por timeout, red o error 5xx, la misión reintenta con la misma foto y distancia cada `--api-reintento-s` (15 s) durante `--api-reintentos-min` (10 min); el panel muestra `API_NO_DISPONIBLE` reintentando y conserva la decisión local. Los errores 4xx o respuestas inválidas no se reintentan.
-- **Telemetría registrada:** a 4 Hz en `--telemetria-dir` (`datos/telemetria/`), sin token ni rutas, con un resumen por ronda (intervalo medio y máximo, fases). El panel calcula además el intervalo real de actualización (evidencia del «≥1/s»). Tras una parada publica `stop_applied_ms` (tiempo de software hasta la orden de velocidad 0) y, en pérdida de enlace, la antigüedad del latido.
+- **API diferida por foto:** con `--api-externa`, tras inspeccionar una bahía se envía en segundo plano **una solicitud por cada foto válida** del turno (por defecto 3), en serie para respetar límites de cuota. Si una llamada falla por timeout, red o error 5xx, la misión reintenta esa foto con su distancia cada `--api-reintento-s` (15 s) durante `--api-reintentos-min` (10 min); el panel publica `api_reports` por foto y resume el conjunto en `api_state` (`AVAILABLE` si llegaron todas, `PARTIAL` o `UNAVAILABLE`), conservando siempre la decisión local. Los errores 4xx o respuestas inválidas no se reintentan.
+- **Informe final automático (`mission_report.py`):** al terminar la misión (en el `finally` de `mission_cli.py`, tras esperar de forma acotada a los envíos de API en curso), se generan `informe.html` y `resumen.json` dentro de `--informes-dir` (`datos/misiones/<mission_id>/`, o en la carpeta temporal `uax-sim-*` en simulación). El HTML es autocontenido (fotos reducidas e incrustadas en base64, mapa esquemático SVG de bahías con su estado `BAHIA_LIMPIA` / `INCIDENCIA_ABIERTA`, decisiones locales e informes de la API por foto, incidencias y hoja de estilo de impresión) y es puramente informativo: un fallo al escribirlo se registra sin alterar el código de salida ni ordenar motores.
+- **Telemetría registrada:** a 4 Hz en `--telemetria-dir` (`datos/telemetria/`), sin token ni rutas, con un resumen por ronda (intervalo medio y máximo, fases). El panel calcula además el intervalo real de actualización del estado y muestra en una franja fija junto a PARADA la frecuencia del latido del móvil. Tras una parada publica `stop_applied_ms` (tiempo de software hasta la orden de velocidad 0) y, en pérdida de enlace, la antigüedad del latido.
 - **Fase y historial:** `phase_label` (ESPERA, DESPLAZAMIENTO, OBSTÁCULO, INSPECCIÓN, PARADA, BAHÍA LIMPIA, INCIDENCIA ABIERTA/REVISADA) y los últimos 12 eventos con su hora.
 - **Batería:** tensión leída de la HAT cada 2 s (si la librería lo permite) y aviso bajo `--bateria-baja-v` (7,0 V); solo avisa, no para.
 
@@ -297,6 +298,32 @@ Además del panel, la misión escucha por defecto el **teclado** de la terminal 
 ### Inspección en la bahía
 
 `station_inspection.py` hace la inspección cuando el robot ya está parado: toma 1–5 fotos (`--fotos-estacion`), las clasifica y decide `OK` **solo si todas las fotos válidas dicen `sin_residuo` con confianza suficiente**. Si alguna ve residuo, hay desacuerdo, baja confianza, falla la cámara o el modelo, la decisión es `INCIDENCIA` con su motivo (`WASTE_DETECTED`, `DISAGREEMENT`, `UNCERTAIN`, `CAPTURE_FAILED`, `MODEL_ERROR`, `INSUFFICIENT_PHOTOS`). Cada incidencia se añade a `--incidencias` (por defecto `datos/incidencias.jsonl`) con la bahía (`--estacion`, por defecto `BAHIA-1`) y se prepara el informe externo, que **no se envía** (no hay credenciales de la API). Pruebas: `test_station_inspection.py`.
+
+#### Mapa de residuos (`/mapa`, Amaia)
+
+Cada incidencia se guarda con **dónde se detectó**, y el panel la dibuja en el plano de la pista junto al robot en directo.
+
+- **Plano de la pista (`track_map.py`):** se describe en un `pista.json` con los tramos en orden (rectas y curvas a izquierda o derecha) y la distancia de cada bahía medida por la línea desde la salida. Ver `pista.ejemplo.json`; se pasa con `--pista pista.json`. Sin `--pista` se usa la pista del simulador.
+  - Coordenadas en cm: la salida es (0, 0), +x hacia delante y +y a la izquierda.
+- **Posición de cada incidencia** (campo `position` de `incidencias.jsonl`):
+  - la estimada en directo si la misión tiene `read_pose`: en simulación, la real del robot simulado; en el robot, la odometría cuando exista;
+  - si no hay, **la de su bahía** en el plano (`source: "bahia"`).
+
+  Los registros antiguos sin posición se siguen leyendo.
+- **Mapa pequeño en el panel principal:** pista, bahías, robot con su rastro y los residuos pendientes por color. Está en la misma página que manda el latido, así que **el móvil que supervisa no tiene que cambiar de pestaña**: cambiar de pestaña para el robot por pérdida de enlace.
+- **Página `/mapa`**, para revisar desde otro dispositivo o después de la misión (el botón «Copiar enlace del mapa» del panel da la dirección con la clave). Permite:
+  - filtrar pendientes o todas;
+  - ver el detalle con la foto;
+  - marcar **«Residuo retirado»** o **«Descartar»** (añade un evento a `IncidentLog`; no se puede deshacer);
+  - **exportar** a CSV (se abre en Excel) o GeoJSON en coordenadas locales de la pista.
+
+  **No envía latidos ni puede mover el robot.**
+- **Seguridad:**
+  - Todas las rutas `/api/mapa*` piden la clave del panel.
+  - El cliente solo pide fotos por id de incidencia, y solo se sirven JPEG de dentro de `--fotos-dir`. No se sirven rutas, enlaces simbólicos que salgan de la carpeta ni archivos de más de 3 MB.
+  - El CSV neutraliza las celdas que empiezan por `=`, `+`, `-` o `@`.
+- **Sin el robot:** `sh scripts/simular_mision.sh --linea --sim-ia incidencia`, y abrir el panel.
+- **Pruebas:** `test_waste_map.py` (plano, posición, fotos, cierre, exportación, rutas y JavaScript), `PoseTests` y `WasteMapWiringTests`, y `test_e2e_mision.py` (`test_b4_mapa…`).
 
 #### Prueba de oscuridad (`IMAGEN_OSCURA`, Amaia)
 
@@ -369,9 +396,9 @@ La web nunca envía órdenes de motor: solo deposita intenciones (`INICIO`, `PAR
 
 **Token:** todas las rutas `/api/*` exigen la cabecera `X-Panel-Token`; sin ella responden 403. La excepción es la **PARADA**: si llega sin token válido (o con JSON roto), la parada se aplica igualmente y la respuesta indica que el token era inválido, porque parar nunca debe bloquearse. El token se pasa por la variable `UAX_PANEL_TOKEN` (mínimo 16 caracteres) y no se sube al repositorio. Viaja sin cifrar por la red local: es una barrera mínima, no seguridad fuerte.
 
-**Enlace perdido y API caída:** la página envía un latido cada 250 ms y pide el estado cada 500 ms. Si no logra contactar con el robot durante más de 1 s, muestra en grande «ENLACE PERDIDO — el robot se habrá detenido» con la hora del último dato. Es distinto de `API_NO_DISPONIBLE`, que aparece en su propio recuadro cuando falla la API externa y el enlace local sigue vivo.
+**Enlace perdido, frecuencia del latido y API caída:** la página envía un latido cada 250 ms y pide el estado cada 500 ms. Junto a la barra inferior fija de **PARADA** muestra siempre una franja con la frecuencia real de latidos aceptados (`lat/s`), el hueco máximo de los últimos 10 s y `panel_heartbeat_age_s` del servidor (en verde si el hueco es menor que 1 s y en rojo si lo supera); `#frec` indica aparte la frecuencia de actualización de `/api/estado`. Si no logra contactar con el robot durante más de 1 s, muestra en grande «ENLACE PERDIDO — el robot se habrá detenido» con la hora del último dato. Es distinto de `API_NO_DISPONIBLE`, que aparece en su propio recuadro cuando falla la API externa y el enlace local sigue vivo.
 
-**Última inspección e incidencias:** el panel muestra la foto de la última inspección (la más reciente de `--fotos-dir`; el móvil no elige archivo) y las 10 últimas incidencias de `--incidencias`. Ambas rutas (`GET /api/foto`, `GET /api/incidencias`) exigen el token; la foto se limita a `.jpg`/`.jpeg` de hasta 3 MB, sin seguir enlaces simbólicos, y se pide solo cuando cambia la inspección (si falla, reintenta cada 10 s). Probado con pruebas automáticas, no en un móvil real.
+**Última inspección, incidencias e histórico de misiones:** el panel muestra la foto de la última inspección (la más reciente de `--fotos-dir`; el móvil no elige archivo), las 10 últimas incidencias de `--incidencias` y una tarjeta **Misiones anteriores** alimentada por `--informes-dir`. Todas las rutas (`GET /api/foto`, `GET /api/incidencias`, `GET /api/misiones` y `GET /api/misiones/<id>/informe`) exigen el token; la foto se limita a `.jpg`/`.jpeg` de hasta 3 MB sin seguir enlaces simbólicos, y el histórico devuelve las 20 últimas `resumen.json` y sirve cada `informe.html` validando el identificador con lista blanca y sin rutas. Son consultas de solo lectura que no depositan intenciones en el buzón de control. Probado con pruebas automáticas, no en un móvil real.
 
 **Límites:** la PARADA del panel es una parada **lógica**, dentro del proceso de control; la que no depende de ese proceso es el supervisor externo y la física, el interruptor de la HAT. Cuerpos de más de 1 KB se rechazan (413). Sin cifrado ni cuentas de usuario: solo en una red local de confianza.
 
@@ -612,9 +639,9 @@ sh scripts/external_report.sh --foto fotos/ultima.jpg --distancia-cm 32.5 --time
 
 Imprime `state` (`AVAILABLE`/`UNAVAILABLE`), `reason` (`OK`, `TIMEOUT`, `HTTP_<código>`, `NETWORK_ERROR`, `INVALID_RESPONSE`), `latency_ms` y el informe. Cada llamada se añade a `datos/informes_api.jsonl` con la huella SHA-256 de la imagen, sin la imagen ni la clave. Códigos de salida: 0 informe recibido, 1 API no disponible, 2 sin configuración, 3 foto o distancia no válidas.
 
-**En la misión:** con `--api-externa` (requiere `--modelo-dir` y la configuración anterior; si falta, la misión no arranca: `API_NOT_CONFIGURED` / `API_CONFIG_INVALID`), tras la inspección el informe se envía **en segundo plano** con el robot ya parado. El panel muestra `PENDING`, después el riesgo, la observación, la recomendación y la latencia, o `API_NO_DISPONIBLE (<motivo>)`. El envío no toca motores, dirección ni paradas, y la decisión local OK/INCIDENCIA no depende de él. Registro: `--registro-api` (por defecto `datos/informes_api.jsonl`).
+**En la misión:** con `--api-externa` (requiere `--modelo-dir` y la configuración anterior; si falta, la misión no arranca: `API_NOT_CONFIGURED` / `API_CONFIG_INVALID`), tras la inspección se envía **en segundo plano y en serie una solicitud por cada foto válida** del turno con el robot ya parado. El panel muestra `PENDING`, después el resultado por foto (`api_reports`) y el estado agregado (`AVAILABLE`, `PARTIAL` o `UNAVAILABLE`) con el riesgo, la observación, la recomendación y la latencia. El envío no toca motores, dirección ni paradas, y la decisión local OK/INCIDENCIA no depende de él. Registro: `--registro-api` (por defecto `datos/informes_api.jsonl`), donde cada intento guarda `mission_id`, `round`, `photo_index`, `photo_name`, `attempt`, `sent_at`, modelo, latencia y `response_text` saneado (con la clave enmascarada y acotado a 4000 caracteres), nunca la imagen ni la clave.
 
-Se envía la foto completa del suelo de la bahía: la cámara debe apuntar al suelo y no debe haber personas en el encuadre. El registro se crea solo legible por el usuario del robot y no usa proxies del sistema. Cada ejecución de la misión hace un único envío.
+Se envía la foto completa del suelo de la bahía: la cámara debe apuntar al suelo y no debe haber personas en el encuadre. El registro se crea solo legible por el usuario del robot y no usa proxies del sistema.
 
 Probado con pruebas automáticas y un servidor falso local; **sin probar aún contra la API real** (faltan credenciales).
 

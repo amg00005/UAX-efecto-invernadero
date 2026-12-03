@@ -40,7 +40,8 @@ from typing import Callable, Mapping
 from urllib.parse import urlparse
 
 from robotica.contracts import ObservationQuality, SensorObservation
-from robotica.external_report import ExternalReport, ExternalReportRequest, build_report_request, parse_report
+from robotica.external_report import (ExternalReport, ExternalReportRequest, build_report_request, parse_report,
+                                      photo_basename)
 from robotica.sensor_ids import ULTRASONIC_FRONT
 
 PROVIDERS = ("openai", "anthropic")
@@ -55,6 +56,8 @@ DEFAULT_TIMEOUT_S = 10.0
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_EXCERPT_CHARS = 300
 MAX_RAW_TEXT_CHARS = 1200
+MAX_RESPONSE_TEXT_CHARS = 4000
+MAX_ERROR_BODY_BYTES = 4096
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
 DEFAULT_LOG_PATH = "datos/informes_api.jsonl"
 STATE_AVAILABLE = "AVAILABLE"
@@ -88,6 +91,9 @@ class ApiCallResult:
     latency_ms: float
     report: ExternalReport | None = None
     raw_excerpt: str | None = None
+    # Texto completo que devolvió el modelo (o el cuerpo del error HTTP), saneado, con
+    # la clave oculta y acotado a MAX_RESPONSE_TEXT_CHARS; None sin respuesta (TIMEOUT, red).
+    response_text: str | None = None
     text: str | None = None  # respuesta en bruto, solo con accept_any_text (sin clave, recortada)
 
     def to_dict(self) -> dict:
@@ -108,6 +114,7 @@ class ApiCallResult:
                 "recomendacion": self.report.recomendacion,
             },
             "raw_excerpt": self.raw_excerpt,
+            "response_text": self.response_text,
         }
 
 
@@ -260,6 +267,10 @@ def _excerpt(text: str, api_key: str) -> str:
     return redact_text(text, api_key, MAX_EXCERPT_CHARS)
 
 
+def _response_text(text: str | None, api_key: str) -> str | None:
+    return redact_text(text, api_key, MAX_RESPONSE_TEXT_CHARS) if text else None
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):  # noqa: D102
         return None
@@ -293,11 +304,12 @@ def send_report(request: ExternalReportRequest, config: ApiConfig, *, opener=Non
     open_url = opener or _default_opener
     start = clock()
 
-    def done(state: str, reason: str, report=None, excerpt=None) -> ApiCallResult:
-        return ApiCallResult(state, reason, max(0.0, (clock() - start) * 1000.0), report, excerpt)
+    def done(state: str, reason: str, report=None, excerpt=None, text=None) -> ApiCallResult:
+        return ApiCallResult(state, reason, max(0.0, (clock() - start) * 1000.0), report, excerpt,
+                             _response_text(text, config.api_key))
 
-    def fail(reason: str, excerpt: str | None = None) -> ApiCallResult:
-        return done(STATE_UNAVAILABLE, reason, None, excerpt)
+    def fail(reason: str, excerpt: str | None = None, text: str | None = None) -> ApiCallResult:
+        return done(STATE_UNAVAILABLE, reason, None, excerpt, text)
 
     try:
         http_request = _build_http_request(request, config)
@@ -305,12 +317,12 @@ def send_report(request: ExternalReportRequest, config: ApiConfig, *, opener=Non
             raw = _read_limited(response)
     except urllib.error.HTTPError as error:
         try:
-            body = error.read(MAX_EXCERPT_CHARS * 4).decode("utf-8", "replace")
+            body = error.read(MAX_ERROR_BODY_BYTES).decode("utf-8", "replace")
         except Exception:  # noqa: BLE001 - el cuerpo del error es opcional
             body = ""
         finally:
             error.close()
-        return fail(f"HTTP_{error.code}", _excerpt(body, config.api_key) if body else None)
+        return fail(f"HTTP_{error.code}", _excerpt(body, config.api_key) if body else None, body)
     except Exception as error:  # noqa: BLE001 - send_report no puede lanzar
         return fail("TIMEOUT" if _is_timeout(error) else "NETWORK_ERROR")
 
@@ -325,14 +337,24 @@ def send_report(request: ExternalReportRequest, config: ApiConfig, *, opener=Non
     except (ValueError, RecursionError):
         text = None
     if accept_any_text and text is not None and text.strip():
-        return ApiCallResult(STATE_AVAILABLE, "OK", max(0.0, (clock() - start) * 1000.0), None, None,
-                             redact_text(text.strip(), config.api_key, MAX_RAW_TEXT_CHARS))
+        return ApiCallResult(
+            STATE_AVAILABLE,
+            "OK",
+            max(0.0, (clock() - start) * 1000.0),
+            None,
+            None,
+            _response_text(text.strip(), config.api_key),
+            redact_text(text.strip(), config.api_key, MAX_RAW_TEXT_CHARS),
+        )
+    if config.api_key and text is not None:
+        text = text.replace(config.api_key, "***")  # tampoco en los campos del informe
     parsed = parse_report(text) if text is not None else None
+    returned = text if text is not None else text_raw
     if parsed is not None and parsed.ok and parsed.report is not None:
-        return done(STATE_AVAILABLE, "OK", parsed.report)
+        return done(STATE_AVAILABLE, "OK", parsed.report, None, returned)
     if truncated:
-        return fail("INVALID_RESPONSE", TRUNCATED_MESSAGE)
-    return fail("INVALID_RESPONSE", _excerpt(text if text is not None else text_raw, config.api_key))
+        return fail("INVALID_RESPONSE", TRUNCATED_MESSAGE, returned)
+    return fail("INVALID_RESPONSE", _excerpt(returned, config.api_key), returned)
 
 
 class ApiReportLog:
@@ -342,8 +364,20 @@ class ApiReportLog:
         self._path = Path(path)
 
     def record(self, request: ExternalReportRequest, result: ApiCallResult, *, now: datetime,
-               provider: str | None = None, model: str | None = None) -> None:
-        entry = {"logged_at": now.isoformat(), **request.log_record(), **result.to_dict()}
+               provider: str | None = None, model: str | None = None, mission_id: str | None = None,
+               round_number: int | None = None, photo_index: int | None = None,
+               photo_name: str | None = None, attempt: int | None = None,
+               sent_at: datetime | None = None) -> None:
+        """Una línea por intento. ``photo_name`` (o el de la solicitud) se reduce al nombre del archivo."""
+        if photo_index is None:
+            photo_index = getattr(request, "photo_index", None)
+        entry = {
+            "logged_at": now.isoformat(), **request.log_record(), **result.to_dict(),
+            "mission_id": mission_id, "round": round_number, "photo_index": photo_index,
+            "photo_name": photo_basename(photo_name if photo_name is not None
+                                         else getattr(request, "photo_name", None)),
+            "attempt": attempt, "sent_at": sent_at.isoformat() if isinstance(sent_at, datetime) else None,
+        }
         if provider is not None:
             entry["provider"] = provider
         if model is not None:
@@ -452,10 +486,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No se envía la consulta: {built.reason}", file=sys.stderr)
         return 3
 
+    sent_at = datetime.now(timezone.utc)
     result = send_report(built.request, config)
     try:
         ApiReportLog(args.registro).record(built.request, result, now=datetime.now(timezone.utc),
-                                           provider=config.provider, model=config.model)
+                                           provider=config.provider, model=config.model,
+                                           attempt=1, sent_at=sent_at)
     except OSError as error:
         print(f"No se pudo escribir el registro: {type(error).__name__}", file=sys.stderr)
     summary = {"state": result.state, "reason": result.reason, "latency_ms": round(result.latency_ms, 1),

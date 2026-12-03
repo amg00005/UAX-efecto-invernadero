@@ -451,6 +451,28 @@ class MisionE2ETests(unittest.TestCase):
         self.assertIn("RAMP_ACCEPTED", events)
         self.assertFalse(climbed["ramp_offered"])
 
+    def test_b4_mapa_residuo_con_posicion(self) -> None:
+        client = self.launch([*STATION_ARGS, "--sim-ia", "incidencia"])
+        self.start_mission(client, "e2e-b4-1")
+        opened = self.wait_for(lambda s: s.get("final_state") == "INCIDENCIA_ABIERTA", "INCIDENCIA_ABIERTA", 30)
+        pose = opened["pose"]
+        self.assertEqual(pose["source"], "simulacion")
+        # Parado delante de la caja (a 70 cm): con la simulación acelerada, una máquina lenta
+        # frena unos cm más tarde, así que solo se exige que esté en marcha y antes de la caja.
+        self.assertGreater(pose["x_cm"], 20)
+        self.assertLess(pose["x_cm"], 70)
+        status, data = client.request("GET", "/api/mapa/incidencias")
+        self.assertEqual(status, 200)
+        item = data["incidencias"][0]
+        self.assertEqual(item["posicion"]["fuente"], "simulacion")
+        self.assertAlmostEqual(item["posicion"]["x_cm"], pose["x_cm"], delta=2)
+        status, track = client.request("GET", "/api/mapa")
+        self.assertEqual(track["pista"]["bahias"][0]["id"], "BAHIA-1")
+        status, closed = client.request("POST", "/api/mapa/estado",
+                                        body=json.dumps({"id": item["id"], "estado": "retirada"}).encode(),
+                                        headers={"Content-Type": "application/json"})
+        self.assertEqual((status, closed.get("reason")), (200, "RETIRADA"))
+
     def wait_for_incident_listed(self, client: PanelClient) -> list:
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
@@ -520,17 +542,37 @@ class MisionE2ETests(unittest.TestCase):
         self.assertEqual(final["final_state"], "BAHIA_LIMPIA")
         self.assertIsNotNone(final["api_report"]["latency_ms"])
         self.assertEqual(final["api_report"]["riesgo"], "bajo")
-        self.assertEqual(len(server.requests), 1)
-        self.assertEqual(server.requests[0]["auth"], f"Bearer {API_KEY}")
-        self.assertGreater(server.requests[0]["size"], 1000)  # lleva la foto
+        # Una llamada por foto (3 por defecto), cada una con su foto.
+        self.assertEqual(final["local_photos"], 3)
+        self.assertEqual(len(server.requests), 3)
+        for request in server.requests:
+            self.assertEqual(request["auth"], f"Bearer {API_KEY}")
+            self.assertGreater(request["size"], 1000)  # lleva la foto
+        self.assertEqual([(r["photo_index"], r["state"], r["report"]["riesgo"]) for r in final["api_reports"]],
+                         [(0, "AVAILABLE", "bajo"), (1, "AVAILABLE", "bajo"), (2, "AVAILABLE", "bajo")])
+        mission_id = final["mission_id"]
+        self.assertRegex(mission_id, r"^\d{8}-\d{6}$")
         self.assertNotIn(API_KEY, json.dumps(final))
         self.finish()
         out, err = self.output()
         self.assertNotIn(API_KEY, out + err)
         for path in self.paths["telemetria"].glob("*.jsonl"):
             self.assertNotIn(API_KEY, path.read_text(encoding="utf-8"))
+        # El mission_id es el mismo stamp que los archivos de telemetría.
+        self.assertTrue(list(self.paths["telemetria"].glob(f"mision_{mission_id}_r1.jsonl")))
         self.assertTrue(self.paths["registro_api"].exists())
-        self.assertNotIn(API_KEY, self.paths["registro_api"].read_text(encoding="utf-8"))
+        text = self.paths["registro_api"].read_text(encoding="utf-8")
+        self.assertNotIn(API_KEY, text)
+        lines = [json.loads(line) for line in text.splitlines() if line.strip()]
+        self.assertEqual([(e["mission_id"], e["round"], e["photo_index"], e["attempt"]) for e in lines],
+                         [(mission_id, 1, 0, 1), (mission_id, 1, 1, 1), (mission_id, 1, 2, 1)])
+        for entry in lines:
+            self.assertTrue(entry["photo_name"].endswith(".jpg"))
+            self.assertNotIn("/", entry["photo_name"])
+            self.assertNotIn("\\", entry["photo_name"])
+            self.assertEqual(json.loads(entry["response_text"]), REPORT)
+            self.assertTrue(entry["sent_at"])
+        self.assertNotIn(self.tmp.name, text)  # ninguna ruta completa (el temporal es único)
 
     def test_e2_api_externa_reintenta_tras_503(self) -> None:
         server = FakeApiServer(fail_first=1)
@@ -543,9 +585,17 @@ class MisionE2ETests(unittest.TestCase):
         self.assertEqual(retrying["final_state"], "BAHIA_LIMPIA")  # la decisión local no depende de la API
         self.assertIn("HTTP_503", retrying["api_report"]["reason"])
         final = self.wait_for(lambda s: s.get("api_state") == "AVAILABLE", "api_state AVAILABLE", 20)
-        self.assertEqual(final["api_attempts"], 2)
-        self.assertEqual(client.api_states[-2:], ["RETRYING", "AVAILABLE"])
-        self.assertEqual(len(server.requests), 2)
+        # Foto 0: 503 y reintento; fotos 1 y 2: a la primera. api_attempts suma los intentos.
+        self.assertEqual([r["attempts"] for r in final["api_reports"]], [2, 1, 1])
+        self.assertEqual(final["api_attempts"], 4)
+        self.assertEqual(client.api_states[-1], "AVAILABLE")
+        self.assertIn("RETRYING", client.api_states)
+        self.assertEqual(len(server.requests), 4)
+        self.finish()
+        lines = [json.loads(line) for line in
+                 self.paths["registro_api"].read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual([(e["photo_index"], e["attempt"], e["reason"]) for e in lines],
+                         [(0, 1, "HTTP_503"), (0, 2, "OK"), (1, 1, "OK"), (2, 1, "OK")])
 
     def api_env(self, server: FakeApiServer) -> dict:
         return {"UAX_API_PROVIDER": "openai", "UAX_API_URL": server.url, "UAX_API_MODEL": "modelo-e2e",

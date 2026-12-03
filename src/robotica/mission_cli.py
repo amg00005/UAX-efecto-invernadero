@@ -137,6 +137,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--fotos-estacion", type=int, choices=range(1, 6), default=3, metavar="1-5",
                    help="fotos en la bahía; OK solo si todas salen limpias (3 por defecto)")
     p.add_argument("--estacion", default="BAHIA-1", help="identificador de la bahía para el registro")
+    p.add_argument("--pista", type=Path, default=None, metavar="pista.json",
+                   help="plano de la pista para el mapa de residuos (/mapa); por defecto, la del simulador")
     p.add_argument("--incidencias", type=Path, default=Path("datos/incidencias.jsonl"),
                    help="registro de incidencias (JSON Lines; datos/ no se sube a Git)")
     p.add_argument("--api-externa", action="store_true",
@@ -150,6 +152,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="minutos que se reintenta el informe en segundo plano (0 desactiva los reintentos)")
     p.add_argument("--telemetria-dir", type=Path, default=Path("datos/telemetria"),
                    help="registro de telemetría por ronda (JSON Lines, >= 2 Hz; datos/ no se sube a Git)")
+    p.add_argument("--informes-dir", type=Path, default=Path("datos/misiones"),
+                   help="carpeta donde se guardan y sirven <mission_id>/informe.html y resumen.json")
     p.add_argument("--bateria-baja-v", type=_bounded(3, 12), default=7.0, metavar="VOLTIOS",
                    help="por debajo de esta tensión el panel avisa de batería baja (solo avisa; no para)")
     p.add_argument("--run-dir", type=Path, help="directorio de latidos (por defecto UAX_RUN_DIR o /run/uax-robot)")
@@ -751,7 +755,7 @@ def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[
         check_light=_light_checker(args) if args.modelo_dir else None,
         station_photos=args.fotos_estacion, min_confidence=args.confianza_minima, station_id=args.estacion,
         read_grayscale=_gray_reader(args) if args.modo == "linea" else None,
-        **(_station_extras(args) if args.modelo_dir else {}),
+        **(_station_extras(args, pose=None) if args.modelo_dir else {}),
         **(_api_hooks(args) if args.api_externa and args.modelo_dir else {}),
         read_battery=_battery_reader(),
         notify_watchdog=lambda: notifier.send("WATCHDOG=1"), log=_log,
@@ -788,7 +792,8 @@ def _prepare_simulation(args: argparse.Namespace) -> Path:
     (base / "ctl").mkdir(parents=True, exist_ok=True)
     args.run_dir = base
     for attribute, name in (("fotos_dir", "fotos"), ("incidencias", "incidencias.jsonl"),
-                            ("registro_api", "informes_api.jsonl"), ("telemetria_dir", "telemetria")):
+                            ("registro_api", "informes_api.jsonl"), ("telemetria_dir", "telemetria"),
+                            ("informes_dir", "misiones")):
         if getattr(args, attribute) == parser.get_default(attribute):
             setattr(args, attribute, base / name)
     args.sin_supervisor_autorizado_por = args.sin_supervisor_autorizado_por or SIMULATION_AUTHORIZER
@@ -858,14 +863,20 @@ def _build_simulated_hooks(args: argparse.Namespace, notifier: _SystemdNotifier)
         if not (control.arm if armed else control.disarm)():
             _log(f"aviso: no se pudo {'armar' if armed else 'desarmar'} (directorio de latidos simulado)")
 
+    def read_pose() -> dict:
+        from robotica.track_map import Pose
+
+        x, y = world.sensor_xy()
+        return Pose(x, y, world.heading_deg, "simulacion").to_dict()
+
     hooks = MissionHooks(
-        read_distance=world.read_distance, drive=world, steering=world,
+        read_distance=world.read_distance, drive=world, steering=world, read_pose=read_pose,
         beat_control=control.beat, set_armed=set_armed, supervisor_ready=lambda: (True, "SIMULADO"),
         request_external_stop=lambda reason: request_external_stop(reason, run_dir=run_dir),
         capture_photo=camera.capture, classify=classify, check_light=camera.check_light,
         station_photos=args.fotos_estacion, min_confidence=args.confianza_minima, station_id=args.estacion,
         read_grayscale=world.read_grayscale if args.modo == "linea" else None,
-        **_station_extras(args),
+        **_station_extras(args, pose=read_pose),
         **(_api_hooks(args) if args.api_externa else {}),
         read_battery=world.read_battery,
         notify_watchdog=lambda: notifier.send("WATCHDOG=1"), log=_log,
@@ -967,6 +978,23 @@ def _latest_photo_provider(folder: Path, *, clock=time.time):
     return latest
 
 
+def _waste_map(args: argparse.Namespace):
+    """Datos del mapa de residuos para el panel (/mapa): plano, incidencias, fotos y cierre."""
+    from robotica.incident_log import IncidentLog
+    from robotica.web_map import WasteMapSource
+
+    track = _track(args)
+    return WasteMapSource(
+        track=track.to_dict() if track is not None else None,
+        incidents=_recent_incidents_provider(args.incidencias, limit=MAP_MAX_INCIDENTS),
+        photos_dir=args.fotos_dir,
+        log=IncidentLog(args.incidencias),
+    )
+
+
+MAP_MAX_INCIDENTS = 200
+
+
 def _recent_incidents_provider(path: Path, limit: int = 10, *, clock=time.monotonic):
     """Incidencias recientes con caché por (mtime, size) y TTL ~2 s; registros enormes se rechazan."""
     lock = threading.Lock()
@@ -994,16 +1022,49 @@ def _recent_incidents_provider(path: Path, limit: int = 10, *, clock=time.monoto
     return recent
 
 
-def _station_extras(args: argparse.Namespace) -> dict:
+def _track(args: argparse.Namespace):
+    """Plano de la pista (--pista) o el del simulador; None si pista.json no es válido."""
+    from robotica.track_map import default_track, load_track
+
+    if getattr(args, "pista", None) is None:
+        return default_track()
+    try:
+        return load_track(args.pista)
+    except (OSError, ValueError) as error:
+        _log(f"aviso: pista no válida ({type(error).__name__}: {str(error)[:80]}); el mapa no tendrá plano")
+        return None
+
+
+def _incident_logger(args: argparse.Namespace, pose):
+    """IncidentLog.record con la posición: la estimada en directo o, si no hay, la de la bahía."""
+    from robotica.incident_log import IncidentLog
+
+    log = IncidentLog(args.incidencias)
+    track = _track(args)
+
+    def record(**fields):
+        position = None
+        if pose is not None:
+            try:
+                position = pose()
+            except Exception:  # noqa: BLE001 - la posición es informativa
+                position = None
+        if position is None and track is not None:
+            bay = track.bay_pose(str(fields.get("station_id")))
+            position = bay.to_dict() if bay is not None else None
+        return log.record(**fields, position=position)
+    return record
+
+
+def _station_extras(args: argparse.Namespace, pose=None) -> dict:
     """Registro de incidencias y preparación (sin envío) del informe externo."""
     from datetime import timedelta
     from functools import partial
 
     from robotica.external_report import build_report_request
-    from robotica.incident_log import IncidentLog
 
     return {
-        "log_incident": IncidentLog(args.incidencias).record,
+        "log_incident": _incident_logger(args, pose),
         # La distancia válida más reciente puede tener unos segundos tras las fotos.
         "prepare_report": partial(build_report_request, mission_state="SAFE_STOPPED",
                                   max_distance_age=timedelta(seconds=30)),
@@ -1082,6 +1143,39 @@ def _print_round(number: int, total: int, outcome: str, snapshot: dict[str, Any]
         from robotica.patrol import format_patrol_summary
 
         _log(format_patrol_summary(summary))
+
+
+def _write_mission_report(*, runner: Any, args: argparse.Namespace, mission_id: str,
+                          outcome: str, started_at: datetime, hooks: Any) -> Path | None:
+    """Espera acotada a envíos de API en curso y genera informe.html y resumen.json sin lanzar."""
+    from robotica.mission_report import collect_mission, write_report
+
+    try:
+        await_fn = getattr(runner, "await_pending_api", None)
+        if callable(await_fn):
+            api_timeout = float(getattr(hooks, "api_timeout_s", 30.0) or 30.0)
+            await_fn(timeout_s=min(max(api_timeout, 0.0) + 2.0, 35.0))
+        data = collect_mission(
+            runner,
+            mission_id=mission_id,
+            outcome=outcome,
+            simulated=bool(getattr(args, "simulado", False)),
+            started_at=started_at,
+            ended_at=datetime.now(timezone.utc),
+            rounds_total=args.rondas,
+            station_id=args.estacion,
+            api_log_path=args.registro_api,
+            incidents_path=args.incidencias,
+            telemetry_dir=args.telemetria_dir,
+            secrets=_telemetry_secrets(),
+        )
+        result = write_report(data, args.informes_dir, log=_log)
+        if result.ok and result.html_path is not None:
+            _log(f"informe de misión generado en {result.html_path}")
+            return result.html_path
+    except Exception as error:  # noqa: BLE001
+        _log(f"aviso: fallo al generar el informe de misión ({type(error).__name__})")
+    return None
 
 
 KEYBOARD_INACTIVE_WARNING = (
@@ -1166,11 +1260,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         panel = build_panel(bus, host=args.panel_host, port=args.panel_puerto,
                             token=os.environ[TOKEN_ENV].strip(), on_heartbeat=panel_beat,
                             latest_photo=_latest_photo_provider(args.fotos_dir),
-                            recent_incidents=_recent_incidents_provider(args.incidencias))
+                            recent_incidents=_recent_incidents_provider(args.incidencias),
+                            waste_map=_waste_map(args),
+                            missions_dir=getattr(args, "informes_dir", Path("datos/misiones")))
     except OSError as error:
         return _panel_port_error(args.panel_puerto, error)
     recorder = TelemetryRecorder(args.telemetria_dir, bus.latest,
                                  secrets=_telemetry_secrets(), log=_log)
+    # Mismo stamp que los archivos de telemetría: une informes_api.jsonl con mision_<stamp>_rN.jsonl.
+    mission_id = recorder.stamp
+    started_at = datetime.now(timezone.utc)
+    _log(f"misión {mission_id}")
     patrol = _patrol_config(args)
     if patrol is not None:
         _log(f"PATRULLA de {patrol.bays} bahías: --exigir-estacion implícito; --duracion-s ({args.duracion_s:g} s) "
@@ -1189,7 +1289,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
         on_round_end=lambda number, result, snap: _print_round(number, args.rondas, result, snap),
-        recorder=recorder,
+        recorder=recorder, mission_id=mission_id,
     )
     if floor.watch is not None:
         floor.probe.bind(runner.current_speed)
@@ -1208,6 +1308,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return reply.accepted
 
     sources: list = []
+    outcome: str | None = None
     try:
         sources = start_stop_sources(
             arbiter, keyboard=args.parada_teclado,
@@ -1242,6 +1343,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         stop_all(sources)
         panel.stop()
         recorder.close()
+        if outcome is not None and callable(getattr(runner, "round_records", None)):
+            _write_mission_report(
+                runner=runner, args=args, mission_id=mission_id, outcome=outcome,
+                started_at=started_at, hooks=hooks,
+            )
     # Las rondas intermedias ya imprimieron su línea al cerrarse; la última (o la
     # que acaba en parada) se imprime aquí, con el estado más reciente.
     if runner.rounds_reported < max(runner.rounds_started, 1):

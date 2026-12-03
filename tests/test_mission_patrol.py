@@ -78,7 +78,8 @@ class Rig:
         return INCIDENT(path) if self.runner._station_id_override in self.incident_ids else CLEAN(path)
 
     def _prepare(self, photo, **kwargs):
-        self.ids.append(kwargs["station_id"])
+        if "photo_index" not in kwargs:
+            self.ids.append(kwargs["station_id"])
         return None
 
     def run(self, exit_at=60.0, start=0.2) -> str:
@@ -496,8 +497,8 @@ class PatrolApiAndConfigTests(unittest.TestCase):
         rig.runner._hooks.prepare_report = lambda photo, **kw: SimpleNamespace(ok=True, request="req", reason=None)
         rig.on_step = lambda p: before_leg.append(len(sends)) if p.count == 1 else None
         self.assertEqual(rig.run(), "ROUTE_COMPLETED")
-        self.assertEqual(before_leg, [0, 1, 2])
-        self.assertEqual(len(sends), 3)
+        self.assertEqual(before_leg, [0, 3, 6])
+        self.assertEqual(len(sends), 9)
 
     def test_snapshot_has_no_patrol_without_patrol(self):
         world = World()
