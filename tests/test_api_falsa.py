@@ -5,9 +5,12 @@ from __future__ import annotations
 import http.client
 import json
 import socket
+import sys
 import unittest
+from pathlib import Path
 
-from tools.api_falsa import FakeApiServer
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from api_falsa import FakeApiServer  # noqa: E402
 
 
 class FakeApiTests(unittest.TestCase):
