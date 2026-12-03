@@ -27,7 +27,9 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from robotica.control_bus import ControlBus
+from robotica import floor_projection, free_space_model
 from robotica.search_runner import MAX_FORWARD_SPEED, SearchConfig, SearchRunner, search_explore_config
+from robotica.search_telemetry import SearchTelemetry
 from robotica.search_types import HomingConfig
 from robotica.stop_arbiter import StopArbiter, StopSource
 from robotica.teleop_safety import HardwareGate
@@ -97,6 +99,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="incidencias, estado del robot y registros (real: datos; simulado: carpeta temporal)")
     p.add_argument("--fotos-dir", type=Path, default=Path("capturas/busqueda"), help="fotos reales de las incidencias")
     p.add_argument("--telemetria-dir", type=Path, default=None)
+    p.add_argument("--telemetria", type=Path, default=None, metavar="RUTA",
+                   help="JSONL del banco 7.A (órdenes REALES a motores, paradas, latencias) para tools/analizar_banco.py; "
+                        "por defecto <datos>/banco/banco_<fecha>.jsonl (rota a .1 a los 8 MiB)")
+    p.add_argument("--sin-telemetria", action="store_true", help="no escribe el JSONL del banco")
     hw = p.add_argument_group("hardware real")
     hw.add_argument("--ultrasonido", type=_pins, default=None, metavar="TRIGGER:ECHO")
     hw.add_argument("--modelo-dir", type=Path, help="carpeta con model.tflite y labels.txt")
@@ -111,6 +117,10 @@ def build_parser() -> argparse.ArgumentParser:
     hw.add_argument("--tilt-pin", default=None, metavar="P0|P2")
     hw.add_argument("--camara-verificada", action="store_true")
     hw.add_argument("--verificacion-camara", default="registros/verificacion_servo_camara.json")
+    hw.add_argument("--calibracion-camara", type=Path, default=None, metavar="RUTA",
+                    help="JSON de tools/calibrar_camara_suelo.py: ubica la basura por proyección (sin él, pose del robot)")
+    hw.add_argument("--modelo-espacio-libre", type=Path, default=None, metavar="RUTA.npz",
+                    help="modelo de espacio libre opcional para la percepción (sin él, comportamiento actual)")
     hw.add_argument("--grises", default="A0,A1,A2", metavar="IZQ,CEN,DER")
     hw.add_argument("--calibracion-grises", type=Path, default=None, help="activa el precipicio por grises")
     hw.add_argument("--run-dir", type=Path)
@@ -157,10 +167,35 @@ def _check_common(args: argparse.Namespace) -> str | None:
 
         if not _is_lan_url(args.avisos_url):
             return "INVALID_AVISOS_URL"  # solo http en localhost o red privada
+    problem = _check_optional_files(args)
+    if problem:
+        return problem
     if not 1 <= args.panel_puerto <= 65535:
         return "INVALID_PANEL_PORT"
     if args.panel and len(os.environ.get(TOKEN_ENV, "").strip()) < MIN_TOKEN_LENGTH:
         return f"{TOKEN_ENV}_MISSING_OR_SHORT"
+    return None
+
+
+MAX_CALIBRATION_BYTES = 1 << 20  # el JSON de calibración son unas líneas
+MAX_FREE_MODEL_BYTES = 64 << 20
+
+
+def _check_optional_files(args: argparse.Namespace) -> str | None:
+    """Rutas opcionales: si se dan, deben existir, ser ficheros de tamaño razonable y (la calibración) ser válidas."""
+    for path, limit, prefix in ((args.calibracion_camara, MAX_CALIBRATION_BYTES, "CALIBRACION_CAMARA"),
+                                (args.modelo_espacio_libre, MAX_FREE_MODEL_BYTES, "MODELO_ESPACIO_LIBRE")):
+        if path is None:
+            continue
+        try:
+            if not path.is_file():
+                return f"{prefix}_NO_EXISTE"
+            if not 0 < path.stat().st_size <= limit:
+                return f"{prefix}_TAMANO_INVALIDO"
+        except OSError:
+            return f"{prefix}_ILEGIBLE"
+    if args.calibracion_camara is not None and floor_projection.load_calibration(args.calibracion_camara) is None:
+        return "CALIBRACION_CAMARA_INVALIDA"
     return None
 
 
@@ -357,12 +392,15 @@ def _real_runner(args: argparse.Namespace, base: Path, arbiter: StopArbiter, voi
         api_configured=api_config is not None))  # antes de abrir motores y del armado
     speed = _speed_calibration(base)
     store = AppStore(incidents_path=base / "incidencias.jsonl", app_path=base / "incidencias_app.jsonl", zones=zones)
+    calibration = floor_projection.load_calibration(args.calibracion_camara)  # validada ya en validate()
+    free_model = free_space_model.load_optional(args.modelo_espacio_libre, _log)
+    cal_args = {} if calibration is None else {"calibration": calibration[0], "calibration_error_cm": calibration[1]}
     inspector = Inspector(photo_dir=args.fotos_dir, save_photo=camera["save_photo"],
                           classify_photo=camera["classify_photo"], incident_log=IncidentLog(base / "incidencias.jsonl"),
                           zones=zones, station_id="BUSQUEDA", api_config=api_config,
-                          api_log=ApiReportLog(args.registro_api), monotonic=time.monotonic)
+                          api_log=ApiReportLog(args.registro_api), monotonic=time.monotonic, **cal_args)
     perception = SearchPerception(camera["grab"], camera["classify_frame"], monotonic=time.monotonic,
-                                  threaded=True, log=_log)
+                                  threaded=True, log=_log, free_model=free_model)
     closers.append(perception.close)
     hooks = SearchHooks(
         read_distance=read_distance,
@@ -375,6 +413,26 @@ def _real_runner(args: argparse.Namespace, base: Path, arbiter: StopArbiter, voi
     hooks.battery_state = hw.battery_state_provider(read_battery)  # type: ignore[attr-defined]
     attach_incident_notifier(args, inspector, zones, base, closers)
     return SearchRunner(_search_config(args), hooks, arbiter)
+
+
+def _bank_telemetry_path(args: argparse.Namespace, base: Path) -> Path:
+    """Ruta de la evidencia del banco: la pedida o ``<datos>/banco/banco_<AAAAMMDD-HHMMSS>.jsonl`` (un fichero por sesión).
+    Carpeta propia (no ``telemetria/``): el informe de sesión lee todo ``telemetria/*.jsonl`` como telemetría de misión."""
+    return args.telemetria or base / "banco" / f"banco_{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+
+
+def _attach_bank_telemetry(args: argparse.Namespace, runner: SearchRunner, base: Path, closers: list) -> None:
+    """Activada por defecto (coste medido ~15 us por ciclo, sin fsync). Un fallo al crearla no impide buscar."""
+    if args.sin_telemetria:
+        return
+    try:
+        telemetry = SearchTelemetry(_bank_telemetry_path(args, base), log=_log)
+    except Exception as error:  # noqa: BLE001
+        _log(f"AVISO: sin telemetría del banco ({type(error).__name__})")
+        return
+    runner._h.telemetry = telemetry  # noqa: SLF001
+    closers.append(lambda: telemetry.close(runner.outcome))
+    _log(f"telemetría del banco en {telemetry.path.name} (analizar: python tools/analizar_banco.py <ruta> --salida banco.json)")
 
 
 def _start_panel(args: argparse.Namespace, bus: ControlBus, runner: SearchRunner) -> Any:
@@ -402,6 +460,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     if problem:
         print(json.dumps({"tool": "busqueda", "outcome": "ERROR", "reason": problem}))
         return 2
+    if args.simulado:
+        return _main_prepared(args)
+    from robotica.hat_lock import acquire_or_report
+
+    hat_lock = acquire_or_report("busqueda", lambda text: print(json.dumps(
+        {"tool": "busqueda", "outcome": "ERROR", "reason": "HAT_OCUPADA", "detalle": text}, ensure_ascii=False)))
+    if hat_lock is None:  # antes de importar/abrir robot_hat
+        return 2
+    try:
+        return _main_prepared(args)
+    finally:
+        hat_lock.release()
+
+
+def _main_prepared(args: argparse.Namespace) -> int:
     from robotica.voice import build_voice
     from robotica.zones import load_zones
 
@@ -431,6 +504,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                           "reason": f"SETUP_FAILED: {type(error).__name__}: {str(error)[:100]}"}))
         return 2
     runner_ref.append(runner)
+    _attach_bank_telemetry(args, runner, base, closers)
     _install_signals(arbiter, runner_ref)
     runner._h.publish = bus.publish  # noqa: SLF001
     secrets = [api_config.api_key] if api_config is not None else []

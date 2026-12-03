@@ -89,6 +89,8 @@ class SearchRunner:
         self._battery_seen = False  # alguna vez hubo lectura válida
         self._abort_reason: str | None = None  # fin ordenado pendiente (p. ej. batería baja sin poder volver)
         self._home_impossible = False  # montar la vuelta falló o está desactivada: no se reintenta
+        self._tele_ctx: dict[str, Any] = {}  # estado/causa/distancia del ciclo para la telemetria
+        self._stop_logged: object | None = None  # parada enclavada ya anotada en la telemetria
         self._cliff_active = False  # el ciclo actual tiene precipicio (enclavamiento de ``_apply``)
         self._battery_errors = 0
         self._home: HomeNavigator | None = None
@@ -124,6 +126,7 @@ class SearchRunner:
             try:
                 self._h.drive.stop()
                 self.stop_confirmed = True
+                self._note_stop_applied()
                 return True
             except Exception as error:  # noqa: BLE001
                 self._h.log(f"AVISO: fallo al parar (intento {attempt + 1}): {type(error).__name__}")
@@ -151,6 +154,7 @@ class SearchRunner:
                 self._h.log(f"AVISO al cerrar: {type(error).__name__}")
         self._h.state_writer.publish(self._pose(), "PARADO", self._pending, force=True,
                                          extra=self._nav_extra)
+        self._tele_call("close", self.outcome)
 
     # ---- bucle ----
     def _loop(self) -> str:
@@ -225,6 +229,8 @@ class SearchRunner:
 
     def _finish(self, cmd: ExploreCommand) -> str:
         self.emergency_stop()
+        if cmd.reason.startswith(AYUDA):
+            self._record_telemetry(cmd, A_STOP, 0.0, help_requested=True, force=True)
         if cmd.speech:
             self._say(cmd.speech)
         deadline = self._clock() + 30.0
@@ -260,6 +266,7 @@ class SearchRunner:
         self._track_maneuver(cmd)
         cmd = self._guard.review(now, pose, cmd, cliff=self._cliff_active)
         self._applied_pct = self._applied_percent(cmd)
+        self._tele_ctx = {"distance_cm": view.distance_cm}
         self._publish(cmd, view, seen.vision, pose, now)
         return cmd
 
@@ -507,7 +514,7 @@ class SearchRunner:
             self.emergency_stop()
             self._say("INSPECCIONANDO")
             self._h.inspector.start(self._h.perception.fresh_frame(), pose, distance_cm=view.distance_cm,
-                                    floor_doubt=view.cliff is not None)
+                                    floor_doubt=view.cliff is not None, aim=self._last_aim)
         elif cmd.speech and cmd.speech not in ("INSPECCIONANDO", "FIN", AYUDA):  # FIN/AYUDA los dice ``_finish``
             self._say(cmd.speech)
 
@@ -537,7 +544,8 @@ class SearchRunner:
 
     # ---- inspección ----
     def _handle_outcome(self, out: InspectOutcome, pose: tuple[float, float, float]) -> None:
-        self._known.append((pose[0], pose[1]))
+        spot = out.residue_xy  # basura proyectada con la cámara calibrada; None: solo se conoce la pose del robot
+        self._known.append(spot if spot is not None else (pose[0], pose[1]))
         if out.api_failed:
             self.stats.api_failures += 1
             self._say("API_FALLO")
@@ -550,7 +558,8 @@ class SearchRunner:
             self._h.log(f"inspección: no se marca ({out.note or (out.verdict.reason if out.verdict else '')})")
             return
         self.stats.incidents += 1
-        self._incident_xy.append(_projected(pose))
+        self._incident_xy.append(spot if spot is not None else _projected(pose))
+        self._tele_call("incident", incident_id=out.incident_id, method="proyeccion" if spot is not None else "pose_robot")
         self._incident_times.append(self._clock())
         self._say("BASURA", categoria=out.verdict.category if out.verdict else None)
         self._say("INFORME_ENVIADO")
@@ -599,12 +608,14 @@ class SearchRunner:
     def _apply(self, cmd: ExploreCommand) -> None:
         if self._arbiter():  # última comprobación justo antes de mover
             self.emergency_stop()
+            self._record_telemetry(cmd, A_STOP, 0.0)
             return
         if self._cliff_active and cmd.action not in (A_STOP, A_BACK):
             # Enclavamiento final: con precipicio nada hacia delante, decida lo que decida Explorer/guardián/vuelta.
             cmd = replace(cmd, action=A_STOP, speed=0.0, reason=f"precipicio: parado ({cmd.reason[:60]})")
         try:
-            self._drive(cmd)
+            applied = self._drive(cmd)
+            self._record_telemetry(cmd, *applied)
             self._aim(cmd)
         except Exception as error:  # noqa: BLE001 - un fallo de backend = parada enclavada
             raise RuntimeError(f"FALLO_ACTUADOR {type(error).__name__}: {str(error)[:60]}") from error
@@ -629,7 +640,8 @@ class SearchRunner:
         move()
         return True
 
-    def _drive(self, cmd: ExploreCommand) -> None:
+    def _drive(self, cmd: ExploreCommand) -> tuple[str, float]:
+        """Aplica la orden a los motores. Devuelve (acción, velocidad con signo) REALMENTE aplicadas (para la telemetría)."""
         h = self._h
         steer = max(-MAX_STEER_DEG, min(MAX_STEER_DEG, cmd.steer_deg))
         if self._last_steer is None or abs(steer - self._last_steer) >= 0.5:
@@ -639,14 +651,55 @@ class SearchRunner:
             back = min(cmd.speed, MAX_BACK_SPEED)
             if self._guarded_move(lambda: h.drive.drive_backward(back)):
                 h.odometry.update(back, steer, True, reverse=True)  # velocidad con signo: la marcha atrás se integra
-            return
+                return A_BACK, -back
+            return A_STOP, 0.0
         speed = self._forward_speed(cmd) if cmd.action in (A_ADVANCE, A_TURN) else 0.0
         if speed <= 0.0:
             h.drive.stop()
             h.odometry.update(0.0, steer, False)
-            return
+            return A_STOP, 0.0
         if self._guarded_move(lambda: h.drive.drive_forward(speed)):
             h.odometry.update(speed, steer, True)
+            return cmd.action, speed
+        return A_STOP, 0.0
+
+    # ---- telemetría del banco (nunca afecta al control) ----
+    def _tele_call(self, name: str, *args: Any, **kwargs: Any) -> None:
+        tele = getattr(self._h, "telemetry", None)
+        if tele is None:
+            return
+        try:
+            getattr(tele, name)(*args, **kwargs)
+        except Exception as error:  # noqa: BLE001 - la evidencia no puede parar los motores
+            self._h.log(f"aviso: telemetría {name} falló ({type(error).__name__})")
+
+    def _record_telemetry(self, cmd: ExploreCommand, action: str, speed: float, *, help_requested: bool = False,
+                          force: bool = False) -> None:
+        """Anota la orden REAL aplicada a motores (tras enclavamientos, mínimos y árbitro), no la pedida."""
+        if getattr(self._h, "telemetry", None) is None:
+            return
+        self._tele_call(
+            "record", action=action, speed=speed, steer=max(-MAX_STEER_DEG, min(MAX_STEER_DEG, cmd.steer_deg)),
+            state=cmd.state, reason=cmd.reason, cliff=self._cliff_active,
+            distance_cm=self._tele_ctx.get("distance_cm"), us_degraded=self._degraded_logged,
+            por_huella=action == A_BACK and cmd.back_free, recoveries=self.stats.recoveries,
+            help_requested=help_requested, battery_v=self._battery_volts, force=force)
+
+    def _note_stop_applied(self) -> None:
+        """Si hay una parada pedida (Ctrl+C, ESPACIO, panel, árbitro...) y acaba de aplicarse a motores, anota la latencia."""
+        if getattr(self._h, "telemetry", None) is None:
+            return
+        latched = self._arbiter.latched
+        if latched is None or latched is self._stop_logged:
+            return
+        self._stop_logged = latched
+        now_fn = getattr(self._arbiter, "_monotonic", None)  # el árbitro mide con su propio reloj: solo la EDAD sirve
+        try:
+            age = float(now_fn()) - latched.at_monotonic if callable(now_fn) else 0.0
+        except Exception:  # noqa: BLE001
+            age = 0.0
+        self._tele_call("stop_event", requested_age_s=age if math.isfinite(age) else 0.0, source=latched.source.value,
+                        cliff=self._cliff_active)
 
     def _aim(self, cmd: ExploreCommand) -> None:
         aim = self._h.aim_camera

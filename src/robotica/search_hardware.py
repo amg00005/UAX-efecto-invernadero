@@ -186,7 +186,7 @@ def build_supervisor(args: Any, log: Callable[[str], None]) -> dict[str, Any]:
     from robotica.supervisor_link import check_supervisor
 
     run_dir = Path(args.run_dir) if args.run_dir else default_run_dir()
-    control = HeartbeatWriter("control", run_dir=run_dir)
+    control = HeartbeatWriter("control", run_dir=run_dir, mode="busqueda")
     unsupervised = args.sin_supervisor_autorizado_por is not None
     if unsupervised:
         from robotica.mission_cli import is_valid_authorizer_name

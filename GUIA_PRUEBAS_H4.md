@@ -10,6 +10,8 @@
 > - Los arreglos de seguridad **ya están en el código** (`55042b4`), pero **no están medidos en el robot**. El bloqueo se MANTIENE: no se mueve el robot en suelo en modo autónomo hasta completar el **banco obligatorio (§7.A)** con resultados correctos. Sin esas medidas no se autoriza movimiento autónomo en suelo (§7.B).
 > - Riesgo residual (ningún arreglo de código lo cubre): si el proceso Python muere, el MCU de la HAT mantiene el último PWM, que puede ser marcha atrás. Sin supervisor validado (§11), **lo único que para el robot es el interruptor de la HAT**. Mano en el interruptor **siempre**.
 > - Ninguna prueba de §7 se hace sin mano en el interruptor, ni con alguien dentro del radio de las ruedas.
+> - **Guardia de motores de Codex (`scripts/guardia_motores.sh`): BLOQUEADA. No usarla, ni con ningún flag,** hasta su rediseño y el banco G1-G8 (ver `docs/INTEGRACION_CODEX_4.md`).
+> - Hasta completar **7.A** (banco, incluido el veredicto 7.A.g), el suelo sigue bloqueado. Ninguna fase de §7.1 empieza antes.
 
 ---
 
@@ -26,7 +28,7 @@
 | 4 | Pi + móvil | Mando: ruedas en el aire, después suelo | 60 min |
 | 5 | Pi + 3 móviles | App de incidencias: usuarios, permisos y mapa de búsqueda | 35 min |
 | 6 | Pi | Voz en banco (incluye frases nuevas) | 20 min |
-| 7.A | Pi | **Banco obligatorio** de la búsqueda (ruedas en el aire, a-f) | 60-90 min |
+| 7.A | Pi | **Banco obligatorio** de la búsqueda (ruedas en el aire, a-h) | 60-90 min |
 | 7.B | Pi + móvil | Búsqueda en suelo (solo tras 7.A, con `55042b4`), fases a-m | 3-4 h (repartidas en 2 bloques) |
 | 8 | Consulta | Problemas típicos (códigos de error) | - |
 | 9 | Pi | Evidencias | 20 min |
@@ -97,6 +99,13 @@ Si la API no se va a usar, no defináis ninguna `UAX_API_*`: el juez decide con 
 
 - [ ] **1.4.a** Si hay IA local: `UAX_PYTHON` apunta al venv (ver `SESION_ROBOT_H4.md`, paso 0.6). Sin venv, la búsqueda usa `python3` del sistema.
 
+### 1.5 Comprobación previa de sesión (solo lectura)
+
+- [ ] **1.5.a** Desde la raíz del repo en la Pi: `sh scripts/check_sesion.sh`. Escribe `datos/check_sesion.json` y sale con código 2 si hay algún FALLO. Revisa: modelo y etiquetas en `models/actual/` (otra carpeta: `python3 tools/check_sesion.py --salida datos/check_sesion.json --modelo-dir RUTA`), `calibracion_grises.json`, `datos/velocidad_robot.txt`, zonas, disco (≥ 500 MiB); como AVISO, hora NTP, `espeak` y `aplay`.
+  - Antes de 2.3 y 2.4, `grises` y `velocidad` pueden salir FALLO: es esperable. Repetid al final del bloque 2.
+  - Ojo: el script busca `models/model.tflite`, no `models/actual`. Si sale FALLO en «modelo» y el modelo está en `models/actual`, es un falso fallo: manda el preflight de 7.0.b.
+  - Resultado: ____
+
 ---
 
 ## 2. Calibraciones
@@ -115,6 +124,7 @@ Tabla resumen. Las marcadas **nueva** no están en SESION_ROBOT_H4.md. Las demá
 | 2.8 | Volumen y canal de audio | **Sí** | Que se oiga la voz | `aplay -l`, `amixer` | Se oye a 2 m con ruido |
 | 2.9 | Zonas reales del aula | **Sí** | Responsable y zona de cada incidencia | `config/zonas.json` | Carga sin error y medidas anotadas |
 | 2.10 | Batería: lectura frente a polímetro | **Sí** | Umbrales BAJA/CRÍTICA y preflight de 7,2 V | Polímetro + lectura del robot | Diferencia anotada; umbrales **sin validar** |
+| 2.11 | Cámara-suelo (ubicación de la basura) | **Sí** | Sin ella la incidencia guarda la posición del robot (60 cm de incertidumbre) | `tools/calibrar_camara_suelo.py` + prueba con lata | Error de ubicación anotado |
 
 ### 2.1 Servos de cámara (SESION §1)
 
@@ -214,13 +224,15 @@ Hecho en el código (`search_runner.py`): al arrancar, la visión **se calibra s
 
 - [ ] **2.6.a** Arrancad con suelo despejado y leed en el log la línea `visión calibrada con el suelo libre actual`. Resultado: S / N
 - [ ] **2.6.b** Con una caja delante (a 40 cm aprox.), anotad cómo reacciona (esquiva, para o choca). Criterio propuesto por la guía, no del código: no choca. Anotad: ____
-- [ ] **2.6.c** FOV: no hay constante de campo de visión real en el código (solo `FOV_DEG = 90` en el **simulador** `search_sim.py`). No hay nada que configurar. Si queréis el valor real, medidlo: anotad el ángulo horizontal con una cinta en el suelo: ____ grados.
+- [ ] **2.6.c** FOV: no hay constante de campo de visión real en el código para la visión de obstáculos (solo `FOV_DEG = 90` en el **simulador** `search_sim.py`). Si queréis el valor real, medidlo: anotad el ángulo horizontal con una cinta en el suelo: ____ grados. Ojo: `calibrar_camara_suelo.py` sí pide FOV (`--hfov-deg` 70 y `--vfov-deg` 55 por defecto, **sin medir**): ver 2.11.d.
 
 ### 2.7 `RESIDUE_AHEAD_CM` = 65 (nueva)
 
 El código (`search_types.py`) sitúa el residuo **65 cm delante del robot** en el mapa. El valor sale del simulador («el clasificador lo confirma a 25-90 cm»). **No está medido en el robot.**
 
 Prueba: con el robot parado, colocad una lata (o un residuo de prueba) a distancias conocidas delante de la cámara y comprobad dónde cae la incidencia en la app.
+
+Ojo: esta prueba mide el caso **sin** `--calibracion-camara`. Sin calibración, la búsqueda sitúa la basura con la pose del robot y el residuo a 65 cm por delante. Con la calibración de 2.11 la ubicación sale de la proyección (`metodo` = `proyeccion`).
 
 | Distancia real del residuo (cm) | Distancia que marca la incidencia (cm) | Error (cm) | Observaciones |
 |---|---|---|---|
@@ -280,6 +292,53 @@ Mínimo para arrancar (preflight, mediana de 3 lecturas): **7,2 V**. Si la lectu
 - [ ] **2.10.e** Anotad el valor de `estado` cuando la lectura está por debajo de 7,0 V y por debajo de 6,6 V (si podéis bajarlo con una fuente regulable, mejor): ____
 
 Nota: `python3 -m robotica.preflight_autonomia` **no** sirve como comprobación de campo: sin lectores de hardware da FALLO en cámara y ultrasonido. Usad el preflight de la búsqueda (§7.0).
+
+### 2.11 Cámara-suelo: ubicación de la basura (nueva)
+
+Por qué: al inspeccionar, la búsqueda proyecta la basura al suelo con la calibración de la cámara (`--calibracion-camara`). Sin calibración, o sin el ángulo de cámara conocido, la incidencia guarda la **posición del robot**: `metodo` = `pose_robot`, incertidumbre **60 cm**. Con calibración, `metodo` = `proyeccion`, con la incertidumbre de la odometría (10 cm por defecto) más el error medio de la calibración. El campo `metodo` está en la ubicación de `datos/incidencias.jsonl`.
+
+Hechos del código (verificados):
+- `tools/calibrar_camara_suelo.py` **no abre la cámara**: lee un CSV y escribe un JSON. Obligatorios: `--marcas`, `--altura-inicial-cm`, `--tilt-deg`. Mínimo 4 marcas.
+- Ajusta por búsqueda la **altura** y un **offset de inclinación**. La altura del JSON es la **ajustada**, no la que escribís: la medida se compara después (2.11.f).
+- Imagen de 320 x 240 (resolución por defecto de la cámara y valor fijo del script): `u,v` en esa imagen.
+- Pan 0 en la calibración.
+- **Tilt**: la búsqueda apunta al suelo con `floor_tilt_deg = -20` (`explore.py`). No hay flag para cambiarlo. **Discrepancia:** 2.1.c y el mando usan -30. Para esta calibración: `--tilt-deg -20`.
+
+Procedimiento:
+- [ ] **2.11.a** Altura real: desde el suelo hasta el centro de la lente, con cinta (cm): ____
+- [ ] **2.11.b** Marcas: al menos 4 (recomendado 6) con cinta en el suelo, a distancias medidas delante del robot. Robot con pan 0 y tilt -20. Anotad la referencia de la distancia (origen de la odometría o eje de la cámara): ____. POR VERIFICAR: dónde cae el origen de la odometría respecto a la cámara.
+- [ ] **2.11.c** Foto del suelo con las marcas a 320 x 240. Anotad `u,v` de cada marca en un CSV en `datos/` (`datos/` está en `.gitignore`), con cabecera `u,v,x_cm,y_cm` (x delante, y a la derecha, en cm). POR VERIFICAR: el origen de `u,v` (habitual: esquina superior izquierda) y el signo de `y`. Comprobadlo con una marca conocida: si no cuadra, es el signo o el origen, no la calibración.
+
+  | Marca | u | v | x_cm | y_cm |
+  |---|---|---|---|---|
+  | 1 | | | | |
+  | 2 | | | | |
+  | 3 | | | | |
+  | 4 | | | | |
+
+- [ ] **2.11.d** FOV: medid el ángulo horizontal y vertical con cinta (grados): ____ / ____. Si no lo medís, el script usa 70 y 55 y **la calibración hereda esos valores sin medir**: anotadlo.
+- [ ] **2.11.e** Calibrar (desde la raíz del repo; sin `-I` porque el script importa `robotica`, así que hace falta `PYTHONPATH=src`):
+
+```
+PYTHONPATH=src python3 tools/calibrar_camara_suelo.py --marcas datos/marcas_suelo.csv --altura-inicial-cm ALTURA --tilt-deg -20 --hfov-deg HFOV --vfov-deg VFOV --salida datos/calibracion_camara.json
+```
+
+  Sale por pantalla el mismo JSON que se guarda: `width`, `height`, `height_cm` (ajustada), `hfov_deg`, `vfov_deg`, `tilt_offset_deg` (ajustado) y `error_medio_cm`. Anotad `height_cm` ____ , `tilt_offset_deg` ____ , `error_medio_cm` ____.
+- [ ] **2.11.f** Criterio **propuesto por la guía** (no del código): error medio ≤ 5 cm y altura ajustada a menos de 3 cm de la de 2.11.a. Si no se cumple, revisad marcas, origen y signo antes de usar la calibración. Resultado: S / N
+- [ ] **2.11.g** Arranque: añadid `--calibracion-camara datos/calibracion_camara.json` al comando de 7.0. Si la ruta no existe o el JSON no es válido, la búsqueda no arranca con error de configuración (`CALIBRACION_CAMARA_NO_EXISTE` o `CALIBRACION_CAMARA_INVALIDA`). Sin el flag, funciona con `pose_robot`.
+
+**Prueba de ubicación (lata a distancia medida):**
+- [ ] **2.11.h** Pintad con cinta la posición real de la lata en el suelo (una marca por distancia: 30, 50 y 65 cm delante de la cámara, con pan 0). Robot parado; no lo mováis entre pruebas.
+- [ ] **2.11.i** Con la calibración cargada, dejad que la búsqueda vea e inspeccione la lata. Luego abrid la app (bloque 5) y leed la posición de la incidencia. Comparad con la marca de cinta: medid la distancia entre ambas (cm). POR VERIFICAR: el origen de la comparación (la app muestra coordenadas del mapa, no de la lata).
+
+| Distancia real (cm) | `metodo` (incidencias.jsonl) | Posición en la app (cm) | Posición real, cinta (cm) | Error (cm) |
+|---|---|---|---|---|
+| 30 | | | | |
+| 50 | | | | |
+| 65 | | | | |
+
+- Criterio **propuesto por la guía**: con `metodo = proyeccion`, error ≤ 15 cm. Si sale `pose_robot`, el error no es de la calibración: anotadlo y no lo contéis como prueba superada.
+- Error sistemático (siempre el mismo signo): anotadlo; no se corrige a mano en el código.
 
 ---
 
@@ -641,6 +700,8 @@ BUSQ="sh scripts/busqueda.sh --ultrasonido D2:D3 --modelo-dir models/actual --se
 - Las confirmaciones `--cableado-verificado`, `--zona-despejada-confirmada`, `--interruptor-hat-accesible` y `--avance-fisico-supervisado` son obligatorias en hardware (verificado).
 - Con `--calibracion-grises`, el precipicio está activo (la alternativa `--sin-precipicio-autorizado-por NOMBRE` no se usa aquí).
 - Para cada fase, `$BUSQ` más lo que indique la fase. `--velocidad` y `--busqueda-max-s` se sobreescriben al final (última opción gana).
+- La telemetría del banco (`datos/banco/banco_AAAAMMDD-HHMMSS.jsonl`) está **activa por defecto**: no hace falta flag. Se analiza en 7.A.g. `--sin-telemetria` la desactiva; no lo uséis en 7.A.
+- Opcionales, fuera del comando base: `--calibracion-camara datos/calibracion_camara.json` (2.11.g) y `--modelo-espacio-libre datos/espacio_libre/modelo.npz` (solo si está validado, §7.C). Ninguno cambia los criterios de 7.A.
 - `--sin-supervisor-autorizado-por NOMBRE` va en el comando porque las reglas de SESION exigen supervisor desactivado y autorizado con nombre. SESION §7.3 no lo incluye; sin ese flag y sin supervisor listo, la búsqueda no se arma (`ARM_FAILED`).
 
 Antes de cada fase: robot en la salida (o donde toque), panel o app abiertos, mano en el interruptor de la HAT, nadie en la pista. Parada: Ctrl+C, Espacio o la HAT.
@@ -705,7 +766,31 @@ Montaje: robot sobre una caja, **ruedas sin tocar el suelo**, velocidad `--veloc
   - Sin fuente regulable: anotad «no hecho» y seguid; la batería se mide en 2.10.
 - [ ] **7.A.f** **Fin por tiempo.** Con `--busqueda-max-s 40`, al agotarse: ¿sigue moviéndose (vuelta a la salida) o se para? Sigue: S / N. Con `--sin-vuelta` (existe en `search_cli.py`) debe terminar con `FIN:TIEMPO_AGOTADO` y **no** volver: S / N.
 
-Criterio de 7.A: **todos** los puntos a-f con resultado correcto. Si uno falla: parad, no pasáis a 7.B, y avisáis a quien supervisa.
+- [ ] **7.A.g** **Veredicto automático de la telemetría del banco.** Registra órdenes reales a motores, paradas (petición y aplicación en software) y el método de ubicación. Al terminar la prueba, desde la raíz del repo en la Pi:
+
+```
+python3 tools/analizar_banco.py "$(ls -t datos/banco/banco_*.jsonl | head -1)" --salida datos/banco/banco.json
+```
+
+  - Se usa `python3` y no hace falta `PYTHONPATH` (el script no importa `robotica`). `--salida` va a `datos/banco/` (`datos/` está en `.gitignore`) para no dejar el JSON en la raíz del repo.
+  - Si hay una rotación (`banco_....jsonl.1`), el script la lee sola.
+  - **Hay que provocar al menos una parada** (Ctrl+C, ESPACIO o PARADA del panel). Si todo lo demás cumple y no hay ninguna, sale **INCOMPLETO**.
+  - Qué mira (código de `tools/analizar_banco.py`):
+    - Ningún tramo de RETROCEDER > **1 s** (tolerancia de 0,1 s por la resolución del bucle, ~0,05 s).
+    - Pausa ≥ **0,3 s** entre tramos (tolerancia 0,1 s).
+    - Marcha atrás **sin huella** ≤ **3 s** en cualquier ventana de 40 s. La marcha por la huella no cuenta, pero cada tramo por la huella también debe ser ≤ 1 s.
+    - Ninguna orden AVANZAR o GIRAR con velocidad > 0 mientras hay precipicio.
+    - Latencia de parada **lógica** (petición → aplicación en software). Solo penaliza si se da `--max-parada-s S`; sin ese flag no entra en el veredicto (propuesto: `--max-parada-s 1`). **No mide la parada física**: esa va en vídeo (7.A.d).
+  - Veredicto: **PASA** (código 0); **NO PASA** (algún criterio falla, código 1); **INCOMPLETO** (cumple, pero falta una parada o campos críticos, código 1). Solo PASA da código 0.
+  - Ruta de datos: la búsqueda escribe en `datos/` relativo al directorio de trabajo. Lanzad y analizad desde la raíz del repo.
+
+| Veredicto (PASA / NO PASA / INCOMPLETO) | Retroceso máx. (s) | Máx. marcha atrás sin huella en 40 s (s) | Pausas cortas | Movimientos con precipicio | Latencias de parada (s) | Paradas provocadas (Ctrl+C / ESPACIO / PARADA) |
+|---|---|---|---|---|---|---|
+| | | | | | | |
+
+- [ ] **7.A.h** **Instancia única de la HAT.** Lanzad la misión y, con ella en espera, lanzad el mando (`sh scripts/mando.sh ...`). Criterio: el mando sale con **código 2** y el mensaje `La HAT ya la usa mision (PID n)`; el latido `ctl/control.hb` de la misión sigue actualizándose y `ctl/armed` no cambia. Repetid con la búsqueda en lugar del mando (sale con 2 y `HAT_OCUPADA`). Al cerrar la misión, el mando arranca bien. Mando sale con 2: S / N. Latido intacto: S / N. Búsqueda sale con 2: S / N.
+
+Criterio de 7.A: **todos** los puntos a-f y 7.A.h con resultado correcto **y** 7.A.g en PASA. Si uno falla: parad, no pasáis a 7.B, y avisáis a quien supervisa.
 
 ### 7.B Gates de suelo (solo tras 7.A)
 
@@ -734,6 +819,24 @@ Sin estas medidas **no se autoriza movimiento autónomo en suelo**. Estas medida
   - Qué esperar según el código: no avanza contra la pared. Hace tramos de RETROCEDER de ≤ 0,6 s (esquiva) o ≤ 1 s (desatasco), con pausa de 0,3 s entre tramos y esperas breves. Puede reptar en arco a 0,2 hasta quedar a menos de 15 cm; entonces para. El presupuesto sin huella es 3 s por 40 s.
   - Pide ayuda con `FIN:AYUDA_NECESARIA` y la voz `No consigo salir. Necesito ayuda` cuando caen **10 pasos de recuperación dentro de 120 s** sin alejarse 60 cm (odometría). Con ritmo más lento no llega a esa condición: el código no tiene un temporizador de 2 minutos. Si no sale en 2 min, anotadlo y parad.
   - Anotad: tiempo hasta la frase ____ s; tramos atrás ____; ¿empujó contra la pared? S / N; ¿pidió ayuda? S / N.
+
+### 7.C Modelo de espacio libre (opcional, nueva)
+
+Clasificador de histogramas de luminancia entrenado con fotos libres y bloqueadas. **Solo puede frenar**: declara «bloqueado» con confianza ≥ 0,6 (`MODEL_BLOCK_MIN_CONF`). **Nunca autoriza un avance** ni sustituye al ultrasonido, a los grises o a la cámara de basura. Sin modelo, la búsqueda se comporta como antes.
+
+Requisitos: `numpy` (para cargar el `.npz`) y `numpy` + `Pillow` para entrenar. Sin numpy, la búsqueda ignora el modelo con un aviso (`modelo de espacio libre no disponible`).
+
+**No activarlo sin validar con fotos reales.**
+
+- [ ] **7.C.a** Fotos (robot parado, sin búsqueda ni mando en marcha, solo cámara; nadie delante):
+  - `python3 tools/grabar_espacio_libre.py --etiqueta libre` (suelo despejado)
+  - `python3 tools/grabar_espacio_libre.py --etiqueta bloqueado` (pared o caja pegada al frente)
+  - Usa `rpicam-still`. POR VERIFICAR que existe en la Pi: §1.1 no lo instala. Guarda en `datos/espacio_libre/` (con un `.json` de etiqueta junto a cada foto).
+  - Fotos: libre ____ / bloqueada ____. Propuesto por la guía: 30 de cada clase, sin personas.
+- [ ] **7.C.b** Entrenar: `PYTHONPATH=src python3 tools/entrenar_espacio_libre.py datos/espacio_libre --modelo datos/espacio_libre/modelo.npz --bins 16`. Sale un JSON con el número de fotos por clase. Falla si falta alguna clase.
+- [ ] **7.C.c** Validar: **el repo no tiene herramienta de validación**. Validad a mano con fotos que **no** entraron en el entrenamiento (en otra carpeta), contando aciertos por clase. Criterio propuesto: ≥ 90 % de aciertos en cada clase. Si no hay fotos separadas, no se activa. Resultado: libre ____ % / bloqueada ____ %
+- [ ] **7.C.d** Activar **solo** tras 7.C.c: añadid `--modelo-espacio-libre datos/espacio_libre/modelo.npz` al comando de 7.0. Comprobad que el log **no** sale `modelo de espacio libre no disponible`. Resultado: S / N
+- [ ] **7.C.e** Prueba de no autorización: con el modelo activo y la cámara viendo suelo libre, la búsqueda no avanza por el modelo. Si la visión, el ultrasonido o los grises dicen que no, no hay avance. Anotad: ____
 
 ### 7.1 Fases
 
@@ -857,6 +960,8 @@ Una intervención es cualquier toque al robot, recolocación, quitar un obstácu
 | m (vuelta y batería) | | | | | | | | | | |
 | 7.A.b (banco, 40 s) | 0,67 | | | | | | | | | |
 
+Veredicto de la telemetría del banco (7.A.g, sobre la prueba de 40 s): ____ (PASA / NO PASA / INCOMPLETO).
+
 Para la fila «7.A.b»: en la columna de minutos poned 0,67 (40 s). Las columnas de «Esquivas» a «Intervenciones» se rellenan con lo medido; la métrica de 10 min se calcula igual.
 
 Notas:
@@ -975,6 +1080,25 @@ Antes de subir cualquier cosa: `grep -rl "clave=" <carpeta>` y `grep -rl "UAX_PA
 
 ---
 
+### 9.7 Herramientas de apoyo (Codex)
+
+Comandos verificados con `--help` y con el código. Ninguna mueve motores, salvo que se diga.
+
+| Herramienta | Comando exacto | Qué hace | Escribe en |
+|---|---|---|---|
+| Comprobación previa de sesión | `sh scripts/check_sesion.sh` | Solo lectura (ver 1.5) | `datos/check_sesion.json` |
+| Informe visual de búsqueda | `python3 tools/informe_busqueda.py --sesion sesiones/AAAA-MM-DD --salida sesiones/AAAA-MM-DD/informe_busqueda.html` | HTML autocontenido con los `.jsonl` de la carpeta de sesión | HTML indicado |
+| Comparar barridos | `python3 tools/comparar_barridos.py datos/barrido_antes.json datos/barrido_h4.json --metricas contactos,cobertura_pct --salida datos/comparacion_barridos.json` | Diferencia media, IC 95 % y veredicto por escenario y métrica. Los JSON son los de `barrido_busqueda.py --json` | JSON indicado |
+| Vigilancia de temperatura | `sh scripts/watch_temperature.sh --limite 75 --duracion 600` | Informativa: no para motores ni procesos. `--limite` es obligatorio (75 °C es el de preflight; el umbral acordado manda) | Salida por pantalla |
+| Limpieza de capturas y datos | `sh scripts/limpiar_almacenamiento.sh 14` (simula) y `sh scripts/limpiar_almacenamiento.sh 14 --aplicar` | Lista lo que borraría (más de 14 días) bajo `capturas/` y `datos/`; las fotos de incidencias protegidas no se tocan | Borra al aplicar |
+| Archivar una sesión cerrada | `PYTHONPATH=src python3 tools/limpiar_datos.py --archivo datos/archivo_sesion_AAAA-MM-DD.tar.gz` (simula) y con `--confirmo` archiva | Empaqueta ficheros no activos en un `.tar.gz` | `.tar.gz` indicado |
+
+- **Informe**: antes de subir el HTML, `grep -l "clave=" sesiones/AAAA-MM-DD/informe_busqueda.html` debe salir vacío.
+- **Limpieza**: `--aplicar` borra solo el plan que acabáis de revisar. No la uséis sobre la sesión del día ni sobre `datos/banco/` antes de 7.A.g.
+- **Guardia de motores de Codex: BLOQUEADA. No usar** (ni `scripts/guardia_motores.sh` ni `src/robotica/guardia_motores.py`) hasta su rediseño y el banco G1-G8.
+
+---
+
 ## 10. Límites conocidos (no prometer lo que no hay)
 
 - **Modo búsqueda en suelo BLOQUEADO** hasta completar 7.A con resultados correctos. Los arreglos de seguridad están en `55042b4` pero no medidos en el robot. Riesgo residual (no cubierto por el código): si el proceso muere, el MCU mantiene el último PWM (puede ser marcha atrás). Lo único seguro es el interruptor de la HAT.
@@ -989,6 +1113,9 @@ Antes de subir cualquier cosa: `grep -rl "clave=" <carpeta>` y `grep -rl "UAX_PA
 - **El mando abre la LAN por defecto** (`--host 0.0.0.0`). Para pruebas en local, `--host 127.0.0.1`.
 - **No hay sensor trasero.** La marcha atrás es a ciegas (ver SESION §7).
 - **El ultrasonido no ve obstáculos bajos ni laterales.**
+- **Ubicación de la basura sin calibración**: sin `--calibracion-camara` (2.11), la incidencia guarda la posición del robot (`pose_robot`, 60 cm de incertidumbre). Con calibración, el error real se mide en 2.11.i.
+- **Modelo de espacio libre**: solo frena, nunca autoriza, y no está validado en el robot. No se activa sin 7.C.c.
+- **Telemetría del banco**: el veredicto de 7.A.g mide la lógica de tiempos y las órdenes a motores, no la parada física (eso va en vídeo).
 - **Nada de esto está probado aún en el robot real** salvo lo que cada prueba anote en esta guía.
 
 ## 11. Supervisor y servicios de arranque: validación en banco (opcional, al final)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 import unittest
 
@@ -270,6 +271,59 @@ class FootprintBackTests(unittest.TestCase):
         backs = [c for t, c in cmds if c.action == "RETROCEDER" and t >= 20.0]
         self.assertTrue(backs)
         self.assertTrue(all(abs(c.steer_deg) < 1e-9 for c in backs))
+
+
+class CurvedFootprintBackTests(unittest.TestCase):
+    """Con el morro girado respecto al rastro, la marcha atrás por la huella también se recorre hacia atrás, sin gastar presupuesto, dirigiendo la marcha atrás."""
+
+    WHEELBASE = 9.5
+
+    def drive_arc(self, budget: float):  # noqa: ANN202
+        explorer = Explorer(search_cfg(max_back_budget_s=budget), rng=random.Random(3))
+        x = y = heading = 0.0
+        steer_in, t, backs, turned = 0.0, 0.0, [], False
+        while t < 40.0:
+            if t >= 6.0 and not turned:
+                heading, turned = 45.0, True  # una esquiva giró el morro: el rastro queda detrás, en diagonal
+            view = FREE if t < 6.0 else CLOSE
+            cmd = explorer.step(ExploreInputs(t, view, None, False, position_cm=(x, y), heading_deg=heading))
+            ds = 0.0
+            if cmd.action == "AVANZAR" and cmd.speed > 0 and t < 6.0:
+                ds, steer = 10.0 * DT, steer_in
+            elif cmd.action == "RETROCEDER":
+                ds, steer = -10.0 * DT, cmd.steer_deg
+                backs.append((t, cmd))
+            if ds:
+                dtheta = ds * math.tan(math.radians(steer)) / self.WHEELBASE
+                mid = math.radians(heading) + dtheta / 2.0
+                x, y, heading = x + ds * math.cos(mid), y + ds * math.sin(mid), heading + math.degrees(dtheta)
+            t += DT
+        return backs
+
+    def test_marcha_atras_por_huella_con_morro_girado_sigue_recta_y_es_gratis(self) -> None:
+        backs = self.drive_arc(budget=0.0)
+        self.assertTrue(backs)
+        self.assertTrue(all(c.back_free for _, c in backs))
+        self.assertTrue(all(abs(c.steer_deg) < 1e-9 for _, c in backs))  # por ahora solo recta (ver FOOTPRINT_STEERS)
+
+
+class BackFreeFlagTests(unittest.TestCase):
+    """``ExploreCommand.back_free``: True solo en la marcha atrás por la huella (no consume presupuesto)."""
+
+    def test_por_la_huella_marca_back_free_y_fuera_de_ella_no(self) -> None:
+        helper = FootprintBackTests()
+        cmds = helper.drive(40.0, lambda t: FREE if t < 20.0 else CLOSE)
+        backs = [c for t, c in cmds if c.action == "RETROCEDER" and t >= 20.0]
+        self.assertTrue(backs)
+        self.assertTrue(all(c.back_free and "por la huella" in c.reason for c in backs))
+        blind = helper.drive(10.0, lambda t: CLOSE, moving=lambda t: False)
+        budget_backs = [c for _, c in blind if c.action == "RETROCEDER"]
+        self.assertTrue(budget_backs)
+        self.assertTrue(all(not c.back_free for c in budget_backs))
+
+    def test_las_ordenes_que_no_son_marcha_atras_nunca_son_back_free(self) -> None:
+        cmds = FootprintBackTests().drive(40.0, lambda t: FREE if t < 20.0 else CLOSE)
+        self.assertTrue(all(not c.back_free for _, c in cmds if c.action != "RETROCEDER"))
 
 
 class LookDwellTests(unittest.TestCase):

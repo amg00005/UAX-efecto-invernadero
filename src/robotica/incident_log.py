@@ -169,6 +169,34 @@ def _clean_location(value: object) -> tuple[dict | None, str | None]:
         if source is None:
             return None, "la fuente de la ubicación no es válida"
         clean["fuente"] = source
+    return _clean_location_extras(value, clean)
+
+
+def _clean_location_extras(value: dict, clean: dict) -> tuple[dict | None, str | None]:
+    """Campos opcionales de la ubicación de la basura (todo opcional: el formato antiguo sigue valiendo)."""
+    if value.get("metodo") is not None:
+        method = _clean_label(value["metodo"], 32)
+        if method is None:
+            return None, "el método de la ubicación no es válido"
+        clean["metodo"] = method
+    if value.get("incertidumbre_cm") is not None:
+        uncertainty = _finite(value["incertidumbre_cm"])
+        if uncertainty is None or uncertainty < 0:
+            return None, "la incertidumbre de la ubicación no es válida"
+        clean["incertidumbre_cm"] = uncertainty
+    if value.get("ancla") is not None:
+        anchor = _clean_label(value["ancla"], 32)
+        if anchor is None:
+            return None, "el ancla de la ubicación no es válida"
+        clean["ancla"] = anchor
+    robot = value.get("robot")
+    if robot is not None:
+        rx = _finite(robot.get("x_cm")) if isinstance(robot, dict) else None
+        ry = _finite(robot.get("y_cm")) if isinstance(robot, dict) else None
+        rh = _finite(robot.get("rumbo_deg"), 3600.0) if isinstance(robot, dict) else None
+        if rx is None or ry is None or rh is None:
+            return None, "la pose del robot de la ubicación no es válida"
+        clean["robot"] = {"x_cm": rx, "y_cm": ry, "rumbo_deg": rh}
     return clean, None
 
 

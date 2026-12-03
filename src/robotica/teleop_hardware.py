@@ -108,7 +108,7 @@ def build_hardware_controller(*, ultrasonido: tuple[str, str], servo_direccion: 
 
     authorized = sin_supervisor_autorizado_por is not None
     cliff_check = _cliff_checker(calibracion_grises, grises) if cliff else None
-    control = HeartbeatWriter("control", run_dir=run_dir)
+    control = HeartbeatWriter("control", run_dir=run_dir, mode="mando")
     steering = RobotHatV4SteeringBackend(channel=servo_direccion, offset_deg=offset_direccion,
                                          invert=invertir_direccion)
     controller = TeleopController(

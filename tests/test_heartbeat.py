@@ -53,7 +53,7 @@ class HeartbeatTests(unittest.TestCase):
     def test_arm_and_disarm(self):
         writer = HeartbeatWriter("control", run_dir=self.root, clock=lambda: 7.0)
         self.assertTrue(writer.arm())
-        self.assertEqual((self.dir / "armed").read_text().split(), ["control", "7.000"])
+        self.assertEqual((self.dir / "armed").read_text().split()[:2], ["control", "7.000"])
         self.assertTrue(writer.disarm())
         self.assertFalse((self.dir / "armed").exists())
         self.assertTrue(writer.disarm())
@@ -127,6 +127,42 @@ class ConcurrentBeatTests(unittest.TestCase):
             self.assertTrue(all(results))
             leftovers = [p.name for p in (Path(tmp) / "ctl").iterdir() if p.name.endswith(".tmp")]
             self.assertEqual(leftovers, [])
+
+
+class ArmedOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "ctl").mkdir()
+        self.armed = self.root / "ctl" / "armed"
+
+    def writer(self, mode, pid):
+        return HeartbeatWriter("control", run_dir=self.root, clock=lambda: 5.0, mode=mode, pid=pid)
+
+    def test_arm_records_name_time_pid_and_mode(self):
+        self.writer("mision", 111).arm()
+        self.assertEqual(self.armed.read_text(encoding="ascii"), "control 5.000 111 mision\n")
+
+    def test_disarm_by_owner_removes_armed(self):
+        writer = self.writer("mision", 111)
+        writer.arm()
+        self.assertTrue(writer.disarm())
+        self.assertFalse(self.armed.exists())
+
+    def test_disarm_by_other_pid_keeps_armed(self):
+        self.writer("mision", 111).arm()
+        self.assertTrue(self.writer("mando", 222).disarm())
+        self.assertTrue(self.armed.exists())
+        self.assertIn("111 mision", self.armed.read_text(encoding="ascii"))
+
+    def test_disarm_legacy_armed_without_pid_removes(self):
+        self.armed.write_text("control 1.000\n", encoding="ascii")
+        self.assertTrue(self.writer("mando", 222).disarm())
+        self.assertFalse(self.armed.exists())
+
+    def test_disarm_without_armed_is_ok(self):
+        self.assertTrue(self.writer("mando", 222).disarm())
 
 
 if __name__ == "__main__":

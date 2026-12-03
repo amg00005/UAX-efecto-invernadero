@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterable
 
 
@@ -89,3 +91,25 @@ def _error(marks: tuple[Mark, ...], width: int, height: int, hfov: float, vfov: 
         if point is not None:
             errors.append(math.hypot(point[0] - mark.x_cm, point[1] - mark.y_cm))
     return sum(errors) / len(errors) if errors else float("inf")
+
+
+def load_calibration(path: Path | str | None) -> tuple[CameraCalibration, float] | None:
+    """Lee el JSON de ``tools/calibrar_camara_suelo.py``: (calibración, error medio cm) o None.
+
+    None si no hay ruta, el fichero no existe o no es válido: sin calibración no se proyecta nada.
+    """
+    if path is None:
+        return None
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        camera = CameraCalibration(int(data["width"]), int(data["height"]), float(data["height_cm"]),
+                                   float(data["hfov_deg"]), float(data["vfov_deg"]),
+                                   float(data.get("tilt_offset_deg", 0.0)))
+        error = float(data.get("error_medio_cm", 0.0))
+        valid = all(math.isfinite(v) for v in (camera.height_cm, camera.hfov_deg, camera.vfov_deg,
+                                               camera.tilt_offset_deg, error))
+        if not valid or not 0 < camera.hfov_deg < 180 or not 0 < camera.vfov_deg < 180:
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return camera, max(0.0, error)

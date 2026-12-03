@@ -15,12 +15,15 @@ from dataclasses import dataclass
 from typing import Any
 
 from robotica.camera_grabber import Frame
+from robotica.free_space_model import FreeSpaceModel, predict_free_space
 from robotica.vision_obstacle import VisionAssessment, VisionFreeSpace
 from robotica.waste_classes import CLEAN_CLASS
 
 MAX_RESULT_AGE_S = 1.5
 CLASSIFY_TIMEOUT_S = 5.0  # un clasificador que no vuelve se abandona (no bloquea las siguientes tandas)
 GRAB_PERIOD_S = 0.05
+MODEL_BLOCK_MIN_CONF = 0.6  # confianza mínima del modelo de espacio libre para DECLARAR bloqueado
+MODEL_MAX_SAMPLES = 4000  # píxeles que mira el modelo por fotograma (coste acotado, ~1-2 ms)
 
 
 @dataclass(frozen=True)
@@ -35,11 +38,14 @@ class SearchPerception:
     def __init__(self, grab_frame: Callable[[], Frame | None], classify_frame: Callable[[Frame], Any] | None, *,
                  monotonic: Callable[[], float], every: int = 3, min_conf: float = 0.75, confirmations: int = 2,
                  threaded: bool = False, log: Callable[[str], None] = lambda text: None,
-                 free_space: VisionFreeSpace | None = None) -> None:
+                 free_space: VisionFreeSpace | None = None, free_model: FreeSpaceModel | None = None,
+                 model_block_conf: float = MODEL_BLOCK_MIN_CONF) -> None:
         self._grab, self._classify, self._mono = grab_frame, classify_frame, monotonic
         self._every, self._min_conf, self._confirmations = max(1, every), min_conf, max(1, confirmations)
         self._log = log
         self._space = free_space or VisionFreeSpace()
+        self._model, self._model_block_conf = free_model, model_block_conf
+        self._model_failed = False
         self._calibrated = False
         self._vision: VisionAssessment | None = None
         self._frame: Frame | None = None
@@ -117,7 +123,8 @@ class SearchPerception:
             self._vision = None
             return
         self._frame = frame
-        self._vision = self._space.assess(frame) if self._calibrated else None
+        vision = self._space.assess(frame) if self._calibrated else None
+        self._vision = self._apply_model(frame, vision)
         if self._classify is None:
             return
         if not self._threaded:
@@ -127,6 +134,28 @@ class SearchPerception:
             self._worker_started = self._mono()
             threading.Thread(target=self._classify_into, args=(frame,), name="busqueda-residuos",
                              daemon=True).start()
+
+    def _apply_model(self, frame: Frame, vision: VisionAssessment | None) -> VisionAssessment | None:
+        """El modelo de espacio libre SOLO puede bloquear: duda, ausencia o fallo dejan ``vision`` intacta."""
+        if self._model is None:
+            return vision
+        try:
+            stride = max(1, (frame.width * frame.height) // MODEL_MAX_SAMPLES)
+            blocked, confidence = predict_free_space(frame, self._model, stride)
+        except Exception as error:  # noqa: BLE001 - un modelo roto no puede quitar ni dar seguridad
+            if not self._model_failed:
+                self._model_failed = True
+                self._log(f"aviso: el modelo de espacio libre falla ({type(error).__name__}); se ignora")
+            return vision
+        if blocked is not True or confidence < self._model_block_conf:
+            return vision
+        if vision is not None and vision.blocked is True:
+            return vision
+        reason = f"modelo de espacio libre: bloqueado ({confidence:.0%})"
+        if vision is None:
+            return VisionAssessment(True, confidence, None, reason)
+        return VisionAssessment(True, max(vision.score, confidence), vision.side_hint,
+                                f"{vision.reason}; {reason}", vision.left, vision.right)
 
     def _worker_timed_out(self) -> bool:
         if self._mono() - self._worker_started < CLASSIFY_TIMEOUT_S:

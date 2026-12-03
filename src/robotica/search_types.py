@@ -149,6 +149,7 @@ class SearchHooks:
     battery_state: Callable[[], Any] | None = None  # -> BatteryState (battery_watch) o None; el runner lo lee cada battery_poll_s
     home_requested: Callable[[], bool] | None = None  # True = petición externa de volver a la salida
     publish: Callable[[dict], Any] | None = None
+    telemetry: Any = None  # SearchTelemetry (search_telemetry) o None: evidencia JSONL del banco; nunca afecta al control
     log: Callable[[str], None] = lambda text: None
 
 

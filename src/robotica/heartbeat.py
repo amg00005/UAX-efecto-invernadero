@@ -35,6 +35,7 @@ ARMED_FILE = "armed"
 STOP_REQUEST_FILE = "stop.request"
 _MAX_REASON = 64
 _NAME_RE = re.compile(r"[a-z]{1,16}")
+_MODE_RE = re.compile(r"[A-Za-z0-9_-]{1,24}")
 
 
 def boot_clock() -> float:
@@ -82,7 +83,8 @@ class HeartbeatWriter:
     """Escribe `<raíz>/ctl/<name>.hb` de forma atómica. Nombres válidos: [a-z]{1,16}."""
 
     def __init__(self, name: str, *, run_dir: Path | None = None,
-                 clock: Callable[[], float] = boot_clock) -> None:
+                 clock: Callable[[], float] = boot_clock, mode: str | None = None,
+                 pid: int | None = None) -> None:
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise ValueError("el nombre del latido debe cumplir [a-z]{1,16}")
         self._name = name
@@ -90,6 +92,8 @@ class HeartbeatWriter:
         self._run_dir = root / CONTROL_SUBDIR  # escribe en <raíz>/ctl
         self._clock = clock
         self._failure_logged = False
+        self._pid = os.getpid() if pid is None else pid
+        self._mode = mode if mode and _MODE_RE.fullmatch(mode) else name
 
     @property
     def path(self) -> Path:
@@ -111,14 +115,30 @@ class HeartbeatWriter:
         return self._touch_armed(create=True)
 
     def disarm(self) -> bool:
-        """Borra `armed` tras una parada limpia (reposo: no se exigen latidos)."""
+        """Borra `armed` tras una parada limpia (reposo: no se exigen latidos).
+
+        Si `armed` lo registró otro PID no lo borra (devuelve True: no hay nada
+        propio que desarmar), para que un proceso no desarme a otro vivo.
+        """
+        owner = self._armed_owner()
+        if owner is not None and owner != self._pid:
+            LOGGER.warning("no se desarma: armed pertenece al PID %s, no a %s", owner, self._pid)
+            return True
         return self._touch_armed(create=False)
+
+    def _armed_owner(self) -> int | None:
+        """PID anotado en `armed` ("<nombre> <t> <pid> <modo>"); None si falta o es antiguo."""
+        try:
+            parts = (self._run_dir / ARMED_FILE).read_text(encoding="ascii", errors="replace").split()
+        except OSError:
+            return None
+        return int(parts[2]) if len(parts) >= 4 and parts[2].isdigit() else None
 
     def _touch_armed(self, *, create: bool) -> bool:
         target = self._run_dir / ARMED_FILE
         try:
             if create:
-                _atomic_write(target, f"{self._name} {self._clock():.3f}\n")
+                _atomic_write(target, f"{self._name} {self._clock():.3f} {self._pid} {self._mode}\n")
             else:
                 target.unlink(missing_ok=True)
         except Exception as error:  # noqa: BLE001

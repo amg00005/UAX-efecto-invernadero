@@ -730,7 +730,7 @@ def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[
     from robotica.supervisor_link import check_supervisor
 
     run_dir = args.run_dir or default_run_dir()
-    control = HeartbeatWriter("control", run_dir=run_dir)
+    control = HeartbeatWriter("control", run_dir=run_dir, mode="mision")
     panel_beat = HeartbeatWriter("panel", run_dir=run_dir)
 
     def supervisor_ready() -> tuple[bool, str]:
@@ -1235,6 +1235,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(RONDAS_KEYBOARD_EXPLANATION, file=sys.stderr, flush=True)
         print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": problem}))
         return 2
+    hat_lock = None
+    if not args.simulado:
+        from robotica.hat_lock import EXIT_HAT_BUSY, acquire_or_report
+
+        hat_lock = acquire_or_report("mision", _log)  # antes de importar/abrir robot_hat
+        if hat_lock is None:
+            return EXIT_HAT_BUSY
+    try:
+        return _run_mission(args, sim_dir if args.simulado else None)
+    finally:
+        if hat_lock is not None:
+            hat_lock.release()
+
+
+def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     from robotica.web_panel import build_panel
 
     arbiter = StopArbiter()

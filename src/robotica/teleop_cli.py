@@ -339,22 +339,33 @@ def main(argv: list[str] | None = None, *, build_simulated: Callable[..., Any] |
     stop = stop_event or threading.Event()
     _install_signals(stop)
     limits = _make_limits(args)
+    hat_lock = None
+    if not args.simulado and build_hardware is None:  # hardware real: una sola instancia sobre la HAT
+        from robotica.hat_lock import acquire_or_report
+
+        hat_lock = acquire_or_report("mando", _log)  # antes de importar/abrir robot_hat
+        if hat_lock is None:
+            return EXIT_USAGE
     try:
-        factory = (build_simulated or _default_simulated) if args.simulado else (build_hardware or _default_hardware)
-        controller, closer = factory(args, limits)
-    except RuntimeError as exc:
-        _log(f"No se pudo preparar el robot: {_explain(str(exc))}")
-        return EXIT_ERROR
-    except Exception as exc:  # noqa: BLE001 - mensaje sin detalles internos
-        _log(f"No se pudo preparar el robot: {type(exc).__name__}: {str(exc)[:160]}")
-        return EXIT_ERROR
-    try:
-        return _serve(args, token, controller, stop)
-    except KeyboardInterrupt:
-        return EXIT_OK
+        try:
+            factory = (build_simulated or _default_simulated) if args.simulado else (build_hardware or _default_hardware)
+            controller, closer = factory(args, limits)
+        except RuntimeError as exc:
+            _log(f"No se pudo preparar el robot: {_explain(str(exc))}")
+            return EXIT_ERROR
+        except Exception as exc:  # noqa: BLE001 - mensaje sin detalles internos
+            _log(f"No se pudo preparar el robot: {type(exc).__name__}: {str(exc)[:160]}")
+            return EXIT_ERROR
+        try:
+            return _serve(args, token, controller, stop)
+        except KeyboardInterrupt:
+            return EXIT_OK
+        finally:
+            controller.close()
+            closer()
     finally:
-        controller.close()
-        closer()
+        if hat_lock is not None:
+            hat_lock.release()
 
 
 if __name__ == "__main__":

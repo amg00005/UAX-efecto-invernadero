@@ -22,11 +22,17 @@ def _exists(name: str, path: Path, remedy: str) -> Check:
     return Check(name, "OK" if path.is_file() else "FALLO", str(path) if path.is_file() else remedy)
 
 
-def collect(root: Path, *, disk_free: int | None = None) -> tuple[Check, ...]:
+# Misma carpeta que usa la búsqueda (--modelo-dir models/actual en SESION_ROBOT_H4.md).
+DEFAULT_MODEL_DIR = Path("models/actual")
+
+
+def collect(root: Path, *, disk_free: int | None = None,
+            model_dir: Path = DEFAULT_MODEL_DIR) -> tuple[Check, ...]:
     """Comprueba archivos locales y zonas; no abre hardware ni secretos."""
     root = root.resolve(); free = disk_free if disk_free is not None else shutil.disk_usage(root).free
-    checks = [_exists("modelo", root / "models/model.tflite", "falta models/model.tflite"),
-              _exists("etiquetas", root / "models/labels.txt", "falta models/labels.txt"),
+    models = model_dir if model_dir.is_absolute() else root / model_dir
+    checks = [_exists("modelo", models / "model.tflite", f"falta {model_dir.as_posix()}/model.tflite"),
+              _exists("etiquetas", models / "labels.txt", f"falta {model_dir.as_posix()}/labels.txt"),
               _exists("grises", root / "calibracion_grises.json", "calibra los grises"),
               _exists("velocidad", root / "datos/velocidad_robot.txt", "mide velocidad en banco")]
     try:
@@ -48,7 +54,9 @@ def run_command(name: str, command: list[str]) -> Check:
 
 def main() -> int:
     parser = argparse.ArgumentParser(); parser.add_argument("--raiz", type=Path, default=Path(".")); parser.add_argument("--salida", type=Path, required=True)
-    args = parser.parse_args(); checks = list(collect(args.raiz))
+    parser.add_argument("--modelo-dir", type=Path, default=DEFAULT_MODEL_DIR,
+                        help="carpeta con model.tflite y labels.txt (por defecto models/actual)")
+    args = parser.parse_args(); checks = list(collect(args.raiz, model_dir=args.modelo_dir))
     checks += [run_command("hora", ["timedatectl", "show", "--property=NTPSynchronized"]),
                run_command("audio", ["sh", "-c", "command -v espeak && command -v aplay"])]
     args.salida.parent.mkdir(parents=True, exist_ok=True); args.salida.write_text(json.dumps([asdict(c) for c in checks], ensure_ascii=False, indent=2), encoding="utf-8")

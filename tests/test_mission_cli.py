@@ -18,6 +18,28 @@ CONFIRMED = ["--ultrasonido", "D2:D3", "--cableado-verificado", "--zona-despejad
              "--interruptor-hat-accesible", "--avance-fisico-supervisado"]
 
 
+class _FakeLock:
+    def __init__(self):
+        self.released = 0
+
+    def release(self):
+        self.released += 1
+
+
+_LOCK_PATCH = None
+
+
+def setUpModule():
+    """El bloqueo real de la HAT necesita /run/uax-robot/ctl: en las pruebas se sustituye."""
+    global _LOCK_PATCH
+    _LOCK_PATCH = patch("robotica.hat_lock.acquire_or_report", lambda mode, report, path=None: _FakeLock())
+    _LOCK_PATCH.start()
+
+
+def tearDownModule():
+    _LOCK_PATCH.stop()
+
+
 def run_main(argv, token="clave-de-prueba-suficientemente-larga"):
     out = io.StringIO()
     env = {mission_cli.TOKEN_ENV: token} if token is not None else {}
@@ -1054,6 +1076,42 @@ class SpeedAndStopDistanceTests(unittest.TestCase):
         self.assertEqual(mission_cli._autonomy(args).stop_cm, 40.0)
         with self.assertRaises(SystemExit), patch("sys.stderr"):
             mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.8"])
+
+
+
+
+class HatLockWiringTests(unittest.TestCase):
+    def test_busy_hat_exits_2_before_building_hooks(self):
+        def busy(mode, report, path=None):
+            report("La HAT ya la usa mando (PID 7)")
+
+        with patch("robotica.hat_lock.acquire_or_report", busy),                 patch.object(mission_cli, "_build_hooks") as hooks,                 redirect_stderr(io.StringIO()):
+            code, _ = run_main(CONFIRMED)
+        self.assertEqual(code, 2)
+        hooks.assert_not_called()
+
+    def test_real_mode_takes_mision_lock_and_releases_it(self):
+        lock, modes = _FakeLock(), []
+
+        def take(mode, report, path=None):
+            modes.append(mode)
+            return lock
+
+        with patch("robotica.hat_lock.acquire_or_report", take),                 patch.object(mission_cli, "_run_mission", return_value=0):
+            code, _ = run_main(CONFIRMED)
+        self.assertEqual((code, modes, lock.released), (0, ["mision"], 1))
+
+    def test_lock_released_when_mission_raises(self):
+        lock = _FakeLock()
+        with patch("robotica.hat_lock.acquire_or_report", lambda mode, report, path=None: lock),                 patch.object(mission_cli, "_run_mission", side_effect=RuntimeError("x")):
+            with self.assertRaises(RuntimeError):
+                run_main(CONFIRMED)
+        self.assertEqual(lock.released, 1)
+
+    def test_simulated_mode_does_not_take_lock(self):
+        with patch("robotica.hat_lock.acquire_or_report") as take,                 patch.object(mission_cli, "_run_mission", return_value=0):
+            run_main(["--simulado"])
+        take.assert_not_called()
 
 
 if __name__ == "__main__":

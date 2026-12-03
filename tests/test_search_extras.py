@@ -84,9 +84,23 @@ class PreflightGateTests(unittest.TestCase):
                 "--servo-verificado", "--calibracion-grises", "g.json", "--sin-api", "--zonas", str(self.zones),
                 "--datos-dir", str(self.root)]
         with mock.patch("robotica.search_cli._real_runner", side_effect=search_cli.PreflightBlocked(["cámara"])), \
-                mock.patch("robotica.zones.load_zones"), mock.patch("builtins.print") as shown:
+                mock.patch("robotica.zones.load_zones"), mock.patch("builtins.print") as shown,                 mock.patch("robotica.hat_lock.acquire_or_report", return_value=mock.Mock()):
             self.assertEqual(search_cli.main(argv), 2)
         self.assertIn("PREFLIGHT_FALLO", shown.call_args[0][0])
+
+    def test_main_real_con_hat_ocupada_sale_con_2_sin_montar_nada(self) -> None:
+        argv = ["--ultrasonido", "D2:D3", "--modelo-dir", str(self.root), "--cableado-verificado",
+                "--zona-despejada-confirmada", "--interruptor-hat-accesible", "--avance-fisico-supervisado",
+                "--servo-verificado", "--calibracion-grises", "g.json", "--sin-api", "--zonas", str(self.zones),
+                "--datos-dir", str(self.root)]
+
+        def busy(mode, report, path=None):
+            report("La HAT ya la usa mision (PID 9)")
+
+        with mock.patch("robotica.search_cli._real_runner") as real,                 mock.patch("robotica.hat_lock.acquire_or_report", busy), mock.patch("builtins.print") as shown:
+            self.assertEqual(search_cli.main(argv), 2)
+        real.assert_not_called()
+        self.assertIn("La HAT ya la usa mision (PID 9)", shown.call_args[0][0])
 
 
 class BatteryTests(unittest.TestCase):
