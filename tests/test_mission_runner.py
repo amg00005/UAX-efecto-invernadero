@@ -1876,5 +1876,40 @@ class RampModeTests(unittest.TestCase):
             MissionConfig(drive_s=5, ramp={"speed": 0.4})
 
 
+
+class PoseTests(unittest.TestCase):
+    """Posición para el mapa: solo se muestra; un fallo nunca afecta a la misión."""
+
+    def _run(self, read_pose):
+        world = World()
+        runner = build(world, drive_s=1.0)
+        runner._hooks.read_pose = read_pose
+        start_at(world, 0.1)
+        world.exit_at = 2.0
+        runner.run()
+        return world
+
+    def test_pose_is_published(self):
+        world = self._run(lambda: {"x_cm": 12.0, "y_cm": 3.0, "heading_deg": 5.0, "source": "simulacion"})
+        self.assertEqual(world.bus.latest()["pose"]["x_cm"], 12.0)
+
+    def test_failing_or_bad_pose_is_none_and_mission_goes_on(self):
+        def boom():
+            raise RuntimeError("odometría rota")
+
+        for reader in (boom, lambda: "no es un dict"):
+            world = self._run(reader)
+            self.assertIsNone(world.bus.latest()["pose"])
+            self.assertTrue(any(e[0] == "forward" for e in world.events))
+
+    def test_without_hook_pose_is_none(self):
+        world = World()
+        runner = build(world, drive_s=1.0)
+        start_at(world, 0.1)
+        world.exit_at = 2.0
+        runner.run()
+        self.assertIsNone(world.bus.latest()["pose"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -163,6 +163,9 @@ class MissionHooks:
     # Comprobación de luz con una foto de prueba (sin moverse): devuelve el texto del
     # aviso si está demasiado oscuro o None. Corre en segundo plano y solo avisa.
     check_light: Callable[[], str | None] | None = None
+    # Posición estimada del robot para el mapa (track_map.Pose.to_dict()) o None.
+    # Solo se muestra: nunca decide el movimiento.
+    read_pose: Callable[[], dict | None] | None = None
     # Inspección en la bahía (station_inspection.inspect_station): nº de fotos con
     # votación conservadora, umbral, identificador y registro/informe opcionales.
     station_photos: int = 1
@@ -1376,6 +1379,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             "battery_low": battery_low,
             "sensor_warning": self._sensor_warning,
             "light_warning": self._light_warning,
+            "pose": self._safe_pose(),
             "ramp_offered": live.ramp_offered,
             **self._ramp_settings(),
             "telemetry_ok": getattr(self._recorder, "ok", True) is not False,
@@ -1388,6 +1392,15 @@ class MissionRunner(PatrolMixin, FloorMixin):
         if odometry is not None:
             data["odometria"] = odometry.to_dict()
         return data
+
+    def _safe_pose(self) -> dict | None:
+        if self._hooks.read_pose is None:
+            return None
+        try:
+            pose = self._hooks.read_pose()
+        except Exception:  # noqa: BLE001 - el mapa es informativo: un fallo no afecta a la misión
+            return None
+        return pose if isinstance(pose, dict) else None
 
     def _ramp_settings(self) -> dict[str, Any]:
         config = self._config.ramp

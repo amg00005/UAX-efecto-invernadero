@@ -29,17 +29,20 @@ from pathlib import Path
 import threading
 import time
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from robotica.control_bus import BusReply, ControlBus
+from robotica.web_map_page import MAP_HTML
 from robotica.web_panel_page import PAGE_HTML
 
 LOGGER = logging.getLogger(__name__)
 MAX_BODY_BYTES = 1024
 MAX_DRAIN_BYTES = 65536
 TOKEN_HEADER = "X-Panel-Token"
-_POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada", "/api/rampa")
-_GET_ROUTES = ("/", "/api/estado", "/api/foto", "/api/incidencias", "/api/misiones")
+_POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada", "/api/rampa", "/api/mapa/estado")
+_GET_ROUTES = ("/", "/api/estado", "/api/foto", "/api/incidencias", "/mapa", "/api/mapa",
+               "/api/mapa/incidencias", "/api/mapa/foto", "/api/mapa/exportar.csv",
+               "/api/mapa/exportar.geojson", "/api/misiones")
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
 MAX_REPORT_BYTES = 8 * 1024 * 1024
 MAX_SUMMARY_BYTES = 64 * 1024
@@ -121,6 +124,7 @@ class WebPanelServer:
         clock: Callable[[], datetime] = _utc_now,
         latest_photo: Callable[[], Path | None] | None = None,
         recent_incidents: Callable[[], list[dict]] | None = None,
+        waste_map: Any = None,
         missions_dir: Path | Callable[[], Path | None] | None = None,
     ) -> None:
         if not isinstance(token, str) or not token.strip():
@@ -133,6 +137,7 @@ class WebPanelServer:
         self._instance_id = secrets.token_hex(8)
         self._latest_photo = latest_photo
         self._recent_incidents = recent_incidents
+        self.waste_map = waste_map  # web_map.WasteMapSource o None (mapa sin datos)
         self._missions_dir = missions_dir
         self._httpd = _BoundedThreadingServer((host, port), _make_handler(self))
         self._thread: threading.Thread | None = None
@@ -449,11 +454,12 @@ def build_panel(
     on_heartbeat: Callable[[], None] | None = None,
     latest_photo: Callable[[], Path | None] | None = None,
     recent_incidents: Callable[[], list[dict]] | None = None,
+    waste_map: Any = None,
     missions_dir: Path | Callable[[], Path | None] | None = None,
 ) -> WebPanelServer:
     return WebPanelServer(bus, host=host, port=port, token=token, on_heartbeat=on_heartbeat,
                           latest_photo=latest_photo, recent_incidents=recent_incidents,
-                          missions_dir=missions_dir)
+                          waste_map=waste_map, missions_dir=missions_dir)
 
 
 def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
@@ -555,8 +561,36 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                 self._get_mission_report(raw_target, path)
             elif path == "/api/foto":
                 self._get_photo()
+            elif path == "/mapa":
+                self._send(200, MAP_HTML.encode("utf-8"), "text/html; charset=utf-8")
+            elif path.startswith("/api/mapa") and path in _GET_ROUTES:
+                self._get_map(path)
             else:
                 self._wrong_route(_GET_ROUTES, path)
+
+        def _get_map(self, path: str) -> None:
+            if not self._token_valid():
+                self._reply(403, False, "TOKEN_INVALIDO")
+                return
+            source = panel.waste_map
+            if source is None:
+                self._reply(503, False, "MAPA_NO_DISPONIBLE")
+                return
+            if path == "/api/mapa":
+                self._json(200, source.track_payload())
+            elif path == "/api/mapa/incidencias":
+                self._json(200, source.incidents_payload())
+            elif path == "/api/mapa/foto":
+                ids = parse_qs(urlsplit(self.path).query).get("id", [None])
+                status, data = source.photo_bytes(ids[0])
+                if status == 200:
+                    self._send(200, data, "image/jpeg")
+                else:
+                    self._reply(status, False, "FOTO_NO_DISPONIBLE")
+            elif path == "/api/mapa/exportar.csv":
+                self._send(200, source.csv_bytes(), "text/csv; charset=utf-8")
+            else:
+                self._send(200, source.geojson_bytes(), "application/geo+json; charset=utf-8")
 
         def _get_mission_report(self, raw_target: str, path: str) -> None:
             if not self._token_valid():
@@ -623,6 +657,15 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                     return
                 status, reply = panel.handle_ramp()
                 self._reply(status, reply.accepted, reply.reason)
+            elif path == "/api/mapa/estado":
+                body, status, reason = self._read_json()
+                if status:
+                    self._reply(status, False, reason)
+                elif panel.waste_map is None:
+                    self._reply(503, False, "MAPA_NO_DISPONIBLE")
+                else:
+                    code, data = panel.waste_map.close_incident(body)
+                    self._json(code, data)
             else:
                 self._post_start()
 
