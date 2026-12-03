@@ -106,10 +106,13 @@ class WebPanelTests(unittest.TestCase):
         self.assertTrue(self.arbiter())
 
     def test_start_queues_in_bus(self) -> None:
+        self.assertIsNone(self.bus.heartbeat_age())
         status, body = self.request("POST", "/api/inicio", body={"id": "abc-123"})
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(body)["accepted"])
         self.assertEqual([r.intent_id for r in self.bus.take_start_requests()], ["abc-123"])
+        self.assertIsNotNone(self.bus.heartbeat_age())
+        self.assertEqual(self.beats, 1)
 
     def test_start_requires_token_and_valid_json(self) -> None:
         self.assertEqual(self.request("POST", "/api/inicio", body={"id": "a"}, token="mal")[0], 403)
@@ -163,6 +166,54 @@ class WebPanelTests(unittest.TestCase):
             while not self.arbiter() and time.monotonic() < deadline:
                 time.sleep(0.01)
             self.assertTrue(self.arbiter(), "la parada debe aplicarse sin esperar al cuerpo")
+
+    def _handle_error_with(self, error: BaseException):
+        import contextlib
+        import io
+
+        buffer = io.StringIO()
+        with contextlib.redirect_stderr(buffer), self.assertLogs("robotica.web_panel", level="DEBUG") as logs:
+            try:
+                raise error
+            except BaseException:  # noqa: BLE001 - reproduce el contexto de socketserver
+                self.server._httpd.handle_error(None, ("10.0.0.7", 5555))
+        return buffer.getvalue(), logs.records
+
+    def test_client_disconnect_errors_print_no_traceback(self) -> None:
+        import socket
+
+        for error in (ConnectionResetError(), BrokenPipeError(), ConnectionAbortedError(), socket.timeout()):
+            with self.subTest(error=type(error).__name__):
+                stderr, records = self._handle_error_with(error)
+                self.assertEqual(stderr, "")
+                self.assertTrue(all(r.levelname == "DEBUG" for r in records))
+
+    def test_other_errors_log_one_warning_without_request_line_or_traceback(self) -> None:
+        stderr, records = self._handle_error_with(ValueError("GET /api/estado?clave=SECRETO"))
+        self.assertEqual(stderr, "")
+        warnings = [r for r in records if r.levelname == "WARNING"]
+        self.assertEqual(len(warnings), 1)
+        self.assertNotIn("SECRETO", warnings[0].getMessage())
+        self.assertIn("ValueError", warnings[0].getMessage())
+
+    def test_client_that_resets_connection_leaves_stderr_clean(self) -> None:
+        import contextlib
+        import io
+        import socket
+        import struct
+        import time
+
+        host, port = self.server.address
+        buffer = io.StringIO()
+        with contextlib.redirect_stderr(buffer):
+            for _ in range(3):
+                sock = socket.create_connection((host, port), timeout=5)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                sock.sendall(b"GET /api/estado HTTP/1.1\r\nHost: x\r\n")
+                sock.close()  # RST en mitad de la petición
+            time.sleep(0.3)
+        self.assertNotIn("Traceback", buffer.getvalue())
+        self.assertEqual(self.request("GET", "/api/estado")[0], 200)
 
     def test_security_headers_on_page(self) -> None:
         req = urllib.request.Request(self.base + "/")
@@ -389,6 +440,18 @@ class PageContentTests(unittest.TestCase):
         self.assertNotIn("document.write", PAGE_HTML)
         self.assertIn("textContent", PAGE_HTML)
 
+    def test_page_has_hidden_patrol_block_built_with_text_nodes(self) -> None:
+        self.assertIn('id="c_patrulla" hidden', PAGE_HTML)
+        self.assertIn("function renderPatrol", PAGE_HTML)
+        self.assertIn('show("c_patrulla", p !== null)', PAGE_HTML)
+        self.assertIn("td.textContent", PAGE_HTML)
+
+    def test_page_distinguishes_inspecting_from_going_to_bay(self) -> None:
+        self.assertIn("inspeccionando bah", PAGE_HTML)
+        self.assertIn("yendo a la bah", PAGE_HTML)
+        self.assertIn("ESPERANDO INICIO PARA SEGUIR", PAGE_HTML)
+        self.assertIn('"INSPECCION"', PAGE_HTML)
+
     def test_page_has_no_external_dependencies(self) -> None:
         self.assertNotRegex(PAGE_HTML, r"(src|href)=[\"']https?://")
 
@@ -430,8 +493,15 @@ class PageContentTests(unittest.TestCase):
     def test_page_has_new_panel_elements(self) -> None:
         for text in ("phase_label", "Historial de eventos", "intervalo medio", "Incidencia revisada",
                      "no mueve el robot", "/api/revisada", "/api/rampa", "ES UNA RAMPA: SUBIR", "ramp_offered", "BATER", "waiting_incident_ack",
-                     "stop_applied_ms", "reintentando", "latido perdido"):
+                     "stop_applied_ms", "reintentando", "latido perdido", "latido_fijo", "renderBeatFreq",
+                     "panel_heartbeat_age_s", "Actualizaci", "lista_misiones", "Misiones anteriores",
+                     "/api/misiones", "Ver informe", "PARTIAL", "api_reports"):
             self.assertIn(text, PAGE_HTML)
+
+    def test_fixed_heartbeat_indicator_attached_to_stop_bar(self) -> None:
+        barra = re.search(r'<div id="parada_barra">.*?</div>\s*<script>', PAGE_HTML, re.S).group(0)
+        self.assertIn('id="latido_fijo"', barra)
+        self.assertIn('<button id="parada" type="button">PARADA</button>', barra)
 
     def test_page_js_syntax(self) -> None:
         import shutil
@@ -452,6 +522,160 @@ class PageContentTests(unittest.TestCase):
             self.assertFalse(panel.token_ok(None))
         finally:
             panel._httpd.server_close()
+
+
+class MissionHistoryRoutesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.missions_dir = self.root / "misiones"
+        self.missions_dir.mkdir()
+        self.arbiter = StopArbiter()
+        self.bus = ControlBus(arbiter=self.arbiter)
+        self.server = build_panel(self.bus, host="127.0.0.1", port=0, token=TOKEN,
+                                  missions_dir=self.missions_dir)
+        self.server.start()
+        host, port = self.server.address
+        self.base = f"http://{host}:{port}"
+
+    def tearDown(self) -> None:
+        self.server.stop()
+        self.tmp.cleanup()
+
+    def get(self, path: str, token: str | None = TOKEN):
+        req = urllib.request.Request(self.base + path, method="GET")
+        if token is not None:
+            req.add_header("X-Panel-Token", token)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, resp.read(), resp.headers
+        except urllib.error.HTTPError as error:
+            payload = error.read()
+            error.close()
+            return error.code, payload, error.headers
+
+    def _write_mission(self, mission_id: str, *, html: bytes | None = b"<!DOCTYPE html><h1>Informe</h1>",
+                       extra: dict | None = None) -> Path:
+        folder = self.missions_dir / mission_id
+        folder.mkdir(parents=True, exist_ok=True)
+        summary = {
+            "mission_id": mission_id,
+            "started_at": f"2026-12-01T20:00:00+00:00",
+            "ended_at": f"2026-12-01T20:01:00+00:00",
+            "outcome": "ROUTE_COMPLETED",
+            "simulated": True,
+            "rounds_completed": 1,
+            "rounds_total": 2,
+            "bays": [{"station_id": "BAHIA-1", "round": 1, "final_state": "BAHIA_LIMPIA",
+                      "local_decision": "OK", "secret_path": "/etc/shadow"}],
+            "photos_total": 3,
+            "incidents_total": 0,
+            "api_calls_total": 3,
+            "api_calls_ok": 3,
+            "api_calls_failed": 0,
+            "has_report_html": True,
+            "api_key": "SECRETO_SUPER_PRIVADO",
+            "photo_path": "C:/secreto/foto.jpg",
+        }
+        if extra:
+            summary.update(extra)
+        (folder / "resumen.json").write_text(json.dumps(summary), encoding="utf-8")
+        if html is not None:
+            (folder / "informe.html").write_bytes(html)
+        return folder
+
+    def test_token_required_on_missions_and_report(self) -> None:
+        self._write_mission("20261201-201500")
+        self.assertEqual(self.get("/api/misiones", token=None)[0], 403)
+        self.assertEqual(self.get("/api/misiones", token="mal")[0], 403)
+        self.assertEqual(self.get("/api/misiones/20261201-201500/informe", token=None)[0], 403)
+        self.assertEqual(self.get("/api/misiones/20261201-201500/informe", token="mal")[0], 403)
+
+    def test_empty_or_missing_missions_dir_returns_empty_list(self) -> None:
+        status, body, _ = self.get("/api/misiones")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"missions": []})
+
+        missing_server = build_panel(ControlBus(arbiter=StopArbiter()), host="127.0.0.1", port=0,
+                                     token=TOKEN, missions_dir=self.root / "no-existe")
+        self.addCleanup(missing_server._httpd.server_close)
+        self.assertEqual(missing_server.missions_payload(), {"missions": []})
+
+        none_server = build_panel(ControlBus(arbiter=StopArbiter()), host="127.0.0.1", port=0, token=TOKEN)
+        self.addCleanup(none_server._httpd.server_close)
+        self.assertEqual(none_server.missions_payload(), {"missions": []})
+
+    def test_populated_missions_sorted_newest_first_max_20_and_sanitized(self) -> None:
+        for idx in range(25):
+            mid = f"20261201-20{idx:04d}"
+            self._write_mission(mid, html=(b"<html>ok</html>" if idx != 24 else None))
+        status, body, _ = self.get("/api/misiones")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertNotIn("SECRETO_SUPER_PRIVADO", text)
+        self.assertNotIn("C:/secreto", text)
+        self.assertNotIn("/etc/shadow", text)
+        payload = json.loads(text)
+        missions = payload["missions"]
+        self.assertEqual(len(missions), 20)
+        self.assertEqual(missions[0]["mission_id"], "20261201-200024")
+        self.assertEqual(missions[-1]["mission_id"], "20261201-200005")
+        self.assertFalse(missions[0]["has_report_html"])
+        self.assertTrue(missions[1]["has_report_html"])
+        expected_keys = {
+            "mission_id", "started_at", "ended_at", "outcome", "simulated",
+            "rounds_completed", "rounds_total", "bays", "photos_total",
+            "incidents_total", "api_calls_total", "api_calls_ok",
+            "api_calls_failed", "has_report_html",
+        }
+        self.assertEqual(set(missions[0].keys()), expected_keys)
+        self.assertEqual(set(missions[0]["bays"][0].keys()),
+                         {"station_id", "round", "final_state", "local_decision"})
+
+    def test_report_serves_html_with_strict_csp_and_rejects_oversized(self) -> None:
+        html_bytes = "<!DOCTYPE html><html lang='es'><body><h1>Misión</h1></body></html>".encode("utf-8")
+        self._write_mission("20261201-201500", html=html_bytes)
+        status, body, headers = self.get("/api/misiones/20261201-201500/informe")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, html_bytes)
+        self.assertEqual(headers["Content-Type"], "text/html; charset=utf-8")
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+        csp = headers["Content-Security-Policy"]
+        self.assertIn("script-src 'none'", csp)
+        self.assertIn("img-src 'self' data:", csp)
+        self.assertIn("style-src 'unsafe-inline'", csp)
+
+        # Ni GET /api/misiones ni /informe tocan el bus ni el árbitro de parada.
+        self.assertFalse(self.arbiter())
+        self.assertEqual(self.bus.take_start_requests(), ())
+
+        # Informe mayor de 8 MiB se rechaza con 413.
+        self._write_mission("20261201-201600", html=b"a" * (8 * 1024 * 1024 + 1))
+        self.assertEqual(self.get("/api/misiones/20261201-201600/informe")[0], 413)
+
+    def test_path_traversal_and_invalid_ids_rejected(self) -> None:
+        outside = self.root / "secreto"
+        outside.mkdir()
+        (outside / "informe.html").write_text("SECRETO", encoding="utf-8")
+        (self.root / "informe.html").write_text("SECRETO_RAIZ", encoding="utf-8")
+
+        for bad_path in (
+            "/api/misiones/../etc/passwd/informe",
+            "/api/misiones/..%2f/informe",
+            "/api/misiones/..%2Fsecreto/informe",
+            "/api/misiones/..%5csecreto/informe",
+            "/api/misiones/.oculto/informe",
+            "/api/misiones/id%00/informe",
+            "/api/misiones/id$malo/informe",
+            "/api/misiones/" + ("a" * 65) + "/informe",
+            "/api/misiones//informe",
+        ):
+            with self.subTest(bad_path=bad_path):
+                status, body, _ = self.get(bad_path)
+                self.assertIn(status, (400, 404))
+                self.assertNotIn(b"SECRETO", body)
 
 
 if __name__ == "__main__":

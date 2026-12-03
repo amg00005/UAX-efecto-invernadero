@@ -75,7 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="check_steering.sh",
         description="Verifica en banco el servo de dirección (canal, signo y centrado).",
     )
-    p.add_argument("--canal", type=_channel, default="P2", help="canal PWM P0..P11 (por defecto P2)")
+    p.add_argument("--canal", type=_channel, default="P1", help="canal PWM P0..P11 (por defecto P1, la dirección de este robot; P0 y P2 mueven la cámara)")
     p.add_argument("--ruedas-elevadas", action="store_true", help="confirmo que las ruedas NO tocan el suelo")
     p.add_argument("--interruptor-hat-accesible", action="store_true",
                    help="confirmo que alcanzo el interruptor de la HAT")

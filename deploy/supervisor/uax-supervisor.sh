@@ -3,8 +3,22 @@
 # Se ejecuta como root (servicio uax-supervisor). POSIX sh, sin bashismos.
 #
 # Vigila los latidos del control y el botón USR de la HAT. Si algo falla,
-# DISPARA: mantiene GPIO5 (reset del MCU de la HAT) en bajo, mata el servicio de
-# control y enclava stop.latch. El rearme es siempre manual (--rearmar).
+# DISPARA: da un PULSO de reset a GPIO5 (MCU de la HAT: bajo RESET_PULSE_MS y
+# luego alto; el MCU rearranca con PWM a 0), pone los pines de dirección de los
+# motores como entrada con pull-down, mata el servicio de control y enclava
+# stop.latch. El rearme es siempre manual (--rearmar).
+#
+# PENDIENTE DE VALIDAR EN BANCO. INCIDENTE REAL (30-nov-2026): con el supervisor
+# activo, tras una parada por pérdida de enlace, el supervisor MANTUVO GPIO5 en
+# bajo y el motor de P13/D4 empezó a girar solo hacia atrás (se paró con el
+# interruptor de la HAT). Hipótesis: con el MCU en reset sus salidas PWM quedan
+# flotando y, con D4/D5 aún como salida desde la misión, el puente H se activa.
+# El ensayo B2 (pulso de 10 ms) sí paró los motores el 24-nov. Por eso la acción
+# es ahora un PULSO (RESET_HOLD=1 recupera el mantenido: PELIGROSO, no usar) y
+# los pines de dirección (MOTOR_DIR_PINS, por defecto 23 y 24 = D4 y D5 de
+# robot-hat 2.5.x) pasan a "ip pd". Antes de confiar en esto hay que repetir
+# B1-B3 y el ensayo de pérdida de enlace con el supervisor activo, ruedas en el
+# aire. Los servicios siguen DESHABILITADOS hasta entonces.
 #
 # Separación de privilegios (el supervisor es root):
 #   UAX_RUN_DIR (/run/uax-robot)   root:root 0755. SOLO root escribe aquí:
@@ -27,7 +41,8 @@
 #   UAX_RUN_DIR (/run/uax-robot)  PINCTRL (pinctrl)  SYSTEMCTL (systemctl)
 #   UPTIME_FILE (/proc/uptime)    CONTROL_MAX_AGE (0.5)  PANEL_MAX_AGE (1.0)
 #   LOOP_INTERVAL (0.05)          USR_PIN (25)  USR_ACTIVE_LEVEL (0 = bajo al pulsar)
-#   RESET_PIN (5)  LED_PIN (26)   MISSION_UNIT (uax-mision.service)
+#   RESET_PIN (5)  RESET_PULSE_MS (10)  RESET_HOLD (0; 1 = mantener bajo, PELIGROSO)
+#   MOTOR_DIR_PINS ("23 24": BCM de D4 y D5)  LED_PIN (26)   MISSION_UNIT (uax-mision.service)
 #   REARM_QUIET_S (2)  REARM_SETTLE (0.2)  UAX_RUN_GROUP (grupo de ctl)
 #   ROOT_UID (0; solo pruebas: uid que se considera "root" para stop.latch)
 #   MKTEMP (mktemp)  READ_TIMEOUT (0.2 s por lectura en ctl)
@@ -57,6 +72,9 @@ LOOP_INTERVAL=${LOOP_INTERVAL:-0.05}
 USR_PIN=${USR_PIN:-25}
 USR_ACTIVE_LEVEL=${USR_ACTIVE_LEVEL:-0}
 RESET_PIN=${RESET_PIN:-5}
+RESET_PULSE_MS=${RESET_PULSE_MS:-10}
+RESET_HOLD=${RESET_HOLD:-0}
+MOTOR_DIR_PINS=${MOTOR_DIR_PINS:-23 24}
 LED_PIN=${LED_PIN:-26}
 MISSION_UNIT=${MISSION_UNIT:-uax-mision.service}
 REARM_QUIET_S=${REARM_QUIET_S:-2}
@@ -203,16 +221,61 @@ prepare_run_dir() {
     return 0
 }
 
+# Pines de dirección de los motores (D4=GPIO23, D5=GPIO24): como entrada con
+# pull-down el puente H no recibe dirección aunque el PWM flote.
+safe_motor_dir_pins() {
+    for _p in $MOTOR_DIR_PINS; do
+        case $_p in ''|*[!0-9]*) continue ;; esac
+        "$PINCTRL" set "$_p" ip pd >/dev/null 2>&1             || log "aviso: pinctrl no pudo poner GPIO$_p como entrada pd"
+    done
+}
+
+# pulse_sleep_s -> REPLY_S (segundos con 3 decimales; 10 ms si el valor no es válido).
+pulse_sleep_s() {
+    case $RESET_PULSE_MS in
+        ''|*[!0-9]*|????*) _ms=10 ;;
+        *) _ms=$RESET_PULSE_MS ;;
+    esac
+    while :; do
+        case $_ms in 0?*) _ms=${_ms#0} ;; *) break ;; esac
+    done
+    REPLY_S=$(printf '%d.%03d' $((_ms / 1000)) $((_ms % 1000)))
+}
+
+# Acción de disparo sobre el MCU: pulso de reset (o, con RESET_HOLD=1, el
+# mantenido antiguo) y pines de dirección sin excitar.
 hold_reset() {
-    "$PINCTRL" set "$RESET_PIN" op dl >/dev/null 2>&1 \
-        || log "aviso: pinctrl no pudo poner GPIO$RESET_PIN en bajo"
+    safe_motor_dir_pins
+    if [ "$RESET_HOLD" = 1 ]; then
+        "$PINCTRL" set "$RESET_PIN" op dl >/dev/null 2>&1             || log "aviso: pinctrl no pudo poner GPIO$RESET_PIN en bajo"
+        return 0
+    fi
+    pulse_sleep_s
+    "$PINCTRL" set "$RESET_PIN" op dl >/dev/null 2>&1         || log "aviso: pinctrl no pudo poner GPIO$RESET_PIN en bajo"
+    sleep "$REPLY_S"
+    "$PINCTRL" set "$RESET_PIN" op dh >/dev/null 2>&1         || log "aviso: pinctrl no pudo liberar GPIO$RESET_PIN tras el pulso"
+}
+
+# Con el latch ya presente: pulso una sola vez por proceso; los pines de
+# dirección se reafirman en cada vuelta. Con RESET_HOLD=1 se reafirma el bajo.
+reassert_latched() {
+    if [ "$RESET_HOLD" = 1 ]; then
+        hold_reset
+        return 0
+    fi
+    if [ "${_latched_pulsed:-0}" -eq 0 ]; then
+        _latched_pulsed=1
+        hold_reset
+    else
+        safe_motor_dir_pins
+    fi
 }
 
 sanitize() {
     printf '%s' "$1" | tr -c 'A-Za-z0-9._:= -' '_' | cut -c1-120
 }
 
-# trip MOTIVO: orden fijo (a) GPIO5 bajo, (b) latch, (c) SIGTERM al control y
+# trip MOTIVO: orden fijo (a) pulso de reset de GPIO5 + pines de dirección, (b) latch, (c) SIGTERM al control y
 # una pausa breve para que Python ordene speed(0), (d) SIGKILL, (e) LED,
 # (f) registro.
 trip() {
@@ -300,7 +363,7 @@ one_lap() {
     fi
     if latch_present; then
         ensure_latch "LATCH_NO_VALIDO"
-        hold_reset
+        reassert_latched
         return 0
     fi
     if check_stop_request; then
@@ -397,7 +460,7 @@ while [ $# -gt 0 ]; do
         --disparar-si-anomalo)
             [ $# -ge 2 ] || die "falta el MOTIVO tras --disparar-si-anomalo" 2
             mode=trip_anomalous; reason=$2; shift ;;
-        -h|--ayuda|--help) sed -n '2,42p' "$0"; exit 0 ;;
+        -h|--ayuda|--help) sed -n '2,/^set -u/p' "$0"; exit 0 ;;
         *) die "argumento desconocido: $1" 2 ;;
     esac
     shift

@@ -29,16 +29,18 @@ import struct
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
 from robotica.autonomy import MAX_STEER_DEG
+from robotica.camera_grabber import Frame
 from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.grayscale_calibration import (
     ChannelCalibration, GrayscaleCalibration, SurfaceStats, save_calibration,
 )
+from robotica.floor_watch import Classification
 from robotica.local_inference import LocalInferenceResult
 from robotica.sensor_ids import ULTRASONIC_FRONT
 from robotica.waste_classes import CLEAN_CLASS, WASTE_CLASSES
@@ -77,7 +79,20 @@ GRAY_MARK = (2400.0, 2500.0, 2400.0)
 CALIBRATION_STD = ADC_NOISE_STD
 CALIBRATION_SAMPLES = 20
 
-IA_MODES = ("ok", "incidencia", "alterna", "oscura")
+MAX_PATROL_BAYS = 9
+MIN_PATROL_SPACING_CM = 30.0
+PATROL_TAIL_AFTER_LAST_CM = 40.0
+
+# Hueco simulado: los tres grises ven ~30 cuentas (sin reflejo); cámara del suelo sintética.
+HOLE_LEVEL = 30.0
+RESIDUE_WINDOW_CM = 20.0  # el residuo en la ruta se «ve» a esta distancia del punto indicado
+FLOOR_FRAME_SIZE = (64, 48)
+FLOOR_LUMA = 190
+RESIDUE_LUMA = 40
+RESIDUE_DARK_FRACTION = 0.08
+SIM_RESIDUE_CATEGORY = "plastico"
+
+IA_MODES =("ok", "incidencia", "alterna", "oscura")
 
 
 @dataclass(frozen=True)
@@ -94,6 +109,11 @@ class SimConfig:
     adc_noise_std: float = ADC_NOISE_STD  # ruido gaussiano de los grises (0 = sin ruido)
     ramp_cm: float = 0.0  # pie de la rampa desde la salida (0 = sin rampa)
     ramp_len_cm: float = 40.0
+    # Vigilancia del suelo: huecos y residuos en la ruta (cm recorridos desde la salida) y fallo de cámara.
+    hole_at_cm: tuple[float, ...] = ()
+    hole_len_cm: float = 15.0
+    route_residue_at_cm: tuple[float, ...] = ()
+    camera_fail_at_s: float | None = None
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.cm_s) and self.cm_s > 0):
@@ -110,6 +130,16 @@ class SimConfig:
             raise ValueError("ramp_cm debe estar entre 0 y 400")
         if not (math.isfinite(self.ramp_len_cm) and 5.0 <= self.ramp_len_cm <= 200.0):
             raise ValueError("ramp_len_cm debe estar entre 5 y 200")
+        for name in ("hole_at_cm", "route_residue_at_cm"):
+            positions = getattr(self, name)
+            if not isinstance(positions, tuple) or not all(
+                    isinstance(p, (int, float)) and math.isfinite(p) and 0.0 <= p <= 1000.0 for p in positions):
+                raise ValueError(f"{name} debe ser una tupla de distancias entre 0 y 1000 cm")
+        if not (math.isfinite(self.hole_len_cm) and 1.0 <= self.hole_len_cm <= 100.0):
+            raise ValueError("hole_len_cm debe estar entre 1 y 100")
+        if self.camera_fail_at_s is not None and not (
+                math.isfinite(self.camera_fail_at_s) and self.camera_fail_at_s >= 0):
+            raise ValueError("camera_fail_at_s debe ser >= 0")
         if self.box_cm < 0 or self.wall_cm < 0:
             raise ValueError("las distancias no pueden ser negativas")
         if self.remove_box_s is not None and not (math.isfinite(self.remove_box_s) and self.remove_box_s >= 0):
@@ -133,6 +163,24 @@ class Track:
     tail_cm: float = 50.0
     band_depth_cm: float = 12.0
     band_half_width_cm: float = 15.0
+    # Patrulla multi-bahía: posición (cm, a lo largo de la recta final desde el fin del arco)
+    # del centro de cada marca. Vacío = una sola banda al final (comportamiento original).
+    mark_along_cm: tuple[float, ...] = ()
+    mark_half_depth_cm: float = 6.0
+
+    @classmethod
+    def patrol(cls, bays: int, *, with_exit: bool = False, spacing_cm: float = 80.0,
+               first_mark_cm: float = 40.0) -> Track:
+        """Pista con ``bays`` marcas (+1 si ``with_exit``) separadas por línea normal."""
+        if isinstance(bays, bool) or not isinstance(bays, int) or not 1 <= bays <= MAX_PATROL_BAYS:
+            raise ValueError(f"bays debe ser un entero entre 1 y {MAX_PATROL_BAYS}")
+        if not (math.isfinite(spacing_cm) and spacing_cm >= MIN_PATROL_SPACING_CM):
+            raise ValueError(f"spacing_cm debe ser >= {MIN_PATROL_SPACING_CM}")
+        if not (math.isfinite(first_mark_cm) and first_mark_cm >= 0):
+            raise ValueError("first_mark_cm debe ser >= 0")
+        count = bays + (1 if with_exit else 0)
+        marks = tuple(first_mark_cm + i * spacing_cm for i in range(count))
+        return cls(tail_cm=marks[-1] + PATROL_TAIL_AFTER_LAST_CM, mark_along_cm=marks)
 
     @property
     def _arc(self) -> float:
@@ -163,8 +211,11 @@ class Track:
         ux, uy = math.cos(self._arc), math.sin(self._arc)
         along = (x - end_x) * ux + (y - end_y) * uy
         across = (x - end_x) * uy - (y - end_y) * ux
-        return (self.tail_cm - self.band_depth_cm <= along <= self.tail_cm + self.band_depth_cm
-                and abs(across) <= self.band_half_width_cm)
+        if abs(across) > self.band_half_width_cm:
+            return False
+        if self.mark_along_cm:
+            return any(abs(along - mark) <= self.mark_half_depth_cm for mark in self.mark_along_cm)
+        return self.tail_cm - self.band_depth_cm <= along <= self.tail_cm + self.band_depth_cm
 
 
 def _segment_distance(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
@@ -296,6 +347,23 @@ class SimWorld:
             return
         self.travelled_cm += speed * dt
 
+    @property
+    def distance_travelled_cm(self) -> float:
+        """Distancia recorrida desde la salida (odómetro del mundo simulado)."""
+        with self._lock:
+            self.update()
+            return self.travelled_cm
+
+    def over_hole(self) -> bool:
+        """True si el sensor de grises está sobre un hueco simulado."""
+        travelled = self.distance_travelled_cm
+        return any(start <= travelled < start + self.config.hole_len_cm for start in self.config.hole_at_cm)
+
+    def near_route_residue(self) -> bool:
+        """True si hay un residuo en la ruta a la vista de la cámara del suelo."""
+        travelled = self.distance_travelled_cm
+        return any(abs(travelled - at) <= RESIDUE_WINDOW_CM for at in self.config.route_residue_at_cm)
+
     def on_ramp(self) -> bool:
         """El robot ya ha pasado el pie de la rampa."""
         with self._lock:
@@ -365,9 +433,12 @@ class SimWorld:
         with self._lock:
             self.update()
             values = []
+            hole = self.over_hole()
             for index, lateral in enumerate((SENSOR_SPACING_CM, 0.0, -SENSOR_SPACING_CM)):
                 x, y = self._sensor_point(lateral)
-                if self.track.in_bay(x, y):
+                if hole:
+                    base = HOLE_LEVEL
+                elif self.track.in_bay(x, y):
                     base = GRAY_MARK[index]
                 else:
                     z = (self.track.distance(x, y) - LINE_HALF_WIDTH_CM) / SENSOR_BLUR_CM
@@ -570,3 +641,46 @@ class SimClassifier:
         scores = {CLEAN_CLASS: confidence, other: round(1 - confidence, 3)}
         return LocalInferenceResult("OK", confidence, latency_ms, "CLASSIFIED", scores,
                                     "SIMULADO", CLEAN_CLASS, True)
+
+
+# --- cámara del suelo (vigilancia en marcha) --------------------------------
+
+def build_floor_frame(residue: bool) -> Frame:
+    """Fotograma RGB sintético: suelo claro y, con ``residue``, una mancha oscura en el centro."""
+    width, height = FLOOR_FRAME_SIZE
+    data = bytearray([FLOOR_LUMA]) * (width * height * 3)
+    if residue:
+        for row in range(height // 3, 2 * height // 3):
+            start = (row * width + width // 3) * 3
+            data[start:start + (width // 3) * 3] = bytes([RESIDUE_LUMA]) * ((width // 3) * 3)
+    return Frame(width, height, bytes(data))
+
+
+class SimFloorGrabber:
+    """Cámara del suelo simulada: ve residuo cerca de ``route_residue_at_cm`` y falla tras ``camera_fail_at_s``."""
+
+    def __init__(self, world: SimWorld, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._world = world
+        self._clock = clock
+        self._started: float | None = None  # el reloj del fallo corre desde la primera captura
+        self.closed = 0
+
+    def grab(self) -> Frame | None:
+        now = self._clock()
+        if self._started is None:
+            self._started = now
+        fail_at = self._world.config.camera_fail_at_s
+        if fail_at is not None and now - self._started >= fail_at:
+            return None
+        return replace(build_floor_frame(self._world.near_route_residue()), captured_at=now)
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+def sim_floor_classify(frame: Frame) -> Classification:
+    """Clasificador simulado de fotogramas del suelo: mancha oscura = residuo."""
+    dark = sum(1 for offset in range(0, len(frame.rgb), 3) if frame.rgb[offset] < 100)
+    if dark / (frame.width * frame.height) >= RESIDUE_DARK_FRACTION:
+        return Classification(SIM_RESIDUE_CATEGORY, 0.9)
+    return Classification(CLEAN_CLASS, 0.93)

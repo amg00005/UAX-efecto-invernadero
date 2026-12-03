@@ -6,6 +6,12 @@
 #
 #   sh scripts/bench_stop_tests.sh        (pinctrl suele requerir sudo)
 #
+# AVISO (incidente 30-nov-2026): con el supervisor activo, un reset del MCU
+# MANTENIDO en bajo (lo que ensaya B3) dejó girar solo el motor de P13/D4. El
+# supervisor ahora da un pulso de reset y pone D4/D5 (GPIO23/24) como entrada pd;
+# eso está PENDIENTE DE VALIDAR con B1-B3 y el ensayo de pérdida de enlace.
+# Haga B3 solo con ruedas en el aire y la mano en el interruptor de la HAT.
+#
 # Variables: PINCTRL (pinctrl), BENCH_LOG_DIR (carpeta actual), RESET_PIN (5).
 set -u
 PINCTRL=${PINCTRL:-pinctrl}
@@ -99,6 +105,7 @@ b2() {
 b3() {
     say ''
     say "=== B3: GPIO$RESET_PIN mantenido en bajo y después intentar mover ==="
+    say 'AVISO: el 30-nov-2026 un reset mantenido dejó girar un motor solo (P13/D4). Mano en el interruptor de la HAT.'
     say 'Pregunta: con el MCU en reset sostenido, ¿queda el robot parado aunque Python ordene mover?'
     confirm 'Ruedas elevadas y mano en el interruptor'
     press_enter "Pulse Enter para ejecutar: pinctrl set $RESET_PIN op dl (se mantiene bajo)"

@@ -73,7 +73,7 @@ class MissionCliValidationTests(unittest.TestCase):
         self.assertEqual((code, json.loads(out)["reason"]), (2, "INCOHERENT_THRESHOLDS"))
 
     def test_out_of_range_values_rejected_by_parser(self):
-        for extra in (["--velocidad", "0.5"], ["--duracion-s", "120"], ["--angulo-esquiva", "40"],
+        for extra in (["--velocidad", "0.8"], ["--duracion-s", "120"], ["--angulo-esquiva", "40"],
                       ["--ultrasonido", "D9:D3"]):
             with self.subTest(extra=extra), self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
                 with patch("sys.stderr", io.StringIO()):
@@ -383,6 +383,17 @@ class TelemetryBatteryApiOptionsTests(unittest.TestCase):
         with patch.dict("sys.modules", {"robot_hat": only_package, "robot_hat.utils": None}):
             self.assertEqual(mission_cli._battery_reader(lambda m: None)(), 6.5)
 
+    def test_battery_reader_discards_implausible_voltages(self):
+        import types
+
+        for raw, expected in ((0.0, None), (4.99, None), (9.01, None), (float("nan"), None),
+                              (5.0, 5.0), (7.4, 7.4), (9.0, 9.0)):
+            utils = types.ModuleType("robot_hat.utils")
+            utils.get_battery_voltage = lambda raw=raw: raw
+            with patch.dict("sys.modules", {"robot_hat": None, "robot_hat.utils": utils}):
+                with self.subTest(raw=raw):
+                    self.assertEqual(mission_cli._battery_reader(lambda m: None)(), expected)
+
     def test_battery_reader_hung_read_times_out_and_disables(self):
         import threading
         import time
@@ -685,6 +696,143 @@ class SimulatedModeTests(unittest.TestCase):
         self.assertEqual(captured["after"], (0.0, 0.0))
 
 
+PATROL_LINE = ["--modo", "linea", "--sim-caja-cm", "0"]
+
+
+class PatrolOptionTests(unittest.TestCase):
+    """--patrulla y sus opciones (requieren MissionConfig.patrol del runner para los casos que llegan a main)."""
+
+    run_simulated = SimulatedModeTests.run_simulated
+
+    def reason(self, extra):
+        with patch("sys.stderr", io.StringIO()):
+            code, out, _ = self.run_simulated(extra)
+        return code, json.loads(out)["reason"]
+
+    def test_patrol_pause_flag_reaches_config(self) -> None:
+        args = mission_cli._parser().parse_args(["--modo", "linea", "--patrulla", "2", "--patrulla-pausa-s", "5"])
+        self.assertEqual(mission_cli._patrol_config(args).resume_delay_s, 5.0)
+        args = mission_cli._parser().parse_args(["--modo", "linea", "--patrulla", "2"])
+        self.assertEqual(mission_cli._patrol_config(args).resume_delay_s, mission_cli.DEFAULT_PATROL_RESUME_DELAY_S)
+
+    def test_patrol_options_without_patrol_are_rejected(self):
+        for extra in (["--patrulla-volver"], ["--patrulla-esperar-ack"], ["--patrulla-min-marca-s", "3"],
+                      ["--patrulla-max-s", "100"]):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.reason([*PATROL_LINE, *extra]), (2, "PATROL_OPTIONS_REQUIRE_PATROL"))
+
+    def test_patrol_requires_line_mode(self):
+        for modo in ("esperar", "sortear"):
+            with self.subTest(modo=modo):
+                self.assertEqual(self.reason(["--modo", modo, "--patrulla", "2"]),
+                                 (2, "PATROL_REQUIRES_LINE_MODE"))
+
+    def test_patrol_is_incompatible_with_station_by_obstacle(self):
+        args = mission_cli._parser().parse_args(["--simulado", "--modo", "linea", "--patrulla", "2",
+                                                 "--estacion-por-obstaculo", "3"])
+        with patch("sys.stderr", io.StringIO()):
+            self.assertEqual(mission_cli._check_patrol(args), "PATROL_INCOMPATIBLE_WITH_STATION_BY_OBSTACLE")
+
+    def test_ranges_are_validated_by_the_parser(self):
+        for extra in (["--patrulla", "0"], ["--patrulla", "10"], ["--patrulla-min-marca-s", "0.4"],
+                      ["--patrulla-min-marca-s", "31"], ["--patrulla-max-s", "29"], ["--patrulla-max-s", "1801"],
+                      ["--patrulla-max-s", "nan"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit), patch("sys.stderr", io.StringIO()):
+                mission_cli.main(["--simulado", *PATROL_LINE, "--patrulla", "2", *extra])
+
+    def test_parsing_defaults_and_values(self):
+        defaults = mission_cli._parser().parse_args(["--patrulla", "3"])
+        self.assertEqual((defaults.patrulla, defaults.patrulla_volver, defaults.patrulla_esperar_ack,
+                          defaults.patrulla_min_marca_s, defaults.patrulla_max_s), (3, False, False, None, None))
+        self.assertIsNone(mission_cli._parser().parse_args([]).patrulla)
+
+    def test_station_prefix_drops_numeric_suffix(self):
+        for station, prefix in (("BAHIA-1", "BAHIA"), ("ZONA-A-12", "ZONA-A"), ("PUERTO", "PUERTO"),
+                                ("-3", "BAHIA"), ("  B-7 ", "B")):
+            with self.subTest(station=station):
+                self.assertEqual(mission_cli._station_prefix(station), prefix)
+
+    def test_patrol_config_is_built_from_flags(self):
+        parse = mission_cli._parser().parse_args
+        config = mission_cli._patrol_config(parse(["--patrulla", "4", "--patrulla-volver", "--patrulla-esperar-ack",
+                                                   "--patrulla-min-marca-s", "3.5", "--patrulla-max-s", "600",
+                                                   "--estacion", "MUELLE-2"]))
+        self.assertEqual((config.bays, config.return_to_exit, config.wait_ack_on_incident, config.min_gap_s,
+                          config.max_total_s, config.station_prefix), (4, True, True, 3.5, 600.0, "MUELLE"))
+        default = mission_cli._patrol_config(parse(["--patrulla", "1"]))
+        self.assertEqual((default.min_gap_s, default.max_total_s, default.station_prefix), (2.0, 300.0, "BAHIA"))
+        self.assertIsNone(mission_cli._patrol_config(parse([])))
+
+    def test_overlong_station_prefix_is_invalid_config(self):
+        args = mission_cli._parser().parse_args(["--modo", "linea", "--patrulla", "2", "--estacion", "X" * 40])
+        with patch("sys.stderr", io.StringIO()):
+            self.assertEqual(mission_cli._check_patrol(args), "PATROL_CONFIG_INVALID")
+
+    def test_patrol_needs_a_calibration_with_the_station_mark(self):
+        args = mission_cli._parser().parse_args(["--simulado", "--modo", "linea", "--patrulla", "2"])
+        no_mark = type("Calibration", (), {"has_mark": False, "channels": ()})()
+        with patch("robotica.grayscale_calibration.load_calibration", return_value=no_mark), \
+                patch("robotica.line_follow.LineFollowPolicy"), \
+                patch.object(mission_cli, "_gray_channels", return_value=()), \
+                patch("sys.stderr", io.StringIO()):
+            self.assertEqual(mission_cli._check_line_setup(args), "PATROL_REQUIRES_MARK_CALIBRATION")
+
+    def test_simulated_patrol_reaches_runner_config_and_track(self):
+        def check(captured):
+            captured["marks"] = captured["hooks"].drive.track.mark_along_cm
+
+        extra = [*PATROL_LINE, "--patrulla", "3", "--patrulla-volver", "--duracion-s", "40"]
+        code, out, captured = self.run_simulated(extra, runner_run=check)
+        self.assertEqual(code, 0, out)
+        config = captured["config"]
+        self.assertTrue(config.require_station)
+        self.assertEqual((config.patrol.bays, config.patrol.return_to_exit), (3, True))
+        self.assertEqual(config.drive_s, 40.0)
+        self.assertEqual(captured["marks"], mission_cli_track(3, True).mark_along_cm)
+
+    def test_without_patrol_the_runner_gets_no_patrol(self):
+        code, out, captured = self.run_simulated(PATROL_LINE)
+        self.assertEqual(code, 0, out)
+        self.assertIsNone(getattr(captured["config"], "patrol", None))
+
+    def test_round_line_carries_patrol_and_console_summary(self):
+        summary = {
+            "estado": "COMPLETA", "motivo": None, "bahias_previstas": 2, "bahias_revisadas": 2, "limpias": 1,
+            "incidencias": 1, "residuos": ["botella"], "volver_salida": False, "salida_alcanzada": False,
+            "total_s": 42.0,
+            "bahias": [
+                {"n": 1, "id": "BAHIA-1", "decision": "OK", "categoria": None, "confianza": 0.9, "fotos": 3,
+                 "incidencia_registrada": None, "trayecto_s": 10.0, "inspeccion_s": 2.0, "total_s": 12.0},
+                {"n": 2, "id": "BAHIA-2", "decision": "INCIDENCIA", "categoria": "botella", "confianza": 0.8,
+                 "fotos": 3, "incidencia_registrada": True, "trayecto_s": 9.0, "inspeccion_s": 2.0, "total_s": 11.0}],
+        }
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            mission_cli._print_round(1, 1, "ROUTE_COMPLETED", {"patrulla": summary})
+        line = json.loads(out.getvalue())
+        self.assertEqual(line["patrulla"], summary)
+        self.assertIn("PATRULLA COMPLETA: 2/2 bahías", err.getvalue())
+        self.assertIn("BAHIA-2", err.getvalue())
+        self.assertIn("botella", err.getvalue())
+
+    def test_round_line_without_patrol_has_no_patrol_key_or_summary(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            mission_cli._print_round(1, 1, "ROUTE_COMPLETED", {"mission_phase": "X"})
+            mission_cli._print_round(2, 2, "ROUTE_COMPLETED", {"patrulla": {"basura": 1}})
+        first, second = (json.loads(text) for text in out.getvalue().splitlines())
+        self.assertNotIn("patrulla", first)
+        self.assertEqual(second["patrulla"], {"basura": 1})  # dict raro: se vuelca sin romper la ronda
+        self.assertNotIn("PATRULLA", err.getvalue())
+
+
+def mission_cli_track(bays: int, with_exit: bool):
+    from robotica.simulation import Track
+
+    # La simulación de patrulla usa una pista recta y compacta (cabe en el alcance del ultrasonido).
+    return Track.patrol(bays, with_exit=with_exit, spacing_cm=mission_cli.SIM_PATROL_SPACING_CM)
+
+
 class TelemetrySecretsTests(unittest.TestCase):
     def test_includes_panel_token_and_api_key(self):
         env = {mission_cli.TOKEN_ENV: " token-del-panel ", "UAX_API_KEY": "clave-api"}
@@ -884,6 +1032,28 @@ class DurationLimitTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             with patch("sys.stderr"):
                 parser.parse_args(["--simulado", "--duracion-s", "61"])
+
+
+
+class SpeedAndStopDistanceTests(unittest.TestCase):
+    def test_default_speed_and_stop_distance_unchanged(self):
+        args = mission_cli._parser().parse_args(["--simulado"])
+        config = mission_cli._autonomy(args)
+        self.assertEqual((config.cruise_speed, config.stop_cm), (0.30, 25.0))
+
+    def test_faster_speed_stops_earlier_and_keeps_order(self):
+        args = mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.7"])
+        config = mission_cli._autonomy(args)
+        self.assertEqual(config.cruise_speed, 0.7)
+        self.assertEqual(config.stop_cm, 55.0)
+        self.assertLess(config.stop_cm, config.avoid_cm)
+        self.assertLess(config.avoid_cm, config.clear_cm)
+
+    def test_explicit_stop_distance_wins_and_speed_is_capped(self):
+        args = mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.6", "--umbral-parada-cm", "40"])
+        self.assertEqual(mission_cli._autonomy(args).stop_cm, 40.0)
+        with self.assertRaises(SystemExit), patch("sys.stderr"):
+            mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.8"])
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ Modos:
   empaquetar  Crea CARPETA/NOMBRE-AAAAMMDD-HHMMSS.tar.gz con: las carpetas
               previas de CARPETA, datos/, mediciones_*.csv,
               calibracion_grises.json, los registros bench_stop_*.txt y las
-              fotos de misión (capturas/mision). Imprime la ruta, el tamaño y
+              fotos de misión y búsqueda (capturas/mision, capturas/busqueda). Imprime la ruta, el tamaño y
               el comando scp.
 
 Opciones:
@@ -32,7 +32,8 @@ Opciones:
 
 Seguridad y tamaño:
   - Nunca se incluye /etc/default/uax-robot. Si un archivo a empaquetar
-    contiene UAX_PANEL_TOKEN= o UAX_API_KEY=, se EXCLUYE y se avisa.
+    contiene UAX_PANEL_TOKEN= o UAX_API_KEY=, o una URL del panel con la
+    clave real (?clave=...), se EXCLUYE y se avisa.
   - Se excluyen models/*.tflite y dataset/ por tamaño: las fotos de dataset/
     se pasan aparte.
   - Variables útiles: UAX_PYTHON (intérprete de Python) y BENCH_LOG_DIR
@@ -167,8 +168,8 @@ anadir_archivo() {
     case $1 in
         *.tflite) return 0 ;;
     esac
-    if grep -qIE 'UAX_(PANEL_TOKEN|API_KEY)=' "$1" 2>/dev/null; then
-        printf 'AVISO: se EXCLUYE %s (contiene UAX_PANEL_TOKEN/UAX_API_KEY)\n' "$1" >&2
+    if grep -qIE 'UAX_(PANEL_TOKEN|API_KEY)=|[?&]clave=[A-Za-z0-9_-]{16,}' "$1" 2>/dev/null; then
+        printf 'AVISO: se EXCLUYE %s (contiene una clave: UAX_PANEL_TOKEN, UAX_API_KEY o ?clave=)\n' "$1" >&2
         return 0
     fi
     printf '%s\n' "$1" >> "$LISTA"
@@ -189,6 +190,7 @@ modo_empaquetar() {
     for f in mediciones_*.csv calibracion_grises.json; do anadir_archivo "$f"; done
     for f in "${BENCH_LOG_DIR:-.}"/bench_stop_*.txt; do anadir_archivo "$f"; done
     anadir_arbol capturas/mision
+    anadir_arbol capturas/busqueda
     if [ ! -s "$LISTA" ]; then
         echo "No hay nada que empaquetar (¿ejecutó antes el modo sistema o las mediciones?)." >&2
         exit 1

@@ -15,9 +15,11 @@ Secuencia:
    (``final_state``): ``BAHIA_LIMPIA`` si la decisión fue OK; ``INCIDENCIA_ABIERTA``
    si fue INCIDENCIA, que exige un reconocimiento (``ControlBus.post_ack`` o tecla A)
    antes de la ronda siguiente. El robot sigue siempre parado.
-6. Si el envío del informe a la API falla por red (TIMEOUT, NETWORK_ERROR, HTTP_5xx),
-   se reintenta en segundo plano con la misma petición (``api_state`` ``RETRYING``);
-   nunca toca motores ni el estado de la misión.
+6. Con la API externa se hace una llamada por cada foto de la inspección, en serie
+   (``api_reports``; ``api_state`` resume: AVAILABLE, PARTIAL o UNAVAILABLE). Si un
+   envío falla por red (TIMEOUT, NETWORK_ERROR, HTTP_5xx), se reintenta en segundo
+   plano con la misma petición (``api_state`` ``RETRYING``); nunca toca motores ni
+   el estado de la misión.
 
 Tiempos de parada: ``stop_applied_ms`` es el tiempo de SOFTWARE entre el enclavamiento
 de la parada y la confirmación de la orden de velocidad 0; ``link_lost_age_s`` es la
@@ -44,7 +46,10 @@ from typing import Any
 from robotica.autonomy import AutonomyConfig, AutonomyPolicy, DriveCommand, MotionState
 from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.control_bus import ControlBus
+from robotica.mission_floor import FloorConfig, FloorMixin
+from robotica.mission_patrol import PatrolMixin
 from robotica.mission_state import MissionIntent, MissionIntentOperation, SupervisedMissionState
+from robotica.patrol import PatrolConfig
 from robotica.stop_arbiter import StopArbiter, StopSource
 from robotica.telemetry import ApiReportState, LocalDecision, build_telemetry
 
@@ -60,6 +65,12 @@ API_JOIN_MAX_S = 35.0
 API_JOIN_POLL_S = 0.2
 MAX_EVENTS = 12
 BATTERY_PERIOD_S = 2.0
+# Batería 2S del PiCar-X (30-nov-2026): con el MCU de la HAT en reset se leyó 0,0 V y
+# hubo lecturas sueltas de 6,8 V con ~7,4 V reales. Fuera de este rango la lectura se
+# descarta (None) y el aviso solo cambia tras BATTERY_CONFIRM_READINGS lecturas seguidas.
+BATTERY_MIN_PLAUSIBLE_V = 5.0
+BATTERY_MAX_PLAUSIBLE_V = 9.0
+BATTERY_CONFIRM_READINGS = 3
 RETRYABLE_REASONS = ("TIMEOUT", "NETWORK_ERROR")
 FINAL_CLEAN = "BAHIA_LIMPIA"
 FINAL_OPEN = "INCIDENCIA_ABIERTA"
@@ -88,6 +99,10 @@ class MissionConfig:
     battery_low_v: float = 7.0
     # Modo rampa (ramp.RampConfig) o None; con él, la política por defecto es un RampAssist.
     ramp: Any = None
+    # Patrulla de varias bahías (patrol.PatrolConfig) o None; drive_s pasa a ser el límite por tramo.
+    patrol: PatrolConfig | None = None
+    # Vigilancia del suelo (mission_floor.FloorConfig) o None: sin ella nada cambia.
+    floor: FloorConfig | None = None
 
     def __post_init__(self) -> None:
         if not _finite(self.drive_s) or not 1 <= self.drive_s <= 60:
@@ -115,6 +130,19 @@ class MissionConfig:
             raise ValueError("api_retry_window_s debe estar entre 0 y 1800 s")
         if not _finite(self.battery_low_v) or not 0 <= self.battery_low_v <= 30:
             raise ValueError("battery_low_v debe estar entre 0 y 30 V")
+        self._validate_patrol()
+        if self.floor is not None and not isinstance(self.floor, FloorConfig):
+            raise ValueError("floor debe ser FloorConfig o None")
+
+    def _validate_patrol(self) -> None:
+        if self.patrol is None:
+            return
+        if not isinstance(self.patrol, PatrolConfig):
+            raise ValueError("patrol debe ser PatrolConfig o None")
+        if not self.require_station:
+            raise ValueError("la patrulla exige require_station=True")
+        if self.station_by_obstacle_s is not None:
+            raise ValueError("la patrulla no admite station_by_obstacle_s")
 
 
 @dataclass
@@ -148,11 +176,18 @@ class MissionHooks:
     # Envío del informe a la API externa (en segundo plano, con el robot parado):
     # recibe la ExternalReportRequest y devuelve un objeto tipo ApiCallResult.
     send_report: Callable[[Any], Any] | None = None
+    # Una llamada por intento: log_api(solicitud, resultado, now=, mission_id=, round_number=,
+    # photo_index=, photo_name=, attempt=, sent_at=) (firma de ApiReportLog.record).
     log_api: Callable[..., Any] | None = None
     # Timeout del cliente de la API; acota la espera del informe antes de cerrar una ronda intermedia.
     api_timeout_s: float = 30.0
     # Tensión de la batería en voltios (None si no se puede leer). Solo informa.
     read_battery: Callable[[], float | None] = lambda: None
+    # Vigilancia del suelo: FloorWatch (cámara en barrido) y CliffDetector (grises) o None.
+    floor_watch: Any = None
+    cliff: Any = None
+    # Odometría estimada (OdometryTracker por duck-typing: update/reset/snapshot) o None.
+    odometry: Any = None
     notify_watchdog: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda message: None
 
@@ -193,7 +228,7 @@ class _Live:
     inspection: _Inspection = field(default_factory=_Inspection)
 
 
-class MissionRunner:
+class MissionRunner(PatrolMixin, FloorMixin):
     def __init__(
         self,
         *,
@@ -209,8 +244,11 @@ class MissionRunner:
         policy_factory: Callable[[], Any] | None = None,
         on_round_end: Callable[[int, str, dict[str, Any]], None] | None = None,
         recorder: Any | None = None,
+        mission_id: str | None = None,
     ) -> None:
         self._config = config
+        # Identificador de la misión (el mismo stamp que la telemetría); va al registro de la API.
+        self._mission_id = mission_id
         self._autonomy = autonomy
         self._hooks = hooks
         self._bus = bus
@@ -225,6 +263,11 @@ class MissionRunner:
         self._api_lock = threading.Lock()
         self._api_state = ApiReportState.NOT_REQUESTED
         self._api_report: dict[str, Any] | None = None
+        # Resultado de la API por ronda y por foto (en orden de envío); protegido por _api_lock.
+        self._api_rounds: dict[int, list[dict[str, Any]]] = {}
+        self._api_current: list[dict[str, Any]] = []
+        self._round_records: dict[int, dict[str, Any]] = {}
+        self._api_count = 0  # fotos enviadas en la inspección en curso
         self._on_round_end = on_round_end
         self._round = 1  # ronda en curso (o la que espera su INICIO)
         self._rounds_started = 0
@@ -235,18 +278,21 @@ class MissionRunner:
         self._api_cancels: list[threading.Event] = []
         self._api_cancel = threading.Event()  # cancela los reintentos de la ronda en curso
         self._api_attempts = 0
+        self._api_gen = 0  # informe en curso (uno por bahía/ronda); un hilo viejo no pisa al nuevo
         self._api_next_at: float | None = None  # time.monotonic() real del próximo reintento
         self._last_api_text: str | None = None
         self._recorder = recorder
         self._events: deque[dict[str, str]] = deque(maxlen=MAX_EVENTS)
         self._events_lock = threading.Lock()
         self._incident_unacked = False
+        self._station_id_override: str | None = None
         self._stop_cache: tuple[Any, str] | None = None
         self._battery_lock = threading.Lock()
         self._mission_thread: int | None = None  # hilo que ejecuta run(): el único que toca la HAT
         self._battery_at: float | None = None
         self._battery_v: float | None = None
         self._battery_low = False
+        self._battery_streak = 0  # lecturas seguidas que contradicen el estado actual de battery_low
         self._sensor_warning: str | None = None
         self._sensor_warned_at: float | None = None
         self._light_warning: str | None = None
@@ -257,6 +303,8 @@ class MissionRunner:
         self._confirm_lock = threading.Lock()
         self._awaiting_confirmation = False  # esperando la ronda k>1 y su confirmación física
         self._round_confirmed = False
+        self._floor_init()
+        self._odometry_failed = False
 
     @staticmethod
     def _default_policy_factory(config: MissionConfig, autonomy: AutonomyConfig) -> Callable[[], Any]:
@@ -303,6 +351,14 @@ class MissionRunner:
         try:
             return self._run_rounds()
         finally:
+            self._floor_stop()  # la cámara nunca sobrevive a la misión
+            # Si una ronda quedó a medias por una excepción inesperada, cerrar su registro.
+            with self._api_lock:
+                current = self._round_records.get(self._round)
+                if current is not None and current.get("ended_at") is None:
+                    current["ended_at"] = self._wall_clock().isoformat()
+                    current["outcome"] = current.get("outcome") or "ABORTED"
+                    current["final_state"] = self._live.final_state
             # Los reintentos de la API nunca sobreviven a la misión.
             self._api_cancel.set()
             for cancel in list(self._api_cancels):
@@ -322,9 +378,15 @@ class MissionRunner:
                 self._publish()
                 return self._outcome_with_rest_stop(outcome)
             self._rounds_started = number
+            self._start_round_record(number)
             self._recorder_call("start_round", number)
-            outcome = self._finish(self._drive_and_stop())
+            if self._config.patrol is not None:
+                outcome = self._run_patrol()
+            else:
+                outcome = self._finish(self._drive_and_stop())
+            self._end_round_record(number, outcome)
             self._recorder_call("end_round")
+            self._floor_pause()  # la cámara queda libre para la foto de prueba de la ronda siguiente
             if number == self._config.rounds or outcome != "ROUTE_COMPLETED" or self._arbiter():
                 break
             self._report_round(number, outcome)
@@ -361,6 +423,11 @@ class MissionRunner:
         self._incident_unacked = False
         self._live.final_state = FINAL_REVIEWED
         self._live.incident_ack_at = self._wall_clock().isoformat()
+        with self._api_lock:
+            record = self._round_records.get(self._round)
+            if record is not None:
+                record["final_state"] = FINAL_REVIEWED
+                record["incident_ack_at"] = self._live.incident_ack_at
         # IncidentLog.update_status solo cierra (retirada/descartada): revisar no es cerrar.
         self._event("INCIDENT_ACK")
         self._publish()
@@ -382,15 +449,19 @@ class MissionRunner:
         thread = self._api_thread
         if thread is None:
             return
-        limit = min(max(self._hooks.api_timeout_s, 0.0) + API_JOIN_MARGIN_S, API_JOIN_MAX_S)
-        deadline = time.monotonic() + limit
+        per_photo = min(max(self._hooks.api_timeout_s, 0.0) + API_JOIN_MARGIN_S, API_JOIN_MAX_S)
+        deadline = time.monotonic() + per_photo * max(1, self._api_count)  # las fotos van en serie
         while thread.is_alive() and not self._should_exit() and not self._api_retrying():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 self._hooks.log("informe de la API sin terminar: la ronda se registra con PENDING")
                 return
+            if self._patrol_watch():
+                return  # enlace o supervisor perdidos mientras se espera: parada enclavada
             self._hooks.notify_watchdog()
+            self._publish()
             thread.join(min(API_JOIN_POLL_S, remaining))
+        self._patrol_watch()
 
     def _report_round(self, number: int, outcome: str) -> None:
         self._await_api_report()
@@ -407,9 +478,13 @@ class MissionRunner:
         self._round = number
         self._state = SupervisedMissionState(clock=self._wall_clock)
         self._live = _Live()
+        self._patrol_reset()
+        self._odometry_call("reset")
+        self._bump_api_gen()
         # Los reintentos de la ronda anterior siguen en su hilo (log_api deja constancia);
         # _set_api ignora lo que no sea de la ronda en curso. Solo se cancelan al salir.
         self._api_thread = None
+        self._api_count = 0
         self._set_api(ApiReportState.NOT_REQUESTED, None, attempts=0)
         self._ready_since = self._monotonic()
         self._set_awaiting_confirmation(number > 1)
@@ -467,10 +542,14 @@ class MissionRunner:
         return False
 
     # --- conducción --------------------------------------------------------
-    def _drive_and_stop(self) -> str:
+    def _drive_and_stop(self, leave_gap_s: float | None = None) -> str:
+        """Un tramo: arma, conduce, para y desarma. ``leave_gap_s`` cierra la compuerta de marca (patrulla)."""
         policy = self._policy_factory()
         outcome = "INTERNAL_ERROR"
         try:
+            leave_station = getattr(policy, "leave_station", None)
+            if leave_gap_s is not None and callable(leave_station):
+                leave_station(leave_gap_s)
             # Primera lectura antes de armar: carga el SDK (lento) sin que el
             # supervisor esté exigiendo latidos todavía.
             self._read_distance_cm()
@@ -478,12 +557,15 @@ class MissionRunner:
                 raise RuntimeError("CONTROL_HEARTBEAT_UNWRITABLE")
             self._hooks.set_armed(True)  # lanza si no puede armar: se para sin moverse
             self._live.drive_started = self._monotonic()
+            self._floor_leg_begin()
             outcome = self._drive_loop(policy)
         except Exception as error:  # cualquier fallo acaba en parada
             self._arbiter.request(StopSource.INTERNAL_ERROR, type(error).__name__)
             outcome = "INTERNAL_ERROR"
         finally:
+            self._floor_leg_end()  # el servo de la cámara ya no puede moverse
             stopped = self._stop_motion()
+            self._odometry_call("update", 0.0, 0.0, False)
             self._live.drive_ended = self._monotonic()
             self._live.ramp_offered = False
             self._safe_expect_ramp(False)
@@ -513,6 +595,9 @@ class MissionRunner:
             reason = self._stop_reason()
             if reason is not None:
                 return reason
+            self._check_floor()
+            if self._arbiter():
+                continue
             if self._monotonic() - (self._live.drive_started or 0.0) >= self._config.drive_s:
                 if self._config.require_station:
                     self._arbiter.request(StopSource.MISSION, "STATION_NOT_REACHED")
@@ -527,9 +612,10 @@ class MissionRunner:
             elapsed = self._monotonic() - (self._live.drive_started or 0.0)
             self._take_ramp_request(policy, elapsed)
             if self._hooks.read_grayscale is not None:
-                command = policy.step(distance, elapsed, self._read_grayscale())
+                command = policy.step(distance, elapsed, self._policy_grayscale())
             else:
                 command = policy.step(distance, elapsed)
+            command = self._floor_limit(command)
             if command.state is MotionState.BLOCKED:
                 self._arbiter.request(StopSource.MISSION, command.reason)
             # La lectura de grises también tarda: no mandar avance si entretanto
@@ -537,6 +623,7 @@ class MissionRunner:
             if command.speed > 0 and self._arbiter():
                 continue
             self._apply(command)
+            self._odometry_call("update", command.speed, command.steer_deg, True)
             self._offer_ramp(policy)
             if command.state is MotionState.STATION:
                 self._publish()
@@ -592,8 +679,17 @@ class MissionRunner:
         return True
 
     def _stop_reason(self) -> str | None:
+        self._check_patrol_deadline()
         if self._should_exit():
             self._arbiter.request(StopSource.OPERATOR_SIGNAL, "PROCESS_EXIT_REQUESTED")
+        self._check_link_and_supervisor()
+        if self._arbiter():
+            latched = self._arbiter.latched
+            return f"STOPPED:{latched.source.value}" if latched else "STOPPED"
+        return None
+
+    def _check_link_and_supervisor(self) -> None:
+        """Enclava LINK_LOST / SUPERVISOR si el latido caducó o el supervisor no está listo."""
         age = self._bus.heartbeat_age()
         if age is None or age > self._config.link_timeout_s:
             event = self._arbiter.request(StopSource.LINK_LOST, f"PANEL_HEARTBEAT_AGE:{age}")
@@ -604,10 +700,6 @@ class MissionRunner:
             ready, reason = self._safe_supervisor()
             if not ready:
                 self._arbiter.request(StopSource.SUPERVISOR, reason)
-        if self._arbiter():
-            latched = self._arbiter.latched
-            return f"STOPPED:{latched.source.value}" if latched else "STOPPED"
-        return None
 
     def _note_motion(self, command: DriveCommand) -> None:
         """Anota solo los cambios de movimiento (MOVING, OBSTACLE_HOLD, RESUMED...)."""
@@ -644,6 +736,27 @@ class MissionRunner:
         if previous is None or previous.steer_deg != command.steer_deg:
             self._hooks.steering.set_steering(command.steer_deg)
         self._hooks.drive.drive_forward(command.speed)
+
+    def _odometry_call(self, method: str, *args: Any) -> None:
+        """Odometría estimada (opcional): nunca puede parar ni retrasar la marcha."""
+        tracker = self._hooks.odometry
+        if tracker is None or self._odometry_failed:
+            return
+        try:
+            getattr(tracker, method)(*args)
+        except Exception as error:  # noqa: BLE001 - solo informa
+            self._odometry_failed = True
+            self._hooks.log(f"odometría desactivada tras un fallo: {type(error).__name__}")
+
+    def _odometry_now(self) -> Any:
+        """Snapshot de la odometría (objeto con to_dict) o None si no hay o falla."""
+        tracker = self._hooks.odometry
+        if tracker is None or self._odometry_failed:
+            return None
+        try:
+            return tracker.snapshot()
+        except Exception:  # noqa: BLE001 - el panel nunca debe romper la telemetría
+            return None
 
     def _stop_motion(self) -> bool:
         """Velocidad cero (hasta 3 intentos) y dirección centrada; True si el stop se confirmó."""
@@ -730,11 +843,7 @@ class MissionRunner:
     # --- cierre e inspección -----------------------------------------------
     def _finish(self, outcome: str) -> str:
         if outcome == "ROUTE_COMPLETED" and not self._arbiter():
-            self._event("STATION_REACHED")
-            self._live.inspecting = True
-            self._record("INSPECTING")
-            self._publish()  # el panel ve el robot parado antes de la foto y la IA
-            self._inspect()
+            self._inspect_at_station()
             # Una parada durante la inspección (tecla, botón, panel) no se oculta.
             latched = self._arbiter.latched
             if latched is not None:
@@ -745,6 +854,22 @@ class MissionRunner:
             self._discard_stale_starts()
             self._enter_stopped(outcome)
         return outcome
+
+    def _inspect_at_station(self) -> None:
+        self._event("STATION_REACHED")
+        self._live.inspecting = True
+        self._record("INSPECTING")
+        self._publish()  # el panel ve el robot parado antes de la foto y la IA
+        self._inspect()
+
+    def _inspect_bay(self, station_id: str) -> None:
+        """Inspección de una bahía de la patrulla: resultado y estado de ese punto, con su propio id."""
+        self._live.inspection = _Inspection()
+        self._station_id_override = station_id
+        try:
+            self._inspect_at_station()
+        finally:
+            self._station_id_override = None
 
     def _discard_stale_starts(self) -> None:
         """Un INICIO pulsado durante la ronda es viejo: no debe arrancar la siguiente."""
@@ -788,10 +913,12 @@ class MissionRunner:
         done = threading.Event()
         keeper = threading.Thread(target=self._keep_watchdog_alive, args=(done,), daemon=True)
         keeper.start()
+        self._floor_pause()  # rpicam-still necesita la cámara libre
         try:
             self._wait_light_check()  # la cámara no se comparte con la foto de prueba
             self._inspect_stopped()
         finally:
+            # La cámara de vigilancia NO se reanuda aquí: solo al empezar el siguiente tramo.
             self._live.inspecting = False
             done.set()
             keeper.join(timeout=1.0)
@@ -800,6 +927,7 @@ class MissionRunner:
         while not done.wait(0.2):
             try:
                 self._hooks.notify_watchdog()
+                self._patrol_watch(external_stop=False)  # foto o IA bloqueadas: el enlace se sigue vigilando
             except Exception:
                 pass
 
@@ -807,14 +935,14 @@ class MissionRunner:
         inspection = self._live.inspection
         if self._hooks.capture_photo is None or self._hooks.classify is None:
             inspection.reason = "LOCAL_AI_NOT_CONFIGURED"
-            self._start_api_report(None, "LOCAL_AI_NOT_CONFIGURED")
+            self._start_api_report([], "LOCAL_AI_NOT_CONFIGURED")
             return
         from robotica.station_inspection import inspect_station
 
         result = inspect_station(
             capture=self._hooks.capture_photo, classify=self._hooks.classify,
-            photos=self._hooks.station_photos, wait=self._wait, clock=self._wall_clock,
-            min_confidence=self._hooks.min_confidence, station_id=self._hooks.station_id,
+            photos=self._hooks.station_photos, wait=self._inspection_wait, clock=self._wall_clock,
+            min_confidence=self._hooks.min_confidence, station_id=self._station_id_override or self._hooks.station_id,
             distance_obs=self._live.last_valid_observation,
             log_incident=self._hooks.log_incident, prepare_report=self._hooks.prepare_report,
         )
@@ -825,18 +953,31 @@ class MissionRunner:
         self._apply_result(inspection, result)
         inspection.decided_at = self._wall_clock().isoformat()
         self._set_final_state(inspection.decision)
-        self._start_api_report(getattr(result, "report_request", None),
-                               getattr(result, "report_reason", None))
+        requests = [r for r in (getattr(result, "report_requests", None) or ()) if r is not None]
+        if not requests and getattr(result, "report_request", None) is not None:
+            requests = [result.report_request]  # resultado sin solicitudes por foto: la representativa
+        self._record_round_inspection(self._round, result, requests)
+        self._start_api_report(requests, getattr(result, "report_reason", None))
         self._publish()
+
+    def _inspection_wait(self, seconds: float) -> None:
+        """Pausa entre fotos; en patrulla vigila el enlace y el supervisor con el robot parado."""
+        self._wait(seconds)
+        self._patrol_watch()
 
     def _set_final_state(self, decision: LocalDecision) -> None:
         """Estado final decidido por la IA local; el robot sigue parado en cualquier caso."""
+        if self._patrol_active:
+            return  # en patrulla el estado final es el agregado de todas las bahías
         if decision is LocalDecision.OK:
             final = FINAL_CLEAN
         elif decision is LocalDecision.INCIDENCIA:
             final = FINAL_OPEN
         else:
             return
+        self._apply_final_state(final)
+
+    def _apply_final_state(self, final: str) -> None:
         self._live.final_state = final
         self._event(f"FINAL_STATE:{final}")
         if final == FINAL_OPEN:
@@ -847,66 +988,210 @@ class MissionRunner:
     def _set_api(self, state: ApiReportState, report: dict[str, Any] | None,
                  round_id: int | None = None, *, attempts: int | None = None,
                  next_at: float | None = None) -> None:
+        """Estado de la API de la inspección en curso (sin solicitud, reinicio o llamada directa)."""
         with self._api_lock:
-            if round_id is not None and round_id != self._round:
-                return  # informe tardío de una ronda anterior: no pisa la actual
-            if report is not None and state is not ApiReportState.PENDING:
-                # Hora (ISO) en que se conoció el resultado de la API, para el panel.
-                report = {**report, "reported_at": self._wall_clock().isoformat()}
+            if round_id is not None and round_id != self._api_gen:
+                return  # informe tardío de una bahía o ronda anterior: no pisa el actual
+            report = self._stamped(state, report)
             self._api_state, self._api_report = state, report
             self._api_next_at = next_at
             if attempts is not None:
                 self._api_attempts = attempts
-            text = None
-            if state is not ApiReportState.NOT_REQUESTED:
-                text = f"API:{state.value}"
-                if state is ApiReportState.RETRYING:
-                    text += f":{self._api_attempts}"
-                elif state is ApiReportState.UNAVAILABLE and report:
-                    text += f":{report.get('reason')}"
-            changed = text is not None and text != self._last_api_text
-            self._last_api_text = text
-        if changed:
+            text = self._api_event_text()
+        if text is not None:
+            self._record(text)
+
+    def _stamped(self, state: ApiReportState, report: dict[str, Any] | None) -> dict[str, Any] | None:
+        if report is not None and state is not ApiReportState.PENDING:
+            # Hora (ISO) en que se conoció el resultado de la API, para el panel.
+            return {**report, "reported_at": self._wall_clock().isoformat()}
+        return report
+
+    def _api_event_text(self) -> str | None:
+        """Texto del historial si cambió el estado de la API (se llama con ``_api_lock``)."""
+        state, report = self._api_state, self._api_report
+        text = None
+        if state is not ApiReportState.NOT_REQUESTED:
+            text = f"API:{state.value}"
+            if state is ApiReportState.RETRYING:
+                text += f":{self._api_attempts}"
+            elif state is ApiReportState.UNAVAILABLE and report:
+                text += f":{report.get('reason')}"
+        changed = text is not None and text != self._last_api_text
+        self._last_api_text = text
+        return text if changed else None
+
+    def _update_photo(self, entry: dict[str, Any], generation: int, state: ApiReportState,
+                      report: dict[str, Any] | None, *, attempts: int, next_at: float | None = None) -> None:
+        """Resultado de una foto: se guarda en su ronda; solo la inspección en curso cambia la instantánea."""
+        with self._api_lock:
+            view = self._stamped(state, report)
+            entry.update(_photo_fields(state, view, attempts, next_at))
+            if generation != self._api_gen:
+                return  # informe tardío de una bahía o ronda anterior: no pisa la actual
+            self._api_state, self._api_report, self._api_next_at = _summarize(self._api_current)
+            self._api_attempts = sum(item["attempts"] for item in self._api_current)
+            text = self._api_event_text()
+        if text is not None:
             self._record(text)
 
     def _api_retrying(self) -> bool:
         with self._api_lock:
             return self._api_state is ApiReportState.RETRYING
 
-    def _start_api_report(self, request: Any, reason: Any) -> None:
+    def _bump_api_gen(self) -> int:
+        with self._api_lock:
+            self._api_gen += 1
+            self._api_current = []
+            return self._api_gen
+
+    def api_reports_by_round(self) -> dict[int, list[dict[str, Any]]]:
+        """Copia de los resultados de la API por ronda y foto (incluye reintentos tardíos). Solo lectura."""
+        with self._api_lock:
+            return {number: [_public_entry(entry) for entry in entries]
+                    for number, entries in self._api_rounds.items()}
+
+    def round_records(self) -> list[dict[str, Any]]:
+        """Resumen por ronda ejecutada con votos locales y resultados de la API. Solo lectura."""
+        with self._api_lock:
+            api_by_round = {number: [_public_entry(entry) for entry in entries]
+                            for number, entries in self._api_rounds.items()}
+            records: list[dict[str, Any]] = []
+            for number in sorted(self._round_records):
+                rec = dict(self._round_records[number])
+                rec["votes"] = [dict(v) for v in rec.get("votes", ())]
+                rec["api_reports"] = list(api_by_round.get(number, ()))
+                records.append(rec)
+            return records
+
+    def await_pending_api(self, timeout_s: float | None = None) -> None:
+        """Espera acotada a las llamadas de la API en vuelo al cerrar la misión, sin reintentos largos."""
+        limit = (min(max(self._hooks.api_timeout_s, 0.0) + API_JOIN_MARGIN_S, API_JOIN_MAX_S)
+                 if timeout_s is None else max(0.0, float(timeout_s)))
+        deadline = time.monotonic() + limit
+        self._api_cancel.set()
+        for cancel in list(self._api_cancels):
+            cancel.set()
+        for thread in list(self._api_threads):
+            if thread is threading.current_thread() or not thread.is_alive():
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            thread.join(timeout=remaining)
+
+    def _start_round_record(self, number: int) -> None:
+        with self._api_lock:
+            self._round_records[number] = {
+                "round": number,
+                "station_id": self._hooks.station_id,
+                "started_at": self._wall_clock().isoformat(),
+                "ended_at": None,
+                "outcome": None,
+                "final_state": None,
+                "incident_ack_at": None,
+                "local_decision": LocalDecision.UNKNOWN.value,
+                "local_category": None,
+                "local_confidence": None,
+                "local_latency_ms": None,
+                "local_reason": None,
+                "incident_id": None,
+                "incident_logged": None,
+                "votes": [],
+            }
+
+    def _record_round_inspection(self, number: int, result: Any, requests: list[Any]) -> None:
+        req_sha = {getattr(r, "photo_index", None): getattr(r, "image_sha256", None) for r in requests}
+        votes = [_vote_record(vote, req_sha.get(getattr(vote, "index", idx)))
+                 for idx, vote in enumerate(getattr(result, "votes", None) or ())]
+        station_id = getattr(result, "station_id", None) or self._hooks.station_id
+        incident_id = getattr(result, "incident_id", None)
+        with self._api_lock:
+            rec = self._round_records.get(number)
+            if rec is None:
+                return
+            rec["station_id"] = station_id
+            rec["incident_id"] = incident_id if isinstance(incident_id, str) else None
+            rec["votes"] = votes
+
+    def _end_round_record(self, number: int, outcome: str) -> None:
+        live = self._live
+        inspection = live.inspection
+        with self._api_lock:
+            rec = self._round_records.get(number)
+            if rec is None:
+                return
+            rec["ended_at"] = self._wall_clock().isoformat()
+            rec["outcome"] = outcome
+            rec["final_state"] = live.final_state
+            rec["incident_ack_at"] = live.incident_ack_at
+            rec["local_decision"] = inspection.decision.value
+            rec["local_category"] = inspection.category
+            rec["local_confidence"] = inspection.confidence
+            rec["local_latency_ms"] = inspection.latency_ms
+            rec["local_reason"] = inspection.reason
+            rec["incident_logged"] = inspection.incident_logged
+
+    def _start_api_report(self, requests: Any, reason: Any) -> None:
         if self._hooks.send_report is None:
             return
-        if request is None:
+        generation = self._bump_api_gen()
+        if requests is None:
+            items: list[Any] = []
+        elif isinstance(requests, (list, tuple)):
+            items = [r for r in requests if r is not None]
+        else:
+            items = [requests]
+        if not items:
             self._set_api(ApiReportState.UNAVAILABLE,
                           {"reason": str(reason or "NO_REPORT_REQUEST")[:200], "latency_ms": None})
             return
+        round_id = self._round
+        entries = [_new_photo_entry(position, request) for position, request in enumerate(items)]
+        with self._api_lock:
+            self._api_current = entries
+            self._api_rounds.setdefault(round_id, []).extend(entries)
         self._set_api(ApiReportState.PENDING, None, attempts=0)
+        self._api_count = len(items)
         self._api_cancel = threading.Event()
         self._api_thread = threading.Thread(
-            target=self._api_worker, args=(request, self._round, self._api_cancel), daemon=True)
+            target=self._api_worker, args=(list(zip(entries, items)), round_id, generation, self._api_cancel),
+            daemon=True)
         self._api_threads = [t for t in self._api_threads if t.is_alive()] + [self._api_thread]
         self._api_cancels.append(self._api_cancel)
         self._api_thread.start()
 
-    def _api_worker(self, request: Any, round_id: int, cancel: threading.Event) -> None:
+    def _api_worker(self, batch: list[tuple[dict[str, Any], Any]], round_id: int, generation: int,
+                    cancel: threading.Event) -> None:
         # Solo informa: no toca motores, dirección, árbitro ni el estado de la misión.
-        # Reintenta (misma petición) solo los fallos de red/5xx, dentro de la ventana.
+        # Una llamada por foto y en serie (el plan gratuito limita las peticiones por minuto).
+        # La ventana de reintentos es una sola para toda la ronda.
         interval = self._config.api_retry_s
         deadline = time.monotonic() + self._config.api_retry_window_s
+        for position, (entry, request) in enumerate(batch):
+            if cancel.is_set() and self._config.api_retry_window_s > 0:
+                self._update_photo(entry, generation, ApiReportState.UNAVAILABLE,
+                                   {"reason": "CANCELLED", "latency_ms": None}, attempts=0)
+                continue
+            self._send_photo(entry, request, round_id, position, generation, cancel, interval, deadline)
+            self._safe_publish()
+
+    def _send_photo(self, entry: dict[str, Any], request: Any, round_id: int, position: int,
+                    generation: int, cancel: threading.Event, interval: float, deadline: float) -> None:
+        """Envía una foto y reintenta (misma petición) solo los fallos de red/5xx dentro de la ventana."""
         attempts = 0
         while True:
             attempts += 1
-            state, report = self._send_attempt(request)
+            state, report = self._send_attempt(request, round_id=round_id, position=position, attempt=attempts)
             if not self._will_retry(state, report, cancel, interval, deadline):
-                self._set_api(state, report, round_id, attempts=attempts)
-                break
-            self._set_api(ApiReportState.RETRYING, report, round_id, attempts=attempts,
-                          next_at=time.monotonic() + interval)
+                self._update_photo(entry, generation, state, report, attempts=attempts)
+                return
+            self._update_photo(entry, generation, ApiReportState.RETRYING, report, attempts=attempts,
+                               next_at=time.monotonic() + interval)
             self._safe_publish()
             if cancel.wait(interval):
-                self._set_api(ApiReportState.UNAVAILABLE, report, round_id, attempts=attempts)
-                break
-        self._safe_publish()
+                self._update_photo(entry, generation, ApiReportState.UNAVAILABLE, report, attempts=attempts)
+                return
 
     def _will_retry(self, state: ApiReportState, report: dict[str, Any], cancel: threading.Event,
                     interval: float, deadline: float) -> bool:
@@ -917,7 +1202,9 @@ class MissionRunner:
             return False
         return time.monotonic() + interval <= deadline
 
-    def _send_attempt(self, request: Any) -> tuple[ApiReportState, dict[str, Any]]:
+    def _send_attempt(self, request: Any, *, round_id: int, position: int,
+                      attempt: int) -> tuple[ApiReportState, dict[str, Any]]:
+        sent_at = self._wall_clock()
         try:
             result = self._hooks.send_report(request)
             state, report = _api_view(result)
@@ -926,7 +1213,9 @@ class MissionRunner:
             return ApiReportState.UNAVAILABLE, {"reason": "CLIENT_ERROR", "latency_ms": None}
         if self._hooks.log_api is not None:
             try:
-                self._hooks.log_api(request, result, now=self._wall_clock())
+                self._hooks.log_api(request, result, now=self._wall_clock(), mission_id=self._mission_id,
+                                    round_number=round_id, photo_index=_photo_index(request, position),
+                                    photo_name=_photo_name(request), attempt=attempt, sent_at=sent_at)
             except Exception as error:
                 self._hooks.log(f"registro del informe API fallido: {type(error).__name__}")
         return state, report
@@ -967,6 +1256,7 @@ class MissionRunner:
         # En reposo el enlace solo se muestra: no hay movimiento que parar y
         # marcarlo como perdido dejaría la misión en SAFE_STOPPED antes de empezar.
         self._hooks.notify_watchdog()
+        self._patrol_watch()  # en patrulla el robot parado entre bahías también vigila enlace y supervisor
         self._poll_ack()
         self._sample_battery_idle()
         self._publish()
@@ -1009,11 +1299,23 @@ class MissionRunner:
             self._hooks.log(f"lectura de batería fallida: {type(error).__name__}")
             raw = None
         volts = round(float(raw), 2) if _finite(raw) else None
-        low = volts is not None and volts < self._config.battery_low_v
+        if volts is not None and not BATTERY_MIN_PLAUSIBLE_V <= volts <= BATTERY_MAX_PLAUSIBLE_V:
+            volts = None  # lectura implausible (MCU en reset, ruido): no cuenta
+        newly_low = False
         with self._battery_lock:
-            was_low = self._battery_low
-            self._battery_v, self._battery_low = volts, low
-        if low and not was_low:
+            self._battery_v = volts
+            if volts is None:
+                self._battery_streak = 0
+            else:
+                below = volts < self._config.battery_low_v
+                if below == self._battery_low:
+                    self._battery_streak = 0
+                else:
+                    self._battery_streak += 1
+                    if self._battery_streak >= BATTERY_CONFIRM_READINGS:
+                        self._battery_low, self._battery_streak = below, 0
+                        newly_low = below
+        if newly_low:
             self._hooks.log(f"BATTERY_LOW:{volts}")
             self._record(f"BATTERY_LOW:{volts}")
 
@@ -1025,6 +1327,7 @@ class MissionRunner:
         with self._api_lock:
             api_state, api_report = self._api_state, self._api_report
             api_attempts, api_next_at = self._api_attempts, self._api_next_at
+            api_reports = [_public_entry(entry) for entry in self._api_current]
         with self._battery_lock:
             battery_v, battery_low = self._battery_v, self._battery_low
         with self._events_lock:
@@ -1058,6 +1361,8 @@ class MissionRunner:
             "incident_logged": live.inspection.incident_logged,
             "api_state": api_state.value,
             "api_report": dict(api_report) if api_report else None,
+            "api_reports": api_reports,
+            "mission_id": self._mission_id,
             "last_event": live.last_event,
             "final_state": live.final_state,
             "waiting_incident_ack": self._incident_unacked,
@@ -1068,6 +1373,7 @@ class MissionRunner:
             "stop_applied_ms": live.stop_applied_ms,
             "link_lost_age_s": live.link_lost_age_s,
             "events": events,
+            "patrulla": self._patrol_snapshot(),
             "phase_label": self._phase_label(status),
             "battery_v": battery_v,
             "battery_low": battery_low,
@@ -1079,6 +1385,12 @@ class MissionRunner:
             "telemetry_ok": getattr(self._recorder, "ok", True) is not False,
         }
         data.update(self._distance_fields(status, now))
+        floor = self._floor_snapshot()
+        if floor is not None:
+            data["vigilancia"] = floor
+        odometry = self._odometry_now()
+        if odometry is not None:
+            data["odometria"] = odometry.to_dict()
         return data
 
     def _safe_pose(self) -> dict | None:
@@ -1098,6 +1410,9 @@ class MissionRunner:
 
     def _phase_label(self, status: Any) -> str:
         live = self._live
+        waiting = self._patrol_wait_label()
+        if waiting is not None:
+            return waiting
         if live.final_state is not None:
             return FINAL_LABELS[live.final_state]
         if live.inspecting:
@@ -1174,3 +1489,95 @@ def _api_view(result: Any) -> tuple[ApiReportState, dict[str, Any]]:
 
 def _number_or_none(value: object) -> float | None:
     return round(float(value), 3) if _finite(value) else None
+
+
+# --- resultados de la API por foto ---------------------------------------------
+_REPORT_KEYS = ("observacion", "riesgo", "recomendacion")
+
+
+def _photo_index(request: Any, position: int) -> int:
+    index = getattr(request, "photo_index", None)
+    return index if isinstance(index, int) and not isinstance(index, bool) else position
+
+
+def _photo_name(request: Any) -> str | None:
+    name = getattr(request, "photo_name", None)
+    return name if isinstance(name, str) and name else None
+
+
+def _vote_record(vote: Any, req_sha256: str | None = None) -> dict[str, Any]:
+    """Resumen de un PhotoVote para el informe de misión; incluye ruta para incrustar e identificador limpio."""
+    from robotica.external_report import photo_basename
+
+    raw_path = getattr(vote, "path", None)
+    path = str(raw_path) if raw_path is not None and str(raw_path) else None
+    kind = str(getattr(vote, "kind", "") or "")
+    reason = str(getattr(vote, "reason", "") or "") or None
+    ok = kind == "clean" or getattr(vote, "decision", None) == "OK"
+    problem = getattr(vote, "photo_problem", None)
+    if not problem and kind in ("capture_failed", "error"):
+        problem = reason
+    elif not problem and reason == "IMAGEN_OSCURA":
+        problem = "IMAGEN_OSCURA"
+    sha = getattr(vote, "sha256", None) or req_sha256
+    return {
+        "index": getattr(vote, "index", 0),
+        "path": path,
+        "photo_name": photo_basename(path),
+        "ok": bool(ok),
+        "kind": kind or None,
+        "category": getattr(vote, "category", None),
+        "confidence": _number_or_none(getattr(vote, "confidence", None)),
+        "reason": reason,
+        "photo_problem": str(problem) if problem else None,
+        "latency_ms": _number_or_none(getattr(vote, "latency_ms", None)),
+        "sha256": str(sha) if isinstance(sha, str) and sha else None,
+    }
+
+
+def _new_photo_entry(position: int, request: Any) -> dict[str, Any]:
+    """Entrada de una foto; las claves con «_» son internas y no salen en la instantánea."""
+    return {"photo_index": _photo_index(request, position), "photo_name": _photo_name(request),
+            "state": ApiReportState.PENDING.value, "reason": None, "latency_ms": None, "report": None,
+            "attempts": 0, "reported_at": None, "_view": None, "_next_at": None}
+
+
+def _photo_fields(state: ApiReportState, view: dict[str, Any] | None, attempts: int,
+                  next_at: float | None) -> dict[str, Any]:
+    view = view or {}
+    report = {key: view[key] for key in _REPORT_KEYS if key in view} if state is ApiReportState.AVAILABLE else None
+    return {"state": state.value, "reason": view.get("reason"), "latency_ms": view.get("latency_ms"),
+            "report": report or None, "attempts": attempts, "reported_at": view.get("reported_at"),
+            "_view": view or None, "_next_at": next_at if state is ApiReportState.RETRYING else None}
+
+
+def _public_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    public = {key: value for key, value in entry.items() if not key.startswith("_")}
+    if public.get("report"):
+        public["report"] = dict(public["report"])
+    return public
+
+
+def _summarize(entries: list[dict[str, Any]]) -> tuple[ApiReportState, dict[str, Any] | None, float | None]:
+    """(estado, informe para ``api_report``, próximo reintento) del conjunto de fotos de la ronda.
+
+    RETRYING si una foto espera reintento; PENDING si falta alguna; AVAILABLE si
+    llegaron todas; PARTIAL si llegaron algunas; UNAVAILABLE si ninguna. El informe
+    es el de la primera foto disponible o, si no hay, el del último resultado conocido.
+    """
+    states = [entry["state"] for entry in entries]
+    retrying = next((e for e in entries if e["state"] == ApiReportState.RETRYING.value), None)
+    available = [e for e in entries if e["state"] == ApiReportState.AVAILABLE.value]
+    finished = [e for e in entries if e["_view"] is not None]
+    view = (available or finished[-1:] or [{"_view": None}])[0]["_view"]
+    if retrying is not None:
+        return ApiReportState.RETRYING, dict(retrying["_view"] or {}) or None, retrying["_next_at"]
+    if ApiReportState.PENDING.value in states:
+        state = ApiReportState.PENDING
+    elif len(available) == len(entries):
+        state = ApiReportState.AVAILABLE
+    elif available:
+        state = ApiReportState.PARTIAL
+    else:
+        state = ApiReportState.UNAVAILABLE
+    return state, (dict(view) if view else None), None

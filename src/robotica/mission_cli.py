@@ -30,8 +30,9 @@ import warnings
 import time
 from typing import Any, Sequence
 
-from robotica.autonomy import AutonomyConfig, DriveMode, MAX_SPEED, MIN_SPEED
+from robotica.autonomy import DEFAULT_SPEED, AutonomyConfig, DriveMode, MAX_SPEED, MIN_SPEED
 from robotica.control_bus import ControlBus
+from robotica.mission_floor_cli import add_floor_options, add_floor_sim_options, build_floor, check_floor
 from robotica.mission_runner import MissionConfig, MissionHooks, MissionRunner
 from robotica.stop_arbiter import StopArbiter, StopSource
 from robotica.stop_sources import start_stop_sources, stop_all
@@ -72,9 +73,11 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mission.sh", description="Misión H3 supervisada desde el panel web.")
     p.add_argument("--ultrasonido", default=None, type=_pins, metavar="TRIGGER:ECHO",
                    help="pines del ultrasonido (obligatorio salvo con --simulado)")
-    p.add_argument("--modo", choices=("esperar", "sortear", "linea"), default="esperar",
+    p.add_argument("--modo", choices=("esperar", "sortear", "linea", "busqueda"), default="esperar",
                    help="esperar: recto, para ante el obstáculo y reanuda al retirarlo; sortear: lo rodea; "
-                        "linea: sigue la línea con los grises, espera ante el obstáculo y termina en la bahía")
+                        "linea: sigue la línea con los grises, espera ante el obstáculo y termina en la bahía; "
+                        "busqueda: exploración autónoma de basura (delega en search_cli, que tiene sus propias "
+                        "opciones: sh scripts/busqueda.sh --help)")
     p.add_argument("--calibracion-grises", type=Path, default=Path("calibracion_grises.json"),
                    help="JSON de scripts/calibrate_grayscale.sh (modo linea)")
     p.add_argument("--grises", default="A0,A1,A2", metavar="IZQ,CEN,DER",
@@ -91,8 +94,11 @@ def _parser() -> argparse.ArgumentParser:
                    help="rondas en el mismo proceso; cada una exige un INICIO nuevo del panel y solo se encadenan "
                         "tras una parada limpia (una parada enclavada termina todo). Desde la ronda 2 hay que "
                         "recolocar el robot y pulsar R en esta terminal antes del INICIO (exige teclado activo)")
-    p.add_argument("--velocidad", type=float, choices=(0.20, 0.25, 0.30), default=MAX_SPEED)
-    p.add_argument("--umbral-parada-cm", type=_bounded(10, 100), default=25.0)
+    p.add_argument("--velocidad", type=_bounded(MIN_SPEED, MAX_SPEED), default=DEFAULT_SPEED,
+                   help=f"fracción de potencia ({MIN_SPEED:g}-{MAX_SPEED:g}; por defecto {DEFAULT_SPEED:g}). Por encima de "
+                        f"{DEFAULT_SPEED:g} el umbral de parada sube solo si no se indica (frena antes)")
+    p.add_argument("--umbral-parada-cm", type=_bounded(10, 100), default=None,
+                   help="distancia de parada (cm); por defecto 25 a 0,30 y más a mayor velocidad")
     p.add_argument("--umbral-esquiva-cm", type=_bounded(15, 150), default=45.0)
     p.add_argument("--umbral-libre-cm", type=_bounded(15, 300), default=60.0)
     p.add_argument("--lado-esquiva", choices=("izquierda", "derecha"), default="izquierda")
@@ -146,6 +152,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="minutos que se reintenta el informe en segundo plano (0 desactiva los reintentos)")
     p.add_argument("--telemetria-dir", type=Path, default=Path("datos/telemetria"),
                    help="registro de telemetría por ronda (JSON Lines, >= 2 Hz; datos/ no se sube a Git)")
+    p.add_argument("--informes-dir", type=Path, default=Path("datos/misiones"),
+                   help="carpeta donde se guardan y sirven <mission_id>/informe.html y resumen.json")
     p.add_argument("--bateria-baja-v", type=_bounded(3, 12), default=7.0, metavar="VOLTIOS",
                    help="por debajo de esta tensión el panel avisa de batería baja (solo avisa; no para)")
     p.add_argument("--run-dir", type=Path, help="directorio de latidos (por defecto UAX_RUN_DIR o /run/uax-robot)")
@@ -161,6 +169,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--parada-boton-hat-estricta", action="store_true",
                    help="si el botón no se puede leer, el robot no se mueve (fail_closed)")
     _add_line_tuning_options(p)
+    _add_patrol_options(p)
+    _add_odometry_options(p)
+    add_floor_options(p, _bounded)
     _add_simulation_options(p)
     for flag in ("--cableado-verificado", "--zona-despejada-confirmada",
                  "--interruptor-hat-accesible", "--avance-fisico-supervisado"):
@@ -181,8 +192,8 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                    help="ganancia proporcional de la dirección (1-100; por defecto la de LineFollowConfig)")
     g.add_argument("--linea-kd", type=_bounded(0, 20), default=None, metavar="GRADOS_S",
                    help="ganancia derivativa de la dirección (0-20; por defecto la de LineFollowConfig)")
-    g.add_argument("--linea-velocidad", type=_bounded(MIN_SPEED, MAX_SPEED), default=None, metavar="FRACCION",
-                   help=f"velocidad de crucero en la línea ({MIN_SPEED:g}-{MAX_SPEED:g}); sustituye a --velocidad")
+    g.add_argument("--linea-velocidad", type=_bounded(MIN_SPEED, DEFAULT_SPEED), default=None, metavar="FRACCION",
+                   help=f"velocidad de crucero en la línea ({MIN_SPEED:g}-{DEFAULT_SPEED:g}); sustituye a --velocidad")
     g.add_argument("--recuperar-linea", action="store_true",
                    help="al perder la línea, avanzar despacio girando hacia el último lado en que se vio (solo con "
                         "ultrasonido válido y libre) antes de bloquear; nunca marcha atrás; desactivada por defecto; "
@@ -191,6 +202,74 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--recuperar-linea-s", type=_bounded(0.1, MAX_RECOVER_LINE_ARG_S), default=None, metavar="S",
                    help=f"tiempo máximo de recuperación (0,1-{MAX_RECOVER_LINE_ARG_S:g}; por defecto "
                         f"{DEFAULT_RECOVER_LINE_S:g}); exige --recuperar-linea")
+
+
+PATROL_OPTIONS = (("patrulla_volver", "--patrulla-volver"), ("patrulla_esperar_ack", "--patrulla-esperar-ack"),
+                  ("patrulla_min_marca_s", "--patrulla-min-marca-s"), ("patrulla_max_s", "--patrulla-max-s"),
+                  ("patrulla_pausa_s", "--patrulla-pausa-s"))
+DEFAULT_PATROL_MIN_GAP_S = 2.0
+DEFAULT_PATROL_MAX_TOTAL_S = 300.0
+DEFAULT_PATROL_RESUME_DELAY_S = 3.0
+DEFAULT_STATION_PREFIX = "BAHIA"
+
+
+def _add_patrol_options(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("patrulla de bahías", "solo válidas con --modo linea y --patrulla N")
+    g.add_argument("--patrulla", type=int, choices=range(1, 10), default=None, metavar="1-9",
+                   help="inspecciona N bahías seguidas (una marca de estación cada una); --duracion-s pasa a ser "
+                        "el límite de cada tramo y se exige llegar a cada bahía")
+    g.add_argument("--patrulla-volver", action="store_true",
+                   help="tras la última bahía, sigue la línea hasta la marca de salida")
+    g.add_argument("--patrulla-esperar-ack", action="store_true",
+                   help="ante una incidencia espera el reconocimiento (panel o tecla A) antes de continuar")
+    g.add_argument("--patrulla-min-marca-s", type=_bounded(0.5, 30), default=None, metavar="S",
+                   help=f"segundos mínimos tras una bahía antes de aceptar otra marca (0,5-30; por defecto "
+                        f"{DEFAULT_PATROL_MIN_GAP_S:g})")
+    g.add_argument("--patrulla-max-s", type=_bounded(30, 1800), default=None, metavar="S",
+                   help=f"tiempo total máximo de la patrulla (30-1800; por defecto {DEFAULT_PATROL_MAX_TOTAL_S:g})")
+    g.add_argument("--patrulla-pausa-s", type=_bounded(0, 30), default=None, metavar="S",
+                   help="cuenta atrás con el robot parado antes de seguir a la bahía siguiente "
+                        f"(0-30; por defecto {DEFAULT_PATROL_RESUME_DELAY_S:g}; se ve como REANUDA EN N s)")
+
+
+def _station_prefix(station: str) -> str:
+    """BAHIA-1 -> BAHIA (quita el sufijo -<dígitos>); si no queda nada, BAHIA."""
+    return re.sub(r"-\d+$", "", station.strip()) or DEFAULT_STATION_PREFIX
+
+
+def _patrol_config(args: argparse.Namespace):
+    """PatrolConfig de los flags, o None sin --patrulla; ValueError si algún valor es inválido."""
+    if getattr(args, "patrulla", None) is None:
+        return None
+    from robotica.patrol import PatrolConfig
+
+    return PatrolConfig(
+        bays=args.patrulla, return_to_exit=args.patrulla_volver, wait_ack_on_incident=args.patrulla_esperar_ack,
+        min_gap_s=DEFAULT_PATROL_MIN_GAP_S if args.patrulla_min_marca_s is None else args.patrulla_min_marca_s,
+        max_total_s=DEFAULT_PATROL_MAX_TOTAL_S if args.patrulla_max_s is None else args.patrulla_max_s,
+        resume_delay_s=DEFAULT_PATROL_RESUME_DELAY_S if args.patrulla_pausa_s is None else args.patrulla_pausa_s,
+        station_prefix=_station_prefix(args.estacion))
+
+
+def _check_patrol(args: argparse.Namespace) -> str | None:
+    used = [flag for attribute, flag in PATROL_OPTIONS if getattr(args, attribute) not in (None, False)]
+    if args.patrulla is None:
+        if used:
+            print(f"{', '.join(used)} exige --patrulla N", file=sys.stderr, flush=True)
+            return "PATROL_OPTIONS_REQUIRE_PATROL"
+        return None
+    if args.modo != "linea":
+        print("--patrulla solo se admite con --modo linea", file=sys.stderr, flush=True)
+        return "PATROL_REQUIRES_LINE_MODE"
+    if args.estacion_por_obstaculo is not None:
+        print("--patrulla no se combina con --estacion-por-obstaculo", file=sys.stderr, flush=True)
+        return "PATROL_INCOMPATIBLE_WITH_STATION_BY_OBSTACLE"
+    try:
+        _patrol_config(args)
+    except ValueError as error:
+        print(f"--patrulla: configuración inválida: {str(error)[:120]}", file=sys.stderr, flush=True)
+        return "PATROL_CONFIG_INVALID"
+    return None
 
 
 def _check_line_tuning(args: argparse.Namespace) -> str | None:
@@ -208,6 +287,80 @@ def _check_line_tuning(args: argparse.Namespace) -> str | None:
     return None
 
 
+ODOMETRY_FILE_NAME = "velocidad_robot.txt"
+
+
+def _add_odometry_options(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("odometría", "posición ESTIMADA en cm (sin encoders: la deriva crece con el recorrido)")
+    g.add_argument("--odometria", action="store_true",
+                   help="estima distancia recorrida y posición x/y con la velocidad y la dirección mandadas")
+    g.add_argument("--velocidad-cm-s", type=_bounded(0.5, 100), default=None, metavar="V",
+                   help="calibración medida: cm/s reales a la velocidad de --a-velocidad (escalado lineal)")
+    g.add_argument("--a-velocidad", type=_bounded(0.05, 1.0), default=0.3, metavar="S",
+                   help="velocidad (fracción 0,05-1) a la que se midió --velocidad-cm-s (por defecto 0,3)")
+    g.add_argument("--odometria-calibracion", type=Path, default=None, metavar="RUTA",
+                   help="fichero de scripts/calibrar_velocidad.sh (cm/s al 30 %%); sin él ni --velocidad-cm-s se "
+                        "busca datos/velocidad_robot.txt o ./velocidad_robot.txt y, si no, se usa una estimación")
+
+
+def _check_odometry(args: argparse.Namespace) -> str | None:
+    used = [flag for flag, active in (("--velocidad-cm-s", args.velocidad_cm_s is not None),
+                                      ("--odometria-calibracion", args.odometria_calibracion is not None)) if active]
+    if used and not args.odometria:
+        print(f"{', '.join(used)} exige --odometria", file=sys.stderr, flush=True)
+        return "ODOMETRY_OPTIONS_REQUIRE_ODOMETRIA"
+    if len(used) == 2:
+        print("--velocidad-cm-s y --odometria-calibracion son excluyentes", file=sys.stderr, flush=True)
+        return "ODOMETRY_CALIBRATION_AMBIGUOUS"
+    if args.a_velocidad != 0.3 and args.velocidad_cm_s is None:
+        print("--a-velocidad solo tiene sentido con --velocidad-cm-s", file=sys.stderr, flush=True)
+        return "A_VELOCIDAD_REQUIRES_VELOCIDAD_CM_S"
+    if args.odometria_calibracion is not None:
+        from robotica.odometry_tracker import read_calibration_file
+
+        try:
+            read_calibration_file(args.odometria_calibracion)
+        except ValueError as error:
+            print(str(error), file=sys.stderr, flush=True)
+            return "ODOMETRY_CALIBRATION_INVALID"
+    return None
+
+
+def _odometry_calibration(args: argparse.Namespace) -> tuple[Any, str]:
+    """(modelo cm/s, texto de origen). Simulado: la velocidad simulada real; si no, medida o estimada."""
+    from robotica.odometry_tracker import (DEFAULT_REFERENCE_CM_S, DEFAULT_REFERENCE_SPEED, LinearCalibration,
+                                           read_calibration_file)
+
+    if args.simulado:
+        full_speed = args.sim_cm_s * args.sim_acelerar
+        return (lambda speed: speed * full_speed), f"simulada ({full_speed:g} cm/s a velocidad 1,0)"
+    if args.velocidad_cm_s is not None:
+        return (LinearCalibration(args.velocidad_cm_s, args.a_velocidad),
+                f"medida ({args.velocidad_cm_s:g} cm/s a {args.a_velocidad:g})")
+    candidates = ([args.odometria_calibracion] if args.odometria_calibracion is not None
+                  else [Path("datos") / ODOMETRY_FILE_NAME, Path(ODOMETRY_FILE_NAME)])
+    for path in candidates:
+        if path.is_file():
+            try:
+                value = read_calibration_file(path)
+            except ValueError:
+                continue
+            return LinearCalibration(value, 0.3), f"medida en {path} ({value:g} cm/s a 0,3)"
+    return (LinearCalibration(DEFAULT_REFERENCE_CM_S, DEFAULT_REFERENCE_SPEED),
+            f"ESTIMACIÓN SIN MEDIR ({DEFAULT_REFERENCE_CM_S:g} cm/s a 0,3): calibrar con scripts/calibrar_velocidad.sh")
+
+
+def _build_odometry(args: argparse.Namespace) -> Any:
+    """OdometryTracker listo para ``hooks.odometry`` o None sin --odometria."""
+    if not args.odometria:
+        return None
+    from robotica.odometry_tracker import OdometryTracker
+
+    model, origin = _odometry_calibration(args)
+    _log(f"ODOMETRÍA estimada (sin encoders, la deriva crece): velocidad {origin}")
+    return OdometryTracker(cm_per_s_at_speed=model, monotonic=time.monotonic)
+
+
 def _add_simulation_options(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("simulación", "--simulado: ensayo sin robot (no importa robot_hat ni toca GPIO)")
     g.add_argument("--simulado", action="store_true",
@@ -218,8 +371,9 @@ def _add_simulation_options(p: argparse.ArgumentParser) -> None:
                    help="pie de una rampa simulada (0 = sin rampa); por debajo del 40 %% no se sube")
     g.add_argument("--sim-caja-cm", type=_bounded(0, 400), default=100.0, metavar="CM",
                    help="distancia de la caja delante de la salida (0 = sin caja)")
-    g.add_argument("--sim-pared-cm", type=_bounded(0, 400), default=250.0, metavar="CM",
-                   help="distancia de la pared (0 = sin pared)")
+    g.add_argument("--sim-pared-cm", type=_bounded(0, 400), default=None, metavar="CM",
+                   help="distancia de la pared (0 = sin pared; por defecto 250, o detrás del final de la "
+                        "pista en patrulla)")
     g.add_argument("--sim-retirar-caja-s", type=_bounded(0, 600), default=None, metavar="S",
                    help="la caja desaparece S s después de que el robot se pare ante ella")
     g.add_argument("--sim-acelerar", type=_bounded(1, 10), default=1.0, metavar="F",
@@ -232,6 +386,7 @@ def _add_simulation_options(p: argparse.ArgumentParser) -> None:
                    help="resultado de la IA simulada (por defecto, según --sim-residuo); "
                         "alterna: OK, INCIDENCIA, OK... por ronda; oscura: sin luz (IMAGEN_OSCURA)")
     g.add_argument("--sim-semilla", type=int, default=1, help="semilla del ruido simulado")
+    add_floor_sim_options(g, _bounded)
 
 
 # Límite de recorrido: 30 s (≈2 m a ~7 cm/s) en recta; en modo línea la pista del reto
@@ -258,15 +413,15 @@ def _validate(args: argparse.Namespace) -> str | None:
         return problem
     if args.rondas > 1 and not args.parada_teclado:
         return "RONDAS_REQUIRE_KEYBOARD"  # la confirmación de cada ronda nueva es la tecla R
-    problem = _check_line_tuning(args)
+    problem = _check_line_tuning(args) or _check_patrol(args) or _check_odometry(args) or check_floor(args)
     if problem:
         return problem
     if args.modo == "linea":
         problem = _check_line_setup(args)
         if problem:
             return problem
-    if args.sin_supervisor_autorizado_por is not None and not re.fullmatch(
-            r"[^\W\d_][\w .'-]{1,40}", args.sin_supervisor_autorizado_por.strip()):
+    if args.sin_supervisor_autorizado_por is not None and not is_valid_authorizer_name(
+            args.sin_supervisor_autorizado_por):
         return "INVALID_AUTHORIZER_NAME"
     if not 1 <= args.panel_puerto <= 65535:
         return "INVALID_PANEL_PORT"
@@ -368,6 +523,10 @@ def _check_line_setup(args: argparse.Namespace) -> str | None:
     # Calibrar con unos canales y leer otros invertiría la dirección.
     if tuple(c.channel.upper() for c in calibration.channels) != _gray_channels(args):
         return "GRAYSCALE_CHANNELS_MISMATCH"
+    if getattr(args, "patrulla", None) is not None and not calibration.has_mark:
+        print("--patrulla necesita una calibración con la marca de estación (calibrate_grayscale.sh)",
+              file=sys.stderr, flush=True)
+        return "PATROL_REQUIRES_MARK_CALIBRATION"
     return None
 
 
@@ -419,6 +578,14 @@ def _without_supervisor(args: argparse.Namespace) -> bool:
     return args.sin_supervisor_autorizado_por is not None
 
 
+AUTHORIZER_NAME_PATTERN = r"[^\W\d_][\w .'-]{1,40}"
+
+
+def is_valid_authorizer_name(name: object) -> bool:
+    """Nombre de quien autoriza desactivar una protección (el mismo criterio en misión y búsqueda)."""
+    return isinstance(name, str) and re.fullmatch(AUTHORIZER_NAME_PATTERN, name.strip()) is not None
+
+
 def _check_ramp(args: argparse.Namespace) -> str | None:
     if not args.rampa:
         return None
@@ -439,12 +606,30 @@ def _ramp_config(args: argparse.Namespace):
     return RampConfig(speed=args.rampa_potencia, max_s=args.rampa_max_s, stop_cm=args.rampa_parada_cm)
 
 
+BASE_STOP_CM = 25.0
+STOP_CM_PER_SPEED = 75.0  # +7,5 cm por cada 0,10 por encima de 0,30 (0,70 → 55 cm); sin medir aún
+
+
+def stop_distance_cm(speed: float, explicit: float | None) -> float:
+    """Umbral de parada: el indicado o, si no, 25 cm a 0,30 y más a mayor velocidad."""
+    if explicit is not None:
+        return float(explicit)
+    return round(BASE_STOP_CM + max(0.0, speed - DEFAULT_SPEED) * STOP_CM_PER_SPEED, 1)
+
+
 def _autonomy(args: argparse.Namespace) -> AutonomyConfig:
     line_speed = getattr(args, "linea_velocidad", None) if args.modo == "linea" else None
     cruise = line_speed if line_speed is not None else args.velocidad
+    stop_cm = stop_distance_cm(cruise, args.umbral_parada_cm)
+    # La vía libre debe quedar por encima del umbral de parada y del de esquiva.
+    # Solo se ajustan solos si el umbral de parada es automático; uno explícito incoherente se rechaza.
+    avoid_cm, clear_cm = args.umbral_esquiva_cm, args.umbral_libre_cm
+    if args.umbral_parada_cm is None:
+        avoid_cm = max(avoid_cm, stop_cm + 5.0)
+        clear_cm = max(clear_cm, avoid_cm + 15.0)
     return AutonomyConfig(
         mode={"sortear": DriveMode.SORTEAR, "linea": DriveMode.LINEA}.get(args.modo, DriveMode.ESPERAR),
-        stop_cm=args.umbral_parada_cm, avoid_cm=args.umbral_esquiva_cm, clear_cm=args.umbral_libre_cm,
+        stop_cm=stop_cm, avoid_cm=avoid_cm, clear_cm=clear_cm,
         cruise_speed=cruise, avoid_speed=args.velocidad,
         avoid_side="LEFT" if args.lado_esquiva == "izquierda" else "RIGHT",
         avoid_steer_deg=args.angulo_esquiva,
@@ -474,6 +659,8 @@ def _log(text: str) -> None:
 
 
 BATTERY_READ_TIMEOUT_S = 0.5
+BATTERY_MIN_PLAUSIBLE_V = 5.0  # batería 2S del PiCar-X: fuera de 5,0-9,0 V se descarta
+BATTERY_MAX_PLAUSIBLE_V = 9.0
 
 
 def _battery_reader(log=_log):
@@ -528,7 +715,11 @@ def _battery_reader(log=_log):
         if "error" in box:
             warn(f"batería: lectura fallida ({type(box['error']).__name__}); no se mostrará la tensión")
             return None
-        return box.get("value")
+        value = box.get("value")
+        if value is None or not BATTERY_MIN_PLAUSIBLE_V <= value <= BATTERY_MAX_PLAUSIBLE_V:
+            # NaN también cae aquí. 0,0 V = MCU de la HAT en reset: no es una lectura.
+            return None
+        return value
     return read
 
 
@@ -601,7 +792,8 @@ def _prepare_simulation(args: argparse.Namespace) -> Path:
     (base / "ctl").mkdir(parents=True, exist_ok=True)
     args.run_dir = base
     for attribute, name in (("fotos_dir", "fotos"), ("incidencias", "incidencias.jsonl"),
-                            ("registro_api", "informes_api.jsonl"), ("telemetria_dir", "telemetria")):
+                            ("registro_api", "informes_api.jsonl"), ("telemetria_dir", "telemetria"),
+                            ("informes_dir", "misiones")):
         if getattr(args, attribute) == parser.get_default(attribute):
             setattr(args, attribute, base / name)
     args.sin_supervisor_autorizado_por = args.sin_supervisor_autorizado_por or SIMULATION_AUTHORIZER
@@ -618,6 +810,32 @@ def _simulated_ia_mode(args: argparse.Namespace) -> str:
     return args.sim_ia or ("incidencia" if args.sim_residuo == "si" else "ok")
 
 
+DEFAULT_SIM_WALL_CM = 250.0
+SIM_PATROL_SPACING_CM = 45.0  # marcas más juntas que en la pista por defecto: todo cabe en el alcance (4 m)
+SIM_PATROL_WALL_GAP_CM = 25.0  # pared detrás del final de la pista: el ultrasonido siempre ve algo
+SIM_MAX_WALL_CM = 395.0
+
+
+def _sim_track(args: argparse.Namespace) -> Any:
+    """Pista simulada: None (la de siempre) o, en patrulla, recta con una marca por bahía (+ salida)."""
+    if not getattr(args, "patrulla", None):
+        return None
+    from robotica.simulation import Track
+    from dataclasses import replace
+
+    track = Track.patrol(args.patrulla, with_exit=args.patrulla_volver, spacing_cm=SIM_PATROL_SPACING_CM)
+    return replace(track, arc_deg=0.0)
+
+
+def _sim_wall_cm(args: argparse.Namespace, track: Any) -> float:
+    """Pared simulada: la indicada; si no, detrás del final de la pista de patrulla, o 250 cm."""
+    if args.sim_pared_cm is not None:
+        return args.sim_pared_cm
+    if track is None:
+        return DEFAULT_SIM_WALL_CM
+    return min(SIM_MAX_WALL_CM, track.lead_cm + track.tail_cm + SIM_PATROL_WALL_GAP_CM)
+
+
 def _build_simulated_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[MissionHooks, Any]:
     """Mismos hooks que el modo real pero sobre el mundo simulado; no importa robot_hat."""
     from robotica.heartbeat import HeartbeatWriter, request_external_stop
@@ -626,9 +844,12 @@ def _build_simulated_hooks(args: argparse.Namespace, notifier: _SystemdNotifier)
     run_dir = args.run_dir
     control = HeartbeatWriter("control", run_dir=run_dir)
     panel_beat = HeartbeatWriter("panel", run_dir=run_dir)
-    world = SimWorld(SimConfig(cm_s=args.sim_cm_s, box_cm=args.sim_caja_cm, wall_cm=args.sim_pared_cm, ramp_cm=args.sim_rampa_cm,
+    track = _sim_track(args)
+    world = SimWorld(SimConfig(cm_s=args.sim_cm_s, box_cm=args.sim_caja_cm, wall_cm=_sim_wall_cm(args, track), ramp_cm=args.sim_rampa_cm,
                                remove_box_s=args.sim_retirar_caja_s, accelerate=args.sim_acelerar,
-                               seed=args.sim_semilla), clock=time.monotonic)
+                               seed=args.sim_semilla, hole_at_cm=tuple(args.sim_hueco_cm or ()),
+                               route_residue_at_cm=tuple(args.sim_residuo_ruta_cm or ()),
+                               camera_fail_at_s=args.sim_fallo_camara_s), clock=time.monotonic, track=track)
     camera = SimCamera(args.fotos_dir, mode=_simulated_ia_mode(args), photos_per_round=args.fotos_estacion,
                        samples_dir=args.sim_fotos, seed=args.sim_semilla)
     if args.modelo_dir is not None and _check_model(args.modelo_dir) is None:
@@ -887,9 +1108,74 @@ def _install_signals(arbiter: StopArbiter, exit_flag: dict[str, bool]) -> None:
             signal.signal(number, handler)
 
 
+def _patrol_summary_from(data: Any):
+    """PatrolSummary a partir del dict del snapshot (o el propio objeto); None si no es válido."""
+    from robotica.patrol import BayResult, PatrolSummary
+
+    if isinstance(data, PatrolSummary):
+        return data
+    if not isinstance(data, dict):
+        return None
+    try:
+        bays = tuple(BayResult(
+            n=b["n"], station_id=b["id"], decision=b["decision"], category=b.get("categoria"),
+            confidence=b.get("confianza"), photos=b.get("fotos", 0), incident_logged=b.get("incidencia_registrada"),
+            reason=b.get("motivo"), leg_s=b.get("trayecto_s", 0.0), inspect_s=b.get("inspeccion_s", 0.0),
+            total_s=b.get("total_s", 0.0), distance_cm=b.get("distancia_cm"),
+            pos_cm=tuple(b["pos_cm"]) if b.get("pos_cm") else None) for b in data.get("bahias", ()))
+        return PatrolSummary(estado=data["estado"], motivo=data.get("motivo"), planned=data["bahias_previstas"],
+                             bays=bays, return_to_exit=data.get("volver_salida"),
+                             exit_reached=bool(data.get("salida_alcanzada")), total_s=data.get("total_s", 0.0),
+                             exit_leg_s=data.get("salida_trayecto_s"))
+    except (KeyError, TypeError, AttributeError):
+        return None
+
+
 def _print_round(number: int, total: int, outcome: str, snapshot: dict[str, Any]) -> None:
-    print(json.dumps({"tool": "mission", "ronda": number, "rondas": total, "outcome": outcome,
-                      "final": snapshot}, ensure_ascii=False, default=str), flush=True)
+    line: dict[str, Any] = {"tool": "mission", "ronda": number, "rondas": total, "outcome": outcome,
+                            "final": snapshot}
+    patrol = snapshot.get("patrulla") if isinstance(snapshot, dict) else None
+    if patrol is not None:
+        line["patrulla"] = patrol
+    print(json.dumps(line, ensure_ascii=False, default=str), flush=True)
+    summary = _patrol_summary_from(patrol) if patrol is not None else None
+    if summary is not None:
+        from robotica.patrol import format_patrol_summary
+
+        _log(format_patrol_summary(summary))
+
+
+def _write_mission_report(*, runner: Any, args: argparse.Namespace, mission_id: str,
+                          outcome: str, started_at: datetime, hooks: Any) -> Path | None:
+    """Espera acotada a envíos de API en curso y genera informe.html y resumen.json sin lanzar."""
+    from robotica.mission_report import collect_mission, write_report
+
+    try:
+        await_fn = getattr(runner, "await_pending_api", None)
+        if callable(await_fn):
+            api_timeout = float(getattr(hooks, "api_timeout_s", 30.0) or 30.0)
+            await_fn(timeout_s=min(max(api_timeout, 0.0) + 2.0, 35.0))
+        data = collect_mission(
+            runner,
+            mission_id=mission_id,
+            outcome=outcome,
+            simulated=bool(getattr(args, "simulado", False)),
+            started_at=started_at,
+            ended_at=datetime.now(timezone.utc),
+            rounds_total=args.rondas,
+            station_id=args.estacion,
+            api_log_path=args.registro_api,
+            incidents_path=args.incidencias,
+            telemetry_dir=args.telemetria_dir,
+            secrets=_telemetry_secrets(),
+        )
+        result = write_report(data, args.informes_dir, log=_log)
+        if result.ok and result.html_path is not None:
+            _log(f"informe de misión generado en {result.html_path}")
+            return result.html_path
+    except Exception as error:  # noqa: BLE001
+        _log(f"aviso: fallo al generar el informe de misión ({type(error).__name__})")
+    return None
 
 
 KEYBOARD_INACTIVE_WARNING = (
@@ -911,7 +1197,23 @@ def _panel_port_error(port: int, error: OSError) -> int:
     return 2
 
 
+def _search_argv(argv: Sequence[str]) -> list[str] | None:
+    """Argumentos para search_cli si se pidió ``--modo busqueda``; None en cualquier otro caso."""
+    items = list(argv)
+    for index, item in enumerate(items):
+        if item == "--modo=busqueda":
+            return items[:index] + items[index + 1:]
+        if item == "--modo" and index + 1 < len(items) and items[index + 1] == "busqueda":
+            return items[:index] + items[index + 2:]
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    routed = _search_argv(sys.argv[1:] if argv is None else argv)
+    if routed is not None:
+        from robotica.search_cli import main as search_main
+
+        return search_main(routed)
     parser = _parser()
     args = parser.parse_args(argv)
     if args.ultrasonido is None and not args.simulado:
@@ -945,6 +1247,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         _log(f"SIMULACIÓN: no hay robot (se ensaya la lógica; no se mueve nada). Datos en {sim_dir}")
     hooks, panel_beat = _build_hooks(args, notifier)
     sim_world = getattr(hooks, "drive", None) if args.simulado else None
+    odometry = _build_odometry(args)
+    if odometry is not None:
+        hooks.odometry = odometry
+    floor = build_floor(args, sim_world, _log)
+    if floor.config is not None:  # con todo en off no se toca nada
+        hooks.floor_watch, hooks.cliff = floor.watch, floor.cliff
     if _without_supervisor(args) and not args.simulado:
         _log(f"AVISO: sin supervisor externo (autorizado por {args.sin_supervisor_autorizado_por.strip()}): "
              "la parada depende solo de este proceso y del interruptor de la HAT")
@@ -953,24 +1261,40 @@ def main(argv: Sequence[str] | None = None) -> int:
                             token=os.environ[TOKEN_ENV].strip(), on_heartbeat=panel_beat,
                             latest_photo=_latest_photo_provider(args.fotos_dir),
                             recent_incidents=_recent_incidents_provider(args.incidencias),
-                            waste_map=_waste_map(args))
+                            waste_map=_waste_map(args),
+                            missions_dir=getattr(args, "informes_dir", Path("datos/misiones")))
     except OSError as error:
         return _panel_port_error(args.panel_puerto, error)
     recorder = TelemetryRecorder(args.telemetria_dir, bus.latest,
                                  secrets=_telemetry_secrets(), log=_log)
+    # Mismo stamp que los archivos de telemetría: une informes_api.jsonl con mision_<stamp>_rN.jsonl.
+    mission_id = recorder.stamp
+    started_at = datetime.now(timezone.utc)
+    _log(f"misión {mission_id}")
+    patrol = _patrol_config(args)
+    if patrol is not None:
+        _log(f"PATRULLA de {patrol.bays} bahías: --exigir-estacion implícito; --duracion-s ({args.duracion_s:g} s) "
+             f"es el límite de cada tramo y el total máximo es {patrol.max_total_s:g} s")
+    # Hasta que MissionConfig tenga ``patrol`` solo se pasa cuando hay patrulla.
+    extra_config = {"patrol": patrol} if patrol is not None else {}
     runner = MissionRunner(
         config=MissionConfig(drive_s=args.duracion_s, require_supervisor=not _without_supervisor(args),
-                             require_station=args.modo == "linea" or args.exigir_estacion,
+                             require_station=args.modo == "linea" or args.exigir_estacion or patrol is not None,
+                             **extra_config,
                              station_by_obstacle_s=args.estacion_por_obstaculo, rounds=args.rondas,
                              api_retry_s=args.api_reintento_s,
                              api_retry_window_s=args.api_reintentos_min * 60.0,
-                             battery_low_v=args.bateria_baja_v, ramp=_ramp_config(args)),
+                             battery_low_v=args.bateria_baja_v, ramp=_ramp_config(args), floor=floor.config),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
         on_round_end=lambda number, result, snap: _print_round(number, args.rondas, result, snap),
-        recorder=recorder,
+        recorder=recorder, mission_id=mission_id,
     )
+    if floor.watch is not None:
+        floor.probe.bind(runner.current_speed)
+        floor.gate.bind(runner.floor_motion_allowed)
+
     def confirm_round() -> bool:
         accepted = runner.confirm_next_round()
         if accepted and sim_world is not None:
@@ -984,6 +1308,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return reply.accepted
 
     sources: list = []
+    outcome: str | None = None
     try:
         sources = start_stop_sources(
             arbiter, keyboard=args.parada_teclado,
@@ -1018,6 +1343,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         stop_all(sources)
         panel.stop()
         recorder.close()
+        if outcome is not None and callable(getattr(runner, "round_records", None)):
+            _write_mission_report(
+                runner=runner, args=args, mission_id=mission_id, outcome=outcome,
+                started_at=started_at, hooks=hooks,
+            )
     # Las rondas intermedias ya imprimieron su línea al cerrarse; la última (o la
     # que acaba en parada) se imprime aquí, con el estado más reciente.
     if runner.rounds_reported < max(runner.rounds_started, 1):

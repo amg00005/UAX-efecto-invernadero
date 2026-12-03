@@ -1148,9 +1148,40 @@ class BatteryTests(unittest.TestCase):
         world.exit_at = 3.0
         self.assertEqual(runner.run(), "ROUTE_COMPLETED")
         snap = world.bus.latest()
+        self.assertEqual(snap["battery_v"], 6.6)
+        self.assertIn(("forward", 0.30), world.events)
+        for _ in range(3):
+            runner._battery_at = None
+            runner._sample_battery()
+        snap = runner.snapshot()
         self.assertEqual((snap["battery_v"], snap["battery_low"]), (6.6, True))
         self.assertIn("BATTERY_LOW:6.6", _events(snap))
-        self.assertIn(("forward", 0.30), world.events)
+
+    def _sampler(self, readings):
+        runner = build(World(), drive_s=1.0, battery_low_v=7.0)
+        it = iter(readings)
+        runner._hooks.read_battery = lambda: next(it)
+        def step():
+            runner._battery_at = None
+            runner._sample_battery()
+            return runner.snapshot()["battery_low"]
+        return runner, step
+
+    def test_battery_low_needs_three_consecutive_readings(self):
+        runner, step = self._sampler([6.8, 6.8, 7.4, 6.8, 6.8, 6.8])
+        self.assertEqual([step() for _ in range(6)], [False] * 5 + [True])
+
+    def test_battery_low_clears_after_three_good_readings(self):
+        runner, step = self._sampler([6.5] * 3 + [7.5, 7.5, 6.5, 7.5, 7.5, 7.5])
+        self.assertEqual([step() for _ in range(9)],
+                         [False, False, True, True, True, True, True, True, False])
+
+    def test_implausible_readings_are_discarded_without_warning(self):
+        runner, step = self._sampler([0.0, 0.0, 0.0, 4.9, 9.1, float("nan")])
+        self.assertEqual([step() for _ in range(6)], [False] * 6)
+        snap = runner.snapshot()
+        self.assertIsNone(snap["battery_v"])
+        self.assertFalse(any("BATTERY_LOW" in e for e in _events(snap)))
 
     def test_sampling_is_at_most_every_two_seconds(self):
         world, calls = World(), []
@@ -1397,6 +1428,179 @@ class ApiBetweenRoundsTests(unittest.TestCase):
                          (2, before["state"], before["attempts"]))
         self.assertEqual(after["api_report"], before["report"])
         self.assertIsNone(after["api_next_retry_s"])
+        # El éxito tardío sí queda en el registro de la ronda 1 (para el informe final).
+        by_round = runner.api_reports_by_round()
+        self.assertEqual((by_round[1][0]["state"], by_round[1][0]["attempts"]), ("AVAILABLE", 2))
+        self.assertEqual(by_round[2][0]["state"], "AVAILABLE")
+
+
+class PerPhotoApiTests(unittest.TestCase):
+    """Una llamada a la API por cada foto de la inspección, en serie, con su registro."""
+
+    MISSION_ID = "20261201-201500"
+
+    def _runner(self, world, send, logged, *, photos=3, slow=True, **config):
+        config.setdefault("api_retry_s", 0.05)
+        config.setdefault("api_retry_window_s", 5.0)
+        counter = iter(range(100))
+        runner = build(world, drive_s=1.0, capture=lambda: Path(f"/capturas/mision/f{next(counter)}.jpg"),
+                       **config)
+        runner._mission_id = self.MISSION_ID
+        runner._hooks.station_photos = photos
+        runner._hooks.prepare_report = lambda photo, **kw: SimpleNamespace(
+            ok=True, reason=None,
+            request=SimpleNamespace(photo_index=kw.get("photo_index"), photo_name=Path(photo).name))
+        runner._hooks.send_report = send
+        runner._hooks.log_api = lambda request, result, **kw: logged.append(kw | {"reason": result.reason})
+        start_at(world, 0.2)
+        world.exit_at = 6.0 if slow else 3.0
+        if slow:
+            original = runner._wait
+            runner._wait = lambda seconds: (time.sleep(0.01), original(seconds))[1]
+        return runner
+
+    @staticmethod
+    def _fail(reason):
+        return SimpleNamespace(state="UNAVAILABLE", reason=reason, latency_ms=5.0, report=None)
+
+    def test_n_photos_give_n_calls_and_n_log_lines(self):
+        world, logged, sent = World(), [], []
+        runner = self._runner(world, lambda request: sent.append(request) or ApiRetryTests._ok(), logged)
+        runner.run()
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "AVAILABLE")
+        snap = runner.snapshot()
+        self.assertEqual([r.photo_index for r in sent], [0, 1, 2])
+        self.assertEqual([(k["photo_index"], k["attempt"], k["round_number"], k["mission_id"]) for k in logged],
+                         [(0, 1, 1, self.MISSION_ID), (1, 1, 1, self.MISSION_ID), (2, 1, 1, self.MISSION_ID)])
+        self.assertEqual([k["photo_name"] for k in logged], ["f0.jpg", "f1.jpg", "f2.jpg"])
+        self.assertTrue(all(isinstance(k["sent_at"], datetime) for k in logged))
+        self.assertEqual((snap["api_state"], snap["api_attempts"], snap["mission_id"]),
+                         ("AVAILABLE", 3, self.MISSION_ID))
+        self.assertEqual([(r["photo_index"], r["photo_name"], r["state"], r["reason"], r["attempts"])
+                          for r in snap["api_reports"]],
+                         [(0, "f0.jpg", "AVAILABLE", "OK", 1), (1, "f1.jpg", "AVAILABLE", "OK", 1),
+                          (2, "f2.jpg", "AVAILABLE", "OK", 1)])
+        self.assertEqual(snap["api_reports"][0]["report"],
+                         {"observacion": "obs", "riesgo": "BAJO", "recomendacion": "rec"})
+        self.assertEqual(snap["api_reports"][0]["latency_ms"], 500.0)
+        self.assertTrue(snap["api_reports"][0]["reported_at"])
+        self.assertEqual(_sin_hora(snap["api_report"])["riesgo"], "BAJO")  # campo antiguo del panel
+        self.assertEqual(snap["local_decision"], "OK")  # la API no cambia la decisión local
+
+    def test_retries_are_per_photo_and_every_attempt_is_logged(self):
+        world, logged = World(), []
+        outcomes = {1: [self._fail("TIMEOUT"), ApiRetryTests._ok()]}
+
+        def send(request):
+            queue = outcomes.get(request.photo_index)
+            return queue.pop(0) if queue else ApiRetryTests._ok()
+
+        runner = self._runner(world, send, logged)
+        runner.run()
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "AVAILABLE")
+        snap = runner.snapshot()
+        self.assertEqual([(k["photo_index"], k["attempt"], k["reason"]) for k in logged],
+                         [(0, 1, "OK"), (1, 1, "TIMEOUT"), (1, 2, "OK"), (2, 1, "OK")])
+        self.assertEqual([r["attempts"] for r in snap["api_reports"]], [1, 2, 1])
+        self.assertEqual(snap["api_attempts"], 4)
+
+    def test_some_photos_failing_gives_partial(self):
+        world, logged = World(), []
+        runner = self._runner(world, lambda request: self._fail("HTTP_401") if request.photo_index == 1
+                              else ApiRetryTests._ok(), logged)
+        runner.run()
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "PARTIAL")
+        snap = runner.snapshot()
+        self.assertEqual(snap["api_state"], "PARTIAL")
+        self.assertEqual([(r["state"], r["reason"]) for r in snap["api_reports"]],
+                         [("AVAILABLE", "OK"), ("UNAVAILABLE", "HTTP_401"), ("AVAILABLE", "OK")])
+        self.assertIsNone(snap["api_reports"][1]["report"])
+        self.assertEqual(snap["api_report"]["riesgo"], "BAJO")  # el de la primera foto disponible
+        self.assertIn("API:PARTIAL", _events(snap))
+        self.assertEqual(len(logged), 3)
+
+    def test_all_photos_failing_is_unavailable_with_last_reason(self):
+        world, logged = World(), []
+        reasons = iter(["HTTP_400", "HTTP_401", "INVALID_RESPONSE"])
+        runner = self._runner(world, lambda request: self._fail(next(reasons)), logged)
+        runner.run()
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "UNAVAILABLE")
+        snap = runner.snapshot()
+        self.assertEqual(snap["api_report"]["reason"], "INVALID_RESPONSE")
+        self.assertEqual(len(logged), 3)
+
+    def test_pending_until_the_last_photo_arrives(self):
+        world, logged, gate = World(), [], threading.Event()
+
+        def send(request):
+            if request.photo_index == 2:
+                gate.wait(5.0)
+            return ApiRetryTests._ok()
+
+        runner = self._runner(world, send, logged)
+        seen = []
+
+        def observe():
+            _wait_until_true(lambda: any(r["photo_index"] == 1 and r["state"] == "AVAILABLE"
+                                         for r in runner.snapshot()["api_reports"]))
+            seen.append(runner.snapshot())
+
+        world.script.append((5.0, observe))
+        try:
+            runner.run()
+            snap = seen[0]
+            self.assertEqual(snap["api_state"], "PENDING")
+            self.assertEqual([r["state"] for r in snap["api_reports"]], ["AVAILABLE", "AVAILABLE", "PENDING"])
+            self.assertEqual(snap["api_report"]["riesgo"], "BAJO")
+        finally:
+            gate.set()
+
+    def test_exit_cancels_remaining_photos_without_sending_them(self):
+        world, logged, sent = World(), [], []
+        runner = self._runner(world, lambda request: sent.append(request.photo_index) or self._fail("TIMEOUT"),
+                              logged, slow=False, api_retry_s=0.3, api_retry_window_s=60.0)
+        runner.run()  # sale con la foto 0 esperando reintento
+        self.assertFalse(runner._api_thread.is_alive())
+        count = len(sent)
+        time.sleep(0.4)
+        self.assertEqual(len(sent), count)
+        self.assertTrue(set(sent) <= {0})
+        states = [(r["state"], r["reason"]) for r in runner.api_reports_by_round()[1]]
+        self.assertEqual(states[1:], [("UNAVAILABLE", "CANCELLED")] * 2)
+        self.assertEqual(world.armed_calls, [True, False])
+
+    def test_round_record_is_a_copy(self):
+        world, logged = World(), []
+        runner = self._runner(world, lambda request: ApiRetryTests._ok(), logged)
+        runner.run()
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "AVAILABLE")
+        record = runner.api_reports_by_round()
+        record[1][0]["state"] = "X"
+        record[1][0]["report"]["riesgo"] = "X"
+        self.assertEqual(runner.api_reports_by_round()[1][0]["state"], "AVAILABLE")
+        self.assertEqual(runner.api_reports_by_round()[1][0]["report"]["riesgo"], "BAJO")
+        self.assertNotIn("_view", runner.snapshot()["api_reports"][0])
+
+    def test_falls_back_to_representative_request_without_per_photo_requests(self):
+        world, sent = World(), []
+        runner = build(world, drive_s=1.0)
+        result = SimpleNamespace(decision="OK", category="sin_residuo", confidence=0.9, latency_ms=1.0,
+                                 reason="ALL_CLEAN", photo=None, votes=(), report_request="unica",
+                                 report_requests=(), incident_logged=None, report_prepared=True)
+        import robotica.station_inspection as station
+        original = station.inspect_station
+        station.inspect_station = lambda **kw: result
+        try:
+            runner._hooks.send_report = lambda request: sent.append(request) or ApiRetryTests._ok()
+            start_at(world, 0.2)
+            world.exit_at = 2.0
+            world.script.append((1.9, lambda: _wait_until_true(lambda: sent)))
+            runner.run()
+        finally:
+            station.inspect_station = original
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "AVAILABLE")
+        self.assertEqual(sent, ["unica"])
+        self.assertEqual(runner.snapshot()["api_reports"][0]["photo_index"], 0)
 
 
 class TelemetryRecorderTests(unittest.TestCase):

@@ -178,10 +178,12 @@ echo "Log: $log"
 # Ctrl+C llega a la misión (que se detiene) pero no a este script ni a tee -i.
 trap ':' INT
 api_arg=""
+velocidad_arg=""
 [ "$api" -eq 1 ] && api_arg="--api-externa"
 case $tipo in
     linea) duracion="--duracion-s 45 --exigir-estacion"; sim_caja=0 ;;
-    suelo) duracion="--duracion-s 20 --estacion-por-obstaculo 3"; sim_caja=100 ;;
+    suelo) duracion="--duracion-s 20 --estacion-por-obstaculo 3"; sim_caja=100
+           velocidad_arg="--velocidad ${VELOCIDAD:-0.6}" ;;
     *) duracion="--duracion-s 8"; sim_caja=75 ;;
 esac
 if [ "$tipo" = linea ]; then
@@ -192,16 +194,16 @@ else
     modo_args="--modo esperar"; linea_hw=""; servo_ok=""
 fi
 [ "$simulado" -eq 1 ] && notas="[SIMULADO] $notas"
-# SERVO_ARGS, BOTON_ARGS y $duracion se separan en palabras a propósito.
+# SERVO_ARGS, BOTON_ARGS, $duracion y $velocidad_arg se separan en palabras a propósito.
 # shellcheck disable=SC2086
 {
     if [ "$simulado" -eq 1 ]; then
         # Sin hardware: ni ultrasonido, ni servo, ni botón, ni confirmaciones físicas.
-        sh "$MISSION_SH" --simulado $modo_args $servo_ok $duracion --sim-caja-cm "$sim_caja" \
+        sh "$MISSION_SH" --simulado $modo_args $servo_ok $duracion $velocidad_arg --sim-caja-cm "$sim_caja" \
             ${rondas:+--rondas "$rondas"} $api_arg "$@" \
             && echo 0 > "$estado" || echo $? > "$estado"
     else
-        sh "$MISSION_SH" --ultrasonido D2:D3 $modo_args $linea_hw $duracion --modelo-dir models \
+        sh "$MISSION_SH" --ultrasonido D2:D3 $modo_args $linea_hw $duracion $velocidad_arg --modelo-dir models \
             --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible \
             --avance-fisico-supervisado ${SERVO_ARGS:-} $servo_ok ${BOTON_ARGS:-} \
             ${rondas:+--rondas "$rondas"} $api_arg "$@" \

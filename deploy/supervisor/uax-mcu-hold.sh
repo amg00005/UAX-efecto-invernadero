@@ -1,7 +1,14 @@
 #!/bin/sh
-# Al arrancar la Pi: deja el MCU de la HAT en reset (GPIO5 bajo) y enclava
-# stop.latch con motivo BOOT. Solo un rearme manual
-# (uax-supervisor.sh --rearmar --confirmado-por NOMBRE) lo libera.
+# Al arrancar la Pi: da un PULSO de reset al MCU de la HAT (GPIO5 bajo
+# RESET_PULSE_MS, 10 ms por defecto, y luego alto: el MCU rearranca con PWM a 0),
+# pone los pines de dirección de los motores (MOTOR_DIR_PINS, por defecto
+# "23 24" = BCM de D4 y D5) como entrada con pull-down y enclava stop.latch con
+# motivo BOOT. NO deja el MCU en reset indefinido: el 30-nov-2026 un reset
+# mantenido con el supervisor activo dejó girar un motor solo. RESET_HOLD=1
+# recupera el reset mantenido (PELIGROSO). Solo un rearme manual
+# (uax-supervisor.sh --rearmar --confirmado-por NOMBRE) retira el latch.
+# PENDIENTE DE VALIDAR EN BANCO; los servicios siguen deshabilitados hasta
+# repetir B1-B3 y el ensayo de pérdida de enlace (ruedas en el aire).
 # Se ejecuta como root, muy pronto en el arranque (uax-mcu-hold.service).
 #
 # Directorios (separación de privilegios):
@@ -15,6 +22,9 @@ RUN_DIR=${UAX_RUN_DIR:-/run/uax-robot}
 PINCTRL=${PINCTRL:-pinctrl}
 MKTEMP=${MKTEMP:-mktemp}
 RESET_PIN=${RESET_PIN:-5}
+RESET_PULSE_MS=${RESET_PULSE_MS:-10}
+RESET_HOLD=${RESET_HOLD:-0}
+MOTOR_DIR_PINS=${MOTOR_DIR_PINS:-23 24}
 CTL_DIR="$RUN_DIR/ctl"
 LATCH="$RUN_DIR/stop.latch"
 
@@ -33,9 +43,23 @@ else
     [ -z "${tmp:-}" ] || rm -f -- "$tmp"
     status=1
 fi
+for dir_pin in $MOTOR_DIR_PINS; do
+    case $dir_pin in ''|*[!0-9]*) continue ;; esac
+    "$PINCTRL" set "$dir_pin" ip pd         || echo "uax-mcu-hold: aviso: no se pudo poner GPIO$dir_pin (dirección) como entrada pd" >&2
+done
 if ! "$PINCTRL" set "$RESET_PIN" op dl; then
     echo "uax-mcu-hold: pinctrl no pudo poner GPIO$RESET_PIN en bajo" >&2
     status=1
+elif [ "$RESET_HOLD" != 1 ]; then
+    case $RESET_PULSE_MS in ''|*[!0-9]*|????*) pulse_ms=10 ;; *) pulse_ms=$RESET_PULSE_MS ;; esac
+    while :; do
+        case $pulse_ms in 0?*) pulse_ms=${pulse_ms#0} ;; *) break ;; esac
+    done
+    sleep "$(printf '%d.%03d' $((pulse_ms / 1000)) $((pulse_ms % 1000)))"
+    if ! "$PINCTRL" set "$RESET_PIN" op dh; then
+        echo "uax-mcu-hold: pinctrl no pudo liberar GPIO$RESET_PIN tras el pulso" >&2
+        status=1
+    fi
 fi
 # Botón USR de la HAT: tras arrancar, GPIO25 queda sin configurar (flotante).
 # Con pull-up se lee "hi" suelto y "lo" pulsado (medido el 24-11-2026).
@@ -59,5 +83,5 @@ else
     status=1
 fi
 
-echo "uax-mcu-hold: MCU en reset y latch BOOT creado; rearme manual necesario" >&2
+echo "uax-mcu-hold: pulso de reset dado y latch BOOT creado; rearme manual necesario" >&2
 exit "$status"

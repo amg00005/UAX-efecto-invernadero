@@ -331,6 +331,75 @@ class GrayscaleTests(unittest.TestCase):
         self.assertFalse(track.in_bay(30.0, 0.0))
 
 
+def _point_at_along(track: Track, along: float, across: float = 0.0) -> tuple[float, float]:
+    end_x, end_y = track.end_xy
+    arc = math.radians(track.arc_deg)
+    ux, uy = math.cos(arc), math.sin(arc)
+    return end_x + along * ux + across * uy, end_y + along * uy - across * ux
+
+
+class PatrolTrackTests(unittest.TestCase):
+    def test_legacy_in_bay_is_unchanged_without_marks(self):
+        track = Track()
+        self.assertEqual(track.mark_along_cm, ())
+        self.assertTrue(track.in_bay(*_point_at_along(track, track.tail_cm)))
+        self.assertTrue(track.in_bay(*_point_at_along(track, track.tail_cm - 11.9)))
+        self.assertFalse(track.in_bay(*_point_at_along(track, track.tail_cm - 13.0)))
+        self.assertFalse(track.in_bay(*_point_at_along(track, track.tail_cm, across=20.0)))
+
+    def test_patrol_three_bays_has_three_bands_separated_by_line(self):
+        track = Track.patrol(3)
+        self.assertEqual(track.mark_along_cm, (40.0, 120.0, 200.0))
+        self.assertAlmostEqual(track.tail_cm, 240.0)
+        for mark in track.mark_along_cm:
+            self.assertTrue(track.in_bay(*_point_at_along(track, mark)))
+            self.assertTrue(track.in_bay(*_point_at_along(track, mark + 5.9)))
+            self.assertFalse(track.in_bay(*_point_at_along(track, mark + 7.0)))
+        for between in (80.0, 160.0, 230.0, 10.0):
+            self.assertFalse(track.in_bay(*_point_at_along(track, between)))
+
+    def test_patrol_with_exit_adds_one_more_mark(self):
+        track = Track.patrol(2, with_exit=True)
+        self.assertEqual(track.mark_along_cm, (40.0, 120.0, 200.0))
+        self.assertAlmostEqual(track.tail_cm, 240.0)
+
+    def test_patrol_custom_spacing_and_first_mark(self):
+        track = Track.patrol(2, spacing_cm=100.0, first_mark_cm=30.0)
+        self.assertEqual(track.mark_along_cm, (30.0, 130.0))
+        self.assertAlmostEqual(track.tail_cm, 170.0)
+
+    def test_patrol_rejects_invalid_bays(self):
+        for bays in (0, 10, -1, True, 2.0):
+            with self.subTest(bays=bays), self.assertRaises(ValueError):
+                Track.patrol(bays)  # type: ignore[arg-type]
+        for kwargs in ({"spacing_cm": 10.0}, {"first_mark_cm": -1.0}, {"spacing_cm": float("nan")}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                Track.patrol(2, **kwargs)
+
+    def test_gray_sensors_read_mark_in_each_band_and_line_between(self):
+        calibration_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(calibration_dir.cleanup)
+        path = Path(calibration_dir.name) / "cal.json"
+        write_sim_calibration(path)
+        calibration = load_calibration(path)
+        world, _ = make_world(adc_noise_std=0.0)
+        track = Track.patrol(3)
+        world.track = track
+        arc = math.radians(track.arc_deg)
+        world._theta = arc
+        expectations = [(40.0, LineState.STATION), (80.0, LineState.FOLLOWING),
+                        (120.0, LineState.STATION), (160.0, LineState.FOLLOWING),
+                        (200.0, LineState.STATION)]
+        for along, expected in expectations:
+            with self.subTest(along=along):
+                x, y = _point_at_along(track, along)
+                world._rear_x = x - 12.0 * math.cos(arc)
+                world._rear_y = y - 12.0 * math.sin(arc)
+                policy = LineFollowPolicy(calibration)
+                states = [policy.step(*world.read_grayscale(), t * TICK_S).state for t in range(8)]
+                self.assertEqual(states[-1], expected)
+
+
 class FullMissionTests(unittest.TestCase):
     """MissionRunner real sobre el mundo simulado, con reloj falso (sin esperas)."""
 

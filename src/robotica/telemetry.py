@@ -42,6 +42,7 @@ class ApiReportState(str, Enum):
     AVAILABLE = "AVAILABLE"
     UNAVAILABLE = "UNAVAILABLE"
     RETRYING = "RETRYING"  # el envío falló por red/5xx y se reintenta en segundo plano
+    PARTIAL = "PARTIAL"  # una llamada por foto: llegaron algunos informes, no todos
 
 
 class DistanceState(str, Enum):
@@ -265,6 +266,14 @@ class TelemetryRecorder:
         self._phases: list[list[Any]] = []  # [etiqueta, inicio]
         self._ended_at: float | None = None
         self._full = False
+        self._patrol: Any = None  # última «patrulla» vista en las muestras
+        self._floor: Any = None  # última «vigilancia» vista (residuos en ruta, salud de la cámara)
+        self._odometry: Any = None  # última «odometria» vista (estimada)
+
+    @property
+    def stamp(self) -> str:
+        """Marca ``%Y%m%d-%H%M%S`` de los archivos; la misión la usa como ``mission_id``."""
+        return self._stamp
 
     @property
     def ok(self) -> bool:
@@ -349,6 +358,12 @@ class TelemetryRecorder:
             self._bytes += len(line)
             self._pending.append((path, line))
             self._times.append(now)
+            if isinstance(snapshot.get("patrulla"), dict):
+                self._patrol = snapshot["patrulla"]
+            if isinstance(snapshot.get("vigilancia"), dict):
+                self._floor = snapshot["vigilancia"]
+            if isinstance(snapshot.get("odometria"), dict):
+                self._odometry = snapshot["odometria"]
             label = snapshot.get("phase_label")
             if not self._phases or self._phases[-1][0] != label:
                 self._phases.append([label, now])
@@ -392,9 +407,16 @@ class TelemetryRecorder:
         for index, (label, start) in enumerate(self._phases):
             end = self._phases[index + 1][1] if index + 1 < len(self._phases) else last
             phases.append({"fase": label, "duracion_s": round(max(0.0, end - start), 2)})
-        return {
+        summary = {
             "ronda": self._round, "muestras": len(self._times),
             "intervalo_medio_ms": round(sum(gaps) / len(gaps), 1) if gaps else None,
             "intervalo_max_ms": round(max(gaps), 1) if gaps else None,
             "fases": phases,
         }
+        if self._patrol is not None:
+            summary["patrulla"] = self._patrol
+        if self._floor is not None:
+            summary["vigilancia"] = self._floor
+        if self._odometry is not None:
+            summary["odometria"] = self._odometry
+        return summary

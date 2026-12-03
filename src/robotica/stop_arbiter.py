@@ -47,7 +47,7 @@ class StopArbiter:
 
     def __init__(self, *, monotonic: Callable[[], float] = time.monotonic) -> None:
         self._monotonic = monotonic
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # reentrante: un manejador de señal puede pedir parada con el cerrojo tomado
         self._latched: StopEvent | None = None
         self._history: list[StopEvent] = []
 

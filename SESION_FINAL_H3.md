@@ -18,6 +18,21 @@
 
 ---
 
+## ⚠️ Lo aprendido el 30 nov (leer antes de empezar)
+
+1. **Supervisor DESACTIVADO.** Con el supervisor activo, tras una parada una rueda giró sola (se paró con el interruptor de la HAT). Está desactivado hasta validar el arreglo en banco. Todas las misiones se lanzan añadiendo al final: `--sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE` (después del `--` van las opciones de la misión). No ejecutéis `install_services.sh` ni `systemctl enable` hasta que Lorenzo lo indique.
+2. **Panel:** abrid siempre **el enlace completo** con `?clave=…` (guardadlo en Notas). Si recargáis la página sin la clave, da **403**. El panel solo existe mientras corre la misión.
+3. **Wi-Fi del móvil:** tras el modo avión el móvil puede volver a **otra red**. Comprobad que su IP empieza igual que la del portátil (p. ej. `10.150.9.`).
+4. **Suelo:** en moqueta la rueda patina: **peso de 200–400 g sujeto sobre las ruedas traseras**. Salida a **60 cm** de la caja y `--duracion-s 30`, para que llegue a pararse ante la caja (estado OBSTÁCULO).
+5. **Terminal de la misión:** no escribáis ni peguéis nada en ella mientras corre (las letras **S**, **P** y el espacio la paran). Solo **R** entre rondas.
+6. **Hora:** tras reiniciar, la Pi vuelve a una fecha antigua; `preparar_sesion.sh` ofrece ponerla a mano (necesario para la API).
+
+**Comando de los ensayos (desde el 30 nov):**
+
+```sh
+sh scripts/ensayo_mision.sh --ensayo 3 --suelo --rondas 3 --api --persona NOMBRE --sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE --duracion-s 30
+```
+
 ## Esta noche: ensayo en el portátil, sin robot (opcional, 15 min)
 
 El **modo simulación** ejecuta la misión real (panel, IA, rondas, R/A, estados, API) con un robot, una caja y una cámara simulados. Sirve para que quien lleve el móvil y la terminal practique el flujo de D antes de llegar. No necesita la Pi.

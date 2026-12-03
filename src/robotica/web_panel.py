@@ -20,8 +20,11 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
+import socket
 import stat
+import sys
 from pathlib import Path
 import threading
 import time
@@ -38,17 +41,29 @@ MAX_DRAIN_BYTES = 65536
 TOKEN_HEADER = "X-Panel-Token"
 _POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada", "/api/rampa", "/api/mapa/estado")
 _GET_ROUTES = ("/", "/api/estado", "/api/foto", "/api/incidencias", "/mapa", "/api/mapa",
-               "/api/mapa/incidencias", "/api/mapa/foto", "/api/mapa/exportar.csv", "/api/mapa/exportar.geojson")
+               "/api/mapa/incidencias", "/api/mapa/foto", "/api/mapa/exportar.csv",
+               "/api/mapa/exportar.geojson", "/api/misiones")
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
+MAX_REPORT_BYTES = 8 * 1024 * 1024
+MAX_SUMMARY_BYTES = 64 * 1024
 MAX_INCIDENTS = 10
+MAX_MISSIONS = 20
+MAX_BAYS_PER_MISSION = 20
 MAX_FIELD_CHARS = 64
 _PHOTO_SUFFIXES = (".jpg", ".jpeg")
+_MISSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 SOCKET_TIMEOUT_S = 5
 MAX_CONNECTIONS = 32
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
        "connect-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+REPORT_CSP = ("default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; "
+              "img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+
+
+# El móvil corta conexiones al cambiar de app o activar el modo avión.
+_CLIENT_DISCONNECT_ERRORS = (ConnectionError, TimeoutError, socket.timeout)
 
 
 class _BoundedThreadingServer(ThreadingHTTPServer):
@@ -76,6 +91,20 @@ class _BoundedThreadingServer(ThreadingHTTPServer):
         finally:
             self._slots.release()
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Sin trazas por desconexiones del móvil; una línea de aviso para el resto.
+
+        El ``handle_error`` de socketserver imprime la traza completa en stderr. Aquí
+        no se registra la línea de petición (podría llevar ?clave=<token>).
+        """
+        error = sys.exc_info()[1]
+        host = client_address[0] if client_address else "?"
+        if isinstance(error, _CLIENT_DISCONNECT_ERRORS):
+            LOGGER.debug("Panel web: el cliente %s cerró la conexión (%s)", host, type(error).__name__)
+            return
+        name = type(error).__name__ if error is not None else "?"
+        LOGGER.warning("Panel web: error %s al atender a %s", name, host)
+
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -96,6 +125,7 @@ class WebPanelServer:
         latest_photo: Callable[[], Path | None] | None = None,
         recent_incidents: Callable[[], list[dict]] | None = None,
         waste_map: Any = None,
+        missions_dir: Path | Callable[[], Path | None] | None = None,
     ) -> None:
         if not isinstance(token, str) or not token.strip():
             raise ValueError("El token del panel no puede estar vacío.")
@@ -108,6 +138,7 @@ class WebPanelServer:
         self._latest_photo = latest_photo
         self._recent_incidents = recent_incidents
         self.waste_map = waste_map  # web_map.WasteMapSource o None (mapa sin datos)
+        self._missions_dir = missions_dir
         self._httpd = _BoundedThreadingServer((host, port), _make_handler(self))
         self._thread: threading.Thread | None = None
 
@@ -183,6 +214,65 @@ class WebPanelServer:
             return {"incidencias": [], "error": "INCIDENCIAS_NO_DISPONIBLES"}
         return {"incidencias": clean}
 
+    def _resolved_missions_dir(self) -> Path | None:
+        raw = self._missions_dir() if callable(self._missions_dir) else self._missions_dir
+        if raw is None:
+            return None
+        try:
+            folder = Path(raw)
+            if folder.is_symlink() or not folder.is_dir():
+                return None
+            return folder.resolve()
+        except OSError:
+            return None
+
+    def missions_payload(self) -> dict[str, Any]:
+        """Últimas misiones en ``missions_dir`` con campos en lista blanca (solo lectura)."""
+        root = self._resolved_missions_dir()
+        if root is None:
+            return {"missions": []}
+        items: list[dict[str, Any]] = []
+        try:
+            with os.scandir(root) as entries:
+                for entry in entries:
+                    if not _MISSION_ID_RE.fullmatch(entry.name):
+                        continue
+                    if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                        continue
+                    summary = _load_mission_summary(Path(entry.path), entry.name, root)
+                    if summary is not None:
+                        items.append(summary)
+        except OSError:
+            LOGGER.warning("Panel web: fallo al explorar el directorio de misiones.")
+            return {"missions": []}
+        items.sort(key=_mission_sort_key, reverse=True)
+        return {"missions": items[:MAX_MISSIONS]}
+
+    def mission_report_bytes(self, mission_id: str) -> tuple[int, bytes]:
+        """(estado HTTP, HTML UTF-8) del informe de una misión validada."""
+        if not _valid_mission_id(mission_id):
+            return 400, b""
+        root = self._resolved_missions_dir()
+        if root is None:
+            return 404, b""
+        try:
+            mission_folder = root / mission_id
+            if mission_folder.is_symlink() or not mission_folder.is_dir():
+                return 404, b""
+            resolved_folder = mission_folder.resolve()
+            if not resolved_folder.is_relative_to(root):
+                return 404, b""
+            report_path = resolved_folder / "informe.html"
+            if report_path.is_symlink():
+                return 404, b""
+            resolved_report = report_path.resolve()
+            if not resolved_report.is_relative_to(root):
+                return 404, b""
+            return _read_regular_file(report_path, MAX_REPORT_BYTES)
+        except OSError:
+            LOGGER.warning("Panel web: no se pudo leer el informe de la misión.")
+            return 404, b""
+
     def handle_heartbeat(self) -> BusReply:
         reply = self._bus.heartbeat()
         if self._on_heartbeat is not None:
@@ -193,6 +283,12 @@ class WebPanelServer:
         return reply
 
     def handle_start(self, body: Any) -> BusReply:
+        # Un INICIO autenticado demuestra que el mismo panel sigue alcanzando al
+        # robot. Registrar ese latido antes de encolar la intención evita que el
+        # bucle de misión consuma INICIO entre el clic y el primer latido periódico
+        # del navegador. Si la pestaña deja de latir después, el límite normal de
+        # enlace sigue aplicando la parada.
+        self.handle_heartbeat()
         intent_id = body.get("id") if isinstance(body, dict) else None
         return self._bus.submit_start(intent_id)
 
@@ -226,6 +322,117 @@ def _text(value: Any) -> str | None:
     return str(value)[:MAX_FIELD_CHARS]
 
 
+def _int_or_zero(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return max(0, value)
+
+
+def _valid_mission_id(mission_id: Any) -> bool:
+    return (isinstance(mission_id, str)
+            and "\x00" not in mission_id
+            and "%" not in mission_id
+            and "/" not in mission_id
+            and "\\" not in mission_id
+            and ".." not in mission_id
+            and bool(_MISSION_ID_RE.fullmatch(mission_id)))
+
+
+def _read_regular_file(path: Path, max_bytes: int) -> tuple[int, bytes]:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return 404, b""
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            return 404, b""
+        if info.st_size > max_bytes:
+            return 413, b""
+        data = handle.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        return 413, b""
+    return 200, data
+
+
+def _has_valid_report(mission_folder: Path, root: Path) -> bool:
+    try:
+        report_path = mission_folder / "informe.html"
+        if report_path.is_symlink():
+            return False
+        resolved = report_path.resolve()
+        if not resolved.is_relative_to(root):
+            return False
+        info = report_path.stat(follow_symlinks=False)
+        return stat.S_ISREG(info.st_mode) and info.st_size <= MAX_REPORT_BYTES
+    except OSError:
+        return False
+
+
+def _public_bay(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, dict):
+        return None
+    return {
+        "station_id": _text(item.get("station_id")),
+        "round": _int_or_zero(item.get("round")),
+        "final_state": _text(item.get("final_state")),
+        "local_decision": _text(item.get("local_decision")),
+    }
+
+
+def _load_mission_summary(folder: Path, folder_name: str, root: Path) -> dict[str, Any] | None:
+    try:
+        resolved_folder = folder.resolve()
+        if not resolved_folder.is_relative_to(root):
+            return None
+        summary_path = resolved_folder / "resumen.json"
+        if summary_path.is_symlink() or not summary_path.resolve().is_relative_to(root):
+            return None
+        status, raw_bytes = _read_regular_file(summary_path, MAX_SUMMARY_BYTES)
+        if status != 200:
+            return None
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    raw_id = parsed.get("mission_id")
+    mission_id = raw_id if _valid_mission_id(raw_id) and raw_id == folder_name else folder_name
+    raw_bays = parsed.get("bays")
+    bays: list[dict[str, Any]] = []
+    if isinstance(raw_bays, list):
+        for entry in raw_bays[:MAX_BAYS_PER_MISSION]:
+            clean_bay = _public_bay(entry)
+            if clean_bay is not None:
+                bays.append(clean_bay)
+    report_ok = _has_valid_report(resolved_folder, root)
+    return {
+        "mission_id": mission_id,
+        "started_at": _text(parsed.get("started_at")),
+        "ended_at": _text(parsed.get("ended_at")),
+        "outcome": _text(parsed.get("outcome")),
+        "simulated": bool(parsed.get("simulated", False)),
+        "rounds_completed": _int_or_zero(parsed.get("rounds_completed")),
+        "rounds_total": _int_or_zero(parsed.get("rounds_total")),
+        "bays": bays,
+        "photos_total": _int_or_zero(parsed.get("photos_total")),
+        "incidents_total": _int_or_zero(parsed.get("incidents_total")),
+        "api_calls_total": _int_or_zero(parsed.get("api_calls_total")),
+        "api_calls_ok": _int_or_zero(parsed.get("api_calls_ok")),
+        "api_calls_failed": _int_or_zero(parsed.get("api_calls_failed")),
+        "has_report_html": bool(parsed.get("has_report_html", True)) and report_ok,
+    }
+
+
+def _mission_sort_key(item: dict[str, Any]) -> tuple[str, str, str]:
+    return (
+        str(item.get("mission_id") or ""),
+        str(item.get("ended_at") or ""),
+        str(item.get("started_at") or ""),
+    )
+
+
 def _public_incident(item: dict) -> dict[str, Any]:
     confidence = item.get("confidence")
     return {
@@ -248,9 +455,11 @@ def build_panel(
     latest_photo: Callable[[], Path | None] | None = None,
     recent_incidents: Callable[[], list[dict]] | None = None,
     waste_map: Any = None,
+    missions_dir: Path | Callable[[], Path | None] | None = None,
 ) -> WebPanelServer:
     return WebPanelServer(bus, host=host, port=port, token=token, on_heartbeat=on_heartbeat,
-                          latest_photo=latest_photo, recent_incidents=recent_incidents, waste_map=waste_map)
+                          latest_photo=latest_photo, recent_incidents=recent_incidents,
+                          waste_map=waste_map, missions_dir=missions_dir)
 
 
 def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
@@ -269,13 +478,13 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
             LOGGER.warning("Panel web: error %s en una petición de %s", code, self.client_address[0])
 
         # --- respuestas ---
-        def _send(self, status: int, body: bytes, content_type: str) -> None:
+        def _send(self, status: int, body: bytes, content_type: str, *, csp: str = CSP) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", CSP)
+            self.send_header("Content-Security-Policy", csp)
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
             if self.close_connection:
@@ -329,6 +538,7 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
 
         # --- métodos ---
         def do_GET(self) -> None:
+            raw_target = self.path.split("?", 1)[0].split("#", 1)[0]
             path = urlsplit(self.path).path
             if path == "/":
                 self._send(200, PAGE_HTML.encode("utf-8"), "text/html; charset=utf-8")
@@ -342,6 +552,13 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                     self._json(200, panel.incidents_payload())
                 else:
                     self._reply(403, False, "TOKEN_INVALIDO")
+            elif path == "/api/misiones":
+                if self._token_valid():
+                    self._json(200, panel.missions_payload())
+                else:
+                    self._reply(403, False, "TOKEN_INVALIDO")
+            elif path.startswith("/api/misiones/") or raw_target.startswith("/api/misiones/"):
+                self._get_mission_report(raw_target, path)
             elif path == "/api/foto":
                 self._get_photo()
             elif path == "/mapa":
@@ -374,6 +591,32 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                 self._send(200, source.csv_bytes(), "text/csv; charset=utf-8")
             else:
                 self._send(200, source.geojson_bytes(), "application/geo+json; charset=utf-8")
+
+        def _get_mission_report(self, raw_target: str, path: str) -> None:
+            if not self._token_valid():
+                self._reply(403, False, "TOKEN_INVALIDO")
+                return
+            if "%" in raw_target or "\x00" in raw_target or ".." in raw_target or "\\" in raw_target:
+                self._reply(400, False, "ID_MISION_INVALIDO")
+                return
+            prefix = "/api/misiones/"
+            suffix = "/informe"
+            if not path.startswith(prefix) or not path.endswith(suffix):
+                self._reply(404, False, "RUTA_DESCONOCIDA")
+                return
+            mission_id = path[len(prefix):-len(suffix)]
+            if not _valid_mission_id(mission_id):
+                self._reply(400, False, "ID_MISION_INVALIDO")
+                return
+            status, data = panel.mission_report_bytes(mission_id)
+            if status == 200:
+                self._send(200, data, "text/html; charset=utf-8", csp=REPORT_CSP)
+            elif status == 413:
+                self._reply(413, False, "INFORME_DEMASIADO_GRANDE")
+            elif status == 400:
+                self._reply(400, False, "ID_MISION_INVALIDO")
+            else:
+                self._reply(404, False, "INFORME_NO_DISPONIBLE")
 
         def _get_photo(self) -> None:
             if not self._token_valid():

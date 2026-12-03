@@ -1,0 +1,779 @@
+# Guía de pruebas H4: todo lo nuevo, en el robot y en el PC
+
+**Para:** estudiantes que van a trabajar con el robot PiCar-X, el portátil y los móviles.
+**Base:** código del repo en `d0ec6d3` (origin/main). Cada comando, flag, puerto y valor por defecto se ha sacado del código o se ha comprobado con `--help` en el PC.
+**Antes de empezar:** leed [SESION_ROBOT_H4.md](SESION_ROBOT_H4.md). Esa guía cubre la patrulla, la cámara, la odometría y la búsqueda básica (pasos 0 a 7). **Esta guía no repite esos pasos**: los enlaza. Aquí están las pruebas nuevas (mando, app de incidencias, voz, calibraciones nuevas, simuladores y las fases a-l de la búsqueda).
+
+**Cómo usarla:** `- [ ]` marcad lo hecho. `____` y las tablas vacías se rellenan con lo medido, nunca con ejemplos. `AAAA-MM-DD` es la fecha de la sesión, `NOMBRE` es quien supervisa, `PX`/`PY` son los canales de cámara medidos (P0 o P2, según la calibración 1.5 de SESION). `<TOKEN>` y `<CLAVE>` son secretos: no se escriben en ningún fichero del repo, ni en capturas, ni en el grupo.
+
+---
+
+## 0. Resumen de una página
+
+### 0.1 Orden recomendado
+
+| Bloque | Dónde | Qué | Tiempo estimado |
+|---|---|---|---|
+| 0 | Pi | Puesta a punto: git, supervisor y servicios (solo comprobar) | 20 min |
+| 1 | Pi | Preparación: paquetes, suite, secretos | 30 min |
+| 2 | Pi | Calibraciones (servos, grises, velocidad, visión, zonas, audio) | 90-120 min |
+| 3 | PC | Simuladores (búsqueda, barrido, mando, app, misión en búsqueda) | 40 min (puede hacerlo otra persona a la vez) |
+| 4 | Pi + móvil | Mando: ruedas en el aire, después suelo | 60 min |
+| 5 | Pi + 3 móviles | App de incidencias: usuarios y permisos | 30 min |
+| 6 | Pi | Voz en banco | 15 min |
+| 7 | Pi + móvil | Búsqueda autónoma, fases a-l | 3-4 h (repartidas en 2 bloques) |
+| 8 | Consulta | Problemas típicos (códigos de error) | - |
+| 9 | Pi | Evidencias | 20 min |
+| 10 | Lectura | Límites conocidos (no prometer lo que no hay) | 5 min |
+| 11 | Banco | Supervisor y servicios: validación opcional, solo al final | 40 min |
+
+**Reglas de orden:**
+- El bloque 3 (PC) **antes** de tocar la búsqueda (7). Los simuladores no mueven nada.
+- El bloque 2 (calibraciones) **antes** del 4 y del 7: el mando y la búsqueda piden los canales de cámara y el fichero de grises.
+- Una sola cosa con la cámara a la vez: mando y búsqueda **no** pueden usarla al mismo tiempo. Antes de lanzar uno, parad el otro.
+- Supervisor DESACTIVADO (reglas de SESION). Toda orden de movimiento lleva `--sin-supervisor-autorizado-por NOMBRE`.
+
+### 0.2 Puertos y hosts (verificados en el código)
+
+| Servicio | Comando | Puerto | Host por defecto | Acceso desde móvil |
+|---|---|---|---|---|
+| Panel de la misión (SESION) | `mission.sh`, `busqueda.sh --panel` | 8080 | `127.0.0.1` (en la búsqueda) | `--panel-host 0.0.0.0` |
+| Mando | `mando.sh` | 8090 | **`0.0.0.0`** (abre la LAN) | Sí, por defecto |
+| App de incidencias | `app_incidencias.sh` | 8091 | **`127.0.0.1`** | Hay que pasar `--host 0.0.0.0` |
+
+### 0.3 Puesta a punto en la Pi (bloque 0)
+
+- [ ] **0.a** Ver los cambios locales (solo lectura): `cd ~/UAX-efecto-invernadero && git status --short`. Esperado: `M` solo en `src/robotica/autonomy.py` y `src/robotica/mission_cli.py`. Si sale algo más, avisad antes de seguir.
+- [ ] **0.b** Descartar esos cambios antiguos: `git checkout -- src/robotica/autonomy.py src/robotica/mission_cli.py`
+- [ ] **0.c** Actualizar: `git pull` (si pide passphrase o da `Permission denied`: paso 1.3 de `SESION_ROBOT_H3.md`).
+- [ ] **0.d** Comprobar el commit: `git log --oneline -1`. Debe ser `d0ec6d3` o posterior. Resultado: ____
+- [ ] **0.e** Supervisor y servicios, **solo comprobar**: `sh scripts/preparar_sesion.sh --persona NOMBRE`. Si pide sudo para instalar o habilitar algo, contestad `n`. No ejecutéis `scripts/install_services.sh` ni `systemctl enable`: Decisión del 3-dic: los servicios **no** se instalan para las pruebas de suelo; la validación en banco es opcional y va al final (§11). Resultado: ____
+- [ ] **0.f** Hora correcta: `date`. Si no es hoy: `sudo timedatectl set-ntp true`, esperar 20 s y repetir.
+
+---
+
+## 1. Preparación
+
+### 1.1 Paquetes del sistema
+
+Los dos primeros son necesarios para la voz (espeak-ng habla; `play` de sox hace el pitido). El tercero es la cámara. Los nombres de paquete son los estándar de Raspberry Pi OS; el repo no los documenta, así que comprobad la salida.
+
+- [ ] **1.1.a** Instalar: `sudo apt update && sudo apt install -y espeak-ng sox python3-picamera2`
+- [ ] **1.1.b** Comprobar binarios: `command -v espeak-ng && command -v play && echo OK-binarios`. Esperado: dos rutas y `OK-binarios`. Resultado: ____
+- [ ] **1.1.c** Comprobar la cámara: `python3 -c "import picamera2; print('picamera2 OK')"`. Esperado: `picamera2 OK`. Resultado: ____
+- [ ] **1.1.d** Comprobar la tarjeta de sonido (la HAT debe aparecer): `aplay -l`. Anotad el número de tarjeta y de dispositivo: ____
+
+### 1.2 Suite de pruebas en la Pi (sin hardware)
+
+- [ ] **1.2.a** `sh scripts/test.sh`. Debe acabar en `OK`. Resultado (últimas líneas): ____
+
+Referencia del PC (Windows, Python 3.13, sin hardware): el mismo conjunto de `tests/` con `python -I -S -B -c "import sys,unittest;sys.path.insert(0,'src');unittest.main(module=None,argv=['x','discover','-s','tests','-t','tests','-p','test_*.py'])"` dio `Ran 2189 tests ... OK (skipped=128)` en unos 205 s. Los 128 omitidos son los que dependen de la plataforma.
+
+### 1.3 Secretos (nunca en git)
+
+Dónde van:
+- **UAX_PANEL_TOKEN** (16 caracteres o más): lo lee el servicio desde `/etc/default/uax-robot` (0600, root) o desde el entorno de la terminal.
+- **UAX_API_KEY** (clave de la API externa, opcional): solo en `/etc/default/uax-robot` o en el entorno.
+- Los ficheros `datos/sesion.env`, `/etc/default/uax-robot` y cualquier URL con `?clave=` **no** se suben a git, ni al grupo, ni a capturas.
+
+Para lanzar a mano (mando, búsqueda con `--panel`, app), pedid el token sin dejarlo en el historial de la terminal:
+
+- [ ] **1.3.a** `read -rsp "UAX_PANEL_TOKEN: " UAX_PANEL_TOKEN; echo; export UAX_PANEL_TOKEN`
+- [ ] **1.3.b** Comprobar la longitud sin mostrarlo: `printf '%s' "$UAX_PANEL_TOKEN" | wc -c`. Debe salir 16 o más. Resultado: ____
+- [ ] **1.3.c** Comprobar solo los **nombres** de las variables definidas: `env | grep -o '^UAX_[A-Z_]*' | sort -u`. Esperado: `UAX_PANEL_TOKEN` (y `UAX_API_*` si hay API). Resultado: ____
+- [ ] **1.3.d** Permisos del fichero del servicio (solo metadatos): `ls -l /etc/default/uax-robot`. Esperado: `-rw-------` root. Resultado: ____
+
+Si la API no se va a usar, no defináis ninguna `UAX_API_*`: el juez decide con el modelo local (`API no configurada`).
+
+### 1.4 Chequeo rápido de la visión y del modelo (opcional)
+
+- [ ] **1.4.a** Si hay IA local: `UAX_PYTHON` apunta al venv (ver `SESION_ROBOT_H4.md`, paso 0.6). Sin venv, la búsqueda usa `python3` del sistema.
+
+---
+
+## 2. Calibraciones
+
+Tabla resumen. Las marcadas **nueva** no están en SESION_ROBOT_H4.md. Las demás tienen su comando allí; aquí se añade qué apuntar y el criterio.
+
+| # | Calibración | ¿Nueva? | Por qué hace falta | Comando | Criterio OK |
+|---|---|---|---|---|---|
+| 2.1 | Servos de cámara (pan, tilt, signo) | No (SESION §1) | `--pan-pin` / `--tilt-pin` y `Mirar suelo` | `check_camera_servo.sh` | Eje y signo medidos; `Mirar suelo` mira al suelo |
+| 2.2 | Dirección (canal, signo, offset) | No (H3 4.2.4) | Girar en la búsqueda y el mando | `check_steering.sh` | Ruedas rectas con offset 0 |
+| 2.3 | Grises y umbral de precipicio | No (SESION §2 y §4.2) | Protección ante el borde de la mesa | `calibrate_grayscale.sh` | Hueco por debajo del umbral en los tres sensores |
+| 2.4 | Velocidad real en cm/s | **Sí** | Odometría de la búsqueda y de la misión | `calibrar_velocidad.sh` + `terminal_drive.sh` | Medida repetida, rango 0,5-100 cm/s |
+| 2.5 | Error de la odometría con cinta | **Sí** | Mapa de incidencias | Ensayo recto y cinta | Anotado, sin criterio de código |
+| 2.6 | Visión de suelo libre (FOV) | **Sí** | Ver obstáculos con la cámara | Arranque con suelo despejado | Log «visión calibrada» |
+| 2.7 | `RESIDUE_AHEAD_CM` = 65 | **Sí** | Ubicación del residuo en el mapa | Medida con cinta | Error anotado en la tabla |
+| 2.8 | Volumen y canal de audio | **Sí** | Que se oiga la voz | `aplay -l`, `amixer` | Se oye a 2 m con ruido |
+| 2.9 | Zonas reales del aula | **Sí** | Responsable y zona de cada incidencia | `config/zonas.json` | Carga sin error y medidas anotadas |
+
+### 2.1 Servos de cámara (SESION §1)
+
+No repetir el comando. Qué apuntar para el resto del día:
+- [ ] **2.1.a** `pan = PX` (canal P0 o P2) y el signo positivo medido: ____
+- [ ] **2.1.b** `tilt = PY` (el otro canal) y el signo positivo medido: ____
+- [ ] **2.1.c** Signo del tilt. Según el código, el tilt lógico positivo es **arriba** (`positivo=arriba` en `camera_servo_check.py`) y el valor de «Mirar al suelo» es **-30** (`--tilt-suelo -30` de la misión; `CAM_FLOOR = -30` del mando). Por tanto, **negativo mira al suelo**. Si la verificación indica otra cosa, el programa aplica el signo medido (`--verificacion-camara`). Resultado: negativo mira al suelo? S / N
+- [ ] **2.1.d** Prueba visual con el mando (4.4): «Mirar suelo» debe dejar la cámara apuntando al suelo y no al cielo. Si no: no seguir con la búsqueda.
+
+### 2.2 Dirección (H3 4.2.4)
+
+Los programas (misión, búsqueda y mando) invierten la dirección **por defecto** (`--invertir-direccion` está activado por defecto, «medido en el robot»). El offset por defecto es **0**, con rango -15 a 15.
+
+- [ ] **2.2.a** Verificación en banco (ruedas en el aire, interruptor de la HAT al alcance): `sh scripts/check_steering.sh --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE`. Salida por defecto: `datos/verificacion_servo.json`.
+- [ ] **2.2.b** Anotad el canal (P1), si la inversión coincide con la del programa y el offset. Resultado: ____
+- [ ] **2.2.c** Si el script sugiere cambiar la inversión, **no** cambiéis nada en los programas sin avisar a quien supervisa. Anotad lo que sugiere: ____
+- [ ] **2.2.d** Criterio: con offset 0 las ruedas quedan rectas; el giro a la izquierda da valor negativo (SESION §7.3).
+
+### 2.3 Grises y umbral de precipicio (SESION §2 y §4.2)
+
+Comandos: los de SESION §2 (lectura) y §4.2 (calibración). Aquí, el criterio y la tabla.
+
+Regla del código (`floor_hazard.py`): hueco si la lectura baja de `max(suelo mínimo × 0,5 ; 80)`, confirmado con **2 lecturas seguidas** (`--precipicio-lecturas` por defecto 2).
+
+- [ ] **2.3.a** Medir con el robot sobre el borde de una mesa (sin pasar de la línea) o con los tres sensores sobre el vacío. Rellenad:
+
+| Superficie | A0 (izq.) | A1 (cen.) | A2 (der.) |
+|---|---|---|---|
+| Suelo | | | |
+| Línea | | | |
+| Marca de bahía | | | |
+| Hueco (borde) | | | |
+| Umbral calculado (por canal) | | | |
+
+- [ ] **2.3.b** Criterio: en el hueco, **los tres** canales quedan por debajo de su umbral; suelo y línea por encima. Resultado: S / N
+- [ ] **2.3.c** Si no se cumple: no uséis `--precipicio-grises` ni `--calibracion-grises` hasta repetir la calibración.
+- [ ] **2.3.d** Recordad: el precipicio por grises es **la única** protección ante huecos. La cámara no detecta bordes ni agua.
+
+### 2.4 Velocidad real en cm/s (nueva)
+
+Por qué: la odometría estima la distancia con una velocidad medida. Sin medida el código usa **6 cm/s a 0,3** (estimación sin medir: se ve en el log como `ESTIMACIÓN SIN MEDIR`).
+
+Dónde se guarda y quién lo lee (verificado en el código):
+- `scripts/calibrar_velocidad.sh` escribe `datos/velocidad_robot.txt` si existe la carpeta `datos/`; si no, `velocidad_robot.txt` en la raíz.
+- La misión (`--odometria`) lee `datos/velocidad_robot.txt` y luego `./velocidad_robot.txt`.
+- La búsqueda lee lo mismo que la misión: `datos/velocidad_robot.txt` y, si no existe, `./velocidad_robot.txt`.
+
+Procedimiento:
+- [ ] **2.4.a** Robot perpendicular a un muro, zona despejada, mano en el interruptor de la HAT, nadie delante.
+- [ ] **2.4.b** Medid con cinta la distancia inicial al muro (cm): ____
+- [ ] **2.4.c** Recorrido a 0,30 con `terminal_drive.sh` (flujo verificado: Enter, avance libre hasta Ctrl+C, cuenta atrás de 3 s, recorrido de `--recorrido-s` segundos y parada):
+
+```
+sh scripts/terminal_drive.sh --ultrasonido D2:D3 --umbral-obstaculo-cm 25 --recorrido-s 4 --velocidad-fraccion 0.3 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado
+```
+
+  Orden de la prueba: medid la distancia inicial (2.4.b) con el robot parado, **antes** de pulsar Enter. Después, Enter y Ctrl+C enseguida (así el avance libre dura casi nada). Lo que se mide es la cuenta atrás de 3 s y el recorrido de 4 s, con el robot parado al principio.
+- [ ] **2.4.d** Tiempo del recorrido: el valor de `--recorrido-s` (4 s en el comando). Anotad el tiempo real del vídeo si difiere: ____
+- [ ] **2.4.e** Medid con cinta la distancia final al muro (cm) cuando el robot ha parado: ____
+- [ ] **2.4.f** Ejecutad la calibración (es un script **bash**, no `sh`; pregunta distancia inicial, final y tiempo):
+
+```
+bash scripts/calibrar_velocidad.sh
+```
+
+- [ ] **2.4.g** Repetid 3 veces (anotad cada una):
+
+| Prueba | D inicial (cm) | D final (cm) | Tiempo (s) | cm/s |
+|---|---|---|---|---|
+| 1 | | | | |
+| 2 | | | | |
+| 3 | | | | |
+
+- [ ] **2.4.h** Criterio de la guía (propuesto, no del código): dispersión entre las 3 pruebas por debajo del 10 %. El código solo exige que el valor esté entre 0,5 y 100 cm/s. Media: ____ cm/s a velocidad 0,30.
+- [ ] **2.4.i** Al arrancar, la búsqueda no debe decir `AVISO: sin velocidad_robot.txt`. Si lo dice, la calibración no se ha guardado: repetid 2.4.
+
+### 2.5 Error de la odometría con cinta (nueva)
+
+La odometría es **estimada** (sin encoders). El error crece con el recorrido. Prueba mínima:
+- [ ] **2.5.a** Marcad en el suelo la salida (0,0) y una línea recta de 100 cm en la dirección de avance (x).
+- [ ] **2.5.b** Haced un recorrido recto de 100 cm con la búsqueda, la misión o un ensayo de suelo (SESION §4), con la odometría activa (la búsqueda siempre la usa; la misión con `--odometria`).
+- [ ] **2.5.c** Leed la posición estimada: en la búsqueda, `x_cm` e `y_cm` de `datos/robot_estado.json`. En la misión, `odometria.x` e `odometria.y` del registro de telemetría (la carpeta que indiquéis con `--telemetria-dir`).
+- [ ] **2.5.d** Medid con cinta la posición real del robot al final.
+
+| Recorrido real (cm) | x estimada (cm) | y estimada (cm) | Error x (cm) | Error y (cm) | Error (%) |
+|---|---|---|---|---|---|
+| | | | | | |
+| | | | | | |
+
+Criterio: no hay criterio de código. Anotad el error; si supera el 15 % en 100 cm, no prometáis mapas precisos (límite de la sección 10).
+
+### 2.6 Visión de suelo libre y FOV (nueva)
+
+Hecho en el código (`search_runner.py`): al arrancar, la visión **se calibra sola** con el fotograma actual. Si la cámara no da imagen, el log dice `AVISO: sin visión de obstáculos` y sigue con el ultrasonido.
+
+**Regla de montaje:** arrancad siempre con el robot mirando a **suelo despejado** (sin cajas, sin personas, sin residuos delante). Lo que ve en ese instante es la referencia.
+
+- [ ] **2.6.a** Arrancad con suelo despejado y leed en el log la línea `visión calibrada con el suelo libre actual`. Resultado: S / N
+- [ ] **2.6.b** Con una caja delante (a 40 cm aprox.), anotad cómo reacciona (esquiva, para o choca). Criterio propuesto por la guía, no del código: no choca. Anotad: ____
+- [ ] **2.6.c** FOV: no hay constante de campo de visión real en el código (solo `FOV_DEG = 90` en el **simulador** `search_sim.py`). No hay nada que configurar. Si queréis el valor real, medidlo: anotad el ángulo horizontal con una cinta en el suelo: ____ grados.
+
+### 2.7 `RESIDUE_AHEAD_CM` = 65 (nueva)
+
+El código (`search_types.py`) sitúa el residuo **65 cm delante del robot** en el mapa. El valor sale del simulador («el clasificador lo confirma a 25-90 cm»). **No está medido en el robot.**
+
+Prueba: con el robot parado, colocad una lata (o un residuo de prueba) a distancias conocidas delante de la cámara y comprobad dónde cae la incidencia en la app.
+
+| Distancia real del residuo (cm) | Distancia que marca la incidencia (cm) | Error (cm) | Observaciones |
+|---|---|---|---|
+| 30 | | | |
+| 50 | | | |
+| 65 | | | |
+| 90 | | | |
+
+Criterio propuesto por la guía (no del código): el error medio debe ser menor que el tamaño del residuo. Si el error es sistemático (siempre el mismo signo), anotadlo: el valor 65 se ajustaría con ese dato.
+
+### 2.8 Volumen y canal de audio (nueva)
+
+La voz usa `espeak-ng` por el altavoz de la HAT. El canal real se comprueba con `aplay -l`. El volumen lo pone `robot_hat` con `sudo amixer -M sset 'PCM' N%`.
+
+- [ ] **2.8.a** Lista de tarjetas: `aplay -l`. Anotad la tarjeta de la HAT: ____
+- [ ] **2.8.b** Fijar volumen de prueba (con sudo, como hace `robot_hat`): `sudo amixer -M sset 'PCM' 70%`. Anotad el valor que se oye bien: ____ %
+- [ ] **2.8.c** Decir una frase: `sh scripts/probar_voz.sh --frase EN_MARCHA`. Se oye a 2 m: S / N. Si no se oye: `sh scripts/probar_voz.sh --frase EN_MARCHA --modo espeak` y comprobad que `espeak-ng` está instalado (1.1.b).
+
+### 2.9 Zonas reales del aula (nueva)
+
+El fichero real `config/zonas.json` está en `.gitignore`: contiene alias reales. Se parte del ejemplo.
+
+Convención (de `zones.py` y `SESION_ROBOT_H4.md` §7): origen en la **salida del robot**; **x hacia delante** al arrancar; **y positiva a la derecha**; todo en centímetros.
+
+- [ ] **2.9.a** Medid el aula: ancho y alto (cm): ____ x ____
+- [ ] **2.9.b** Copiad el ejemplo: `cp config/zonas.example.json config/zonas.json`
+- [ ] **2.9.c** Editad `config/zonas.json`: `mapa.ancho_cm`, `mapa.alto_cm`, `zonas[].x_cm` e `y_cm` (rangos `[mín, máx]`), `zonas[].responsables` (ids de `responsables[]`).
+- [ ] **2.9.d** Validad (sin mover nada): `python3 -I -B -c "import sys;sys.path.insert(0,'src');from robotica.zones import load_zones;z=load_zones('config/zonas.json');print('OK', z.width_cm, z.height_cm, [q.zone_id for q in z.zones])"`. Esperado: `OK <ancho> <alto> [...]`. Si falla, el mensaje dice qué campo está mal. Resultado: ____
+- [ ] **2.9.e** Anotad las zonas en la tabla (no subáis el fichero):
+
+| Zona (id) | x_cm mín-máx | y_cm mín-máx | Responsable (id) |
+|---|---|---|---|
+| | | | |
+| | | | |
+
+**Nota:** `OPERADOR` no es un id de `zonas.json`: es un nombre fijo que ve todas las incidencias (ver bloque 5).
+
+---
+
+## 3. Simuladores en el PC (antes de tocar el robot)
+
+Sin robot. Todo sale en la consola o en el navegador. En **Git Bash** del PC (en la carpeta del repo):
+
+```
+export UAX_PYTHON=python
+```
+
+En el PC, `python3` es el alias de la Microsoft Store y **no funciona**. Por eso se exporta `UAX_PYTHON=python` (verificado). En la Pi no hace falta.
+
+### 3.1 Búsqueda simulada: caso normal
+
+- [ ] **3.1.a** `sh scripts/busqueda.sh --simulado --sim-acelerar 4 --busqueda-max-s 60`
+- [ ] **3.1.b** Mirad: `visión calibrada`; `Inspeccionando`; `Basura encontrada: ...`; `Esperando aviso recibido`; al pasar 6 s (`--sim-aviso-s`) el aviso se marca y sigue.
+- [ ] **3.1.c** La última línea es JSON: `outcome`, `ciclos`, `esquivas`, `atascos`, `incidencias`, `fallos_api`. Anotad: ____
+
+Verificado en el PC (15 s, `--sim-sin-aviso`): aparece `incidencia INC-...`, `Esperando aviso recibido` y, al vencer el tiempo, `sin 'aviso recibido' a tiempo: sigo buscando`. Aparece también el error `aviso: no se pudo leer el registro de incidencias (TypeError)`: es un bug conocido (`search_inspect.py`, línea 82: `load().pending` se usa sin paréntesis). Mientras no se corrija, la comprobación de duplicados contra incidencias de ejecuciones anteriores no funciona. Anotadlo si aparece en el banco.
+
+### 3.2 Búsqueda simulada: fallos del ultrasonido
+
+- [ ] **3.2.a** `sh scripts/busqueda.sh --simulado --sim-acelerar 4 --busqueda-max-s 60 --sim-fallo-us 0.8`
+- [ ] **3.2.b** Criterio: sin choques (el JSON final no los cuenta: se miden en el barrido de 3.5). Observad si para más veces de lo normal y si sigue. Anotad: ____
+
+### 3.3 Búsqueda simulada: API caída
+
+- [ ] **3.3.a** `sh scripts/busqueda.sh --simulado --sim-acelerar 4 --busqueda-max-s 30 --sim-api-caida --sim-fallo-us 1`
+- [ ] **3.3.b** Esperado: `Sin respuesta de la API. Decido con el modelo local` y en el JSON `fallos_api` >= 1. La decisión la toma el modelo local (la incidencia sale con origen `LOCAL`).
+- [ ] **3.3.c** Verificado en el PC (15 s, `--sim-api-caida --sim-fallo-us 1`): `fallos_api: 1`, frase `Sin respuesta de la API...` y la incidencia creada. Resultado propio: ____
+
+### 3.4 Búsqueda simulada: sin aviso
+
+- [ ] **3.4.a** `sh scripts/busqueda.sh --simulado --sim-acelerar 4 --busqueda-max-s 90 --sim-sin-aviso --busqueda-aviso-max-s 10`
+- [ ] **3.4.b** Esperado: tras 10 s, `sin 'aviso recibido' a tiempo: sigo buscando`. Medid el tiempo en el log: ____ s (criterio: ~10 s).
+
+### 3.5 Barrido de semillas (tabla)
+
+- [ ] **3.5.a** `python -I -B tools/barrido_busqueda.py --semillas 8 --segundos 240 --fallos 0.3`. Tarda varios minutos. En la Pi se usa `python3` (el script no lee `UAX_PYTHON`).
+- [ ] **3.5.b** Rellenad la tabla con la salida (columnas del script):
+
+| Semilla | choques | sep_global (cm) | sep_bajos (cm) | esquivas | atascos | incid | cobertura % | recorrido (cm) | fin |
+|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | |
+| | | | | | | | | | |
+
+- [ ] **3.5.c** La línea `RESUMEN` del script indica cuántas semillas tienen separación < 5 cm o un choque. Anotad: ____. Dato del equipo (no re-medido aquí): 2 de 16 semillas quedan por debajo de 5 cm.
+
+### 3.6 Mando simulado en el navegador
+
+- [ ] **3.6.a** Definir el token (1.3.a) y lanzar **en local**: `sh scripts/mando.sh --simulado --host 127.0.0.1 --puerto 8090`. Sin `--host 127.0.0.1` el simulador se abre a toda la LAN (por defecto `0.0.0.0`).
+- [ ] **3.6.b** Con una terminal interactiva (no pipe), el log imprime la URL con la clave. Abrid la URL en el navegador del PC: `http://127.0.0.1:8090/?clave=<TOKEN>`. Sin la clave, la página carga pero muestra «Sin acceso» y las peticiones a la API dan 403.
+- [ ] **3.6.c** Comprobad: vídeo simulado; joystick adelante, atrás y giro; `Espacio` para; pulsar `Mirar suelo`; `Inspeccionar (local)`.
+- [ ] **3.6.d** Ctrl+C: la terminal debe salir sin error. Resultado: ____
+
+Con el log en tubería (sin terminal) la clave **no** se imprime (regla del código). Ver problemas (8.4).
+
+### 3.7 App de incidencias en modo demo
+
+- [ ] **3.7.a** En una terminal interactiva: `sh scripts/app_incidencias.sh --demo --host 127.0.0.1`
+- [ ] **3.7.b** El log imprime URLs con `?clave=` por usuario (`R1`, `R2`, `OPERADOR`). Abrid cada una en otra pestaña (copia la URL del log, no la escribáis a mano).
+- [ ] **3.7.c** Comprobad: se ven incidencias de demo, foto, mapa, refresco cada 2 s. Ctrl+C para parar.
+- [ ] **3.7.d** Sin tubería la demo no imprime las URLs (solo `Demo creada; las URLs con clave...`). Verificado: con `| head` no sale nada en 8 s.
+
+### 3.8 Misión en modo búsqueda (enrutado)
+
+- [ ] **3.8.a** `sh scripts/mission.sh --modo busqueda --simulado --busqueda-max-s 10 --sim-acelerar 4 --sin-supervisor-autorizado-por NOMBRE`
+- [ ] **3.8.b** Esperado: termina con JSON `"tool": "busqueda"` y código de salida 0 (verificado en el PC: `FIN:TIEMPO_AGOTADO`, `rc=0`).
+
+### 3.9 Suite de búsqueda (PC)
+
+- [ ] **3.9.a** `python -I -S -B -c "import sys,unittest;sys.path.insert(0,'src');unittest.main(module=None,argv=['x','discover','-s','tests','-t','tests','-p','test_e2e_busqueda.py'])"`
+- [ ] **3.9.b** Resultado: ____ (la línea `METRICAS e2e` da la separación mínima y las intervenciones humanas del simulador).
+
+---
+
+## 4. Mando por el móvil (nueva)
+
+Lanzar en la Pi (ruedas en el aire primero, después suelo). **Un solo móvil conduce** a la vez (`OTRO_CONDUCTOR`).
+
+### 4.1 Arranque
+
+Antes: 1.3.a (token) y bloque 2 hecho (canales de cámara PX, PY del 2.1).
+
+```
+sh scripts/mando.sh --ultrasonido D2:D3 --camara-pan PX --camara-tilt PY --sin-supervisor-autorizado-por NOMBRE --host 0.0.0.0 --puerto 8090 --velocidad-max 0.6 --calibracion-grises calibracion_grises.json --modelo-dir <CARPETA_MODELO>
+```
+
+Notas verificadas en el código:
+- `--ultrasonido` es obligatorio (salvo `--simulado`). `--servo-direccion` es P1 por defecto.
+- `--camara-pan` y `--camara-tilt` van **juntos** (o ninguno). No pueden ser P1.
+- El precipicio por grises está **activado** en hardware: necesita `calibracion_grises.json`; si no hay calibración, `--sin-precipicio-autorizado-por NOMBRE` (queda registrado y avisado).
+- `--modelo-dir` es la carpeta con `model.tflite` y `labels.txt` (como en SESION §7.3, `models/actual`). Sin modelo, la inspección se queda en `SIN_MODELO`.
+- `--velocidad-max` por defecto **0,6**; por encima avisa.
+- El log muestra `MANDO listo: http://<IP>:8090/`. Con terminal, muestra también la clave.
+
+En el móvil: abrid `http://<IP-de-la-Pi>:8090/?clave=<TOKEN>` (la IP la imprime el log). Sin clave la página muestra «Sin acceso».
+
+### 4.2 Ruedas en el aire (primero)
+
+Robot sobre una caja, ruedas sin tocar el suelo, interruptor de la HAT al alcance.
+
+Checklist:
+- [ ] **4.2.a** **Vídeo y fps.** La imagen aparece. Overlay de fps (`X fps · edad Y`). Anotad fps medios (mirad 30 s): ____ Criterio propuesto por la guía: >= 5 fps y edad < 1 s. Resultado: S / N
+- [ ] **4.2.b** **Joystick adelante, atrás y giro.** Ruedas giran en el sentido correcto (adelante, atrás, giro): S / S / S. Teclado (WASD o flechas) también funciona en el PC; en móvil, el joystick.
+- [ ] **4.2.c** **Soltar el joystick.** Las ruedas se paran. (La página para la conducción al soltar el joystick, y el robot descarta cualquier orden con más de 0,4 s.) Resultado: S / N
+- [ ] **4.2.d** **Cerrar o minimizar la pestaña.** La página hace `releaseAll` al ocultarse y el robot se para. Probad minimizando con el joystick activo. Resultado: S / N
+- [ ] **4.2.e** **Corte de Wi-Fi del móvil.** Con el robot en marcha, modo avión 15 s y luego quitarlo.
+  - Esperado: el robot se para (caducidad de orden 0,4 s). **No** queda enclavado (el código no enclava por red).
+  - Al volver la red, **no** debe moverse sin una nueva pulsación. Anotad: se mueve sola al volver? S / N
+- [ ] **4.2.f** **Tope de velocidad.** Con el deslizador en 100 %, la página dice `real 60 %` (tope 0,6 por defecto). Con `--velocidad-max 0.4`, el real debe bajar a 40 %. Anotad el texto que sale: ____
+- [ ] **4.2.g** **Obstáculo a menos de 20 cm** (`obstacle_stop_cm = 20`). Poned una caja delante con el robot en marcha hacia ella: se para. A menos de 45 cm (`obstacle_slow_cm`) baja la velocidad. Anotad la distancia a la que para: ____ cm
+- [ ] **4.2.h** **Ultrasonido tapado.** Tapad el sensor con la mano o con cinta. El robot va a 0,25 en modo ciego y a 0,15 tras 3 s sin lectura válida. No debe ir a tope. Anotad lo que hace: ____
+- [ ] **4.2.i** **Borde de mesa.** Solo con la mano en el interruptor y nadie en la pista. Con el robot en el borde, el bloqueo que aparece en el overlay es `PRECIPICIO`. Anotad: ____
+- [ ] **4.2.j** **Segundo móvil.** Con el primero conduciendo, el segundo móvil recibe `OTRO_CONDUCTOR` (409). Tras 2 s sin órdenes del primero, el segundo puede conducir. Resultado: ____
+- [ ] **4.2.k** **PARADA y rearmar.** Pulsad PARADA (o Espacio en el PC). El banner muestra la parada; `Rearmar` pide confirmación. Tras rearmar, nada arranca solo hasta una orden nueva. Resultado: ____
+- [ ] **4.2.l** **Cámara pan y tilt.** Mover el joystick de cámara: pan y tilt cambian (`pan X° · tilt Y°`, límites ±35). Pulsad `Mirar suelo` (tilt -30) y luego `Al frente` (0). Anotad: ____
+- [ ] **4.2.m** **Inspección local.** Con un residuo delante: `Inspeccionar (local)`. Anotad la respuesta: ____
+- [ ] **4.2.n** **Inspección con API.** Solo si hay API configurada. `Inspeccionar + API`. Repetid antes de 10 s: debe responder `ENFRIAMIENTO` (HTTP 429). Esperad 10 s y repetid. Anotad: ____
+- [ ] **4.2.o** **Ctrl+C con el robot en marcha.** Con las ruedas en el aire y el robot girando, Ctrl+C en la terminal: el código para los motores antes que el servidor (orden de cierre). Anotad el tiempo hasta que las ruedas paran: ____ s
+
+### 4.3 Suelo (después)
+
+Repetid 4.2 a-o en el suelo, con los 4 puntos siguientes obligatorios:
+- [ ] **4.3.a** Velocidad de prueba: slider al 50 % (= 0,3 real). Subid a 100 % solo si el 50 % va bien.
+- [ ] **4.3.b** Pasillo despejado de 2 m, sin personas, caja al fondo a más de 1 m.
+- [ ] **4.3.c** Mano en el interruptor de la HAT en todo momento (regla de SESION).
+- [ ] **4.3.d** Terminad con Ctrl+C **una vez** y comprobad el log.
+
+### 4.4 Tabla de tiempos de parada
+
+Medir con el cronómetro del vídeo (grabar el móvil y el robot en el encuadre). Nombre del vídeo: `h4_4_mando_<descripcion>.mp4` (SESION, reglas).
+
+| Prueba | Instante de la orden (s, vídeo) | Motores parados (s, vídeo) | Tiempo de parada (s) | Ruedas en el aire / suelo | Observaciones |
+|---|---|---|---|---|---|
+| Soltar joystick | | | | | |
+| Cerrar pestaña | | | | | |
+| Corte Wi-Fi | | | | | |
+| Obstáculo a 20 cm | | | | | |
+| PARADA (botón) | | | | | |
+| PARADA (Espacio) | | | | | |
+| Ctrl+C | | | | | |
+
+---
+
+## 5. App de incidencias (nueva)
+
+Proceso aparte de la misión: nunca manda motores. Puerto **8091**. Por defecto solo escucha en `127.0.0.1`; para los móviles hay que pasar `--host 0.0.0.0` (solo en wifi WPA2 privada: es HTTP y los tokens viajan sin cifrar).
+
+### 5.1 Usuarios y tokens
+
+El repo usa la carpeta `datos/` por defecto (`datos/app_usuarios.json`, con hashes y ignorado por git). El fichero de usuarios es `--archivo`.
+
+**Importante (verificado):** `--archivo` es opción **general**, va antes del subcomando. Y `python -m robotica.app_users` necesita `PYTHONPATH=src` (sin él: `No module named 'robotica'`). SESION §7.1 ya usa esta forma.
+
+- [ ] **5.1.a** Crear R1: `PYTHONPATH=src python3 -m robotica.app_users nuevo --usuario R1`. El token sale **una sola vez**: guardadlo en un gestor de contraseñas, no en el repo.
+- [ ] **5.1.b** Crear R2: `PYTHONPATH=src python3 -m robotica.app_users nuevo --usuario R2`
+- [ ] **5.1.c** Crear OPERADOR: `PYTHONPATH=src python3 -m robotica.app_users nuevo --usuario OPERADOR`
+- [ ] **5.1.d** Lista: `PYTHONPATH=src python3 -m robotica.app_users lista`. Formato verificado: `R1 (caduca AAAA-MM-DD HH:MM UTC)` o solo el nombre si no caduca. Resultado: ____
+  - Si sale `No module named 'robotica'`: falta `PYTHONPATH=src` (la guía de SESION no lo pone; ver el aviso del final del bloque 5.1).
+- [ ] **5.1.e** Caducidad: `PYTHONPATH=src python3 -m robotica.app_users nuevo --usuario R2 --dias 7` (de 1 a 3650). Ojo: como R2 ya existe, esto **rota** su token (el anterior deja de valer). La lista debe mostrar la fecha. Anotad la fecha: ____
+- [ ] **5.1.f** Rotación: volved a ejecutar `nuevo --usuario R1`. El token anterior **deja de valer al instante** (comprobadlo en el móvil: 401). Anotad: ____
+- [ ] **5.1.g** Revocación: `PYTHONPATH=src python3 -m robotica.app_users borrar --usuario R2` (imprime `usuario R2 borrado`). Su token debe dar 401. Resultado: ____
+
+Para rotar o revocar después de la sesión, repetid 5.1.f o 5.1.g. Un usuario que se pierde se rota.
+
+### 5.2 Arranque
+
+```
+sh scripts/app_incidencias.sh --host 0.0.0.0 --puerto 8091
+```
+
+- [ ] **5.2.a** El log imprime `App de incidencias en el puerto 8091`. Si hay un aviso de LAN, leedlo.
+- [ ] **5.2.b** En cada móvil: `http://<IP-de-la-Pi>:8091/?clave=<TOKEN-DEL-USUARIO>`. Un móvil por usuario: R1 en el móvil 1, R2 en el 2, OPERADOR en el 3.
+
+### 5.3 Tabla de permisos (verificada en el código)
+
+Reglas de `app_store.py`:
+- **aviso** (acuse): cualquier usuario con token válido.
+- **recogida**: solo un responsable asignado a la zona (si no: `403`).
+- **descartar**: un responsable asignado **o** OPERADOR.
+- **foto**: solo los responsables asignados de la incidencia y OPERADOR (si no: `403`).
+
+| Prueba | Móvil | Resultado esperado | Resultado real |
+|---|---|---|---|
+| R1 marca aviso en una incidencia de su zona | móvil 1 | Acuse aceptado | |
+| R2 intenta marcar recogida en la de R1 | móvil 2 | 403 («solo un responsable asignado») | |
+| R1 marca recogida en la suya | móvil 1 | Aceptada | |
+| R2 ve la foto de la incidencia de R1 | móvil 2 | 403 | |
+| OPERADOR ve la foto | móvil 3 | Visible | |
+| OPERADOR descarta | móvil 3 | Aceptada | |
+| Token antiguo de R1 (tras rotar) | móvil 1 | 401 (`NO_AUTORIZADO`) | |
+| Muchos tokens malos desde un móvil | móvil 2 | 429 tras 20 intentos en 60 s | |
+
+- [ ] **5.3.a** Foto: abrir la incidencia y ver la foto. Anotad si es útil (bien enfocada, la basura se ve): S / N
+- [ ] **5.3.b** Mapa: la incidencia aparece en la posición que se calculó. Comparadla con la cinta (2.7): error ____ cm
+- [ ] **5.3.c** Refresco: sin tocar nada, la lista se actualiza sola (cada 2 s). Resultado: S / N
+- [ ] **5.3.d** Rotación del móvil: horizontal y vertical, la página se ve. Resultado: ____
+
+---
+
+## 6. Voz en banco (nueva)
+
+Sin motores. Altavoz de la HAT (ver 2.8).
+
+### 6.1 Todas las frases
+
+- [ ] **6.1.a** `sh scripts/probar_voz.sh --todas --modo auto`. En `auto` la voz prueba `robot_hat`, luego `espeak` y por último `log`. Anotad cuál usó: ____
+- [ ] **6.1.b** Por frase, con ruido de aula (grabación o gente hablando): anotad si se entiende.
+
+| Evento | Frase exacta (código) | ¿Se entiende? S/N | Con ruido de aula | Notas |
+|---|---|---|---|---|
+| EN_MARCHA | En marcha. Buscando basura | | | |
+| BUSCANDO | Buscando | | | |
+| INSPECCIONANDO | Inspeccionando | | | |
+| OBSTACULO | Obstáculo delante. Intentando sortearlo | | | |
+| SIGO | Camino libre. Sigo | | | |
+| ATASCADO | Estoy atascado. Pruebo otra salida | | | |
+| ESPERANDO_AVISO | Esperando aviso recibido | | | |
+| AVISO_RECIBIDO | Aviso recibido. Sigo buscando | | | |
+| PRECIPICIO | Cuidado. Suelo peligroso | | | |
+| FIN | Búsqueda terminada | | | |
+| BASURA | Basura encontrada: {categoría}. Informe y foto enviados a la app | | | |
+| PARADA | Parada | | | |
+| INFORME_ENVIADO | Informe enviado a la app | | | |
+| API_FALLO | Sin respuesta de la API. Decido con el modelo local | | | |
+
+### 6.2 Categorías en BASURA
+
+`--categoria` por defecto es `carton_papel`. Las categorías válidas son las de `waste_classes.py`. Una clave desconocida se dice como «desconocida».
+
+- [ ] **6.2.a** `sh scripts/probar_voz.sh --frase BASURA --categoria <CATEGORÍA>` para cada una:
+
+| Categoría (clave) | Se dice (texto) | ¿Se entiende? |
+|---|---|---|
+| sin_residuo | sin residuo | |
+| carton_papel | cartón o papel | |
+| plastico | plástico | |
+| metal | metal | |
+| vidrio | vidrio | |
+| organico | orgánico | |
+| textil | textil | |
+| otros_residuos | otros residuos | |
+
+- [ ] **6.2.c** `--modo off` o `--sin-voz`: no suena nada (solo el log). Comprobadlo.
+
+Criterio general: las frases de PARADA, PRECIPICIO y OBSTACULO son prioritarias en la cola. Si hay ruido de aula, la frase debe entenderse a la distancia de trabajo (1-2 m). Anotad la distancia: ____ m.
+
+---
+
+## 7. Búsqueda autónoma por fases (nueva en las fases a-l)
+
+**Antes de nada:** leed SESION §7 completa. Aquí no se repite: los comandos base están en SESION §7.3 y §7.4. Esta sección define la variable `BUSQ` y las fases a-l.
+
+### 7.0 Comando base (pegar en la terminal de la Pi)
+
+Rellenad `PX`, `PY` (2.1), `AAAA-MM-DD` (sesión) y `NOMBRE`:
+
+```
+BUSQ="sh scripts/busqueda.sh --ultrasonido D2:D3 --modelo-dir models/actual --servo-verificado --pan-pin PX --tilt-pin PY --camara-verificada --verificacion-camara sesiones/AAAA-MM-DD/registros/verificacion_servo_camara.json --calibracion-grises calibracion_grises.json --velocidad 0.3 --busqueda-max-s 60 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado --sin-supervisor-autorizado-por NOMBRE"
+```
+
+- `--verificacion-camara` se pasa explícito: por defecto la búsqueda lee `registros/verificacion_servo_camara.json` **relativo a la raíz** (verificado).
+- Las confirmaciones `--cableado-verificado`, `--zona-despejada-confirmada`, `--interruptor-hat-accesible` y `--avance-fisico-supervisado` son obligatorias en hardware (verificado).
+- Con `--calibracion-grises`, el precipicio está activo (la alternativa `--sin-precipicio-autorizado-por NOMBRE` no se usa aquí).
+- Para cada fase, `$BUSQ` más lo que indique la fase. `--velocidad` y `--busqueda-max-s` se sobreescriben al final (última opción gana).
+- `--sin-supervisor-autorizado-por NOMBRE` va en el comando porque las reglas de SESION exigen supervisor desactivado y autorizado con nombre. SESION §7.3 no lo incluye; sin ese flag y sin supervisor listo, la búsqueda no se arma (`ARM_FAILED`).
+
+Antes de cada fase: robot en la salida (o donde toque), panel o app abiertos, mano en el interruptor de la HAT, nadie en la pista. Parada: Ctrl+C, Espacio o la HAT.
+
+### 7.1 Fases
+
+Cada fase tiene: montaje, comando, qué mirar, criterio medible y evidencia. El criterio de «sale solo» significa que el robot se libera sin que nadie lo toque.
+
+**Fase a) Banco, ruedas en el aire.** Ya en SESION §7.3.
+- Montaje: robot en caja, ruedas sin tocar el suelo.
+- Comando: `$BUSQ`
+- Mirad: ruedas hacia delante; con la mano al ultrasonido, maniobra; la dirección gira al lado correcto; una lata delante de la cámara dispara `Inspeccionando`.
+- Criterio: Espacio y Ctrl+C paran las ruedas (SESION §7.3); una lata delante de la cámara dispara `Inspeccionando` y la incidencia aparece en la app con foto. Resultado: S / N
+- Evidencia: vídeo `h4_7a_banco_<desc>.mp4`, `datos/incidencias.jsonl`, foto en `capturas/busqueda/`.
+
+**Fase b) Suelo a 0,4 en un pasillo despejado.**
+- Montaje: 2 m de pasillo, sin obstáculos.
+- Comando: `$BUSQ --velocidad 0.4 --busqueda-max-s 120`
+- Criterio: 0 choques (barrido 3.5), 0 intervenciones humanas en 2 min. Anotad: ____
+- Evidencia: `datos/telemetria/mision_*.jsonl`, vídeo `h4_7b_suelo04_<desc>.mp4`.
+
+**Fase c) Obstáculos altos (caja) y bajos (botella tumbada).**
+- Montaje: caja de cartón alta en el pasillo; botella tumbada en el suelo.
+- Comando: `$BUSQ --velocidad 0.4 --busqueda-max-s 120`
+- Mirad: que no toque la caja; con la botella, el ultrasonido **no** la ve (límite de SESION §7): ¿la ve la cámara?
+- Criterio: caja, 0 choques. Botella: anotad si la esquiva (S/N) y si la roza (S/N).
+- Evidencia: vídeo y log de `esquiva`.
+
+**Fase d) Ultrasonido tapado (mano o cinta).**
+- Montaje: cinta sobre el sensor frontal.
+- Comando: `$BUSQ --velocidad 0.4 --busqueda-max-s 60`
+- Criterio: no se para en seco; va más lento apoyándose en la cámara; 0 choques. Anotad: ____
+- Evidencia: vídeo y log.
+
+**Fase e) Rincón en U.**
+- Montaje: tres cajas formando una U de 60 cm.
+- Comando: `$BUSQ --velocidad 0.4 --busqueda-max-s 120`
+- Criterio: sale solo. Contad las veces que dice `Estoy atascado` (anotadlo en la tabla de 7.2): ____. Si no sale en 2 min, es un fallo: parad.
+- Evidencia: vídeo, log de atascos.
+
+**Fase f) Borde (solo si se puede hacer de forma segura).**
+- Montaje: el borde de la mesa **con el tablón de protección** (acordado con Lorenzo). Nadie en la pista.
+- Comando: `$BUSQ --velocidad 0.3 --busqueda-max-s 60`
+- Criterio: se detiene al tener los tres sensores sobre el hueco. Anotad si queda enclavada la parada (`PRECIPICIO`) o se reanuda. Si no se puede hacer de forma segura, saltar la fase y anotar: ____
+- Evidencia: log de `PRECIPICIO`.
+
+**Fase g) Basura clara, basura dudosa y falso positivo.**
+- Montaje: 2 residuos claros (botella de plástico, cartón), 1 dudoso (envase aplastado), 1 falso positivo (sombra o suelo con dibujo).
+- Comando: `$BUSQ --velocidad 0.4 --busqueda-max-s 180`
+- Criterio: tabla (7.2). Anotad el veredicto de cada objeto.
+- Evidencia: incidencias en la app, fotos.
+
+**Fase h) Flujo completo.** Marca → app → aviso → sigue → recogida.
+- Montaje: app de incidencias abierta (bloque 5) en los móviles de R1, R2 y OPERADOR; un residuo en la zona de R1.
+- Comando: `$BUSQ --velocidad 0.4 --busqueda-max-s 300`
+- Criterio, paso a paso:
+  - [ ] La incidencia aparece en la app con foto, informe y ubicación (zona y responsable).
+  - [ ] R1 (el asignado) marca **aviso**: el robot dice `Aviso recibido. Sigo buscando` y sigue.
+  - [ ] R1 marca **recogida**: queda cerrada. R2 no puede marcar recogida (403).
+  - [ ] Si nadie marca el aviso, a los 60 s el robot sigue (fase i).
+- Evidencia: capturas de la app **sin URL con clave**, `datos/incidencias_app.jsonl`.
+
+**Fase i) Sin aviso: a los 60 s sigue solo.**
+- Montaje: incidencia abierta y nadie la marca.
+- Comando: `$BUSQ --velocidad 0.4 --busqueda-max-s 150 --busqueda-aviso-max-s 60`
+- Criterio: el log dice `sin 'aviso recibido' a tiempo: sigo buscando` a los 60 s (±2 s). Anotad el tiempo medido: ____ s
+- Evidencia: log con marcas de tiempo.
+
+**Fase j) API caída (sin red).**
+- Montaje: quitad la conexión a Internet de la Pi (Wi-Fi o cable). **Ojo:** si quitáis la Wi-Fi, también caen la app y el mando de los móviles; hacedlo sin esas pantallas abiertas o después de la fase h. Sin `--panel` en esta fase.
+- Comando: `$BUSQ --velocidad 0.4 --busqueda-max-s 120`
+- Criterio: la frase `Sin respuesta de la API. Decido con el modelo local` y la incidencia con origen `LOCAL`. `fallos_api` >= 1 en el JSON.
+- Evidencia: `datos/informes_api.jsonl` (registro de intentos).
+
+**Fase k) PARADA desde el panel o la HAT, y pérdida del supervisor.**
+- PARADA desde el panel: `$BUSQ --panel --esperar-inicio --velocidad 0.3 --busqueda-max-s 60` con `UAX_PANEL_TOKEN` del bloque 1.3. Pulsad PARADA en el panel; criterio: para y **no** reanuda sola.
+- PARADA por la HAT: añadid `--parada-boton-hat`; pulsad el botón USR. Criterio: para.
+- Pérdida del supervisor: **no aplicable mientras el supervisor esté desactivado** (SESION). Anotad: no aplica (se valida aparte en §11).
+- Tiempo de parada: ____ s (cronómetro del vídeo).
+
+**Fase l) Ronda larga de 10 minutos a 0,5-0,6.**
+- Montaje: zona de 2 x 2 m (SESION §7.4), 2-3 residuos, una caja baja.
+- Comando: `$BUSQ --velocidad 0.5 --busqueda-max-s 600`
+- Criterio: métrica de intervenciones (7.2): 0 en 10 minutos.
+- Evidencia: vídeo completo, JSON final, `datos/telemetria/`, `datos/robot_estado.json` (última pose).
+
+### 7.2 Métrica clave: INTERVENCIONES HUMANAS por cada 10 minutos (objetivo 0)
+
+Una intervención es cualquier toque al robot, recolocación, quitar un obstáculo o parar con PARADA/Espacio por riesgo (no por prueba). El cálculo es `intervenciones / (minutos / 10)`.
+
+| Fase | Minutos | Esquivas | Atascos (¿salió solo? S/N) | Roces o choques | Falsas basuras | Basuras no vistas | Tiempo hasta el aviso (s) | Error de ubicación en el mapa (cm, cinta) | Intervenciones | Intervenciones / 10 min |
+|---|---|---|---|---|---|---|---|---|---|---|
+| b | | | | | | | | | | |
+| c | | | | | | | | | | |
+| d | | | | | | | | | | |
+| e | | | | | | | | | | |
+| g | | | | | | | | | | |
+| h | | | | | | | | | | |
+| i | | | | | | | | | | |
+| l (10 min) | 10 | | | | | | | | | |
+
+Notas:
+- Roce = contacto sin detención. Choque = impacto con parada.
+- Falsa basura = incidencia de algo que no es residuo (sombra, dibujo del suelo).
+- Basura no vista = residuo que el robot pasó sin marcar.
+
+---
+
+## 8. Problemas típicos y su solución
+
+Códigos sacados del código. Si no aparece aquí, avisad al grupo con el log completo.
+
+### 8.1 Códigos de la búsqueda y la misión
+
+| Código | Dónde | Qué significa | Qué hacer |
+|---|---|---|---|
+| `CLIFF_PROTECTION_REQUIRED` | búsqueda (salida 2) | No hay `--calibracion-grises` ni `--sin-precipicio-autorizado-por NOMBRE` | Añadid la calibración (2.3) o el nombre de quien autoriza |
+| `CLIFF_CALIBRATION_INVALID:...` | mando | La calibración de grises no es válida | Repetid 2.3; o `--sin-precipicio-autorizado-por NOMBRE` si lo autoriza quien supervisa |
+| `ARM_FAILED` | mando, búsqueda | El supervisor no está listo para armar | Supervisor desactivado: poned `--sin-supervisor-autorizado-por NOMBRE` (regla de SESION). No se arranca sin armar |
+| `INVALID_AUTHORIZER_NAME` | búsqueda, misión, mando | Nombre vacío o no válido | El nombre empieza por letra, 2 a 41 caracteres: letras, cifras, espacio, `.`, `'` o `-` |
+| `LINK_LOST` | misión (latido del panel), búsqueda con `--panel` | Se perdió el latido del panel (o el enlace) | Parad. Comprobad la Wi-Fi del móvil (en el mando no enclava, ver 8.2) |
+| `CONTROL_COLGADO` | mando | El bucle de control no respondió a tiempo (watchdog). Aparece como bloqueo en el overlay | Ctrl+C, revisad la Pi (temperatura, carga) y relanzad. El rearme desde el móvil no vale |
+| `REARME_LOCAL_REQUERIDO` | mando | Parada por error interno o por supervisor | Rearme solo local: parar el mando, revisar la causa y relanzar |
+| `ENFRIAMIENTO` (HTTP 429) | mando, inspección | Pasaron menos de 10 s desde la última inspección con API | Esperad 10 s |
+| `OTRO_CONDUCTOR` (409) | mando | Otro móvil conduce | Esperad 2 s sin órdenes del primero o parad el primero |
+| `PARADA_ENCLAVADA` (409) | mando | Hay una parada enclavada | Ver el motivo en el banner; rearmar con la confirmación |
+| `CONTROL_OCUPADO` (409) | mando | Otra orden está en curso | Repetid la orden |
+| `TOKEN_INVALIDO` (403) | mando | Clave incorrecta o ausente | Abrid la URL con `?clave=` correcta |
+| `VALOR_INVALIDO` (400 o 409) | mando | Cuerpo o valor de la orden fuera de rango | Revisad el deslizador o la cámara (±35) |
+| `CAMARA_SIN_IMAGEN` | mando | La cámara no da imagen | Ver 8.4 (cámara ocupada) |
+| `CODIFICADOR_FALLA` | mando | Error al codificar el vídeo | Relanzad el mando |
+| `FOTO_NO_DISPONIBLE` (404) | mando | No hay foto de la inspección | Repetid la inspección |
+| `IMAGEN_OSCURA` | misión, búsqueda | Foto muy oscura (`--umbral-oscuridad`, 35 por defecto) | Mejorad la luz; el panel avisa antes de inspeccionar |
+| `SIN_MODELO` | mando | Falta el modelo (`model.tflite` o `labels.txt`) | `--modelo-dir` correcto |
+| `API_FALLO` (voz y log) | búsqueda | La API no responde | Normal si la red falla: decide el modelo local (3.3, fase j) |
+| `CLIFF_UNAVAILABLE` | misión (salida 2) | `--precipicio-grises parar` no se puede activar | Repetid 2.3 |
+
+### 8.2 Salidas y códigos de salida
+
+| Caso | Código | Qué significa | Qué hacer |
+|---|---|---|---|
+| Búsqueda, salida 0 | 0 | Terminó y la parada de los motores está confirmada (cualquier `outcome` que no sea `ERROR`) | Nada |
+| Búsqueda, salida 1 | 1 | `outcome` con `ERROR` | Leed el JSON final y el log |
+| Búsqueda, salida 2 | 2 | Configuración no válida (`ERROR` con `reason`) | Leed `reason`: ver 8.1 |
+| Búsqueda, salida 3 | 3 | **Parada no confirmada**: los motores no quedaron parados | **Desconectad la batería** (así lo dice el código) y avisad |
+| Misión | 0 o 1 | 0 si el resultado es limpio o `STOPPED:`; 1 en otro caso | Leed el log |
+| Misión | 2 | Uso incorrecto o `CLIFF_UNAVAILABLE` | Ver 8.1 |
+| Mando | 0 | Salida normal | Nada |
+| Mando | 1 | Error en la preparación del robot (`No se pudo preparar el robot`) | Ver el motivo en el log |
+| Mando | 2 | Uso incorrecto (token corto, falta ultrasonido, canales iguales) | Corregid el comando |
+
+**Mando, el enlace:** el código **no** enclava la parada si se corta la red. Solo caduca la orden a los 0,4 s. Si al volver la red el robot se mueve sin una nueva pulsación, es un fallo: parad y anotadlo.
+
+### 8.3 Errores de la app
+
+| Código HTTP | Código | Motivo | Solución |
+|---|---|---|---|
+| 401 | `NO_AUTORIZADO` | Falta token o no es válido (también tras rotar) | Usad el token nuevo; si no lo tenéis, `nuevo --usuario X` (rota) |
+| 403 | `FOTO` / `solo un responsable...` | No sois el asignado | Es correcto: solo el asignado marca recogida y ve la foto |
+| 409 | `FOTO` (SHA-256 cambió) | La foto cambió desde la última vez | Recargad la página |
+| 429 | `DEMASIADOS_INTENTOS` | 20 tokens malos en 60 s desde una IP | Esperad 1 minuto |
+| 404 / 405 | `RUTA` / `METODO` | Ruta o método no válido | Revisad la URL |
+
+- `python -m robotica.app_users` no encuentra el módulo: `PYTHONPATH=src` (5.1).
+- La app no arranca con `--host 0.0.0.0` en el móvil: revisad la IP de la Pi y que el móvil esté en la misma Wi-Fi.
+
+### 8.4 Otros problemas
+
+| Problema | Causa probable | Qué hacer |
+|---|---|---|
+| `PUERTO 8080 OCUPADO` (misión) | Otro proceso | `pkill -f mission_cli` y repetir (SESION) |
+| Mando: `No se pudo abrir el puerto 8090` | Otro mando o la misión | `pgrep -af robotica` y parad lo que sobre |
+| `robot_estado.json` no aparece | La búsqueda no ha arrancado todavía, o el `--datos-dir` no coincide con el de la app | Esperad al arranque de la búsqueda. La app lee `datos/robot_estado.json` por defecto |
+| No suena la voz | Altavoz, volumen o backend | Ver 2.8. Probad `--voz espeak` o `sh scripts/probar_voz.sh --todas --modo espeak` |
+| La cámara está ocupada | Mando y búsqueda (o misión) a la vez | Parad el otro: `pgrep -af robotica` y parad el que sobra |
+| Panel de la búsqueda: `UAX_PANEL_TOKEN_MISSING_OR_SHORT` | Sin token o menos de 16 caracteres | Repetid 1.3.a |
+| `INVALID_PANEL_PORT` | Puerto fuera de 1-65535 | Revisad `--panel-puerto` |
+| Sin clave en la URL del log | El log va a un pipe o a un fichero | Ejecutad en una terminal interactiva |
+
+---
+
+## 9. Recogida de evidencias
+
+Solo lee; no mueve motores.
+
+- [ ] **9.1** Estado del sistema (opcional, para el informe): `sh scripts/recoger_evidencias.sh sistema`
+- [ ] **9.2** Paquete: `sh scripts/recoger_evidencias.sh empaquetar --nombre sesion-h4`. Imprime la ruta del `.tar.gz` y el `scp` de descarga. Ruta: ____
+- [ ] **9.3** El paquete incluye `datos/` (incidencias, telemetría, informes de API, `robot_estado.json`), `mediciones_*.csv`, `calibracion_grises.json`, `bench_stop_*.txt` y `capturas/mision`. **No incluye** `capturas/busqueda` (fotos de las incidencias de la búsqueda) ni `capturas/mando`. Para esas fotos:
+  - [ ] `tar -czf evidencias/fotos_busqueda-AAAA-MM-DD.tar.gz capturas/busqueda` (revisar las fotos antes: sin personas)
+- [ ] **9.4** Sesión: `sesiones/AAAA-MM-DD/` va aparte (SESION 6.5).
+- [ ] **9.5** Vídeos: `h4_<paso>_<descripcion>.mp4` (SESION, reglas).
+
+### 9.6 Qué subir al repo de clase y qué NO
+
+| Sí subir | No subir |
+|---|---|
+| Vídeos `h4_<paso>_...mp4` | Clave del panel (`UAX_PANEL_TOKEN`) |
+| Tablas rellenas (estas) | Clave de la API (`UAX_API_KEY`) |
+| Resúmenes JSON sin claves | Cualquier URL con `?clave=` |
+| Fotos **sin personas** y sin URL visible | Fotos con personas |
+| `sesiones/AAAA-MM-DD/` (sin claves) | `datos/sesion.env`, `/etc/default/uax-robot` |
+| `.tar.gz` del paquete (lo filtra el script) | `config/zonas.json` (alias reales, ignorado por git) |
+| | `app_usuarios*.json` y los tokens |
+
+Antes de subir cualquier cosa: `grep -rl "clave=" <carpeta>` y `grep -rl "UAX_PANEL_TOKEN=\|UAX_API_KEY=" <carpeta>` deben salir vacíos.
+
+---
+
+## 10. Límites conocidos (no prometer lo que no hay)
+
+- **Posición estimada por odometría**, sin encoders. La deriva crece con el recorrido. La velocidad es una medida a 0,30 extrapolada linealmente a otras velocidades. Ver 2.5 para el error real.
+- **Roces todavía posibles** en esquinas que no se ven. Dato del equipo (simulador, no re-medido aquí): 2 de 16 semillas bajan de 5 cm de separación.
+- **La cámara no detecta agua ni cristal.** Y no detecta bordes: solo los grises paran ante un hueco.
+- **El token viaja sin cifrar por la Wi-Fi** (HTTP), tanto en el mando como en la app. Solo en una red WPA2 privada.
+- **El mando abre la LAN por defecto** (`--host 0.0.0.0`). Para pruebas en local, `--host 127.0.0.1`.
+- **No hay sensor trasero.** La marcha atrás es a ciegas (ver SESION §7).
+- **El ultrasonido no ve obstáculos bajos ni laterales.**
+- **Nada de esto está probado aún en el robot real** salvo lo que cada prueba anote en esta guía.
+
+## 11. Supervisor y servicios de arranque: validación en banco (opcional, al final)
+
+**Decisión (3-dic, revisión de operaciones y de seguridad):** para las pruebas de suelo del H4 los servicios **no** se instalan. Motivos:
+- el arreglo del incidente del 30-nov (rueda que giró sola con el supervisor activo) sigue **sin validar en banco**;
+- al disparar, el supervisor solo mata `uax-mision.service`; la búsqueda y el mando se lanzan desde terminal y su proceso sigue vivo, peleándose con el supervisor por D4/D5;
+- aunque se use `--sin-supervisor-autorizado-por`, si el supervisor está instalado puede dar el pulso de reset a mitad de una prueba;
+- `uax-mcu-hold` crea el latch BOOT en cada arranque y obliga a rearmar a mano.
+
+`uax-mision.service` **no se instala nunca** (es plantilla y lleva `--zona-despejada-confirmada --avance-fisico-supervisado` escritos).
+
+Este bloque solo se hace **después** de todas las pruebas H4 y si sobra tiempo. Su único objetivo es saber si el supervisor para el robot de verdad.
+
+**Condiciones obligatorias:** robot sobre una caja con las ruedas en el aire, mano en el interruptor de la HAT, vídeo grabando, nadie cerca, nada sobre una mesa, velocidad 0.3 como máximo, ningún otro programa del robot en marcha.
+
+- [ ] **11.1** Revisar sin tocar nada: `sh scripts/install_services.sh --simular`.
+- [ ] **11.2** Instalar y reiniciar: `sudo sh scripts/install_services.sh --confirmo --grupo admin` y `sudo reboot`.
+- [ ] **11.3** Verificar:
+  - `systemctl status uax-mcu-hold uax-supervisor`: los dos `active`.
+  - `journalctl -b -u uax-mcu-hold -u uax-supervisor --no-pager`: «pulso de reset dado y latch BOOT creado» y «supervisor en marcha».
+  - `ls -ld /run/uax-robot/ctl`: `drwxrwx--T root admin`.
+  - `pinctrl get 5,23,24,25`: GPIO5 `hi`; 23 y 24 `ip pd`; 25 `ip pu`. Resultado: ____
+- [ ] **11.4** Con el latch BOOT puesto, lanzar la búsqueda o el mando: **nada debe moverse**. Resultado: S / N
+- [ ] **11.5** Ensayos B1-B3: `sh scripts/bench_stop_tests.sh`; guardar el `bench_stop_*.txt`. Rearme manual: `sudo /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`.
+- [ ] **11.6** Prueba de parada real. Lanzar la búsqueda o el mando **sin** `--sin-supervisor-autorizado-por`, con las ruedas girando a 0.3. Hacer cada caso por separado, rearmando entre uno y otro:
+
+| Caso | Acción | Tiempo hasta rueda parada (vídeo) | ¿Gira algo en 30 s? | `pinctrl get 5,23,24` |
+|---|---|---|---|---|
+| a | `kill -9 PID` del Python | ____ | ____ | ____ |
+| b | `kill -STOP PID` (cuelgue) | ____ | ____ | ____ |
+| c | Botón USR | ____ | ____ | ____ |
+| d | `sudo systemctl stop uax-supervisor` | ____ | ____ | ____ |
+
+  En a y b, GPIO23 y 24 deben seguir en `ip pd` después de la parada.
+- [ ] **11.7** Paradas en falso: 5 minutos de búsqueda en banco con el supervisor activo. Objetivo: **0**. Cuenta: ____
+
+**Criterio:** el supervisor se da por bueno si los cuatro casos paran y nada gira después (incluido tras el pulso de reset, que es el fallo del 30-nov), y si no hay paradas en falso. **Cualquier giro espontáneo** obliga a cortar con el interruptor, desinstalar y no usar el supervisor. Aunque todo salga bien, el supervisor no sustituye al interruptor de la HAT ni cubre obstáculos, precipicios o la pérdida del móvil.
+
+**Revertir (siempre al acabar el bloque, salga bien o mal):**
+- `sudo sh scripts/install_services.sh --desinstalar --confirmo` (ya para y deshabilita los dos servicios).
+- `sudo rm -f /run/uax-robot/stop.latch` o reiniciar.
+- Comprobar: `systemctl is-enabled uax-supervisor uax-mcu-hold` (`not-found` o `disabled`) y `ls /usr/local/lib/uax-robot` (no existe). `/etc/default/uax-robot` se conserva: es lo esperado.
+
+Ojo: `sudo systemctl start uax-supervisor` arranca también `uax-mcu-hold` (pulso en GPIO5 y latch BOOT).

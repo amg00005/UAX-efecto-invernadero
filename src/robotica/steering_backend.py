@@ -1,4 +1,5 @@
-"""Servo de dirección del PiCar-X (por defecto canal P2 de la Robot HAT V4).
+"""Servo de dirección del PiCar-X (por defecto canal P1 de la Robot HAT V4;
+P0 y P2 mueven la cámara en nuestro robot, medido el 24-11-2026).
 
 No importa ``robot_hat`` al importar ni al construir: el SDK se carga en la
 primera orden. El ángulo se limita siempre a ±25° y se suma una corrección de
@@ -33,7 +34,7 @@ class RobotHatV4SteeringBackend:
     def __init__(
         self,
         *,
-        channel: str = "P2",
+        channel: str = "P1",
         offset_deg: float = 0.0,
         invert: bool = False,
         sdk_loader: Callable[[], Any] | None = None,

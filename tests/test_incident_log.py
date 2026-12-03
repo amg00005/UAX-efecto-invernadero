@@ -225,5 +225,107 @@ class IncidentLogCliTests(unittest.TestCase):
         self.assertIn("no existe", err)
 
 
+class IncidentExtrasTests(IncidentLogTests):
+    """Campos opcionales de la búsqueda autónoma (ubicación, informe de la API, zona, responsables)."""
+
+    LOC = {"x_cm": 120.5, "y_cm": -30, "rumbo_deg": 15}
+    API = {"estado": "OK", "texto": "Una lata de aluminio", "decision": "marcar"}
+
+    def test_extras_roundtrip_and_to_dict(self):
+        result = self.record(location=self.LOC, api_report=self.API, origin="busqueda", zone="Z1",
+                             assignees=("R1", "R2"), verdict_source="CONJUNTA")
+        self.assertTrue(result.ok, result.reason)
+        loaded = self.log.load().incidents[0]
+        self.assertEqual(loaded, result.incident)
+        data = loaded.to_dict()
+        self.assertEqual(data["location"]["fuente"], "estimada")
+        self.assertEqual(data["assignees"], ["R1", "R2"])
+        self.assertEqual((data["zone"], data["origin"], data["verdict_source"]), ("Z1", "busqueda", "CONJUNTA"))
+        self.assertEqual(data["api_report"]["texto"], "Una lata de aluminio")
+
+    def test_old_lines_without_extras_still_load(self):
+        self.log.path.parent.mkdir(parents=True, exist_ok=True)
+        old = {"event": "creada", "incident_id": "INC-old", "created_at": NOW.isoformat(),
+               "station_id": "B", "category": None, "confidence": 0.5, "reason": "X", "photo": None,
+               "photo_sha256": None, "photo_problem": "sin foto", "model_sha256": None}
+        self.log.path.write_text(json.dumps(old) + "\n", encoding="utf-8")
+        incident = self.log.load().incidents[0]
+        self.assertIsNone(incident.location)
+        self.assertEqual(incident.assignees, ())
+
+    def test_invalid_extras_are_rejected(self):
+        bad = [
+            dict(location={"x_cm": float("nan"), "y_cm": 0}),
+            dict(location={"x_cm": 1}),
+            dict(location="aqui"),
+            dict(api_report={"texto": "sin estado"}),
+            dict(api_report={"estado": "OK", "texto": 5}),
+            dict(assignees="R1"),
+            dict(assignees=("R1", "R1")),
+            dict(assignees=("",)),
+            dict(zone="mal\nzona"),
+        ]
+        for extra in bad:
+            with self.subTest(extra=extra):
+                self.assertFalse(self.record(**extra).ok)
+        self.assertEqual(self.log.load().incidents, ())
+
+    def test_api_text_is_bounded(self):
+        result = self.record(api_report={"estado": "OK", "texto": "a" * 5000})
+        self.assertEqual(len(result.incident.api_report["texto"]), 1200)
+
+    def test_record_inference_passes_extras(self):
+        result = self.log.record_inference(FakeInference(), station_id="B", now=NOW, zone="Z2")
+        self.assertEqual(result.incident.zone, "Z2")
+
+
+class IncidentLogAppendTests(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.dir = Path(self._dir.name)
+        self.photo = self.dir / "foto.jpg"
+        self.photo.write_bytes(jpeg())
+        self.log = IncidentLog(self.dir / "datos" / "incidencias.jsonl")
+
+    def tearDown(self):
+        self._dir.cleanup()
+
+    def record(self):
+        return self.log.record(decision="INCIDENCIA", confidence=0.9, reason="WASTE", category="plastico",
+                               station_id="B", now=NOW, photo=self.photo)
+
+    def test_cut_last_line_does_not_swallow_next_event(self):
+        first = self.record().incident
+        with self.log.path.open("ab") as handle:
+            handle.write(b'{"event":"creada","incident_id":"INC-cor')  # apagon: sin salto final
+        second = self.record().incident
+        loaded = self.log.load()
+        self.assertEqual({i.incident_id for i in loaded.incidents}, {first.incident_id, second.incident_id})
+        self.assertEqual(loaded.skipped_lines, 1)
+
+    def test_each_append_is_one_os_write(self):
+        import os
+        from unittest import mock
+        real = os.write
+        with mock.patch("robotica.incident_log.os.write", side_effect=real) as spy:
+            self.record()
+        self.assertEqual(spy.call_count, 1)
+        with mock.patch("robotica.incident_log.os.write", side_effect=real) as spy:
+            self.record()
+        self.assertEqual(spy.call_count, 1)
+
+    def test_load_with_byte_limit_reads_only_the_tail(self):
+        for _ in range(6):
+            self.record()
+        size = self.log.path.stat().st_size
+        full = self.log.load()
+        tail = self.log.load(max_bytes=size // 2)
+        self.assertFalse(full.truncated)
+        self.assertTrue(tail.truncated)
+        self.assertLess(len(tail.incidents), len(full.incidents))
+        self.assertEqual(tail.incidents[-1], full.incidents[-1])
+        self.assertEqual(tail.skipped_lines, 0)  # la linea cortada del corte no cuenta
+
+
 if __name__ == "__main__":
     unittest.main()

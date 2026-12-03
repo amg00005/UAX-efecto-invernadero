@@ -103,6 +103,7 @@ anadir_arbol "tests" "tests"
 anadir_arbol "tools" "tools"
 anadir_arbol "deploy" "deploy"
 anadir_archivo "pyproject.toml" "pyproject.toml"
+anadir_archivo "sesion.env.example" "sesion.env.example"
 anadir_archivo "SESION_ROBOT_H3.md" "docs/robot/SESION_ROBOT_H3.md"
 anadir_archivo "README.md" "docs/robot/README.md"
 
