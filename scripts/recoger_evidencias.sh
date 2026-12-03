@@ -22,7 +22,7 @@ Modos:
   empaquetar  Crea CARPETA/NOMBRE-AAAAMMDD-HHMMSS.tar.gz con: las carpetas
               previas de CARPETA, datos/, mediciones_*.csv,
               calibracion_grises.json, los registros bench_stop_*.txt y las
-              fotos de misión (capturas/mision). Imprime la ruta, el tamaño y
+              fotos de misión y búsqueda (capturas/mision, capturas/busqueda). Imprime la ruta, el tamaño y
               el comando scp.
 
 Opciones:
@@ -190,6 +190,7 @@ modo_empaquetar() {
     for f in mediciones_*.csv calibracion_grises.json; do anadir_archivo "$f"; done
     for f in "${BENCH_LOG_DIR:-.}"/bench_stop_*.txt; do anadir_archivo "$f"; done
     anadir_arbol capturas/mision
+    anadir_arbol capturas/busqueda
     if [ ! -s "$LISTA" ]; then
         echo "No hay nada que empaquetar (¿ejecutó antes el modo sistema o las mediciones?)." >&2
         exit 1

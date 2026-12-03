@@ -79,7 +79,7 @@ class Inspector:
     def recorded_locations(self) -> list[tuple[float, float, float]]:
         """(x, y, rumbo) de las incidencias PENDIENTES del registro que tienen ubicación estimada."""
         spots = []
-        for incident in self._log.load().pending:
+        for incident in self._log.load().pending():
             loc = incident.location
             if loc and all(isinstance(loc.get(k), (int, float)) for k in ("x_cm", "y_cm", "rumbo_deg")):
                 spots.append((float(loc["x_cm"]), float(loc["y_cm"]), float(loc["rumbo_deg"])))

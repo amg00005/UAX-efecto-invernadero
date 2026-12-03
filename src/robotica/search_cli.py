@@ -220,11 +220,7 @@ def _real_runner(args: argparse.Namespace, base: Path, arbiter: StopArbiter, voi
     cliff, read_gray = hw.build_cliff(args, _log)
     if read_gray is not None:
         read_gray = hw.gated_reader(read_gray, gate)
-    try:
-        speed = LinearCalibration(read_calibration_file(Path("velocidad_robot.txt")))
-    except ValueError:
-        speed = LinearCalibration()
-        _log("AVISO: sin velocidad_robot.txt: odometría con la calibración por defecto (estimación gruesa)")
+    speed = _speed_calibration(base)
     store = AppStore(incidents_path=base / "incidencias.jsonl", app_path=base / "incidencias_app.jsonl", zones=zones)
     inspector = Inspector(photo_dir=args.fotos_dir, save_photo=camera["save_photo"],
                           classify_photo=camera["classify_photo"], incident_log=IncidentLog(base / "incidencias.jsonl"),
@@ -359,3 +355,15 @@ def _run(args: argparse.Namespace, runner: SearchRunner, bus: ControlBus, arbite
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _speed_calibration(base: Path) -> "LinearCalibration":
+    """Igual que la misión: datos/velocidad_robot.txt y, si no, ./velocidad_robot.txt."""
+    from robotica.odometry_tracker import LinearCalibration, read_calibration_file
+    for candidate in (base / "velocidad_robot.txt", Path("datos") / "velocidad_robot.txt", Path("velocidad_robot.txt")):
+        try:
+            return LinearCalibration(read_calibration_file(candidate))
+        except (ValueError, OSError):
+            continue
+    _log("AVISO: sin velocidad_robot.txt (datos/ ni raíz): odometría con la calibración por defecto (estimación gruesa)")
+    return LinearCalibration()

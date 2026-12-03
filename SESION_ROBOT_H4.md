@@ -1,5 +1,7 @@
 # Sesión con el robot · H4 (guía para la próxima sesión)
 
+> Pruebas nuevas de H4 (mando por móvil, app de incidencias, voz, calibraciones nuevas, simuladores y fases de la búsqueda): [GUIA_PRUEBAS_H4.md](GUIA_PRUEBAS_H4.md). Esta guía sigue siendo la base de patrulla, cámara, odometría y búsqueda.
+
 Guía paso a paso para quien no estuvo en las sesiones anteriores. Va **después** de [SESION_FINAL_H3.md](SESION_FINAL_H3.md) (guía exprés) y de [SESION_ROBOT_H3.md](SESION_ROBOT_H3.md) (guía larga, para cuando algo falla). Seguid el orden. Un comando por paso.
 
 **Novedades desde el 30 nov** (`git log -8`):
@@ -186,8 +188,8 @@ Código: `search_runner.py` (bucle), `search_inspect.py` (foto + modelo + juez e
 
 ### 7.1 Preparar la app de incidencias (una vez)
 
-- [ ] Crear los usuarios (el token sale una sola vez, guardadlo): `python -m robotica.app_users nuevo --usuario R1` (repetid con R2, R3 y OPERADOR según `config/zonas.example.json`; copiad a `config/zonas.json` solo si cambiáis zonas; alias, nunca nombres reales).
-- [ ] Arrancar la app (otro proceso, puerto 8091): `sh scripts/app_incidencias.sh` y abrir `http://<IP>:8091/?clave=<token>`.
+- [ ] Crear los usuarios (el token sale una sola vez, guardadlo): `PYTHONPATH=src python3 -m robotica.app_users nuevo --usuario R1` (repetid con R2 y R3, que son los responsables de `config/zonas.example.json`, y con OPERADOR, que es un usuario fijo del código y no está en las zonas; copiad a `config/zonas.json` solo si cambiáis zonas; alias, nunca nombres reales).
+- [ ] Arrancar la app (otro proceso, puerto 8091): `sh scripts/app_incidencias.sh --host 0.0.0.0` (sin `--host` solo escucha en la propia Pi y los móviles no entran) y abrir `http://<IP>:8091/?clave=<token>`.
 
 ### 7.2 Simulador en el PC (sin robot)
 
@@ -200,7 +202,7 @@ Código: `search_runner.py` (bucle), `search_inspect.py` (foto + modelo + juez e
 
 Requisitos ya hechos en bloques anteriores: dirección medida (1.x), servos de cámara verificados, calibración de grises si queréis precipicio, supervisor instalado.
 
-- [ ] Comando (sustituid PX/PY por los pines verificados; NOMBRE por quien autoriza solo si no hay supervisor):
+- [ ] Comando (sustituid PX/PY por los pines verificados; si **no** hay supervisor instalado, añadid `--sin-supervisor-autorizado-por NOMBRE`, porque sin él no arranca):
   `sh scripts/busqueda.sh --ultrasonido D2:D3 --modelo-dir models/actual --servo-verificado --pan-pin PX --tilt-pin PY --camara-verificada --calibracion-grises calibracion_grises.json --velocidad 0.3 --busqueda-max-s 60 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado`
 - [ ] Observar: las ruedas giran hacia delante; al acercar la mano al ultrasonido paran y hacen una maniobra (marcha atrás con la dirección contraria y giro); la dirección gira hacia el lado correcto (negativo = izquierda); la cámara barre poco (±8°); acercar una lata a la cámara dispara «Inspeccionando» y la incidencia aparece en la app con foto.
 - [ ] Tapar el ultrasonido con un trapo: el robot **no** debe pararse en seco; debe ir más lento apoyándose en la cámara.
@@ -225,4 +227,4 @@ Requisitos ya hechos en bloques anteriores: dirección medida (1.x), servos de c
 | `--zonas`, `--sin-api` | Fichero de zonas; sin API externa |
 | `--panel --esperar-inicio` | Opcional: INICIO, PARADA y latido desde el panel web (necesita `UAX_PANEL_TOKEN`); **la página del panel no se ha adaptado a este modo** |
 
-Límites conocidos: la odometría no integra la marcha atrás (tramos de ≤1 s); no hay sensor trasero (la marcha atrás es a ciegas, ≤2 tramos de 1 s por esquiva más uno de reintento); el ultrasonido no ve obstáculos bajos ni laterales; los residuos ya inspeccionados se ignoran en un radio de 70 cm; como mucho 6 incidencias por minuto y ninguna a menos de 40 cm de otra de la misma ejecución.
+Límites conocidos: la odometría integra la marcha atrás, pero sigue siendo una estimación sin encoders; la calibración de velocidad se lee de `datos/velocidad_robot.txt` o `./velocidad_robot.txt`, como en la misión; no hay sensor trasero (la marcha atrás es a ciegas, ≤2 tramos de 1 s por esquiva más uno de reintento); el ultrasonido no ve obstáculos bajos ni laterales; los residuos ya inspeccionados se ignoran en un radio de 70 cm; como mucho 6 incidencias por minuto y ninguna a menos de 40 cm de otra de la misma ejecución.
