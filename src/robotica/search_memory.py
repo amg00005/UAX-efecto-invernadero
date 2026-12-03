@@ -5,8 +5,9 @@ esquinas del chasis barren zonas que ya nadie mira. Aquí se guardan unos segund
 se vieron (en la pose estimada de la odometría, convención del MAPA: x, y a la derecha, rumbo
 horario) y ``MotionGuard`` comprueba que la huella barrida por el chasis al ejecutar una orden
 (modelo de bicicleta) no pasa a menos de un margen de ellos. Si pasa, prueba otra dirección, la
-marcha atrás o reduce la velocidad. El punto de la pose es el eje trasero. Solo AÑADE cautela:
-nunca desbloquea nada ni consulta a la API.
+reduce la velocidad o PARA. NUNCA invierte el sentido: un avance vetado no se convierte en marcha atrás a
+ciegas (sin sensor trasero) ni una marcha atrás vetada en avance (con precipicio sería caer). El punto de la pose
+es el eje trasero. Solo AÑADE cautela: nunca desbloquea nada ni consulta a la API.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ BODY_REAR_CM, BODY_FRONT_CM, BODY_HALF_W_CM = -10.0, 15.0, 8.5  # chasis ~25 x 1
 SIDE_COLUMN_DEG = 30.0  # rumbo de las columnas laterales de la cámara respecto a su eje
 MIN_SIDE_FRACTION = 0.05
 MAX_STEER_DEG = 25.0
+FULL_FRAME_SCORE = 0.8  # = BLIND_CLOSE_SCORE de explore: la cámara ve el obstáculo llenando la imagen
 UNOBSERVED_STEER_DELTA_DEG = 5.0  # cambio de dirección a partir del cual el avance se considera «nuevo»
 WING_CM = 4.0  # un eco es un punto: se supone el obstáculo al menos así de ancho a cada lado
 
@@ -46,6 +48,7 @@ class MemoryConfig:
     ray_ttl_s: float = 5.0  # cuánto cuenta un «ya miré hacia ahí»
     ray_half_fov_deg: float = 28.0  # semiapertura de lo observado por cámara o ultrasonido
     ray_origin_cm: float = 25.0  # el sitio desde el que se miró no puede estar más lejos que esto
+    full_frame_cm: float = 20.0  # distancia supuesta a un obstáculo que llena la imagen aunque el eco diga más lejos
     ray_depth_cm: float = 14.0  # alcance mínimo observado para dar por vista la zona a la que se avanzaría
 
 
@@ -83,11 +86,14 @@ class ObstacleMemory:
         """Puntos (x, y) vigentes (no caducados) en la convención del mapa; copia: se puede iterar sin riesgo."""
         return [(px, py) for px, py, t in self._points if t >= now]
 
-    def forget_near(self, pose: Pose, radius_cm: float) -> int:
-        """Olvida los puntos a menos de ``radius_cm`` de la pose (paso «olvidar» de la recuperación); devuelve cuántos."""
-        if not (math.isfinite(radius_cm) and all(math.isfinite(v) for v in pose)):
+    def forget_near(self, pose: Pose, radius_cm: float, keep_cm: float = 0.0) -> int:
+        """Olvida los puntos a menos de ``radius_cm`` de la pose (paso «olvidar» de la recuperación); devuelve cuántos.
+        Los pegados al chasis (a menos de ``keep_cm``) se CONSERVAN: borrarlos dejaba girar el coche contra algo que
+        sigue ahí (medido en el barrido: a 1,9 cm de una pared tras olvidar)."""
+        if not (math.isfinite(radius_cm) and math.isfinite(keep_cm) and all(math.isfinite(v) for v in pose)):
             return 0
-        kept = [p for p in self._points if math.hypot(p[0] - pose[0], p[1] - pose[1]) > radius_cm]
+        kept = [p for p in self._points
+                if not keep_cm < math.hypot(p[0] - pose[0], p[1] - pose[1]) <= radius_cm]
         removed = len(self._points) - len(kept)
         self._points = kept
         return removed
@@ -110,7 +116,10 @@ class ObstacleMemory:
         facing = heading + pan_deg  # el servo positivo mira a la derecha (horario)
         if getattr(vision, "blocked", None) is True:
             near = distance_cm if distance_cm is not None else blocked_default_cm
-            self._add_polar(now, sx, sy, facing, min(near, blocked_default_cm * 1.5))
+            full = float(getattr(vision, "score", 0.0) or 0.0) >= FULL_FRAME_SCORE
+            # Cámara casi llena de obstáculo y eco lejano: algo BAJO (bajo el haz del ultrasonido) y pegado.
+            reach = self._cfg.full_frame_cm if full else blocked_default_cm * 1.5
+            self._add_polar(now, sx, sy, facing, min(near, reach))
         for fraction, sign in ((getattr(vision, "left", 0.0), -1.0), (getattr(vision, "right", 0.0), 1.0)):
             if fraction >= MIN_SIDE_FRACTION:
                 self._add_polar(now, sx, sy, facing + sign * SIDE_COLUMN_DEG, max(25.0, 70.0 - 120.0 * fraction),
@@ -176,7 +185,12 @@ class MotionGuard:
         self.consecutive_vetoes = 0
         self.consecutive_stops = 0
 
-    def review(self, now: float, pose: Pose, cmd: ExploreCommand) -> ExploreCommand:
+    def review(self, now: float, pose: Pose, cmd: ExploreCommand, *, cliff: bool = False) -> ExploreCommand:
+        """``cliff``: hay precipicio activo; entonces nada hacia delante (solo PARAR o marcha atrás)."""
+        if cliff and cmd.action in (A_ADVANCE, A_TURN) and cmd.speed > 0.0:
+            self.reset_vetoes()
+            return replace(cmd, action=A_STOP, speed=0.0, steer_deg=0.0,
+                           reason="precipicio: nada hacia delante; parado")
         if len(self.memory) == 0:
             self.reset_vetoes()
             return cmd
@@ -197,11 +211,12 @@ class MotionGuard:
                            reason="memoria: la huella rozaría un obstáculo recordado; parado")
         self.consecutive_stops = 0  # hay alternativa: se mueve, aunque sea esquivando
         new_steer, new_reverse, clearance = choice
-        if not new_reverse and abs(new_steer - steer) > UNOBSERVED_STEER_DELTA_DEG                 and not self.memory.observed(now, pose, new_steer):
+        if (not new_reverse and abs(new_steer - steer) > UNOBSERVED_STEER_DELTA_DEG
+                and not self.memory.observed(now, pose, new_steer)):
             # Avance nuevo hacia un sitio que nadie ha mirado: solo despacio (descartarlo del todo obligaba a
             # alternativas hacia atrás a ciegas y daba más roces en la simulación).
             clearance = min(clearance, self._cfg.hard_margin_cm)
-        speed = self._cfg.back_speed if new_reverse else max(self._cfg.min_speed, cmd.speed)
+        speed = min(cmd.speed, self._cfg.back_speed) if new_reverse else cmd.speed  # nunca más que la orden original
         action = A_BACK if new_reverse else (A_ADVANCE if cmd.action == A_ADVANCE else A_TURN)
         return self._slowed(replace(cmd, action=action, speed=speed, steer_deg=new_steer,
                                     reason=f"memoria: cambio de maniobra para no rozar ({cmd.reason[:60]})"), clearance)
@@ -223,13 +238,12 @@ class MotionGuard:
     def _alternative(self, now: float, pose: Pose, steer: float, reverse: bool
                      ) -> tuple[float, bool, float] | None:
         sgn = 1.0 if steer >= 0 else -1.0
-        options = [(-steer, reverse), (sgn * 15.0, reverse), (-sgn * 15.0, reverse), (0.0, reverse),
-                   (-steer, not reverse), (steer, not reverse), (0.0, not reverse)]
+        # SOLO el mismo sentido: invertirlo (avance -> atrás a ciegas, atrás -> avance) es peor que parar.
+        wanted = (-steer, sgn * 15.0, -sgn * 15.0, 0.0, sgn * MAX_STEER_DEG, -sgn * MAX_STEER_DEG, sgn * 7.5, -sgn * 7.5)
+        options = [(alt, reverse) for alt in dict.fromkeys(wanted)]  # más arcos probados: menos paradas por falta de salida
         best: tuple[float, bool, float] | None = None
         for alt_steer, alt_rev in options:
             clearance, start = self.memory.clearance(now, pose, alt_steer, alt_rev)
-            if self._ok(clearance, start):
-                return alt_steer, alt_rev, clearance
-            if clearance >= self._cfg.hard_margin_cm and (best is None or clearance > best[2]):
-                best = (alt_steer, alt_rev, clearance)
+            if self._ok(clearance, start) and (best is None or clearance > best[2]):
+                best = (alt_steer, alt_rev, clearance)  # la de MAYOR holgura; si ninguna llega al margen: parar
         return best

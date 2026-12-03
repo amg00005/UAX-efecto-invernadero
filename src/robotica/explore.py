@@ -8,13 +8,22 @@ Convención de ``steer_deg``: negativo = izquierda, positivo = derecha.
 Estados: AVANZAR, ESQUIVAR (PARAR -> RETROCEDER corto -> GIRAR), INSPECCIONAR,
 ESPERAR_AVISO y FIN (solo tiempo máximo u orden externa). La espera de aviso no consume
 ``max_s`` y vence a los ``ack_timeout_s`` (SIN_AVISO: sigue buscando).
-Antiatasco en rueda (nunca termina): esquiva normal -> maniobra en 3 puntos -> giro largo ->
-rumbo opuesto -> olvidar (``clear_memory``) -> espera corta -> vuelta a empezar.
+Antiatasco en rueda: esquiva normal -> maniobra en 3 puntos -> giro largo -> rumbo opuesto ->
+olvidar (``clear_memory``) -> espera corta -> vuelta a empezar. NO es infinito: tras ``help_rotations`` rotaciones
+completas sin alejarse de verdad (``help_progress_cm`` según la odometría desde donde empezó la serie) en ``help_window_s``
+termina con ``AYUDA_NECESARIA`` (parada y voz): empujar a ciegas contra algo que no se ve es peor que pedir ayuda.
+Marcha atrás (no hay sensor detrás): INVARIANTE DURO, ningún tramo pasa de MAX_BACK_S, entre dos tramos hay una
+parada o un giro (REBACK_GAP_S) y el total por ventana ``stuck_window_s`` no pasa de ``max_back_budget_s`` en
+NINGÚN camino (esquiva, soltarse de un atasco, maniobra en 3 puntos). EXCEPCIÓN: la marcha atrás POR LA HUELLA (el
+chasis solo recorre un corredor por donde ya pasó de frente en los últimos ``footprint_s``: grises, ultrasonido y
+cámara no vieron nada) no gasta ese presupuesto, pero cumple lo demás (tramo <= MAX_BACK_S, pausa, nunca con
+``forced_dodge``). Con precipicio no hay marcha atrás fuera de la huella.
 Un BLOQUEADO suelto se confirma en 2 ciclos (salvo precipicio o < stop_cm/2). ``speech`` va en una cola.
 """
 
 from __future__ import annotations
 
+import math
 import random
 from collections import deque
 from dataclasses import dataclass, replace
@@ -30,9 +39,13 @@ S_END = "FIN"
 A_ADVANCE, A_BACK, A_TURN, A_STOP = "AVANZAR", "RETROCEDER", "GIRAR", "PARAR"
 P_STOP, P_BACK, P_TURN = "PARAR", "RETROCEDER", "GIRAR"
 RESIDUE_CANDIDATE = "CANDIDATO"
-MAX_BACK_S = 1.0  # no hay sensor detrás: cada tramo de retroceso nunca pasa de 1 s
+MAX_BACK_S = 1.0  # no hay sensor detrás: NINGÚN tramo seguido de marcha atrás pasa de 1 s (esquiva, desatasco, 3 puntos)
+REBACK_GAP_S = 0.3  # entre dos tramos atrás: al menos esta parada o giro hacia delante
+AYUDA = "AYUDA_NECESARIA"
+MIN_STEP_CM = 0.3  # desplazamiento mínimo entre dos lecturas para dar por buena una pose de la huella
+MIN_FOOTPRINT_BACK_S = 0.2  # un tramo por la huella más corto que esto no merece la pena
 RECENT_DODGE_S = 12.0  # una esquiva tan reciente cuenta como «el mismo apuro»
-MAX_REBACKS = 3  # veces que una misma esquiva puede volver a retroceder (maniobra en varios tiempos)
+MAX_REBACKS = 3  # veces que una misma esquiva puede volver a retroceder (siempre con un giro/parada antes)
 MAX_STEER_DEG = 30.0
 CONFIRM_SPEED_FACTOR = 0.2  # velocidad mientras se confirma un posible obstáculo
 KIND_LONG, KIND_OPPOSITE = "largo", "opuesto"
@@ -66,9 +79,9 @@ class ExploreConfig:
     stop_s: float = 0.2
     back_s: float = 0.6
     back_speed: float = 0.3  # tope duro del runner: 0,35
-    max_back_budget_s: float = 3.0  # marcha atrás acumulada máxima por ventana stuck_window_s (no hay sensor detrás)
-    unstick_back_s: float = 2.0  # marcha atrás seguida al soltarse de un atasco (SIN_PROGRESO / SIN_AVANCE_CONFIRMADO)
-    unstick_budget_s: float = 6.0  # presupuesto propio de esa marcha atrás por ventana stuck_window_s
+    max_back_budget_s: float = 3.0  # marcha atrás TOTAL máxima por ventana stuck_window_s (un solo presupuesto para todo)
+    unstick_back_s: float = 2.0  # marcha atrás para soltarse de un atasco: en tramos de <= MAX_BACK_S con parada entre medias
+    unstick_budget_s: float = 3.0  # EN DESUSO: ya no hay presupuesto propio (manda max_back_budget_s); se conserva por compatibilidad
     turn_min_s: float = 0.8
     turn_max_s: float = 2.0
     turn_steer_deg: float = 30.0
@@ -82,7 +95,9 @@ class ExploreConfig:
     recovery_wait_s: float = 0.5  # espera corta del ciclo de recuperación (antes 1,5 s: tiempo parado sin motivo)
     soft_stop_s: float = 0.0  # parada al abrir una esquiva con el obstáculo aún lejos (cuenta como parado sin motivo)
     look_s: float = 0.3  # «mirar antes de girar»: parada breve con la cámara apuntando al lado del giro (vista degradada)
-    blind_turn_factor: float = 0.6  # giro hacia delante sin vista concluyente del lado: más despacio
+    blind_turn_factor: float = 0.7  # giro hacia delante sin vista concluyente del lado: más despacio (0,7*0,3 >= min_move_speed)
+    min_move_speed: float = 0.2  # por debajo los motores no mueven el coche (= SearchConfig.min_drive): un giro que debe
+    # mover el coche pide al menos esto; lo que quede por debajo (reptar, giro a ciegas pegado) va marcado ``slow`` y se para
     creep_turn_factor: float = 0.5  # giro lento hacia delante pegado a un obstáculo sin presupuesto de marcha atrás
     degraded_speed_factor: float = 0.7  # crucero con ultrasonido degradado (visión principal)
     degraded_pan_deg: float = 20.0  # barrido de cámara más amplio con ultrasonido degradado
@@ -92,6 +107,13 @@ class ExploreConfig:
     progress_min_odo_cm: float = 2.0
     ack_timeout_s: float = 60.0
     search_speech_s: float = 20.0
+    help_rotations: int = 2  # rotaciones completas del ciclo de recuperación sin avanzar que acaban en AYUDA_NECESARIA
+    help_window_s: float = 120.0  # ...dentro de esta ventana (s)
+    footprint_s: float = 60.0  # la huella (poses por donde se avanzó de frente) caduca a los 60 s
+    footprint_corridor_cm: float = 6.0  # el centro del chasis debe quedar a menos de esto de un punto de la huella
+    footprint_gap_cm: float = 2.0  # separación mínima entre dos puntos de la huella
+    back_cm_per_s: float = 10.0  # avance supuesto de la marcha atrás (a propósito por encima de lo real: 0,3 ~ 5-8 cm/s)
+    help_progress_cm: float = 60.0  # alejarse tanto (odometría) del punto donde empezó la serie de recuperaciones = progreso real
 
     def __post_init__(self) -> None:
         if not 0.0 < self.cruise <= 1.0:
@@ -103,6 +125,8 @@ class ExploreConfig:
             raise ValueError("los rangos de duración deben cumplir 0 < mínimo <= máximo")
         if self.max_back_budget_s < 0.0:
             raise ValueError("max_back_budget_s >= 0")
+        if self.help_rotations < 1 or self.help_window_s <= 0 or self.help_progress_cm <= 0:
+            raise ValueError("help_rotations >= 1, help_window_s > 0 y help_progress_cm > 0")
         if not 0.0 < self.degraded_speed_factor <= 1.0 or self.recovery_wait_s < 0.0:
             raise ValueError("degraded_speed_factor en (0, 1] y recovery_wait_s >= 0")
         if not 0.0 <= self.degraded_pan_deg <= 35.0:
@@ -125,6 +149,8 @@ class ExploreInputs:
     free_side: float | None = None  # histograma polar: -1 izquierda, +1 derecha, 0 sin hueco delante
     preferred_heading_deg: float | None = None  # rumbo relativo al objetivo (<0 izquierda), en grados
     range_degraded: bool = False  # ultrasonido poco fiable: la visión manda (más lento, barrido amplio)
+    position_cm: tuple[float, float] | None = None  # posición estimada (odometría); None = no se puede juzgar el progreso real
+    heading_deg: float | None = None  # rumbo (horario, 0 = +x) para la marcha atrás por la huella; None = sin huella
 
 
 @dataclass(frozen=True)
@@ -138,6 +164,7 @@ class ExploreCommand:
     speech: str | None = None  # evento de voz, solo en transiciones
     clear_memory: bool = False  # el runner debe olvidar la memoria cercana (paso «olvidar»)
     recoveries: int = 0  # recuperaciones iniciadas hasta ahora (telemetría)
+    slow: bool = False  # velocidad lenta A PROPÓSITO (confirmar, reptar, giro a ciegas): el runner no la sube a min_drive
 
 
 class Explorer:
@@ -167,8 +194,20 @@ class Explorer:
         self._escalation = 0
         self._recoveries = 0
         self._force_back = False
-        self._back_log: deque[tuple[float, float]] = deque()  # (inicio, duración) de cada tramo atrás concedido
-        self._unstick_log: deque[tuple[float, float]] = deque()  # ídem, de los tramos para soltarse de un atasco
+        self._back_log: deque[tuple[float, float]] = deque()  # (inicio, duración) de cada tramo atrás (presupuesto único)
+        self._back_left = 0  # tramos atrás que aún puede hacer la maniobra actual
+        self._turn_at = 0.0
+        self._look_since: float | None = None  # primer ciclo de la esquiva con la cámara apuntando al lado del giro
+        self._look_hold = False  # tras la marcha atrás solo falta esperar a que la cámara lleve look_s mirando
+        self._help = False
+        self._footprint: deque[tuple[float, float, float]] = deque()  # (t, x, y) por donde se avanzó de frente
+        self._last_heading: float | None = None
+        self._prev_forward = False  # la orden anterior fue un avance recto con camino libre
+        self._back_free = False  # el tramo atrás actual va por la huella (no gasta presupuesto)
+        self._forced = False
+        self._last_pos: tuple[float, float] | None = None  # última posición estimada recibida
+        self._help_origin: tuple[float, float] | None = None  # dónde empezó la serie de recuperaciones sin avanzar
+        self._marks: deque[float] = deque()  # instantes de los pasos del ciclo de recuperación (ventana help_window_s)
         self._unstick = False  # la esquiva actual es por falta de avance (rueda bloqueada, no obstáculo visto)
         self._last_block = float("-inf")
         self._block_pending = False
@@ -184,6 +223,7 @@ class Explorer:
             self._start = self._start_time = self._last_search = inputs.now
             self._say("EN_MARCHA")
         cmd = self._step(inputs)
+        self._prev_forward = cmd.action == A_ADVANCE and cmd.speed > 0 and cmd.state == S_ADVANCE
         speech = self._speech_q.popleft() if self._speech_q else None
         prefix, self._prefix = self._prefix, ""
         cmd = replace(cmd, reason=prefix + cmd.reason) if prefix else cmd
@@ -201,6 +241,7 @@ class Explorer:
         else:
             self._ack_ignored = False
             self._resume_after_wait(now, "AVISO_RECIBIDO")
+        self._track_progress(inputs)
         if now - self._start_time - self._paused >= self._cfg.max_s:
             return self._finish(f"TIEMPO_AGOTADO: {self._cfg.max_s:.0f} s de exploración")
         inspect = self._inspect(inputs)
@@ -240,11 +281,66 @@ class Explorer:
     def _end_command(self, reason: str) -> ExploreCommand:
         return ExploreCommand(S_END, 0.0, 0.0, None, S_END, reason)
 
-    def _finish(self, reason: str) -> ExploreCommand:
+    def _finish(self, reason: str, speech: str = "FIN") -> ExploreCommand:
         self._state, self._fin_reason = S_END, reason
         self._speech_q.clear()  # FIN tiene prioridad: el runner no pide más ciclos
-        self._say("FIN")
+        self._say(speech)
         return self._end_command(reason)
+
+    # ---- progreso real (para AYUDA_NECESARIA) ----
+    def _track_progress(self, inputs: ExploreInputs) -> None:
+        """Si el robot se aleja ``help_progress_cm`` (odometría) del sitio donde empezó la serie de recuperaciones, hay
+        progreso real y se olvidan las rotaciones. Mover la rueda en el sitio (maniobras) no cuenta como avanzar."""
+        pos = inputs.position_cm
+        if pos is None:
+            return
+        moved = self._last_pos is not None and math.hypot(pos[0] - self._last_pos[0], pos[1] - self._last_pos[1]) >= MIN_STEP_CM
+        self._last_pos, self._last_heading = pos, inputs.heading_deg
+        self._record_footprint(inputs, pos, moved)
+        origin = self._help_origin
+        if origin is not None and math.hypot(pos[0] - origin[0], pos[1] - origin[1]) >= self._cfg.help_progress_cm:
+            self._marks.clear()
+            self._help_origin = None
+
+    def _record_footprint(self, inputs: ExploreInputs, pos: tuple[float, float], moved: bool) -> None:
+        """Anota la pose si de verdad se acaba de avanzar de frente (odometría) con el camino libre."""
+        cfg, now, view = self._cfg, inputs.now, inputs.view
+        while self._footprint and now - self._footprint[0][0] > cfg.footprint_s:
+            self._footprint.popleft()
+        if not moved or not self._prev_forward or view.verdict == VERDICT_BLOCKED or view.cliff is not None:
+            return
+        if self._footprint and math.hypot(pos[0] - self._footprint[-1][1], pos[1] - self._footprint[-1][2]) < cfg.footprint_gap_cm:
+            return
+        self._footprint.append((now, pos[0], pos[1]))
+
+    def _near_footprint(self, x: float, y: float) -> bool:
+        limit = self._cfg.footprint_corridor_cm
+        return any(math.hypot(x - fx, y - fy) <= limit for _, fx, fy in self._footprint)
+
+    def _grant_footprint(self, now: float) -> float:
+        """Segundos de marcha atrás recta que dejan el chasis dentro del corredor ya recorrido (0 si no hay)."""
+        cfg, pos, heading = self._cfg, self._last_pos, self._last_heading
+        while self._footprint and now - self._footprint[0][0] > cfg.footprint_s:
+            self._footprint.popleft()
+        if self._forced or pos is None or heading is None or not self._footprint:
+            return 0.0
+        dx, dy = -math.cos(math.radians(heading)), -math.sin(math.radians(heading))
+        reach, step = 0.0, cfg.footprint_gap_cm
+        limit = cfg.back_cm_per_s * MAX_BACK_S
+        while reach + step <= limit + 1e-9 and self._near_footprint(pos[0] + dx * (reach + step), pos[1] + dy * (reach + step)):
+            reach += step
+        duration = min(MAX_BACK_S, reach / cfg.back_cm_per_s)
+        return duration if duration >= MIN_FOOTPRINT_BACK_S else 0.0
+
+    def _help_needed(self, now: float) -> bool:
+        """Registra un paso del ciclo de recuperación; True si ya van ``help_rotations`` rotaciones sin avanzar."""
+        cfg = self._cfg
+        while self._marks and now - self._marks[0] > cfg.help_window_s:
+            self._marks.popleft()
+        if not self._marks:
+            self._help_origin = self._last_pos  # la serie «sin avanzar» se mide desde aquí
+        self._marks.append(now)
+        return self._help_origin is not None and len(self._marks) >= cfg.help_rotations * len(RECOVERY_CYCLE)
 
     # ---- inspección ----
     def _inspect_command(self, reason: str) -> ExploreCommand:
@@ -321,7 +417,7 @@ class Explorer:
     def _confirming(self, view: ObstacleView, now: float, degraded: bool = False) -> ExploreCommand:
         self._block_pending = True
         return ExploreCommand(A_ADVANCE, self._cfg.cruise * CONFIRM_SPEED_FACTOR, 0.0, self._camera(now, degraded),
-                              S_ADVANCE, f"posible obstáculo: confirmo en el siguiente ciclo ({view.reason})")
+                              S_ADVANCE, f"posible obstáculo: confirmo en el siguiente ciclo ({view.reason})", slow=True)
 
     def _advance(self, inputs: ExploreInputs) -> ExploreCommand:
         now, view, cfg = inputs.now, inputs.view, self._cfg
@@ -390,6 +486,7 @@ class Explorer:
             return None
         self._blocks.clear()
         self._escalation += 1
+        self._help = self._help_needed(now)
         return RECOVERY_CYCLE[(self._escalation - 1) % len(RECOVERY_CYCLE)]
 
     def _plan_dodge(self, inputs: ExploreInputs, cause: str, kind: str | None, recent: bool) -> str | None:
@@ -407,7 +504,10 @@ class Explorer:
         self._turn_s = {KIND_LONG: cfg.long_turn_s, KIND_OPPOSITE: cfg.long_turn_s * OPPOSITE_TURN_FACTOR
                         }.get(kind, 0.0) or self._rng.uniform(cfg.turn_min_s, cfg.turn_max_s)
         self._unstick = cause in ("SIN_PROGRESO", "SIN_AVANCE_CONFIRMADO") and not inputs.forced_dodge
+        self._forced = inputs.forced_dodge
+        self._back_left = max(1, math.ceil(cfg.unstick_back_s / MAX_BACK_S - 1e-9)) if self._unstick else 1
         self._look, self._looked = (inputs.range_degraded or view.distance_cm is None) and not inputs.forced_dodge, False
+        self._look_since, self._look_hold = None, False
         self._stop_s = self._initial_stop_s(view, kind)
         return kind
 
@@ -418,7 +518,10 @@ class Explorer:
             return cfg.recovery_wait_s
         if self._is_immediate(view) or self._too_close(view):
             return cfg.stop_s
-        return cfg.look_s if self._look else cfg.soft_stop_s
+        if self._look:
+            return cfg.look_s
+        near = view.distance_cm is not None and view.distance_cm < cfg.stop_cm
+        return max(cfg.soft_stop_s, cfg.stop_s) if near else cfg.soft_stop_s  # cerca: nunca girar sin parar antes
 
     def _start_dodge(self, inputs: ExploreInputs, cause: str) -> ExploreCommand:
         now, view = inputs.now, inputs.view
@@ -426,6 +529,9 @@ class Explorer:
         self._last_block = now
         self._blocks.append(now)
         escalated_kind = self._escalate(now)
+        if self._help:
+            return self._finish(f"{AYUDA}: no consigo salir tras {self._cfg.help_rotations} rotaciones de recuperación "
+                                f"sin avanzar", AYUDA)
         kind = self._plan_dodge(inputs, cause, escalated_kind, recent)
         self._state, self._phase, self._phase_end = S_DODGE, P_STOP, now + self._stop_s
         self._rebacks, self._waited = 0, False
@@ -442,38 +548,89 @@ class Explorer:
     def _grant_back(self, now: float) -> float:
         """Segundos de marcha atrás concedidos ahora (0 si se agotó el presupuesto de la ventana).
 
-        Soltarse de un atasco por falta de avance usa un presupuesto propio y tramos de hasta ``unstick_back_s``
-        (una rueda trabada necesita ~2 s seguidos); el resto, el tramo corto de siempre (<= MAX_BACK_S)."""
+        Presupuesto ÚNICO para todos los caminos (esquiva, soltarse de un atasco, 3 puntos): ``max_back_budget_s`` por
+        ventana ``stuck_window_s`` y nunca más de MAX_BACK_S seguidos (una rueda trabada se suelta con varios tramos
+        de <= 1 s y una parada entre medias, no con 2 s seguidos)."""
         cfg = self._cfg
-        log, budget, step = ((self._unstick_log, cfg.unstick_budget_s, cfg.unstick_back_s) if self._unstick
-                             else (self._back_log, cfg.max_back_budget_s, min(cfg.back_s, MAX_BACK_S)))
-        while log and now - log[0][0] > cfg.stuck_window_s:
+        step = min(cfg.unstick_back_s if self._unstick else cfg.back_s, MAX_BACK_S)
+        log = self._back_log
+        while log and now - (log[0][0] + log[0][1]) > cfg.stuck_window_s:
             log.popleft()
-        grant = min(step, budget - sum(duration for _, duration in log))
+        grant = min(step, cfg.max_back_budget_s - sum(duration for _, duration in log))
         if grant <= SIGN_EPS:
             return 0.0
         log.append((now, grant))
         return grant
 
+    def _grant_any(self, inputs: ExploreInputs, now: float) -> float:
+        """Tramo atrás: primero por la huella (gratis); si no, del presupuesto, salvo con precipicio (solo huella)."""
+        if inputs.forced_dodge:
+            self._back_free = False
+            return 0.0  # la API pide esquivar esta zona: nunca marcha atrás, ni por la huella
+        granted = self._grant_footprint(now)
+        self._back_free = granted > 0.0
+        if self._back_free:
+            return granted
+        if inputs.view.cliff is not None:
+            return 0.0
+        return self._grant_back(now)
+
+    def _settle_back(self, now: float) -> None:
+        """Al acabar un tramo atrás se anota lo que de verdad duró (el último ciclo dura hasta el siguiente)."""
+        if self._back_log and not self._back_free:
+            start, duration = self._back_log.pop()
+            self._back_log.append((start, max(duration, now - start)))
+
+    def _note_look(self, now: float) -> None:
+        if self._look and self._look_since is None and self._phase in (P_STOP, P_BACK):
+            self._look_since = now  # desde este ciclo la cámara recibe la orden de apuntar al lado del giro
+
+    def _look_ready(self, now: float) -> bool:
+        """El lado del giro se decide con un fotograma tomado con la cámara YA apuntando: ``look_s`` desde la orden."""
+        if not self._look or self._looked:
+            return True
+        return self._look_since is not None and now - self._look_since >= self._cfg.look_s
+
+    def _leave_stop(self, inputs: ExploreInputs, now: float) -> None:
+        if self._look_hold:
+            self._look_hold = False
+            self._begin_turn(inputs, now)
+            return
+        # Se gira hacia delante; solo se retrocede (a ciegas) si el obstáculo está pegado.
+        needs_back = (self._force_back or self._too_close(inputs.view)) and self._back_left > 0
+        granted = self._grant_any(inputs, now) if needs_back else 0.0
+        if granted > 0.0:
+            self._back_left -= 1
+            self._phase, self._phase_end = P_BACK, now + granted
+        elif needs_back and inputs.view.cliff is not None and not self._waited:
+            # Precipicio y sin marcha atrás: espera corta parado (nunca avanzar). Pegado a un obstáculo se gira
+            # despacio en vez de esperar (la espera solo sumaba tiempo parado sin motivo).
+            self._waited, self._phase_end = True, now + self._cfg.recovery_wait_s
+        else:
+            self._begin_turn(inputs, now)
+
+    def _end_back(self, inputs: ExploreInputs, now: float) -> None:
+        self._settle_back(now)
+        if self._back_left > 0 and self._force_back:
+            # Otro tramo de la misma maniobra (rueda bloqueada): antes, una parada; nunca dos tramos pegados.
+            self._phase, self._phase_end = P_STOP, now + REBACK_GAP_S
+        elif not self._look_ready(now):
+            self._phase, self._phase_end, self._look_hold = P_STOP, (self._look_since or now) + self._cfg.look_s, True
+        else:
+            self._begin_turn(inputs, now)
+
     def _dodge(self, inputs: ExploreInputs) -> ExploreCommand:
         now, cfg = inputs.now, self._cfg
-        if self._phase == P_STOP and now >= self._phase_end:
-            # Se gira hacia delante; solo se retrocede (a ciegas) si el obstáculo está pegado.
-            needs_back = self._force_back or self._too_close(inputs.view)
-            granted = self._grant_back(now) if needs_back else 0.0
-            if granted > 0.0:
-                self._phase, self._phase_end = P_BACK, now + granted
-            elif needs_back and inputs.view.cliff is not None and not self._waited:
-                # Precipicio y sin marcha atrás: espera corta parado (nunca avanzar). Pegado a un obstáculo se gira
-                # despacio en vez de esperar (la espera solo sumaba tiempo parado sin motivo).
-                self._waited, self._phase_end = True, now + cfg.recovery_wait_s
-            else:
-                self._begin_turn(inputs, now)
+        self._note_look(now)
+        if self._phase == P_STOP and now >= self._phase_end and self._look_ready(now):
+            self._leave_stop(inputs, now)
         if self._phase == P_BACK and now >= self._phase_end:
-            self._begin_turn(inputs, now)
-        if self._phase == P_TURN and self._too_close(inputs.view) and self._rebacks < MAX_REBACKS:
-            # Un coche no gira parado: si sigue bloqueado, otro tramo atrás con la dirección contraria.
-            granted = self._grant_back(now)
+            self._end_back(inputs, now)
+        if (self._phase == P_TURN and now - self._turn_at >= REBACK_GAP_S and self._rebacks < MAX_REBACKS
+                and self._too_close(inputs.view)):
+            # Un coche no gira parado: si sigue bloqueado, otro tramo atrás con la dirección contraria, pero solo
+            # tras >= REBACK_GAP_S de giro/parada (nunca dos tramos seguidos).
+            granted = self._grant_any(inputs, now)
             if granted > 0.0:
                 self._rebacks += 1
                 self._phase, self._phase_end = P_BACK, now + granted
@@ -489,8 +646,10 @@ class Explorer:
             return ExploreCommand(A_STOP, 0.0, 0.0, self._look_camera(), S_DODGE, why)
         if self._phase == P_BACK:
             # Marcha atrás con la dirección CONTRARIA: así el morro gira hacia el lado de la esquiva.
-            return ExploreCommand(A_BACK, cfg.back_speed, -self._turn_steer, self._look_camera(), S_DODGE,
-                                  f"esquivando: retroceso corto (<= {MAX_BACK_S} s, sin sensor trasero)")
+            steer = 0.0 if self._back_free else -self._turn_steer  # por la huella: recto, por donde ya se pasó
+            where = "por la huella" if self._back_free else "sin sensor trasero"
+            return ExploreCommand(A_BACK, cfg.back_speed, steer, self._look_camera(), S_DODGE,
+                                  f"esquivando: retroceso corto (tramo <= {MAX_BACK_S} s, {where})")
         return self._turn_command(inputs.view, now)
 
     def _look_camera(self) -> tuple[float, float] | None:
@@ -502,7 +661,7 @@ class Explorer:
 
     def _begin_turn(self, inputs: ExploreInputs, now: float) -> None:
         """Empieza el giro. Con vista degradada, si la cámara (apuntando al lado del giro) ve obstáculo, gira al otro."""
-        self._phase, self._phase_end = P_TURN, now + self._turn_s
+        self._phase, self._phase_end, self._turn_at = P_TURN, now + self._turn_s, now
         vision = inputs.view.vision
         if self._look and not self._looked and vision is not None and vision.blocked is True:
             self._turn_steer, self._last_sign = -self._turn_steer, -self._last_sign
@@ -519,9 +678,8 @@ class Explorer:
 
     def _can_creep(self, view: ObstacleView, now: float) -> bool:
         """Pegado pero sin marcha atrás posible (presupuesto o tramos agotados): girar muy despacio, no quedarse parado."""
-        log, budget = ((self._unstick_log, self._cfg.unstick_budget_s) if self._unstick
-                       else (self._back_log, self._cfg.max_back_budget_s))
-        remaining = budget - sum(d for t, d in log if now - t <= self._cfg.stuck_window_s)
+        remaining = self._cfg.max_back_budget_s - sum(d for t, d in self._back_log
+                                                      if now - (t + d) <= self._cfg.stuck_window_s)
         exhausted = remaining <= SIGN_EPS or self._rebacks >= MAX_REBACKS
         near = view.distance_cm is not None and view.distance_cm < self._cfg.stop_cm / 2.0
         return exhausted and view.cliff is None and view.distance_cm is not None and not near  # sin eco no se repta
@@ -530,11 +688,16 @@ class Explorer:
         cfg = self._cfg
         side = "derecha" if self._turn_steer > 0 else "izquierda"
         speed = cfg.turn_speed * (CONFIRM_SPEED_FACTOR * 3 if view.verdict == VERDICT_BLOCKED else 1.0)
-        if self._look and (view.vision is None or view.vision.blocked is None):
+        blind = self._look and (view.vision is None or view.vision.blocked is None)
+        if blind:
             speed *= cfg.blind_turn_factor  # lado no observado: no avanzar a ciegas a la misma velocidad
+        if not (blind and view.verdict == VERDICT_BLOCKED):
+            speed = max(speed, cfg.min_move_speed)  # el giro lento normal sí mueve el coche (0,18 -> 0,2 es el mismo motor)
         if self._too_close(view):
             # Pegado a un obstáculo o con precipicio: nunca hacia delante a velocidad normal; sin marcha atrás
             # disponible solo se repta despacio (el giro parado no mueve el coche y acababa en un atasco).
-            speed = cfg.turn_speed * cfg.creep_turn_factor if self._can_creep(view, now) else 0.0
+            # Reptar = la velocidad MÍNIMA que mueve el coche (min_move_speed, 0,2): pedir menos obligaba al runner a
+            # subirla o a quedarse parado hasta 30 s sin marcha atrás; el guardián de chasis revisa cada arco.
+            speed = max(cfg.turn_speed * cfg.creep_turn_factor, cfg.min_move_speed) if self._can_creep(view, now) else 0.0
         return ExploreCommand(A_TURN, speed, self._turn_steer, self._look_camera(), S_DODGE,
-                              f"{KIND_LABEL[self._turn_kind]} hacia la {side}")
+                              f"{KIND_LABEL[self._turn_kind]} hacia la {side}", slow=0.0 < speed < cfg.min_move_speed - 1e-9)

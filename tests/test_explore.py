@@ -110,7 +110,7 @@ class CarLikeDodgeTests(unittest.TestCase):
             run = run + 0.05 if cmd.action == "RETROCEDER" else 0.0
             longest = max(longest, run)
             t += 0.05
-        self.assertLessEqual(longest, (1 + 3) * 1.0 + 0.2)  # tramo inicial + MAX_REBACKS
+        self.assertLessEqual(longest, 1.0 + 0.1)  # nunca más de MAX_BACK_S seguidos (los rebacks llevan un giro antes)
 
     def test_sin_progreso_sin_causa_visible_retrocede_y_cambia_de_lado(self) -> None:
         explorer = make(progress_s=2.0, stop_s=0.1)

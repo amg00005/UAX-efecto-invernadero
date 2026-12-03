@@ -110,10 +110,13 @@ class NavAssist:
 
     def occupied_points(self) -> list[tuple[float, float]] | None:
         """Centros (x, y en cm, convención del runner: la salida es (0, 0)) de las celdas ocupadas; None si falla."""
-        data = self._guarded("mapa ocupado", lambda: self._map.to_json(10 ** 9), None)
-        if not isinstance(data, dict):
-            return None
-        return [(float(x), float(y)) for x, y, state in data["cells"] if state == 1]
+        data = self._guarded("mapa ocupado", self._map.occupied_points, None)
+        return data if isinstance(data, list) else None
+
+    def free_points(self) -> list[tuple[float, float]] | None:
+        """Centros de las celdas conocidas como libres (el resto es desconocido); None si falla."""
+        data = self._guarded("mapa libre", self._map.free_points, None)
+        return data if isinstance(data, list) else None
 
     def map_snapshot(self, now: float) -> dict[str, Any] | None:
         """El mapa acotado para publicar, como mucho a ``map_publish_s``; None si no toca o falla."""

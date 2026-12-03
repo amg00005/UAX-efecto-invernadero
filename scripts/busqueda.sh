@@ -5,6 +5,8 @@
 # de la HAT. Antes de armar, el robot real pasa un preflight (cámara, ultrasonido, grises, batería, modelo,
 # zonas): un FALLO impide arrancar (omitir solo con --sin-preflight-autorizado-por NOMBRE). Opcional:
 # --avisos-url http://IP-LAN:PUERTO/ruta avisa de cada incidencia (sin fotos). Simulador en el PC: sh scripts/busqueda.sh --simulado --sim-acelerar 4
+# Al terminar vuelve a la salida (posición ESTIMADA, tope 0,3); --sin-vuelta lo desactiva (fin: TIEMPO_AGOTADO).
+# Si no consigue salir de un atasco termina con FIN:AYUDA_NECESARIA y lo dice por voz.
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 python_bin=${UAX_PYTHON:-python3}

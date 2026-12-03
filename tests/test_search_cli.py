@@ -38,6 +38,17 @@ class SearchCliTests(unittest.TestCase):
             with mock.patch("sys.stderr"):
                 self.parse("--velocidad", "0.7")
 
+    def test_sin_vuelta_desactiva_la_vuelta_a_la_salida(self) -> None:
+        self.assertTrue(search_cli._search_config(self.parse()).homing.enabled)  # noqa: SLF001
+        config = search_cli._search_config(self.parse("--sin-vuelta"))  # noqa: SLF001
+        self.assertFalse(config.homing.enabled)  # el fin es FIN:TIEMPO_AGOTADO como antes
+        self.assertIsNone(search_cli.validate(self.parse("--simulado", "--sin-vuelta")))
+
+    def test_bateria_sin_dato_desde_el_arranque_solo_cuenta_si_el_preflight_no_se_omitio(self) -> None:
+        self.assertTrue(search_cli._search_config(self.parse()).battery_required)  # noqa: SLF001
+        omitted = self.parse("--sin-preflight-autorizado-por", "Ana")
+        self.assertFalse(search_cli._search_config(omitted).battery_required)  # noqa: SLF001
+
     def test_mission_cli_enruta_modo_busqueda(self) -> None:
         with mock.patch("robotica.search_cli.main", return_value=0) as search_main:
             self.assertEqual(mission_cli.main(["--modo", "busqueda", "--simulado"]), 0)

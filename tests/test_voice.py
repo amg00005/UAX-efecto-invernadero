@@ -64,6 +64,7 @@ class PhraseTests(unittest.TestCase):
             "SENSOR_DEGRADADO": "El sensor de distancia falla. Sigo con la cámara, más despacio",
             "BATERIA_BAJA": "Batería baja. Vuelvo a la salida",
             "BATERIA_CRITICA": "Batería crítica. Me detengo",
+            "BATERIA_SIN_DATO": "No leo la batería. Vuelvo a la salida",
             "VUELTA_SALIDA": "Vuelvo a la salida",
             "EN_SALIDA": "He llegado a la salida",
             "SALIDA_NO_ENCONTRADA": "No encuentro la salida. Me detengo, venid a por mí",
@@ -71,6 +72,12 @@ class PhraseTests(unittest.TestCase):
         for event, text in expected.items():
             self.assertIn(event, EVENTS)
             self.assertEqual(render_phrase(event, {}), text)
+
+    def test_ayuda_necesaria_frase_y_alta_prioridad(self) -> None:
+        from robotica.voice import HIGH_PRIORITY
+        self.assertIn("AYUDA_NECESARIA", EVENTS)
+        self.assertEqual(render_phrase("AYUDA_NECESARIA", {}), "No consigo salir. Necesito ayuda")
+        self.assertIn("AYUDA_NECESARIA", HIGH_PRIORITY)
 
     def test_no_phrase_starts_with_dash_or_is_empty(self) -> None:
         for event in EVENTS:

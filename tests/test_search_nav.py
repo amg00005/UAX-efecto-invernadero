@@ -117,9 +117,19 @@ class OccupiedPointsTests(unittest.TestCase):
 
     def test_si_el_mapa_falla_devuelve_none_sin_lanzar(self) -> None:
         nav = NavAssist(NavConfig())
-        with mock.patch.object(nav._map, "to_json", side_effect=RuntimeError("x")):  # noqa: SLF001
+        with mock.patch.object(nav._map, "occupied_points", side_effect=RuntimeError("x")):  # noqa: SLF001
             self.assertIsNone(nav.occupied_points())
-        self.assertEqual(nav.errors, 1)
+        with mock.patch.object(nav._map, "free_points", side_effect=RuntimeError("x")):  # noqa: SLF001
+            self.assertIsNone(nav.free_points())
+        self.assertEqual(nav.errors, 2)
+
+    def test_pedir_celdas_no_construye_el_json_del_mapa(self) -> None:
+        nav = NavAssist(NavConfig())
+        for i in range(3):
+            observe(nav, i * 0.2, distance=60.0)
+        with mock.patch.object(nav._map, "to_json", side_effect=AssertionError("coste inútil")):  # noqa: SLF001
+            self.assertTrue(nav.occupied_points())
+            self.assertTrue(nav.free_points())
 
 
 class ProgressTests(unittest.TestCase):

@@ -28,6 +28,7 @@ from typing import Any, Sequence
 
 from robotica.control_bus import ControlBus
 from robotica.search_runner import MAX_FORWARD_SPEED, SearchConfig, SearchRunner, search_explore_config
+from robotica.search_types import HomingConfig
 from robotica.stop_arbiter import StopArbiter, StopSource
 from robotica.teleop_safety import HardwareGate
 from robotica.telemetry import TelemetryRecorder
@@ -85,6 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--busqueda-aviso-max-s", type=_bounded(5, 600), default=60.0,
                    help="tiempo máximo esperando «aviso recibido»; vence y sigue buscando")
     p.add_argument("--busqueda-sin-esperar-aviso", action="store_true", help="no espera el aviso: sigue enseguida")
+    p.add_argument("--sin-vuelta", action="store_true",
+                   help="no vuelve a la salida al terminar (fin: TIEMPO_AGOTADO); con batería baja el robot se detiene")
     p.add_argument("--velocidad", type=_bounded(0.2, MAX_FORWARD_SPEED), default=0.5,
                    help=f"velocidad de crucero (0,2-{MAX_FORWARD_SPEED}; por defecto 0,5; marcha atrás tope 0,35)")
     p.add_argument("--voz", choices=("auto", "robot_hat", "espeak", "log", "off"), default="auto")
@@ -202,7 +205,9 @@ def _api_config(args: argparse.Namespace) -> Any:
 def _search_config(args: argparse.Namespace) -> SearchConfig:
     explore = search_explore_config(cruise=args.velocidad, max_s=args.busqueda_max_s,
                                     ack_timeout_s=args.busqueda_aviso_max_s)
-    return SearchConfig(explore=explore, wait_for_ack=not args.busqueda_sin_esperar_aviso)
+    return SearchConfig(explore=explore, wait_for_ack=not args.busqueda_sin_esperar_aviso,
+                        homing=HomingConfig(enabled=not args.sin_vuelta),
+                        battery_required=args.sin_preflight_autorizado_por is None)
 
 
 def _zones_path(args: argparse.Namespace) -> Path:

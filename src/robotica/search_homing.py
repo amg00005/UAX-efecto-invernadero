@@ -14,18 +14,25 @@ derecha y ``steer > 0`` = derecha, como en el Explorer (probado en ``tests/test_
 SEGURIDAD: este módulo solo propone una orden (``ExploreCommand``); el runner la pasa por el guardián, el árbitro de
 parada, el precipicio y el watchdog como cualquier otra. Obstáculos: se delega en el Explorer normal (esquiva) y se
 replanifica al terminar. No se inspecciona basura nueva (parar a fotografiar y esperar el aviso alargaría una vuelta
-que ya es urgente o con poca batería): solo se cuenta. Nunca supera el crucero configurado.
+que ya es urgente o con poca batería): solo se cuenta. Nunca supera el crucero configurado NI ``max_speed`` (0,3).
+
+Lo DESCONOCIDO del mapa (ni libre ni ocupado) se trata con coste alto (``UNKNOWN_COST``): no se prohíbe (sin ruta
+conocida habría que rendirse) pero se prefiere rodear por lo ya visto. Planificar (A*) ocupa el hilo de control: se
+acota (``max_expansions``), se avisa al watchdog al terminar y, si tarda, los motores se paran mientras se calcula.
+Un fallo de planificación NO acaba la vuelta: se reintenta cada ``replan_s``; antes de rendirse se prueba sin holgura
+(``robot_radius_cm=0``) y, como reserva, se va con rumbo directo a (0, 0) con la esquiva reactiva del Explorer.
 """
 
 from __future__ import annotations
 
 import heapq
 import math
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from robotica.coverage_planner import Waypoint
-from robotica.explore import (A_ADVANCE, A_STOP, S_DODGE, SIDE_AVOID, SIDE_LEFT, SIDE_RIGHT, ExploreCommand,
+from robotica.explore import (A_ADVANCE, A_STOP, S_ADVANCE, S_DODGE, SIDE_AVOID, SIDE_LEFT, SIDE_RIGHT, ExploreCommand,
                               ExploreInputs)
 from robotica.homing import HomeWaypoint, HomingDecision
 from robotica.obstacle_fusion import VERDICT_BLOCKED, ObstacleView
@@ -35,15 +42,24 @@ from robotica.waypoint_follower import WaypointFollower
 
 S_HOME = "VOLVER_SALIDA"
 DONE_ARRIVED, FAIL_TIMEOUT, FAIL_NO_PLAN = "ARRIVED", "TIMEOUT", "NO_PLAN"
+FAIL_INTERNAL = "INTERNAL"  # excepción dentro del navegador (no es «sin ruta»)
+UNKNOWN_COST = 3.0  # multiplicador del coste de entrar en una celda desconocida
+SLOW_PLAN_S = 0.05  # si el último plan tardó esto, los motores se paran antes de planificar de nuevo
+DIRECT_GOAL = (HomeWaypoint(0.0, 0.0),)
 REASON_TIME, REASON_BATTERY, REASON_EXTERNAL = "TIEMPO_AGOTADO", "BATERIA_BAJA", "PETICION_EXTERNA"
+REASON_BATTERY_NODATA = "BATERIA_SIN_DATO"
 _STEPS = ((1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
           (1, 1, math.sqrt(2)), (1, -1, math.sqrt(2)), (-1, 1, math.sqrt(2)), (-1, -1, math.sqrt(2)))
 Cell = tuple[int, int]
 
 
 def plan_route(pose: tuple[float, float, float], occupied: list[tuple[float, float]], extent_cm: tuple[float, float],
-               cell_cm: int, *, robot_radius_cm: float = 10.0, max_expansions: int = 6000) -> HomingDecision:
-    """A* desde ``pose`` hasta (0, 0). Puntos de paso en coordenadas del runner (sin el de partida; el último es (0, 0))."""
+               cell_cm: int, *, robot_radius_cm: float = 10.0, max_expansions: int = 3000,
+               free: list[tuple[float, float]] | None = None) -> HomingDecision:
+    """A* desde ``pose`` hasta (0, 0). Puntos de paso en coordenadas del runner (sin el de partida; el último es (0, 0)).
+
+    ``free``: centros de las celdas CONOCIDAS como libres; el resto (si no está ocupado) es desconocido y cuesta
+    ``UNKNOWN_COST`` veces más. ``None`` = sin información de lo conocido: todo cuesta lo mismo (como antes)."""
     width, height = math.ceil(extent_cm[0] / cell_cm), math.ceil(extent_cm[1] / cell_cm)
     ox, oy = extent_cm[0] / 2.0, extent_cm[1] / 2.0
 
@@ -58,7 +74,8 @@ def plan_route(pose: tuple[float, float, float], occupied: list[tuple[float, flo
     for centre in (start, goal):  # donde está el robot y la salida no están ocupadas (se sale de ahí o se llega ahí)
         blocked.difference_update({(centre[0] + dx, centre[1] + dy) for dx in range(-reach, reach + 1)
                                    for dy in range(-reach, reach + 1)})
-    path = _astar(start, goal, blocked, width, height, max_expansions)
+    known = None if free is None else ({to_cell(x, y) for x, y in free} | {to_cell(x, y) for x, y in occupied})
+    path = _astar(start, goal, blocked, width, height, max_expansions, known)
     if path is None:
         return HomingDecision(False, "NO_RUTA")
     if isinstance(path, str):
@@ -73,8 +90,8 @@ def _inflate(cells: set[Cell], reach: int) -> set[Cell]:
     return {(x + dx, y + dy) for x, y in cells for dx in range(-reach, reach + 1) for dy in range(-reach, reach + 1)}
 
 
-def _astar(start: Cell, goal: Cell, blocked: set[Cell], width: int, height: int, max_expansions: int
-           ) -> list[Cell] | str | None:
+def _astar(start: Cell, goal: Cell, blocked: set[Cell], width: int, height: int, max_expansions: int,
+           known: set[Cell] | None = None) -> list[Cell] | str | None:
     def h(cell: Cell) -> float:  # octil: admisible con movimientos de 8 vecinos
         dx, dy = abs(cell[0] - goal[0]), abs(cell[1] - goal[1])
         return (dx + dy) + (math.sqrt(2) - 2.0) * min(dx, dy)
@@ -100,7 +117,7 @@ def _astar(start: Cell, goal: Cell, blocked: set[Cell], width: int, height: int,
                 continue
             if dx and dy and ((current[0] + dx, current[1]) in blocked or (current[0], current[1] + dy) in blocked):
                 continue  # sin cortar esquinas
-            candidate = cost[current] + step
+            candidate = cost[current] + step * (UNKNOWN_COST if known is not None and nxt not in known else 1.0)
             if candidate < cost.get(nxt, math.inf):
                 cost[nxt], parent[nxt] = candidate, current
                 tie += 1
@@ -142,11 +159,15 @@ class HomeNavigator:
 
     def __init__(self, cfg: HomingConfig, *, now: float, reason: str, cruise: float,
                  occupied: Callable[[], list[tuple[float, float]] | None],
-                 extent_cm: tuple[float, float], cell_cm: int, explorer: object, floor_tilt_deg: float = -20.0, avoid_steer_deg: float = 15.0,
-                 log: Callable[[str], None] = lambda text: None,
-                 planner: Callable[..., HomingDecision] = plan_route) -> None:
+                 extent_cm: tuple[float, float], cell_cm: int, explorer: object, floor_tilt_deg: float = -20.0,
+                 avoid_steer_deg: float = 15.0, log: Callable[[str], None] = lambda text: None,
+                 planner: Callable[..., HomingDecision] = plan_route,
+                 free: Callable[[], list[tuple[float, float]] | None] | None = None,
+                 stop: Callable[[], object] = lambda: None, touch: Callable[[], object] = lambda: None,
+                 perf: Callable[[], float] = time.perf_counter) -> None:
         self._cfg, self._started, self.reason = cfg, now, reason
-        self._cruise = min(cruise, MAX_FORWARD_SPEED)
+        self._cruise = min(cruise, MAX_FORWARD_SPEED, cfg.max_speed)
+        self._free, self._stop_motors, self._touch, self._perf = free, stop, touch, perf
         self._occupied, self._extent, self._cell = occupied, extent_cm, cell_cm
         self._explorer, self._tilt, self._log, self._planner = explorer, floor_tilt_deg, log, planner
         self._avoid_steer = avoid_steer_deg
@@ -158,8 +179,10 @@ class HomeNavigator:
         self._plan_failures = 0
         self._dodging = False
         self.finished: str | None = None
+        self._direct = False  # sin plan válido: rumbo directo a (0, 0) (reserva)
         self.plans = 0
         self.last_plan_cost = 0
+        self.last_plan_s: float | None = None
 
     @property
     def elapsed_message(self) -> str:
@@ -175,7 +198,7 @@ class HomeNavigator:
             return self._step(now, pose, view, signals)
         except Exception as error:  # noqa: BLE001 - el bucle de control no lanza por la vuelta: sin plan y parada honesta
             self._log(f"aviso: fallo en la vuelta a la salida ({type(error).__name__}: {str(error)[:60]})")
-            self.finished = FAIL_NO_PLAN
+            self.finished = FAIL_INTERNAL
             return self._stop("fallo interno en la vuelta")
 
     def _step(self, now: float, pose: tuple[float, float, float], view: ObstacleView,
@@ -202,7 +225,10 @@ class HomeNavigator:
         cmd = self._explorer.step(ExploreInputs(  # type: ignore[attr-defined]
             now, view, None, False, None, False, stuck_hint=signals.stuck_hint, guard_blocked=signals.guard_blocked,
             free_side=signals.free_side, range_degraded=signals.range_degraded))
-        if cmd.state == S_DODGE or view.verdict == VERDICT_BLOCKED:
+        if cmd.action != A_ADVANCE or cmd.state != S_ADVANCE:
+            # Esquiva (parar, atrás, girar...) u otra orden del Explorer: manda. Un AVANCE normal (confirmando un
+            # posible obstáculo, o el final de la esquiva) se descarta: la vuelta sigue su plan, con el seguidor
+            # parado mientras la vista esté BLOQUEADA.
             self._dodging = cmd.state == S_DODGE
             self._need_plan = True  # al terminar la esquiva hay otra pose y un mapa con el obstáculo
             return cmd
@@ -210,27 +236,67 @@ class HomeNavigator:
         return None
 
     # ---- planificación ----
-    def _replan(self, now: float, pose: tuple[float, float, float]) -> bool:
-        """True si hay plan utilizable (nuevo o el anterior). Con ``finished`` fijado: rendirse."""
-        self._need_plan = False
-        self._next_replan = now + self._cfg.replan_s
+    def _plan(self, pose: tuple[float, float, float], radius_cm: float) -> HomingDecision | None:
+        """Un intento de A*. Mide su coste: si el anterior fue lento para los motores ANTES de calcular y avisa al watchdog."""
         points = self._occupied()
-        decision = None
-        if points is not None:
-            decision = self._planner(pose, points, self._extent, self._cell, robot_radius_cm=self._cfg.robot_radius_cm,
-                                     max_expansions=self._cfg.max_expansions)
-        if decision is not None and decision.should_return and decision.waypoints:
-            self._waypoints, self._index, self._plan_failures = decision.waypoints, 0, 0
-            self.plans += 1
-            self.last_plan_cost = len(decision.waypoints)
+        if points is None:
+            return None
+        extra: dict[str, object] = {}
+        free = self._free() if self._free is not None else None
+        if free is not None:
+            extra["free"] = free
+        if self.last_plan_s is None or self.last_plan_s >= SLOW_PLAN_S:
+            self._stop_motors()  # el cálculo ocupa el hilo de control: con los motores en marcha sería ir a ciegas
+        began = self._perf()
+        try:
+            return self._planner(pose, points, self._extent, self._cell, robot_radius_cm=radius_cm,
+                                 max_expansions=self._cfg.max_expansions, **extra)
+        finally:
+            self.last_plan_s = self._perf() - began
+            self._touch()
+
+    def _accept(self, decision: HomingDecision | None, how: str = "") -> bool:
+        if decision is None or not (decision.should_return and decision.waypoints):
+            return False
+        self._waypoints, self._index, self._plan_failures, self._direct = decision.waypoints, 0, 0, False
+        self.plans += 1
+        self.last_plan_cost = len(decision.waypoints)
+        if how:
+            self._log(f"aviso: plan de vuelta {how}")
+        return True
+
+    def _replan(self, now: float, pose: tuple[float, float, float]) -> bool:
+        """True si hay plan utilizable (nuevo, el anterior o el rumbo directo). Con ``finished`` fijado: rendirse."""
+        cfg = self._cfg
+        self._need_plan = False
+        self._next_replan = now + cfg.replan_s
+        decision = self._plan(pose, cfg.robot_radius_cm)
+        if self._accept(decision):
             return True
         self._plan_failures += 1
         why = "mapa no disponible" if decision is None else decision.reason
-        self._log(f"aviso: sin ruta a la salida ({why}), {self._plan_failures} seguidas")
-        if not self._waypoints or self._plan_failures >= self._cfg.max_plan_failures:
-            self.finished = FAIL_NO_PLAN
-            return False
+        if self._plan_failures == 1 or self._plan_failures % cfg.max_plan_failures == 0:  # sin inundar el log
+            self._log(f"aviso: sin ruta a la salida ({why}), {self._plan_failures} seguidas")
+        if self._plan_failures % cfg.max_plan_failures == 0 and self._accept(
+                self._plan(pose, 0.0), "sin holgura alrededor de los obstáculos"):
+            return True  # antes de rendirse: sin holgura
+        if self._plan_failures >= cfg.max_plan_failures:
+            if not cfg.direct_fallback:
+                self.finished = FAIL_NO_PLAN
+                return False
+            self._use_direct()  # el plan viejo ya no sirve y no hay nuevo: rumbo directo
+            return True
+        if not self._waypoints:
+            if cfg.direct_fallback:
+                self._use_direct()  # mientras se reintenta no se queda parado: rumbo directo
+                return True
+            return False  # sin plan todavía: parado hasta el siguiente intento
         return True  # se conserva el plan anterior hasta el siguiente intento
+
+    def _use_direct(self) -> None:
+        if not self._direct:
+            self._log("aviso: sin plan; voy con rumbo directo a la salida (esquivando lo que vea)")
+        self._waypoints, self._index, self._direct = DIRECT_GOAL, 0, True
 
     # ---- seguimiento ----
     def _follow_or_stop(self, pose: tuple[float, float, float], view: ObstacleView, signals: HomeSignals

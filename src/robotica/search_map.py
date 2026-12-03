@@ -123,6 +123,25 @@ class SearchMap:
                     break
         return (best.x_cm, best.y_cm)
 
+    def _points_where(self, wanted_state: int) -> list[tuple[float, float]]:
+        """Centros (x, y) de las celdas con ese estado (1 ocupada, -1 libre), sin construir el JSON del mapa.
+        Una sola pasada sobre las celdas observadas (el coste crece con lo explorado, no con el tamaño del mapa)."""
+        cell, ox, oy = self.cell_cm, self._ox, self._oy
+        points = []
+        for (gx, gy), odds in self._grid._cells.items():  # noqa: SLF001 - misma lectura que ``to_json``, sin dicts intermedios
+            state = 1 if odds >= OCCUPIED_THRESHOLD else -1 if odds <= FREE_THRESHOLD else 0
+            if state == wanted_state:
+                points.append((round((gx + 0.5) * cell - ox), round((gy + 0.5) * cell - oy)))
+        return points
+
+    def occupied_points(self) -> list[tuple[float, float]]:
+        """Centros de las celdas ocupadas (coordenadas del runner: la salida es (0, 0))."""
+        return self._points_where(1)
+
+    def free_points(self) -> list[tuple[float, float]]:
+        """Centros de las celdas CONOCIDAS como libres; lo que no está en ninguna lista es desconocido."""
+        return self._points_where(-1)
+
     def to_json(self, max_cells: int = 2500) -> dict[str, Any]:
         """Celdas [x_cm, y_cm, estado] en coordenadas del runner; estado 1 ocupada, -1 libre."""
         occupied, free = [], []

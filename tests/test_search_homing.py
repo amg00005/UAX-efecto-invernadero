@@ -10,7 +10,7 @@ from robotica.explore import A_ADVANCE, A_STOP, S_DODGE, ExploreConfig, Explorer
 from robotica.homing import HomingDecision
 from robotica.obstacle_fusion import VERDICT_BLOCKED, VERDICT_FREE, ObstacleView
 from robotica.occupancy_grid import Pose
-from robotica.search_homing import (DONE_ARRIVED, FAIL_NO_PLAN, FAIL_TIMEOUT, S_HOME, HomeNavigator, HomeSignals,
+from robotica.search_homing import (DONE_ARRIVED, FAIL_INTERNAL, FAIL_NO_PLAN, FAIL_TIMEOUT, S_HOME, HomeNavigator, HomeSignals,
                                     plan_route)
 from robotica.search_types import HomingConfig
 from robotica.vision_obstacle import VisionAssessment
@@ -45,7 +45,7 @@ class ConventionTests(unittest.TestCase):
 
     def test_con_rumbo_horario_el_objetivo_al_sur_esta_a_la_derecha_si_miro_al_este(self) -> None:
         self.assertGreater(self.steer((0, 0, 0), (0, 100)), 0)        # mirando +x, el punto (0, +100) queda a la derecha
-        self.assertLess(self.steer((0, 0, 90), (0, 100)), 1e-9)       # mirando +y (rumbo 90), está justo delante
+        self.assertAlmostEqual(self.steer((0, 0, 90), (0, 100)), 0.0, places=6)  # mirando +y (rumbo 90): justo delante
         self.assertGreater(self.steer((0, 0, 90), (-100, 100)), 0)    # mirando +y, girar en sentido horario lleva hacia -x: a la derecha
 
     def test_objetivo_justo_detras_gira_a_tope(self) -> None:
@@ -83,13 +83,15 @@ class PlanRouteTests(unittest.TestCase):
         occupied = wall(150.0, -300, 300, gap=(100, 150))
         points = plan_route((300.0, 0.0, 180.0), occupied, EXTENT, 10).waypoints
         path = [(300.0, 0.0), *[(w.x_cm, w.y_cm) for w in points]]
+        self.assertGreaterEqual(len(path) - 1, 3)  # hay que rodear el muro: varios tramos, no una recta
         for (x0, y0), (x1, y1) in zip(path, path[1:]):
-            for i in range(41):
-                px, py = x0 + (x1 - x0) * i / 40, y0 + (y1 - y0) * i / 40
+            samples = max(2, math.ceil(math.hypot(x1 - x0, y1 - y0) / 2.0))  # un punto cada ~2 cm del TRAMO entero
+            for i in range(samples + 1):
+                px, py = x0 + (x1 - x0) * i / samples, y0 + (y1 - y0) * i / samples
                 self.assertTrue(all(math.hypot(px - ox, py - oy) > 4.0 for ox, oy in occupied), (px, py))
 
     def test_sin_hueco_no_hay_ruta(self) -> None:
-        decision = plan_route((300.0, 0.0, 180.0), wall(150.0, -500, 500), EXTENT, 10)
+        decision = plan_route((300.0, 0.0, 180.0), wall(150.0, -500, 500), EXTENT, 10, max_expansions=20000)
         self.assertFalse(decision.should_return)
         self.assertEqual(decision.reason, "NO_RUTA")
 
@@ -100,8 +102,7 @@ class PlanRouteTests(unittest.TestCase):
     def test_fuera_del_mapa_y_robot_rodeado_no_lanzan(self) -> None:
         self.assertEqual(plan_route((9000.0, 0.0, 0.0), [], EXTENT, 10).reason, "FUERA_DEL_MAPA")
         ring = [(300 + dx * 10.0, dy * 10.0) for dx in range(-3, 4) for dy in range(-3, 4) if max(abs(dx), abs(dy)) == 3]
-        self.assertTrue(plan_route((300.0, 0.0, 0.0), ring, EXTENT, 10, robot_radius_cm=0.0).reason in
-                        ("NO_RUTA", "RUTA_ENCONTRADA"))
+        self.assertEqual(plan_route((300.0, 0.0, 0.0), ring, EXTENT, 10, robot_radius_cm=0.0).reason, "NO_RUTA")
 
     def test_donde_esta_el_robot_y_la_salida_se_consideran_libres(self) -> None:
         occupied = [(300.0, 0.0), (0.0, 0.0), (10.0, 0.0)]  # ruido del mapa justo en la partida y en la meta
@@ -144,23 +145,29 @@ class NavigatorTests(unittest.TestCase):
         self.assertEqual(nav.step(11.0, (290.0, 0.0, 180.0), FREE).action, A_STOP)
         self.assertEqual(nav.finished, FAIL_TIMEOUT)
 
-    def test_sin_ruta_para_y_lo_dice(self) -> None:
-        nav = navigator(occupied=lambda: wall(150.0, -500, 500))
-        self.assertEqual(nav.step(1.0, (300.0, 0.0, 180.0), FREE).action, A_STOP)
+    def test_sin_ruta_y_sin_reserva_para_y_lo_dice_tras_los_reintentos(self) -> None:
+        cfg = HomingConfig(direct_fallback=False, max_expansions=20000)
+        nav = navigator(occupied=lambda: wall(150.0, -500, 500), cfg=cfg)
+        self.assertEqual(nav.step(0.0, (300.0, 0.0, 180.0), FREE).action, A_STOP)  # sin plan aún: parado, reintenta
+        self.assertIsNone(nav.finished)
+        for t in (4.1, 8.2):
+            cmd = nav.step(t, (300.0, 0.0, 180.0), FREE)
+        self.assertEqual(cmd.action, A_STOP)
         self.assertEqual(nav.finished, FAIL_NO_PLAN)
 
-    def test_sin_mapa_o_con_planificador_que_lanza_no_rompe(self) -> None:
-        for kwargs in ({"occupied": lambda: None},
-                       {"planner": lambda *a, **k: (_ for _ in ()).throw(RuntimeError("fallo"))}):
-            nav = navigator(**kwargs)
-            cmd = nav.step(1.0, (300.0, 0.0, 180.0), FREE)
-            self.assertEqual(cmd.action, A_STOP)
-            self.assertEqual(nav.finished, FAIL_NO_PLAN)
+    def test_sin_mapa_va_con_rumbo_directo_y_con_planificador_que_lanza_no_rompe(self) -> None:
+        nav = navigator(occupied=lambda: None)
+        cmd = nav.step(1.0, (300.0, 0.0, 180.0), FREE)
+        self.assertEqual((cmd.action, cmd.state), (A_ADVANCE, S_HOME))
+        self.assertIsNone(nav.finished)
+        nav = navigator(planner=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("fallo")))
+        self.assertEqual(nav.step(1.0, (300.0, 0.0, 180.0), FREE).action, A_STOP)
+        self.assertEqual(nav.finished, FAIL_INTERNAL)
 
     def test_si_la_replanificacion_falla_se_conserva_el_plan_y_tras_varios_fallos_se_rinde(self) -> None:
         results = [HomingDecision(True, "RUTA_ENCONTRADA", plan_route((300.0, 0.0, 0.0), [], EXTENT, 10).waypoints)]
         nav = navigator(planner=lambda *a, **k: results.pop(0) if results else HomingDecision(False, "NO_RUTA"),
-                        cfg=HomingConfig(replan_s=1.0, max_plan_failures=2))
+                        cfg=HomingConfig(replan_s=1.0, max_plan_failures=2, direct_fallback=False))
         self.assertEqual(nav.step(0.0, (300.0, 0.0, 180.0), FREE).action, A_ADVANCE)
         self.assertEqual(nav.step(1.5, (295.0, 0.0, 180.0), FREE).action, A_ADVANCE)  # 1.er fallo: sigue con el plan
         self.assertIsNone(nav.finished)

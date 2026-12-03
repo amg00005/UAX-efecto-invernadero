@@ -36,6 +36,7 @@ class NavConfig:
     guard_block_cycles: int = 6  # PARADAS seguidas del guardián de chasis (sin alternativa) antes de pedir esquivar (~0,3 s)
     guard_veto_cycles: int = 40  # vetos seguidos (aunque haya alternativa) antes de pedir esquivar (~2 s dando vueltas)
     forget_radius_cm: float = 60.0  # radio de la memoria cercana que se olvida con ``clear_memory``
+    forget_keep_cm: float = 25.0  # ...salvo lo pegado al chasis (cuerpo + margen): eso sigue ahí y el guardián debe verlo
     heading_refresh_s: float = 1.0  # cada cuánto se recalcula la frontera objetivo (se cachea; se alarga si es lenta)
     free_side_refresh_s: float = 0.2  # cada cuánto se recalcula el lado libre (histograma polar)
     stuck_min_speed_pct: float = 25.0  # por debajo (avance lento cerca de obstáculos) el monitor no decide: poca señal visual
@@ -71,14 +72,16 @@ class HomingConfig:
     no está acotada: «llegar» significa que la odometría estima estar cerca de (0, 0), no que se esté en la salida."""
 
     enabled: bool = True
-    max_return_s: float = 120.0  # tiempo máximo de la vuelta (el crucero real es lento: ~5 cm/s); si se agota se para y se dice que no se encuentra la salida
+    max_return_s: float = 180.0  # tiempo máximo de la vuelta (tope de velocidad 0,3 y crucero real lento: ~5 cm/s); si se agota se para y se dice que no se encuentra la salida
     arrival_cm: float = 30.0  # llegada: la posición estimada está a menos de esto de (0, 0)
     waypoint_reach_cm: float = 15.0  # un punto intermedio cuenta como alcanzado a esta distancia (el radio de giro es ~20 cm)
     replan_s: float = 4.0  # replanificación periódica (el mapa crece) además de tras cada esquiva
     robot_radius_cm: float = 10.0  # holgura alrededor de las celdas ocupadas al planificar
-    max_expansions: int = 6000  # tope de nodos de A*: el plan se calcula en el hilo de control, con los motores parados
+    max_expansions: int = 3000  # tope de nodos de A*: el plan se calcula en el hilo de control (~200 ms en la Pi)
     speed_factor: float = 0.8  # velocidad de vuelta = crucero * factor (nunca más que el crucero)
-    max_plan_failures: int = 3  # replanificaciones fallidas seguidas (con un plan previo) antes de rendirse
+    max_speed: float = 0.3  # tope de la velocidad de vuelta: se cruza terreno poco conocido (lo desconocido cuesta caro al planificar)
+    max_plan_failures: int = 3  # planes fallidos seguidos (reintento cada replan_s; el último, sin holgura) antes de rendirse
+    direct_fallback: bool = True  # sin plan: rumbo directo a (0, 0) con la esquiva del Explorer en vez de rendirse
 
     def __post_init__(self) -> None:
         if self.max_return_s <= 0 or self.arrival_cm <= 0 or self.waypoint_reach_cm <= 0 or self.replan_s <= 0:
@@ -87,6 +90,8 @@ class HomingConfig:
             raise ValueError("robot_radius_cm >= 0, max_expansions >= 1 y max_plan_failures >= 1")
         if not 0.0 < self.speed_factor <= 1.0:
             raise ValueError("speed_factor debe estar en (0, 1]: la vuelta nunca supera el crucero")
+        if not 0.0 < self.max_speed <= MAX_FORWARD_SPEED:
+            raise ValueError(f"max_speed debe estar en (0, {MAX_FORWARD_SPEED}]")
 
 
 @dataclass(frozen=True)
@@ -95,6 +100,8 @@ class SearchConfig:
     nav: NavConfig = NavConfig()
     homing: HomingConfig = HomingConfig()
     battery_poll_s: float = 2.0  # cada cuánto se consulta la batería (no cada ciclo)
+    battery_nodata_s: float = 60.0  # sin lectura de batería tanto tiempo seguido: se trata como batería baja (vuelta/fin)
+    battery_required: bool = True  # False si el preflight omitió la batería: sin dato desde el arranque no cuenta
     period_s: float = 0.05
     stop_cm: float = 30.0
     slow_cm: float = 65.0
@@ -115,8 +122,8 @@ class SearchConfig:
             raise ValueError(f"la velocidad de crucero no puede superar {MAX_FORWARD_SPEED}")
         if self.period_s <= 0 or self.max_incidents_per_min < 1:
             raise ValueError("period_s > 0 y max_incidents_per_min >= 1")
-        if self.battery_poll_s <= 0:
-            raise ValueError("battery_poll_s debe ser > 0")
+        if self.battery_poll_s <= 0 or self.battery_nodata_s <= 0:
+            raise ValueError("battery_poll_s y battery_nodata_s deben ser > 0")
 
 
 @dataclass

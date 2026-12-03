@@ -3,6 +3,7 @@
 import math
 import time
 import unittest
+from unittest import mock
 
 from robotica.search_map import SearchMap
 
@@ -12,6 +13,33 @@ def cell_state(sm, x, y):
         if abs(cx - x) <= sm.cell_cm / 2 and abs(cy - y) <= sm.cell_cm / 2:
             return state
     return 0
+
+
+class CellListsTests(unittest.TestCase):
+    """C2: acceso eficiente a las celdas (sin construir el JSON completo) con el mismo resultado que ``to_json``."""
+
+    def filled(self) -> SearchMap:
+        sm = SearchMap(1000, 1000, 10)
+        sm.update((0.0, 0.0, 90.0), 50.0, "OK")
+        sm.update((0.0, 0.0, 0.0), 120.0, "OK")
+        sm.mark_low_obstacle((0.0, 0.0, 200.0), 40.0)
+        return sm
+
+    def test_ocupadas_y_libres_coinciden_con_to_json(self) -> None:
+        sm = self.filled()
+        cells = sm.to_json(10 ** 9)["cells"]
+        self.assertEqual(sorted(sm.occupied_points()), sorted((x, y) for x, y, s in cells if s == 1))
+        self.assertEqual(sorted(sm.free_points()), sorted((x, y) for x, y, s in cells if s == -1))
+
+    def test_no_construye_el_json(self) -> None:
+        sm = self.filled()
+        with mock.patch.object(sm, "to_json", side_effect=AssertionError("no debe usarse")):
+            self.assertTrue(sm.occupied_points())
+            self.assertTrue(sm.free_points())
+
+    def test_mapa_vacio(self) -> None:
+        sm = SearchMap(1000, 1000, 10)
+        self.assertEqual((sm.occupied_points(), sm.free_points()), ([], []))
 
 
 class SearchMapTests(unittest.TestCase):

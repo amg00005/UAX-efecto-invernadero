@@ -71,8 +71,8 @@ class RecoveryCycleTests(unittest.TestCase):
             longest = max(longest, run)
             if c.action == "RETROCEDER":
                 self.assertLessEqual(c.speed, 0.35)
-        # Cada tramo <= back_s (0,6 s < 1 s); con obstáculo pegado se encadenan como mucho 1 + MAX_REBACKS tramos.
-        self.assertLessEqual(longest * 0.1, 4 * 0.6 + 0.5)
+        # Cada tramo <= MAX_BACK_S: los tramos nunca se encadenan (los separa una parada o un giro).
+        self.assertLessEqual(longest * 0.1, 1.0 + 0.1)
 
     def test_espera_corta_no_mueve_el_coche(self) -> None:
         cmds = self._drive(300.0)

@@ -76,14 +76,15 @@ class BatteryTests(unittest.TestCase):
         self.assertEqual(voice.events.count("BATERIA_BAJA"), 1)
         self.assertEqual(voice.events.count("VUELTA_SALIDA"), 1)
         self.assertEqual(runner.stats.home_reason, "BATERIA_BAJA")
-        self.assertTrue(outcome.startswith(("DONE:EN_SALIDA", "FIN:SALIDA_NO_ENCONTRADA")), outcome)
+        self.assertEqual(outcome, "DONE:EN_SALIDA")
         self.assertNotIn("FIN", voice.events)
 
     def test_sin_dato_o_none_o_excepcion_sigue_buscando_y_el_log_es_limitado(self) -> None:
+        # 50 s < battery_nodata_s (60 s): todavía no cuenta como «sin lectura prolongada»; sin vuelta el fin es el de siempre.
         for provider in (lambda: None, lambda: battery(BatteryLevel.SIN_DATO, None), mock.Mock(side_effect=OSError)):
-            runner, _, voice, _, _, logs = build(max_s=80.0, battery_state=provider)
+            runner, _, voice, _, _, logs = build(max_s=50.0, battery_state=provider, homing=HomingConfig(enabled=False))
             outcome = runner.run()
-            self.assertTrue(outcome.startswith("DONE:EN_SALIDA") or outcome.startswith("FIN:"), outcome)
+            self.assertTrue(outcome.startswith("FIN:TIEMPO_AGOTADO"), outcome)
             self.assertNotIn("BATERIA_BAJA", voice.events)
             self.assertNotIn("BATERIA_CRITICA", voice.events)
             self.assertLessEqual(len([t for t in logs if "batería" in t]), 6, logs)  # 40 lecturas: pocas líneas
@@ -156,7 +157,7 @@ class HomingFlowTests(unittest.TestCase):
         outcome = runner.run()
         self.assertEqual(runner.stats.home_reason, "PETICION_EXTERNA")
         self.assertIn("VUELTA_SALIDA", voice.events)
-        self.assertTrue(outcome.startswith("DONE:EN_SALIDA") or outcome.startswith("FIN:SALIDA"), outcome)
+        self.assertEqual(outcome, "DONE:EN_SALIDA")
 
     def test_peticion_externa_que_lanza_no_rompe_el_ciclo(self) -> None:
         runner, _, _, _, _, logs = build(max_s=3.0, home_requested=mock.Mock(side_effect=RuntimeError("x")),
@@ -164,8 +165,15 @@ class HomingFlowTests(unittest.TestCase):
         self.assertTrue(runner.run().startswith("FIN:"))
         self.assertTrue(any("petición de vuelta" in t for t in logs))
 
-    def test_sin_plan_dice_salida_no_encontrada_y_para(self) -> None:
-        runner, drive, voice, _, _, _ = build(max_s=6.0)
+    def test_sin_mapa_la_reserva_es_el_rumbo_directo_y_llega(self) -> None:
+        runner, drive, voice, _, _, logs = build(max_s=6.0)
+        with mock.patch.object(runner._nav, "occupied_points", return_value=None):  # noqa: SLF001
+            outcome = runner.run()
+        self.assertEqual(outcome, "DONE:EN_SALIDA")
+        self.assertTrue(any("rumbo directo" in t for t in logs))
+
+    def test_sin_plan_ni_reserva_dice_salida_no_encontrada_y_para(self) -> None:
+        runner, drive, voice, _, _, _ = build(max_s=6.0, homing=HomingConfig(direct_fallback=False))
         with mock.patch.object(runner._nav, "occupied_points", return_value=None):  # noqa: SLF001
             outcome = runner.run()
         self.assertEqual(outcome, "FIN:SALIDA_NO_ENCONTRADA (SIN_RUTA)")
@@ -196,7 +204,7 @@ class HomingFlowTests(unittest.TestCase):
         runner, _, voice, _, _, _ = build(max_s=6.0)
         with mock.patch("robotica.search_homing.HomeNavigator._step", side_effect=ValueError("boom")):
             outcome = runner.run()
-        self.assertEqual(outcome, "FIN:SALIDA_NO_ENCONTRADA (SIN_RUTA)")
+        self.assertEqual(outcome, "FIN:SALIDA_NO_ENCONTRADA (FALLO_INTERNO)")
         self.assertIn("SALIDA_NO_ENCONTRADA", voice.events)
 
     def test_obstaculo_durante_la_vuelta_esquiva_y_sigue(self) -> None:
@@ -235,7 +243,7 @@ class HomingFlowTests(unittest.TestCase):
     def test_la_voz_que_falla_no_rompe_la_vuelta(self) -> None:
         runner, _, voice, _, _, _ = build(max_s=6.0)
         with mock.patch.object(voice, "say", side_effect=RuntimeError("sin voz")):
-            self.assertTrue(runner.run().startswith(("DONE", "FIN")))
+            self.assertEqual(runner.run(), "DONE:EN_SALIDA")
 
     def test_sensor_degradado_se_dice_una_vez_por_activacion(self) -> None:
         runner, _, voice, _, _, _ = build(max_s=12.0, distance=lambda: None, homing=HomingConfig(enabled=False))
@@ -285,9 +293,8 @@ class SimulatedReturnTests(unittest.TestCase):
         runner, world, voice = self.run_sim(layout, max_s=30.0)
         outcome = runner.run()
         self.assertEqual(world.collisions, 0)
-        self.assertIn(outcome, ("DONE:EN_SALIDA", "FIN:SALIDA_NO_ENCONTRADA (TIEMPO_DE_VUELTA)"), outcome)
-        if outcome.startswith("DONE"):
-            self.assertIn("EN_SALIDA", voice.events)
+        self.assertEqual(outcome, "DONE:EN_SALIDA")
+        self.assertIn("EN_SALIDA", voice.events)
 
 
 if __name__ == "__main__":

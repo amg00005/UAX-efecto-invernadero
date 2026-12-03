@@ -90,6 +90,77 @@ class GuardTests(unittest.TestCase):
         self.assertLess(out.speed, 0.5)
 
 
+class NeverInvertDirectionTests(unittest.TestCase):
+    """S3/S4: el guardián solo cambia dentro del mismo sentido o PARA; jamás invierte avance <-> marcha atrás."""
+
+    WALL_AHEAD = [(x, y) for x in (22.0, 30.0) for y in range(-20, 21, 5)]
+    WALL_BEHIND = [(x, y) for x in (-22.0, -30.0) for y in range(-20, 21, 5)]
+
+    def guard_with(self, points: list[tuple[float, float]]) -> MotionGuard:
+        memory = ObstacleMemory()
+        for x, y in points:
+            memory.add(0.0, float(x), float(y))
+        return MotionGuard(memory)
+
+    def test_avance_vetado_con_atras_libre_para_en_vez_de_retroceder(self) -> None:
+        for action in (A_ADVANCE, A_TURN):
+            out = self.guard_with(self.WALL_AHEAD).review(0.0, POSE, command(action, 0.3, 0.0))
+            self.assertEqual((out.action, out.speed), (A_STOP, 0.0), action)
+
+    def test_marcha_atras_vetada_con_delante_libre_para_en_vez_de_avanzar(self) -> None:
+        out = self.guard_with(self.WALL_BEHIND).review(0.0, POSE, command(A_BACK, 0.3, 0.0))
+        self.assertEqual((out.action, out.speed), (A_STOP, 0.0))
+
+    def test_ninguna_alternativa_invierte_el_sentido(self) -> None:
+        for points in (self.WALL_AHEAD, self.WALL_BEHIND, [(16.0, 20.0)], [(-16.0, 0.0)], [(12.0, 14.0), (12.0, -14.0)]):
+            for action in (A_ADVANCE, A_TURN, A_BACK):
+                for steer in (-25.0, 0.0, 25.0):
+                    out = self.guard_with(points).review(0.0, POSE, command(action, 0.3, steer))
+                    if out.action == A_STOP:
+                        continue
+                    self.assertEqual(out.action == A_BACK, action == A_BACK, (points[:1], action, steer, out.action))
+
+    def test_con_precipicio_nada_hacia_delante(self) -> None:
+        guard = self.guard_with([(16.0, 20.0)])
+        for action in (A_ADVANCE, A_TURN):
+            out = guard.review(0.0, POSE, command(action, 0.3, 0.0), cliff=True)
+            self.assertEqual((out.action, out.speed), (A_STOP, 0.0), action)
+        out = MotionGuard(ObstacleMemory()).review(0.0, POSE, command(A_ADVANCE, 0.3, 0.0), cliff=True)
+        self.assertEqual((out.action, out.speed), (A_STOP, 0.0))  # incluso sin memoria
+        back = MotionGuard(ObstacleMemory()).review(0.0, POSE, command(A_BACK, 0.3, 0.0), cliff=True)
+        self.assertEqual((back.action, back.speed), (A_BACK, 0.3))  # alejarse del borde hacia atrás sí vale
+
+
+class BestClearanceTests(unittest.TestCase):
+    """A: entre las alternativas permitidas gana la de MAYOR holgura; nunca una por debajo del margen (5 cm)."""
+
+    class Stub:
+        def __init__(self, table: dict[float, float], default: float = 1.0) -> None:
+            self.table, self.default = table, default
+
+        def __len__(self) -> int:
+            return 1
+
+        def clearance(self, now, pose, steer, reverse):  # noqa: ANN001, ANN201
+            value = self.table.get(round(steer, 1), self.default)
+            return value, 20.0
+
+        def observed(self, now, pose, steer):  # noqa: ANN001, ANN201
+            return True
+
+    def review(self, table: dict[float, float], steer: float = 25.0, default: float = 1.0):  # noqa: ANN201
+        guard = MotionGuard(self.Stub(table, default))
+        return guard.review(0.0, POSE, command(A_TURN, 0.3, steer))
+
+    def test_elige_la_alternativa_de_mayor_holgura(self) -> None:
+        out = self.review({25.0: 1.0, -25.0: 5.5, 0.0: 30.0, 15.0: 12.0, -15.0: 8.0})
+        self.assertEqual((out.action, out.steer_deg), (A_TURN, 0.0))
+
+    def test_no_acepta_una_alternativa_por_debajo_del_margen_prefiere_parar(self) -> None:
+        out = self.review({25.0: 1.0, -25.0: 4.0, 0.0: 3.6, 15.0: 4.9, -15.0: 4.2})  # todas entre 3,5 y 5 cm
+        self.assertEqual((out.action, out.speed), (A_STOP, 0.0))
+
+
 class UnobservedAdvanceTests(unittest.TestCase):
     def test_el_guardian_frena_el_avance_nuevo_hacia_un_sitio_no_observado(self) -> None:
         memory = ObstacleMemory()
@@ -134,6 +205,13 @@ class MemoryQueryTests(unittest.TestCase):
             memory.add(0.0, x, 0.0)
         self.assertEqual(memory.forget_near(POSE, 30.0), 2)
         self.assertEqual(memory.points(0.0), [(90.0, 0.0)])
+
+    def test_forget_near_conserva_lo_pegado_al_chasis(self) -> None:
+        memory = ObstacleMemory()
+        for x in (10.0, 20.0, 40.0, 90.0):
+            memory.add(0.0, x, 0.0)
+        self.assertEqual(memory.forget_near(POSE, 60.0, keep_cm=25.0), 1)  # solo olvida el de 40 cm
+        self.assertEqual(sorted(memory.points(0.0)), [(10.0, 0.0), (20.0, 0.0), (90.0, 0.0)])
 
     def test_forget_near_ignora_entradas_no_finitas(self) -> None:
         memory = ObstacleMemory()

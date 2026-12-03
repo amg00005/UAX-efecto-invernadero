@@ -122,14 +122,15 @@ class UnstickBackTests(unittest.TestCase):
             t += 0.1
         return runs
 
-    def test_sin_avance_confirmado_concede_hasta_2s_seguidos_de_marcha_atras(self) -> None:
+    def test_sin_avance_confirmado_suelta_con_tramos_de_1s_y_nunca_2s_seguidos(self) -> None:
         runs = self._back_runs()
         self.assertTrue(runs)
-        self.assertGreaterEqual(max(runs), 1.9)
+        self.assertLessEqual(max(runs), 1.1)  # MAX_BACK_S (+ un ciclo de 0,1 s)
+        self.assertGreaterEqual(sum(runs[:2]), 2.0)  # dos tramos de 1 s (con parada) suman lo que pide una rueda trabada
 
-    def test_el_presupuesto_de_soltarse_esta_acotado_por_ventana(self) -> None:
-        runs = self._back_runs(until=28.0, unstick_budget_s=2.0, stuck_window_s=30.0)
-        self.assertLessEqual(sum(runs), 2.3)  # en una ventana no pasa del presupuesto propio
+    def test_el_presupuesto_de_soltarse_es_el_unico_y_esta_acotado_por_ventana(self) -> None:
+        runs = self._back_runs(until=28.0, stuck_window_s=30.0, max_back_budget_s=2.0, unstick_budget_s=99.0)
+        self.assertLessEqual(sum(runs), 2.3)  # manda max_back_budget_s: ya no hay presupuesto propio
 
     def test_forced_dodge_nunca_retrocede(self) -> None:
         explorer = make()

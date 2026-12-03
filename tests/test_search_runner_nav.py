@@ -91,7 +91,7 @@ class SignalsReachExplorerTests(unittest.TestCase):
 class ClearMemoryTests(unittest.TestCase):
     def test_clear_memory_olvida_la_memoria_cercana_y_reinicia_los_vetos(self) -> None:
         spy = SpyExplorer(advance(), advance(clear_memory=True, recoveries=2), advance())
-        runner, _, _ = build(nav=NavConfig(forget_radius_cm=75.0), spy=spy, max_s=1.0)
+        runner, _, _ = build(nav=NavConfig(forget_radius_cm=75.0, forget_keep_cm=0.0), spy=spy, max_s=1.0)
         for x, y in SURROUNDED:
             runner._guard.memory.add(100.0, x, y, ttl_s=1e6)  # noqa: SLF001
         runner._guard.consecutive_vetoes = 3  # noqa: SLF001
