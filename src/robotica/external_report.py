@@ -148,6 +148,54 @@ def _prompt(*, station_id: str, distance_cm: float, distance_at: datetime, missi
     )
 
 
+def _read_photo(image_path: str | PathLike[str], max_image_bytes: int) -> tuple[bytes | None, str]:
+    """(bytes de la foto, "") o (None, motivo) si no es válida o no se puede leer."""
+    check = validate_camera_image(image_path, max_bytes=max_image_bytes)
+    if not check.ok:
+        return None, f"foto no válida: {check.reason}"
+    try:
+        data = Path(image_path).read_bytes()
+    except OSError as error:
+        return None, f"no se pudo leer la foto: {type(error).__name__}"
+    if len(data) != check.size_bytes:
+        return None, "la foto cambió después de validarla"
+    return data, ""
+
+
+def build_prompt_request(
+    image_path: str | PathLike[str],
+    *,
+    prompt: str,
+    station_id: str,
+    now: datetime,
+    distance_cm: float | None = None,
+    local_category: str | None = None,
+    max_image_bytes: int = DEFAULT_MAX_IMAGE_BYTES,
+) -> RequestBuildResult:
+    """Solicitud con un prompt propio (p. ej. el juez de dudas) y la misma foto validada.
+
+    No exige una observación de distancia: sin ella ``distance_cm`` queda en 0.0
+    ("no medida"). Una foto inválida o un dato incompleto devuelven ``ok=False``.
+    """
+    _require_aware("now", now)
+    station = _clean_label(station_id)
+    if station is None:
+        return _fail("falta un identificador de estación válido")
+    if not isinstance(prompt, str) or not prompt.strip():
+        return _fail("falta el prompt")
+    if local_category is not None and local_category not in WASTE_CLASSES:
+        return _fail("la clase local no es una de las clases de residuos")
+    measured = float(distance_cm) if (isinstance(distance_cm, (int, float)) and not isinstance(distance_cm, bool)
+                                      and math.isfinite(distance_cm) and distance_cm > 0) else 0.0
+    data, problem = _read_photo(image_path, max_image_bytes)
+    if data is None:
+        return _fail(problem)
+    return RequestBuildResult(ok=True, reason="ok", request=ExternalReportRequest(
+        prompt=prompt, image_base64=base64.b64encode(data).decode("ascii"), media_type="image/jpeg",
+        image_sha256=hashlib.sha256(data).hexdigest(), image_size_bytes=len(data), station_id=station,
+        distance_cm=measured, distance_observed_at=now, created_at=now, local_category=local_category))
+
+
 def build_report_request(
     image_path: str | PathLike[str],
     *,
@@ -205,15 +253,9 @@ def build_report_request(
     if station is None:
         return _fail("falta un identificador de estación válido")
 
-    check = validate_camera_image(image_path, max_bytes=max_image_bytes)
-    if not check.ok:
-        return _fail(f"foto no válida: {check.reason}")
-    try:
-        data = Path(image_path).read_bytes()
-    except OSError as error:
-        return _fail(f"no se pudo leer la foto: {type(error).__name__}")
-    if len(data) != check.size_bytes:
-        return _fail("la foto cambió después de validarla")
+    data, problem = _read_photo(image_path, max_image_bytes)
+    if data is None:
+        return _fail(problem)
 
     distance_cm = float(distance.value)
     request = ExternalReportRequest(

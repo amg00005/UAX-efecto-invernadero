@@ -173,3 +173,56 @@ Cada prueba empieza con el robot en la salida. Si queda una parada enclavada: Ct
 | `PUERTO 8080 OCUPADO` | `pkill -f mission_cli` y repetir |
 | INICIO desactivado en el panel | Mirad el motivo junto al botón (segundo plano, enlace caído o parada enclavada) |
 | Las ruedas no paran con nada, o se mueven sin INICIO | Interruptor de la HAT. No sigáis con ese bloque y avisad a Lorenzo |
+
+---
+
+## 7. Modo búsqueda autónoma
+
+Un solo comando: el robot explora buscando basura, esquiva obstáculos sin quedarse pillado, tolera fallos del ultrasonido apoyándose en la cámara, ante un residuo para y dice «Inspeccionando», decide con el modelo local **y** la API, crea la incidencia (foto, informe, ubicación, zona, responsables), dice «Basura encontrada: X», espera el «aviso recibido» de la app (máximo 60 s) y sigue. Habla en cada evento. Todo pasa por el StopArbiter y el supervisor igual que la misión. La API **solo puede añadir** parada o esquiva: nunca desbloquea un obstáculo, un precipicio ni una parada.
+
+Código: `search_runner.py` (bucle), `search_inspect.py` (foto + modelo + juez en un hilo), `search_vision.py`, `search_state.py` (`robot_estado.json`), `search_hardware.py`, `search_cli.py`, `search_sim.py` + `search_sim_ai.py` (simulador). También sirve `sh scripts/mission.sh --modo busqueda ...` (solo enruta a `search_cli`).
+
+**Convención del mapa (la de la app):** x hacia delante al arrancar, **y positiva a la derecha**, rumbo en grados **en sentido horario** (0 = +x). La odometría usa la convención matemática y se convierte en un solo sitio (`search_state.map_pose`). El origen es el punto de salida; es el mismo de `config/zonas.json`. Las posiciones son **estimadas** (sin encoders: la deriva crece con el recorrido).
+
+### 7.1 Preparar la app de incidencias (una vez)
+
+- [ ] Crear los usuarios (el token sale una sola vez, guardadlo): `python -m robotica.app_users nuevo --usuario R1` (repetid con R2, R3 y OPERADOR según `config/zonas.example.json`; copiad a `config/zonas.json` solo si cambiáis zonas; alias, nunca nombres reales).
+- [ ] Arrancar la app (otro proceso, puerto 8091): `sh scripts/app_incidencias.sh` y abrir `http://<IP>:8091/?clave=<token>`.
+
+### 7.2 Simulador en el PC (sin robot)
+
+- [ ] Prueba rápida, voz en el registro: `sh scripts/busqueda.sh --simulado --sim-acelerar 4 --busqueda-max-s 120`. Los datos van a una carpeta temporal que imprime el log.
+- [ ] Para verlo en la app: `sh scripts/busqueda.sh --simulado --datos-dir datos --sim-acelerar 2` y la app en otra terminal. En el simulador una «persona de la app» marca el aviso a los 6 s (`--sim-aviso-s`); con `--sim-sin-aviso` nadie lo marca (comprobad que vence a `--busqueda-aviso-max-s` y sigue). `--sim-api-caida` simula la API caída; `--sin-api` la desactiva.
+- [ ] Parar con Ctrl+C: debe decir «Parada» y terminar sin ejecutar nada más.
+- [ ] Suite automática: `python -I -S -B -c "import sys,unittest;sys.path.insert(0,'src');unittest.main(module=None,argv=['x','discover','-s','tests','-t','tests','-p','test_e2e_busqueda.py'])"` (reloj falso, unos 6 s).
+
+### 7.3 Banco, ruedas en el aire (el robot NO toca el suelo)
+
+Requisitos ya hechos en bloques anteriores: dirección medida (1.x), servos de cámara verificados, calibración de grises si queréis precipicio, supervisor instalado.
+
+- [ ] Comando (sustituid PX/PY por los pines verificados; NOMBRE por quien autoriza solo si no hay supervisor):
+  `sh scripts/busqueda.sh --ultrasonido D2:D3 --modelo-dir models/actual --servo-verificado --pan-pin PX --tilt-pin PY --camara-verificada --calibracion-grises calibracion_grises.json --velocidad 0.3 --busqueda-max-s 60 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado`
+- [ ] Observar: las ruedas giran hacia delante; al acercar la mano al ultrasonido paran y hacen una maniobra (marcha atrás con la dirección contraria y giro); la dirección gira hacia el lado correcto (negativo = izquierda); la cámara barre poco (±8°); acercar una lata a la cámara dispara «Inspeccionando» y la incidencia aparece en la app con foto.
+- [ ] Tapar el ultrasonido con un trapo: el robot **no** debe pararse en seco; debe ir más lento apoyándose en la cámara.
+- [ ] Probar PARADA: ESPACIO y Ctrl+C paran las ruedas en menos de un ciclo (~50 ms) y dicen «Parada». Apagar el supervisor (o quitar `supervisor.hb`) también debe parar.
+
+### 7.4 Suelo a 0.4, y después a 0.6
+
+- [ ] Zona despejada de 2 x 2 m con paredes de cartón o cajas altas, un obstáculo bajo (<10 cm) y 2-3 residuos. Suelo a 0.4: mismo comando con `--velocidad 0.4 --busqueda-max-s 120`.
+- [ ] Si no hay sorpresas (anotad cada una): `--velocidad 0.6` (tope) y `--busqueda-max-s 300`.
+- [ ] Observar y anotar: ¿se queda pillado? (cuántas veces dice «Estoy atascado»); ¿roza paredes u obstáculos bajos?; ¿llega a pararse sin motivo?; ¿la ubicación de las incidencias en el mapa coincide con la real (cinta métrica)?; ¿la foto es útil?; ¿cuánto tarda la inspección (modelo + API)?; ¿el aviso recibido en la app reanuda la marcha?; ¿qué ocurre con la API caída (quitad el Wi-Fi)? Esperado: «Sin respuesta de la API», decide el modelo local y la incidencia dice `LOCAL`.
+  Resultado/observaciones (poned lo medido, no ejemplos): ____
+
+### 7.5 Opciones útiles y límites
+
+| Opción | Efecto |
+| --- | --- |
+| `--busqueda-max-s` | Tiempo máximo explorando (300 s por defecto); la espera de aviso no cuenta |
+| `--busqueda-aviso-max-s 60` | Espera máxima del aviso; vence y sigue buscando |
+| `--busqueda-sin-esperar-aviso` | No espera el aviso |
+| `--velocidad` | 0,5 por defecto, tope 0,6; la marcha atrás va como mucho al 0,35 |
+| `--voz auto\|robot_hat\|espeak\|log\|off` | Voz (el altavoz de la HAT está por verificar en el robot real) |
+| `--zonas`, `--sin-api` | Fichero de zonas; sin API externa |
+| `--panel --esperar-inicio` | Opcional: INICIO, PARADA y latido desde el panel web (necesita `UAX_PANEL_TOKEN`); **la página del panel no se ha adaptado a este modo** |
+
+Límites conocidos: la odometría no integra la marcha atrás (tramos de ≤1 s); no hay sensor trasero (la marcha atrás es a ciegas, ≤2 tramos de 1 s por esquiva más uno de reintento); el ultrasonido no ve obstáculos bajos ni laterales; los residuos ya inspeccionados se ignoran en un radio de 70 cm; como mucho 6 incidencias por minuto y ninguna a menos de 40 cm de otra de la misma ejecución.

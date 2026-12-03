@@ -1,0 +1,85 @@
+"""Estado publicado del modo búsqueda: pose en convención de MAPA y ``robot_estado.json``.
+
+Convención del mapa (la de la app de incidencias, que dibuja en SVG con y hacia abajo):
+x hacia delante al arrancar, y POSITIVA A LA DERECHA del robot al arrancar y rumbo en
+grados que crece en sentido HORARIO (0 = +x). La odometría (``OdometryTracker``) usa la
+convención matemática (y a la izquierda, theta antihorario), así que se convierte aquí
+y solo aquí: ``y_map = -y_odo`` y ``rumbo = -theta``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import tempfile
+import time
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
+
+LOGGER = logging.getLogger(__name__)
+STATE_FILE_NAME = "robot_estado.json"
+PUBLISH_INTERVAL_S = 1.0
+MAX_STATE_BYTES = 4096
+
+
+def normalize_deg(angle: float) -> float:
+    """Ángulo en (-180, 180]."""
+    wrapped = (angle + 180.0) % 360.0 - 180.0
+    return 180.0 if wrapped == -180.0 else wrapped
+
+
+def map_pose(x_odo: float, y_odo: float, theta_deg: float) -> tuple[float, float, float]:
+    """(x, y, rumbo) de la odometría (matemática) a la convención del mapa de la app."""
+    return round(x_odo, 1) + 0.0, round(-y_odo, 1) + 0.0, round(normalize_deg(-theta_deg), 1) + 0.0
+
+
+class RobotStateWriter:
+    """Publica ``robot_estado.json`` con escritura atómica, como mucho cada ``interval_s``."""
+
+    def __init__(self, path: Path, *, interval_s: float = PUBLISH_INTERVAL_S,
+                 monotonic: Callable[[], float] = time.monotonic,
+                 wall_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
+        self._path = Path(path)
+        self._interval = interval_s
+        self._monotonic = monotonic
+        self._wall = wall_clock
+        self._last: float | None = None
+        self._failed = False
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def publish(self, pose: tuple[float, float, float], state: str, pending: str | None,
+                *, force: bool = False) -> bool:
+        now = self._monotonic()
+        if not force and self._last is not None and now - self._last < self._interval:
+            return False
+        if not all(math.isfinite(v) for v in pose):
+            return False
+        self._last = now
+        payload = {"x_cm": pose[0], "y_cm": pose[1], "rumbo_deg": pose[2], "estado": str(state)[:40],
+                   "hora": self._wall().isoformat(), "incidencia_pendiente": pending}
+        return self._write(json.dumps(payload, ensure_ascii=False))
+
+    def _write(self, text: str) -> bool:
+        if len(text.encode("utf-8")) > MAX_STATE_BYTES:
+            return False
+        tmp_name = None
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(prefix=".robot_estado-", suffix=".tmp", dir=self._path.parent)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            os.replace(tmp_name, self._path)
+            return True
+        except OSError as error:
+            if not self._failed:
+                self._failed = True
+                LOGGER.warning("no se pudo publicar %s: %s", self._path.name, type(error).__name__)
+            if tmp_name is not None:
+                Path(tmp_name).unlink(missing_ok=True)
+            return False

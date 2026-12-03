@@ -54,6 +54,7 @@ MAX_TIMEOUT_S = 30.0
 DEFAULT_TIMEOUT_S = 10.0
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_EXCERPT_CHARS = 300
+MAX_RAW_TEXT_CHARS = 1200
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
 DEFAULT_LOG_PATH = "datos/informes_api.jsonl"
 STATE_AVAILABLE = "AVAILABLE"
@@ -87,9 +88,16 @@ class ApiCallResult:
     latency_ms: float
     report: ExternalReport | None = None
     raw_excerpt: str | None = None
+    text: str | None = None  # respuesta en bruto, solo con accept_any_text (sin clave, recortada)
 
     def to_dict(self) -> dict:
         """Datos registrables: sin clave ni imagen."""
+        data = self._base_dict()
+        if self.text is not None:
+            data["text"] = self.text
+        return data
+
+    def _base_dict(self) -> dict:
         return {
             "state": self.state,
             "reason": self.reason,
@@ -241,10 +249,15 @@ _SECRET_PATTERN = re.compile(r"(?i)(bearer\s+|x-api-key\W+|sk-)[A-Za-z0-9._\-]{6
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
-def _excerpt(text: str, api_key: str) -> str:
+def redact_text(text: str, api_key: str, max_chars: int) -> str:
+    """Quita la clave y formatos de clave habituales, caracteres de control, y recorta."""
     cleaned = text.replace(api_key, "***") if api_key else text
     cleaned = _SECRET_PATTERN.sub(lambda m: m.group(1) + "***", cleaned)
-    return _CONTROL_CHARS.sub(" ", cleaned)[:MAX_EXCERPT_CHARS]
+    return _CONTROL_CHARS.sub(" ", cleaned)[:max_chars]
+
+
+def _excerpt(text: str, api_key: str) -> str:
+    return redact_text(text, api_key, MAX_EXCERPT_CHARS)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -269,8 +282,14 @@ def _read_limited(response) -> bytes:
 
 
 def send_report(request: ExternalReportRequest, config: ApiConfig, *, opener=None,
-                clock: Callable[[], float] = time.monotonic) -> ApiCallResult:
-    """Envía la consulta y devuelve el resultado; nunca lanza excepciones."""
+                clock: Callable[[], float] = time.monotonic,
+                accept_any_text: bool = False) -> ApiCallResult:
+    """Envía la consulta y devuelve el resultado; nunca lanza excepciones.
+
+    Con ``accept_any_text`` (prompt propio, p. ej. el juez de dudas) no se exige el
+    formato del informe: una respuesta con texto da ``AVAILABLE`` y el texto
+    (sin clave, recortado) va en ``ApiCallResult.text`` para que lo interprete el llamador.
+    """
     open_url = opener or _default_opener
     start = clock()
 
@@ -305,6 +324,9 @@ def send_report(request: ExternalReportRequest, config: ApiConfig, *, opener=Non
         truncated = _finish_reason(config.provider, payload) == "length"
     except (ValueError, RecursionError):
         text = None
+    if accept_any_text and text is not None and text.strip():
+        return ApiCallResult(STATE_AVAILABLE, "OK", max(0.0, (clock() - start) * 1000.0), None, None,
+                             redact_text(text.strip(), config.api_key, MAX_RAW_TEXT_CHARS))
     parsed = parse_report(text) if text is not None else None
     if parsed is not None and parsed.ok and parsed.report is not None:
         return done(STATE_AVAILABLE, "OK", parsed.report)
