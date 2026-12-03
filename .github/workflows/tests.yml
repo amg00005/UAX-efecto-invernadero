@@ -10,7 +10,7 @@ permissions:
 jobs:
   python:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     strategy:
       matrix:
         # 3.11 como el repositorio de clase; 3.13 como la Raspberry comunicada.

@@ -495,7 +495,8 @@ class PageContentTests(unittest.TestCase):
                      "no mueve el robot", "/api/revisada", "/api/rampa", "ES UNA RAMPA: SUBIR", "ramp_offered", "BATER", "waiting_incident_ack",
                      "stop_applied_ms", "reintentando", "latido perdido", "latido_fijo", "renderBeatFreq",
                      "panel_heartbeat_age_s", "Actualizaci", "lista_misiones", "Misiones anteriores",
-                     "/api/misiones", "Ver informe", "PARTIAL", "api_reports"):
+                     "/api/misiones", "Ver informe", "PARTIAL", "api_reports",
+                     'window.open("about:blank", "_blank")', "win.location.replace(url)"):
             self.assertIn(text, PAGE_HTML)
 
     def test_fixed_heartbeat_indicator_attached_to_stop_bar(self) -> None:

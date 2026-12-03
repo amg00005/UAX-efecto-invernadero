@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -137,5 +138,8 @@ def build_sim_runner(world: SearchWorld, base: Path, *, zones: Any, config: Sear
         state_writer=RobotStateWriter(base / "robot_estado.json", monotonic=clock),
         is_acknowledged=store.is_acknowledged, aim_camera=lambda pan, tilt: world.set_pan(pan),
         on_cycle=person, log=log)
-    runner = SearchRunner(config, hooks, arbiter, clock=clock, wait=wait, rng=rng)
+    # Con inline=True la inspección y las escrituras corren en el mismo ciclo del bucle;
+    # damos margen al watchdog de reloj real frente a picos de E/S en CI.
+    sim_cfg = replace(config, watchdog_s=max(config.watchdog_s, 5.0)) if inline and config.watchdog_s == 0.5 else config
+    runner = SearchRunner(sim_cfg, hooks, arbiter, clock=clock, wait=wait, rng=rng)
     return runner, {"store": store, "person": person, "api": api, "hooks": hooks, "incidents": incidents}

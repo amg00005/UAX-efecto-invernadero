@@ -479,23 +479,31 @@ function pollIncidents() {
 
 function openReport(missionId) {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(missionId)) { return; }
+  var win = window.open("about:blank", "_blank");
+  if (!win) {
+    put("msg", "Permita ventanas emergentes para ver el informe.");
+    return;
+  }
+  try { win.opener = null; } catch (e) {}
   put("msg", "Abriendo informe " + missionId + "...");
   fetch("/api/misiones/" + encodeURIComponent(missionId) + "/informe", {
     headers: { "X-Panel-Token": token },
     cache: "no-store"
   }).then(function (r) {
     if (r.status !== 200) {
+      if (win && !win.closed) { try { win.close(); } catch (e) {} }
       put("msg", "No se pudo abrir el informe (" + r.status + ").");
       return;
     }
     return r.blob().then(function (b) {
       var blob = new Blob([b], { type: "text/html;charset=utf-8" });
       var url = URL.createObjectURL(blob);
-      var win = window.open(url, "_blank", "noopener");
+      if (win && !win.closed) { win.location.replace(url); }
       setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
-      put("msg", win ? "Informe " + missionId + " abierto." : "Permita ventanas emergentes para ver el informe.");
+      put("msg", "Informe " + missionId + " abierto.");
     });
   }).catch(function () {
+    if (win && !win.closed) { try { win.close(); } catch (e) {} }
     put("msg", "No se pudo abrir el informe.");
   });
 }
