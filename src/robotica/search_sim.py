@@ -29,7 +29,6 @@ BODY_FRONT_CM, BODY_REAR_CM, BODY_HALF_W_CM = 14.0, -9.0, 8.0
 SERVO_TAU_S = 0.08
 SUBSTEP_S = 0.02
 US_MAX_CM, US_MIN_CM, US_NOISE_CM = 300.0, 2.0, 0.5
-US_BEAM_DEG = (0.0, 10.0, -10.0)
 US_MAX_INCIDENCE_DEG = 62.0
 FRAME_SIZE = (64, 48)
 FOV_DEG = 90.0
@@ -83,12 +82,16 @@ class SearchWorldConfig:
     stuck_from_s: float | None = None  # desde t (s) las ruedas no avanzan hacia delante (alfombra)...
     stuck_release_back_s: float = 2.0  # ...hasta acumular esta marcha atrás ordenada (s)
     us_dead: bool = False  # el ultrasonido siempre devuelve None
+    us_cone_deg: float = 15.0
+    floor_texture: str = "moteado"
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.invalid_prob <= 1.0:
             raise ValueError("invalid_prob debe estar en [0, 1]")
         if self.cm_s <= 0 or self.accelerate < 1.0:
             raise ValueError("cm_s > 0 y accelerate >= 1")
+        if not 1.0 <= self.us_cone_deg <= 45.0 or self.floor_texture not in {"liso", "moteado"}:
+            raise ValueError("cono o textura no válidos")
 
 
 def u_corner(x_back: float = 310.0, depth: float = 70.0, half_width: float = 56.0) -> tuple[Rect, ...]:
@@ -215,6 +218,7 @@ class SearchWorld:
         self.collision_events: list[tuple[float, float, float, float]] = []  # (x, y, rumbo, velocidad) de cada choque
         self._in_contact = False
         self.travelled_cm = 0.0
+        self.odometry_cm = 0.0  # estima rueda-tiempo, incluso si el chasis queda en contacto
         self.min_clearance_cm = math.inf
         self.low_min_clearance_cm = math.inf
         self.orders: list[tuple[str, float]] = []
@@ -290,6 +294,7 @@ class SearchWorld:
         v = self.speed_cm_s
         if v == 0:
             return
+        self.odometry_cm += abs(v) * dt
         if self.wheel_stuck:
             if v < 0:
                 self._back_s += dt
@@ -379,10 +384,14 @@ class SearchWorld:
                 return None
             if self._rng.random() < self.config.invalid_prob:
                 return None
-            hits = [h for beam in US_BEAM_DEG if (h := self._beam(sx, sy, beam)) is not None]
+            hits = [h for beam in self._beam_offsets() if (h := self._beam(sx, sy, beam)) is not None]
             if not hits or min(hits) > US_MAX_CM:
                 return None
             return round(max(US_MIN_CM, min(hits) + self._rng.uniform(-US_NOISE_CM, US_NOISE_CM)), 1)
+
+    def _beam_offsets(self) -> tuple[float, float, float]:
+        half = self.config.us_cone_deg / 2.0
+        return (0.0, -half, half)
 
     def _beam(self, sx: float, sy: float, offset_deg: float) -> float | None:
         angle = self._theta + math.radians(offset_deg)
@@ -414,14 +423,28 @@ class SearchWorld:
             self.update()
             width, height = FRAME_SIZE
             sx, sy = self._sensor_point(self._rx, self._ry, self._theta)
-            data = bytearray(bytes(FLOOR_RGB) * (width * height))
             facing = self._theta - math.radians(self._pan)
+            data = self._floor_pixels(width, height, sx, sy, facing)
             for col in range(width):
                 offset = ((width - 1) / 2.0 - col) / width * math.radians(FOV_DEG)
                 hit = self._column_hit(sx, sy, facing + offset)
                 if hit is not None:
                     self._paint(data, col, width, height, *hit)
             return Frame(width, height, bytes(data), self._time)
+
+    def _floor_pixels(self, width: int, height: int, sx: float, sy: float, facing: float) -> bytearray:
+        data = bytearray(bytes(FLOOR_RGB) * (width * height))
+        if self.config.floor_texture == "liso":
+            return data
+        for row in range(height):
+            for col in range(width):
+                depth, lateral = (height - row) * 2.0, (col - width / 2) * 2.0
+                x = int(sx + depth * math.cos(facing) - lateral * math.sin(facing))
+                y = int(sy + depth * math.sin(facing) + lateral * math.cos(facing))
+                shade = ((x * 17 + y * 31 + self.config.seed * 13) % 19) - 9
+                offset = (row * width + col) * 3
+                data[offset:offset + 3] = bytes(max(0, min(255, c + shade)) for c in FLOOR_RGB)
+        return data
 
     def _column_hit(self, sx: float, sy: float, angle: float) -> tuple[float, str] | None:
         dx, dy = math.cos(angle), math.sin(angle)
