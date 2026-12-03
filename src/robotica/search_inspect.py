@@ -1,0 +1,163 @@
+"""Inspección de un candidato a residuo: foto, modelo local y juez (local + API) sin bloquear.
+
+El trabajo lento (guardar el JPEG, inferencia local y consulta a la API) corre en un hilo para
+que el bucle de control siga vigilando la parada. ``poll`` lo recoge en el hilo de control, donde
+se anota la incidencia. Con timeout o fallo total se anota una incidencia DUDOSA (mejor un falso
+aviso que basura olvidada). Nada de aquí mueve el robot.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from robotica.camera_grabber import Frame
+from robotica.doubt_judge import API_FAILED, SOURCE_LOCAL, DoubtPolicy, Verdict, judge, residue_score
+
+LOGGER = logging.getLogger(__name__)
+DEFAULT_TIMEOUT_S = 14.0
+MAX_REASON = 64  # tope de la etiqueta de motivo de IncidentLog
+
+
+@dataclass(frozen=True)
+class InspectOutcome:
+    marked: bool
+    verdict: Verdict | None
+    incident_id: str | None
+    photo: Path | None
+    keep_moving: bool
+    api_failed: bool
+    note: str
+
+
+@dataclass
+class _Work:
+    started: float
+    done: threading.Event
+    pose: tuple[float, float, float]
+    photo: Path | None = None
+    local: Any = None
+    verdict: Verdict | None = None
+    error: str | None = None
+
+
+class Inspector:
+    def __init__(self, *, photo_dir: Path, save_photo: Callable[[Frame, Path], None],
+                 classify_photo: Callable[[Path], Any], incident_log: Any, zones: Any, station_id: str,
+                 monotonic: Callable[[], float], api_config: Any = None, send: Callable | None = None,
+                 api_log: Any = None, policy: DoubtPolicy = DoubtPolicy(), timeout_s: float = DEFAULT_TIMEOUT_S,
+                 suppress: Callable[[tuple[float, float, float]], str | None] | None = None,
+                 wall_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                 judge_fn: Callable[..., Verdict] = judge, inline: bool = False) -> None:
+        self._photo_dir, self._save, self._classify = Path(photo_dir), save_photo, classify_photo
+        self._log, self._zones, self._station = incident_log, zones, station_id
+        self._api_config, self._send, self._api_log = api_config, send, api_log
+        self._policy, self._timeout, self._suppress = policy, timeout_s, suppress
+        self._mono, self._wall, self._judge = monotonic, wall_clock, judge_fn
+        self._work: _Work | None = None
+        self._counter = 0
+        self._inline = inline  # solo pruebas deterministas: sin hilo
+
+    @property
+    def busy(self) -> bool:
+        return self._work is not None
+
+    @property
+    def api_expected(self) -> bool:
+        return self._api_config is not None
+
+    def start(self, frame: Frame | None, pose: tuple[float, float, float], *, distance_cm: float | None,
+              floor_doubt: bool = False) -> None:
+        if self._work is not None:
+            raise RuntimeError("ya hay una inspección en curso")
+        self._counter += 1
+        path = self._photo_dir / f"busqueda-{self._wall():%Y%m%dT%H%M%S}-{self._counter:03d}.jpg"
+        work = _Work(self._mono(), threading.Event(), pose)
+        self._work = work
+        args = (work, frame, path, distance_cm, floor_doubt)
+        if self._inline:
+            self._run(*args)
+            return
+        threading.Thread(target=self._run, args=args, name="busqueda-inspeccion", daemon=True).start()
+
+    def _run(self, work: _Work, frame: Frame | None, path: Path, distance_cm: float | None, floor_doubt: bool) -> None:
+        try:
+            if frame is None:
+                raise RuntimeError("sin fotograma de la cámara")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._save(frame, path)
+            work.photo = path
+            work.local = self._classify(path)
+            context: dict[str, Any] = {"distance_cm": distance_cm, "station_id": self._station,
+                                       "now": self._wall(), "api_log": self._api_log}
+            kwargs = {"send": self._send} if self._send is not None else {}
+            try:
+                work.verdict = self._judge(work.local, image_path=path, floor_doubt=floor_doubt, context=context,
+                                           policy=self._policy, api_config=self._api_config, **kwargs)
+            except Exception as error:  # noqa: BLE001 - un fallo del juez cuenta como API_FALLO y decide el local
+                LOGGER.warning("el juez falló (%s): decide el modelo local", type(error).__name__)
+                local_only = self._judge(work.local, image_path=path, floor_doubt=floor_doubt, context=context,
+                                         policy=self._policy, api_config=None)
+                work.verdict = replace(local_only, api_state=API_FAILED, api_detail=f"EXCEPCION_{type(error).__name__}",
+                                       source=SOURCE_LOCAL)
+        except Exception as error:  # noqa: BLE001 - un fallo aquí nunca debe tumbar el control
+            work.error = f"{type(error).__name__}: {str(error)[:60]}"
+            LOGGER.warning("inspección fallida: %s", work.error)
+        finally:
+            work.done.set()
+
+    def poll(self) -> InspectOutcome | None:
+        work = self._work
+        if work is None:
+            return None
+        timed_out = not work.done.is_set()
+        if timed_out and self._mono() - work.started < self._timeout:
+            return None
+        self._work = None
+        return self._finish(work, timed_out)
+
+    def _finish(self, work: _Work, timed_out: bool) -> InspectOutcome:
+        verdict = work.verdict
+        note = ""
+        if timed_out and work.local is not None:
+            local_only = self._judge(work.local, image_path=work.photo or Path("."), policy=self._policy,
+                                     api_config=None)
+            verdict = replace(local_only, api_state=API_FAILED, api_detail="TIMEOUT_INSPECCION", source=SOURCE_LOCAL)
+            note = "tiempo de inspección agotado: decide el modelo local"
+        if verdict is None:
+            note = note or f"inspección sin veredicto ({'TIMEOUT' if timed_out else work.error})"
+            verdict = Verdict(mark=True, category=None, keep_moving=True, source=SOURCE_LOCAL, api_state=API_FAILED,
+                              api_text=None, reason=note, dubious=True, api_detail="SIN_VEREDICTO")
+        api_failed = self.api_expected and verdict.api_state == API_FAILED
+        if not verdict.mark:
+            return InspectOutcome(False, verdict, None, work.photo, verdict.keep_moving, api_failed, note)
+        return self._record(work, verdict, api_failed, note)
+
+    def _record(self, work: _Work, verdict: Verdict, api_failed: bool, note: str) -> InspectOutcome:
+        x, y, heading = work.pose
+        if self._suppress is not None:
+            reason = self._suppress(work.pose)
+            if reason is not None:
+                return InspectOutcome(False, verdict, None, work.photo, verdict.keep_moving, api_failed,
+                                      f"incidencia suprimida: {reason}")
+        zone, assignees = self._zones.locate(x, y)
+        score = residue_score(work.local) if work.local is not None else None
+        confidence = score if score is not None else (verdict.api_confidence or 0.5)
+        result = self._log.record(
+            decision="INCIDENCIA", confidence=confidence, category=verdict.category,
+            reason=f"{verdict.decision_label}: {verdict.reason}"[:MAX_REASON], station_id=self._station,
+            now=self._wall(), photo=work.photo, model_sha256=getattr(work.local, "model_sha256", None),
+            location={"x_cm": x, "y_cm": y, "rumbo_deg": heading, "fuente": "estimada"},
+            api_report=verdict.api_report(), origin="busqueda", zone=zone, assignees=tuple(assignees),
+            verdict_source=verdict.source)
+        if not result.ok:
+            LOGGER.error("no se pudo anotar la incidencia: %s", result.reason)
+            return InspectOutcome(False, verdict, None, work.photo, verdict.keep_moving, api_failed,
+                                  f"incidencia no anotada: {result.reason}")
+        return InspectOutcome(True, verdict, result.incident.incident_id, work.photo, verdict.keep_moving,
+                              api_failed, note)

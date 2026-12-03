@@ -1,0 +1,366 @@
+"""Bucle de control del modo BÚSQUEDA autónoma (explorar, esquivar, inspeccionar, avisar).
+
+Un solo comando: explora buscando basura, esquiva obstáculos con ultrasonido filtrado + cámara
++ grises, y ante un residuo para, inspecciona (modelo local + API en un hilo), anota la incidencia
+con foto, informe, ubicación, zona y responsables, espera el «aviso recibido» de la app (con tiempo
+máximo) y sigue. Todo movimiento pasa por el StopArbiter y el supervisor, que se comprueban al
+principio del ciclo y justo antes de mover. REGLA DE SEGURIDAD: ni la API ni el veredicto
+``keep_moving`` pueden desbloquear nada; solo pueden AÑADIR una esquiva. El camino de parada
+(árbitro, supervisor, precipicio, BLOQUEADO) nunca los consulta.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any
+
+from robotica.explore import (A_ADVANCE, A_BACK, A_TURN, RESIDUE_CANDIDATE, S_END, ExploreCommand, ExploreInputs,
+                              Explorer)
+from robotica.floor_hazard import HazardLevel
+from robotica.obstacle_fusion import VERDICT_BLOCKED, ObstacleView, RangeFilter, fuse
+from robotica.search_inspect import InspectOutcome
+from robotica.search_state import map_pose
+from robotica.search_types import (FORCED_DODGE_CLIFF, MAX_BACK_SPEED, MAX_FORWARD_SPEED, MAX_STEER_DEG, RESIDUE_AHEAD_CM,
+                                    SearchConfig, SearchHooks, SearchStats, _LoopWatchdog, search_explore_config)
+from robotica.stop_arbiter import StopArbiter, StopSource
+
+__all__ = ["MAX_BACK_SPEED", "MAX_FORWARD_SPEED", "SearchConfig", "SearchHooks", "SearchRunner", "SearchStats",
+           "search_explore_config"]
+
+
+class SearchRunner:
+    def __init__(self, config: SearchConfig, hooks: SearchHooks, arbiter: StopArbiter, *,
+                 clock: Callable[[], float] = time.monotonic, wait: Callable[[float], None] = time.sleep,
+                 rng: Any = None) -> None:
+        self._cfg, self._h, self._arbiter, self._clock, self._wait = config, hooks, arbiter, clock, wait
+        explore = replace(config.explore, inspect_max_s=max(config.explore.inspect_max_s, 20.0))
+        self._explorer = Explorer(explore, rng=rng)
+        self._range = RangeFilter(monotonic=clock)
+        self._pending: str | None = None
+        self._post_residue: str | None = None
+        self._force_dodge = False
+        self._known: list[tuple[float, float]] = []
+        self._incident_xy: list[tuple[float, float]] = []
+        self._incident_times: deque[float] = deque()
+        self._last_ack_poll = self._last_sup_poll = float("-inf")
+        self._last_steer: float | None = None
+        self._last_aim: tuple[float, float] | None = None
+        self._halted = False
+        self._link_seen = False
+        self.stats = SearchStats()
+        self.outcome = "NOT_STARTED"
+        self._watchdog = _LoopWatchdog(config.watchdog_s, self._watchdog_fired)
+        self._h.inspector._suppress = self._suppress_incident  # noqa: SLF001 - la política vive aquí
+
+    # ---- ciclo de vida ----
+    def run(self) -> str:
+        try:
+            self._start()
+            self.outcome = self._loop()
+        except Exception as error:  # noqa: BLE001 - cualquier fallo: parada enclavada
+            self.outcome = self._fail(f"{type(error).__name__}: {str(error)[:80]}")
+        finally:
+            self._shutdown()
+        return self.outcome
+
+    def emergency_stop(self) -> None:
+        """Para los motores YA (lo llaman los manejadores de señal antes que nada más)."""
+        try:
+            self._h.drive.stop()
+        except Exception as error:  # noqa: BLE001
+            self._h.log(f"AVISO: no se pudo parar al primer intento ({type(error).__name__})")
+
+    def _start(self) -> None:
+        h = self._h
+        if h.perception.calibrate():
+            h.log("visión calibrada con el suelo libre actual")
+        if h.set_armed:
+            h.set_armed(True)
+        self._watchdog.start()
+        h.state_writer.publish(self._pose(), "ARRANCANDO", None, force=True)
+
+    def _shutdown(self) -> None:
+        self._watchdog.stop()
+        self.emergency_stop()  # motores primero
+        for step in (lambda: self._h.steering.center(), lambda: self._h.set_armed and self._h.set_armed(False)):
+            try:
+                step()
+            except Exception as error:  # noqa: BLE001
+                self._h.log(f"AVISO al cerrar: {type(error).__name__}")
+        self._h.state_writer.publish(self._pose(), "PARADO", self._pending, force=True)
+
+    # ---- bucle ----
+    def _loop(self) -> str:
+        n = 0
+        while True:
+            began = self._clock()
+            self._watchdog.touch()
+            if self._stop_requested(began):
+                return self._halt()
+            if self._h.on_cycle:
+                self._h.on_cycle()
+            cmd = self._cycle(began, n)
+            if cmd.action == S_END:
+                return self._finish(cmd)
+            self._apply(cmd)
+            n += 1
+            self._wait(max(0.0, self._cfg.period_s - (self._clock() - began)))
+
+    def _stop_requested(self, now: float) -> bool:
+        h = self._h
+        if self._arbiter():
+            return True
+        if h.beat_control:
+            h.beat_control()
+        if h.notify_watchdog:
+            h.notify_watchdog()
+        if h.supervisor_ready and now - self._last_sup_poll >= self._cfg.supervisor_poll_s:
+            self._last_sup_poll = now
+            ready, why = h.supervisor_ready()
+            if not ready:
+                self._arbiter.request(StopSource.SUPERVISOR, why)
+        self._check_link()
+        return self._arbiter()
+
+    def _check_link(self) -> None:
+        age = self._h.link_age() if self._h.link_age else None
+        if age is not None:
+            self._link_seen = True
+        if self._link_seen and (age is None or age > self._cfg.link_timeout_s):
+            self._arbiter.request(StopSource.LINK_LOST, "latido del panel perdido")
+
+    def _halt(self) -> str:
+        self.emergency_stop()
+        if not self._halted:
+            self._halted = True
+            self._say("PARADA")
+        latched = self._arbiter.latched
+        return f"STOPPED:{latched.source.value if latched else 'DESCONOCIDO'}"
+
+    def _fail(self, reason: str) -> str:
+        self.emergency_stop()
+        self._arbiter.request(StopSource.INTERNAL_ERROR, reason)
+        self._h.log(f"FALLO: {reason}: parada enclavada")
+        if not self._halted:
+            self._halted = True
+            self._say("PARADA")
+        return f"ERROR:{reason}"
+
+    def _watchdog_fired(self) -> None:
+        self.emergency_stop()
+        self._arbiter.request(StopSource.INTERNAL_ERROR, "WATCHDOG_BUCLE")
+
+    def _finish(self, cmd: ExploreCommand) -> str:
+        self.emergency_stop()
+        if cmd.speech:
+            self._say(cmd.speech)
+        deadline = self._clock() + 30.0
+        while self._h.inspector.busy and self._clock() < deadline and not self._arbiter():
+            outcome = self._h.inspector.poll()
+            if outcome is not None:
+                self._handle_outcome(outcome, self._pose())
+            self._wait(self._cfg.period_s)
+        return f"FIN:{cmd.reason}"
+
+    # ---- un ciclo ----
+    def _cycle(self, now: float, n: int) -> ExploreCommand:
+        h, pose = self._h, self._pose()
+        est = self._range.update(self._safe_distance())
+        seen = h.perception.update(n)
+        view = fuse(est, seen.vision, self._cliff_state(), stop_cm=self._cfg.stop_cm, slow_cm=self._cfg.slow_cm,
+                    vision_stop_score=self._cfg.vision_stop_score)
+        self._poll_ack(now)
+        outcome = h.inspector.poll()
+        if outcome is not None:
+            self._handle_outcome(outcome, pose)
+        view = self._apply_forced_dodge(view)
+        cmd = self._explorer_step(now, view, seen.candidate, pose)
+        self._after_command(cmd, view, pose)
+        self._publish(cmd, view, seen.vision, pose)
+        return cmd
+
+    def _explorer_step(self, now: float, view: ObstacleView, candidate: bool, pose: tuple[float, float, float]
+                       ) -> ExploreCommand:
+        residue = self._post_residue
+        self._post_residue = None
+        if self._h.inspector.busy:
+            residue = RESIDUE_CANDIDATE
+        elif residue is None and candidate and not self._near_known(pose):
+            residue = RESIDUE_CANDIDATE
+        return self._explorer.step(ExploreInputs(now, view, residue, self._pending is not None, None))
+
+    def _after_command(self, cmd: ExploreCommand, view: ObstacleView, pose: tuple[float, float, float]) -> None:
+        stats = self.stats
+        stats.cycles += 1
+        stats.states[cmd.state] = stats.states.get(cmd.state, 0) + 1
+        if cmd.speech in ("OBSTACULO", "PRECIPICIO"):
+            stats.dodges += 1
+        if cmd.speech == "ATASCADO":
+            stats.unstuck += 1
+        if cmd.reason.startswith("SIN_AVISO"):
+            self._h.log("sin 'aviso recibido' a tiempo: sigo buscando")
+            self._pending = None
+        if cmd.speech == "INSPECCIONANDO" and not self._h.inspector.busy:
+            self.emergency_stop()
+            self._say("INSPECCIONANDO")
+            self._h.inspector.start(self._h.perception.fresh_frame(), pose, distance_cm=view.distance_cm,
+                                    floor_doubt=view.cliff is not None)
+        elif cmd.speech and cmd.speech not in ("INSPECCIONANDO", "FIN"):
+            self._say(cmd.speech)
+
+    def _safe_distance(self) -> float | None:
+        try:
+            value = self._h.read_distance()
+        except Exception as error:  # noqa: BLE001 - un eco roto es un dato inválido, no una parada
+            self._h.log(f"aviso: fallo leyendo el ultrasonido ({type(error).__name__})")
+            return None
+        return value
+
+    def _cliff_state(self) -> str | None:
+        h = self._h
+        if h.read_grayscale is None or h.cliff is None:
+            return None
+        try:
+            h.cliff, verdict = h.cliff.update(tuple(h.read_grayscale()))
+        except Exception as error:  # noqa: BLE001
+            self._h.log(f"aviso: fallo en los grises ({type(error).__name__})")
+            return None
+        return verdict.reason if verdict.level is HazardLevel.STOP else None
+
+    def _apply_forced_dodge(self, view: ObstacleView) -> ObstacleView:
+        if not self._force_dodge or self._pending is not None or self._h.inspector.busy:
+            return view
+        self._force_dodge = False
+        return replace(view, verdict=VERDICT_BLOCKED, speed_factor=0.0, cliff=view.cliff or FORCED_DODGE_CLIFF,
+                       reason=FORCED_DODGE_CLIFF)
+
+    # ---- inspección ----
+    def _handle_outcome(self, out: InspectOutcome, pose: tuple[float, float, float]) -> None:
+        self._known.append((pose[0], pose[1]))
+        if out.api_failed:
+            self.stats.api_failures += 1
+            self._say("API_FALLO")
+        if not out.keep_moving:
+            self._force_dodge = True  # solo puede AÑADIR una esquiva
+        if not out.marked:
+            self._post_residue = "DESCARTADO"
+            if "suprimida" in out.note:
+                self.stats.suppressed += 1
+            self._h.log(f"inspección: no se marca ({out.note or (out.verdict.reason if out.verdict else '')})")
+            return
+        self.stats.incidents += 1
+        self._incident_xy.append(_projected(pose))
+        self._incident_times.append(self._clock())
+        self._say("BASURA", categoria=out.verdict.category if out.verdict else None)
+        self._say("INFORME_ENVIADO")
+        self._post_residue = "CONFIRMADO"
+        self._pending = out.incident_id if self._cfg.wait_for_ack else None
+        self._h.log(f"incidencia {out.incident_id} ({out.verdict.decision_label if out.verdict else '?'})")
+
+    def _suppress_incident(self, pose: tuple[float, float, float]) -> str | None:
+        now = self._clock()
+        while self._incident_times and now - self._incident_times[0] > 60.0:
+            self._incident_times.popleft()
+        if len(self._incident_times) >= self._cfg.max_incidents_per_min:
+            return f"más de {self._cfg.max_incidents_per_min} incidencias por minuto"
+        gap = self._cfg.min_incident_gap_cm
+        spot = _projected(pose)
+        if any(_dist((spot[0], spot[1], 0.0), xy) < gap for xy in self._incident_xy):
+            return f"ya hay una incidencia a menos de {gap:.0f} cm"
+        return None
+
+    def _near_known(self, pose: tuple[float, float, float]) -> bool:
+        radius = self._cfg.ignore_radius_cm
+        return any(_dist(pose, xy) < radius for xy in self._known)
+
+    def _poll_ack(self, now: float) -> None:
+        if self._pending is None or now - self._last_ack_poll < self._cfg.ack_poll_s:
+            return
+        self._last_ack_poll = now
+        try:
+            if self._h.is_acknowledged(self._pending):
+                self._pending = None
+        except Exception as error:  # noqa: BLE001 - no poder leer la app = no hay aviso todavía
+            self._h.log(f"aviso: no se pudo leer el estado de la app ({type(error).__name__})")
+
+    # ---- actuadores ----
+    def _apply(self, cmd: ExploreCommand) -> None:
+        if self._arbiter():  # última comprobación justo antes de mover
+            self.emergency_stop()
+            return
+        try:
+            self._drive(cmd)
+            self._aim(cmd)
+        except Exception as error:  # noqa: BLE001 - un fallo de backend = parada enclavada
+            raise RuntimeError(f"FALLO_ACTUADOR {type(error).__name__}: {str(error)[:60]}") from error
+
+    def _drive(self, cmd: ExploreCommand) -> None:
+        h, cfg = self._h, self._cfg
+        moves = cmd.action in (A_ADVANCE, A_BACK, A_TURN) and cmd.speed > 0
+        steer = max(-MAX_STEER_DEG, min(MAX_STEER_DEG, cmd.steer_deg))
+        if self._last_steer is None or abs(steer - self._last_steer) >= 0.5:
+            h.steering.set_steering(steer)
+            self._last_steer = steer
+        if not moves:
+            h.drive.stop()
+            h.odometry.update(0.0, steer, False)
+            return
+        if cmd.action == A_BACK:
+            h.drive.drive_backward(min(cmd.speed, MAX_BACK_SPEED))
+            h.odometry.update(0.0, steer, False)  # la odometría no integra marcha atrás (tramo <= 0,5 s)
+            return
+        speed = min(MAX_FORWARD_SPEED, max(cfg.min_drive, cmd.speed))
+        h.drive.drive_forward(speed)
+        h.odometry.update(speed, steer, True)
+
+    def _aim(self, cmd: ExploreCommand) -> None:
+        aim = self._h.aim_camera
+        if aim is None or cmd.camera is None:
+            return
+        if self._last_aim is None or max(abs(cmd.camera[0] - self._last_aim[0]),
+                                         abs(cmd.camera[1] - self._last_aim[1])) >= 2.0:
+            self._last_aim = cmd.camera
+            aim(*cmd.camera)
+
+    # ---- utilidades ----
+    def _pose(self) -> tuple[float, float, float]:
+        snap = self._h.odometry.snapshot()
+        return map_pose(snap.x, snap.y, snap.theta_deg)
+
+    def _say(self, event: str, **params: object) -> None:
+        try:
+            self._h.voice.say(event, **params)
+        except Exception as error:  # noqa: BLE001 - la voz nunca para el control
+            self._h.log(f"aviso: voz {event} falló ({type(error).__name__})")
+
+    def _publish(self, cmd: ExploreCommand, view: ObstacleView, vision: Any, pose: tuple[float, float, float]) -> None:
+        h = self._h
+        h.state_writer.publish(pose, cmd.state, self._pending)
+        if h.publish is None:
+            return
+        h.publish({
+            "mission_phase": "BUSQUEDA", "mission_reason": cmd.reason[:120], "phase_label": cmd.state,
+            "exploracion": {"estado": cmd.state, "motivo": cmd.reason[:160]},
+            "odometria": {"x_cm": pose[0], "y_cm": pose[1], "rumbo_deg": pose[2]},
+            "distancia": {"cm": view.distance_cm, "calidad": view.range_quality},
+            "obstaculo": {"veredicto": view.verdict, "factor": round(view.speed_factor, 2)},
+            "vision": {"bloqueado": None if vision is None else vision.blocked,
+                       "score": None if vision is None else round(vision.score, 2)},
+            "incidencia_pendiente": self._pending})
+
+
+def _projected(pose: tuple[float, float, float]) -> tuple[float, float]:
+    """Dónde estará el residuo (la cámara lo ve delante): la pose del mapa más RESIDUE_AHEAD_CM de rumbo."""
+    heading = math.radians(pose[2])  # rumbo horario, y a la derecha: x = cos, y = sin
+    return pose[0] + RESIDUE_AHEAD_CM * math.cos(heading), pose[1] + RESIDUE_AHEAD_CM * math.sin(heading)
+
+
+def _dist(pose: tuple[float, float, float], xy: tuple[float, float]) -> float:
+    return ((pose[0] - xy[0]) ** 2 + (pose[1] - xy[1]) ** 2) ** 0.5
+
+
+__all__ = ["SearchConfig", "SearchHooks", "SearchRunner", "SearchStats"]

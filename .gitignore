@@ -47,3 +47,9 @@ desktop.ini
 # Calibración local de los grises (depende de la luz y del suelo)
 calibracion_grises.json
 evidencias/
+
+# Zonas con alias reales del equipo (solo se versiona el ejemplo)
+config/zonas.json
+
+# Tokens (hashes) de la app de incidencias, incluidas copias
+app_usuarios*.json

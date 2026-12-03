@@ -73,9 +73,11 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mission.sh", description="Misión H3 supervisada desde el panel web.")
     p.add_argument("--ultrasonido", default=None, type=_pins, metavar="TRIGGER:ECHO",
                    help="pines del ultrasonido (obligatorio salvo con --simulado)")
-    p.add_argument("--modo", choices=("esperar", "sortear", "linea"), default="esperar",
+    p.add_argument("--modo", choices=("esperar", "sortear", "linea", "busqueda"), default="esperar",
                    help="esperar: recto, para ante el obstáculo y reanuda al retirarlo; sortear: lo rodea; "
-                        "linea: sigue la línea con los grises, espera ante el obstáculo y termina en la bahía")
+                        "linea: sigue la línea con los grises, espera ante el obstáculo y termina en la bahía; "
+                        "busqueda: exploración autónoma de basura (delega en search_cli, que tiene sus propias "
+                        "opciones: sh scripts/busqueda.sh --help)")
     p.add_argument("--calibracion-grises", type=Path, default=Path("calibracion_grises.json"),
                    help="JSON de scripts/calibrate_grayscale.sh (modo linea)")
     p.add_argument("--grises", default="A0,A1,A2", metavar="IZQ,CEN,DER",
@@ -1093,7 +1095,23 @@ def _panel_port_error(port: int, error: OSError) -> int:
     return 2
 
 
+def _search_argv(argv: Sequence[str]) -> list[str] | None:
+    """Argumentos para search_cli si se pidió ``--modo busqueda``; None en cualquier otro caso."""
+    items = list(argv)
+    for index, item in enumerate(items):
+        if item == "--modo=busqueda":
+            return items[:index] + items[index + 1:]
+        if item == "--modo" and index + 1 < len(items) and items[index + 1] == "busqueda":
+            return items[:index] + items[index + 2:]
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    routed = _search_argv(sys.argv[1:] if argv is None else argv)
+    if routed is not None:
+        from robotica.search_cli import main as search_main
+
+        return search_main(routed)
     parser = _parser()
     args = parser.parse_args(argv)
     if args.ultrasonido is None and not args.simulado:
