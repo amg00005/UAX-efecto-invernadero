@@ -9,7 +9,6 @@ cámara o la calibración fallan, no hay visión (``None``): el control sigue m�
 
 from __future__ import annotations
 
-import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -19,8 +18,9 @@ from robotica.camera_grabber import Frame
 from robotica.vision_obstacle import VisionAssessment, VisionFreeSpace
 from robotica.waste_classes import CLEAN_CLASS
 
-LOGGER = logging.getLogger(__name__)
 MAX_RESULT_AGE_S = 1.5
+CLASSIFY_TIMEOUT_S = 5.0  # un clasificador que no vuelve se abandona (no bloquea las siguientes tandas)
+GRAB_PERIOD_S = 0.05
 
 
 @dataclass(frozen=True)
@@ -47,10 +47,10 @@ class SearchPerception:
         self._lock = threading.Lock()
         self._threaded, self._worker_busy = threaded, False
         self._classify_failed = False
-
-    @property
-    def has_vision(self) -> bool:
-        return self._calibrated
+        self._worker_started = 0.0
+        self._latest: Frame | None = None  # último fotograma del hilo productor (modo threaded)
+        self._grabber: threading.Thread | None = None
+        self._closed = threading.Event()
 
     def calibrate(self) -> bool:
         """Calibra el suelo libre con un fotograma; False (y se sigue sin visión) si no es posible."""
@@ -67,12 +67,33 @@ class SearchPerception:
         self._frame = frame
         return True
 
-    def last_frame(self) -> Frame | None:
-        return self._frame
+    def close(self) -> None:
+        self._closed.set()
+
+    def _grab_loop(self) -> None:
+        """Hilo productor: la cámara real puede tardar o colgarse sin parar el bucle de control."""
+        while not self._closed.is_set():
+            try:
+                frame = self._grab()
+            except Exception as error:  # noqa: BLE001
+                self._log(f"aviso: fallo de cámara ({type(error).__name__})")
+                frame = None
+            with self._lock:
+                self._latest = frame
+            self._closed.wait(GRAB_PERIOD_S)
+
+    def _next_frame(self) -> Frame | None:
+        if not self._threaded:
+            return self._grab()
+        if self._grabber is None:
+            self._grabber = threading.Thread(target=self._grab_loop, name="busqueda-camara-grab", daemon=True)
+            self._grabber.start()
+        with self._lock:
+            return self._latest
 
     def fresh_frame(self) -> Frame | None:
         try:
-            frame = self._grab()
+            frame = self._next_frame()
         except Exception as error:  # noqa: BLE001
             self._log(f"aviso: fallo de cámara al inspeccionar ({type(error).__name__})")
             frame = None
@@ -88,7 +109,7 @@ class SearchPerception:
 
     def _observe(self) -> None:
         try:
-            frame = self._grab()
+            frame = self._next_frame()
         except Exception as error:  # noqa: BLE001
             self._log(f"aviso: fallo de cámara ({type(error).__name__})")
             frame = None
@@ -101,10 +122,17 @@ class SearchPerception:
             return
         if not self._threaded:
             self._classify_into(frame)
-        elif not self._worker_busy:
+        elif not self._worker_busy or self._worker_timed_out():
             self._worker_busy = True
+            self._worker_started = self._mono()
             threading.Thread(target=self._classify_into, args=(frame,), name="busqueda-residuos",
                              daemon=True).start()
+
+    def _worker_timed_out(self) -> bool:
+        if self._mono() - self._worker_started < CLASSIFY_TIMEOUT_S:
+            return False
+        self._log("aviso: el clasificador de fotogramas no responde; se abandona esa tanda")
+        return True
 
     def _classify_into(self, frame: Frame) -> None:
         try:

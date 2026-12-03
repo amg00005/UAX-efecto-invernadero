@@ -18,18 +18,21 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-from robotica.explore import (A_ADVANCE, A_BACK, A_TURN, RESIDUE_CANDIDATE, S_END, ExploreCommand, ExploreInputs,
+from robotica.explore import (A_ADVANCE, A_BACK, A_TURN, RESIDUE_CANDIDATE, S_DODGE, S_END, ExploreCommand, ExploreInputs,
                               Explorer)
 from robotica.floor_hazard import HazardLevel
-from robotica.obstacle_fusion import VERDICT_BLOCKED, ObstacleView, RangeFilter, fuse
+from robotica.obstacle_fusion import ObstacleView, RangeFilter, fuse
 from robotica.search_inspect import InspectOutcome
+from robotica.search_memory import MotionGuard, ObstacleMemory
 from robotica.search_state import map_pose
-from robotica.search_types import (FORCED_DODGE_CLIFF, MAX_BACK_SPEED, MAX_FORWARD_SPEED, MAX_STEER_DEG, RESIDUE_AHEAD_CM,
+from robotica.search_types import (MAX_BACK_SPEED, MAX_FORWARD_SPEED, MAX_STEER_DEG, RESIDUE_AHEAD_CM,
                                     SearchConfig, SearchHooks, SearchStats, _LoopWatchdog, search_explore_config)
 from robotica.stop_arbiter import StopArbiter, StopSource
 
 __all__ = ["MAX_BACK_SPEED", "MAX_FORWARD_SPEED", "SearchConfig", "SearchHooks", "SearchRunner", "SearchStats",
            "search_explore_config"]
+STOP_ATTEMPTS = 3  # como la misión: el primer intento puede fallar por un bus ocupado
+STOP_RETRY_PAUSE_S = 0.02
 
 
 class SearchRunner:
@@ -49,12 +52,17 @@ class SearchRunner:
         self._last_ack_poll = self._last_sup_poll = float("-inf")
         self._last_steer: float | None = None
         self._last_aim: tuple[float, float] | None = None
+        self._guard = MotionGuard(ObstacleMemory())
+        self.stop_confirmed = True
+        self._cliff_failures = 0
         self._halted = False
         self._link_seen = False
         self.stats = SearchStats()
         self.outcome = "NOT_STARTED"
         self._watchdog = _LoopWatchdog(config.watchdog_s, self._watchdog_fired)
-        self._h.inspector._suppress = self._suppress_incident  # noqa: SLF001 - la política vive aquí
+        setter = getattr(self._h.inspector, "set_suppress", None)
+        if setter is not None:
+            setter(self._suppress_incident)  # la política vive aquí
 
     # ---- ciclo de vida ----
     def run(self) -> str:
@@ -67,12 +75,19 @@ class SearchRunner:
             self._shutdown()
         return self.outcome
 
-    def emergency_stop(self) -> None:
-        """Para los motores YA (lo llaman los manejadores de señal antes que nada más)."""
-        try:
-            self._h.drive.stop()
-        except Exception as error:  # noqa: BLE001
-            self._h.log(f"AVISO: no se pudo parar al primer intento ({type(error).__name__})")
+    def emergency_stop(self) -> bool:
+        """Para los motores YA (hasta STOP_ATTEMPTS intentos); True si se confirmó. Lo llaman las señales."""
+        for attempt in range(STOP_ATTEMPTS):
+            try:
+                self._h.drive.stop()
+                self.stop_confirmed = True
+                return True
+            except Exception as error:  # noqa: BLE001
+                self._h.log(f"AVISO: fallo al parar (intento {attempt + 1}): {type(error).__name__}")
+                if attempt + 1 < STOP_ATTEMPTS:
+                    time.sleep(STOP_RETRY_PAUSE_S)
+        self.stop_confirmed = False
+        return False
 
     def _start(self) -> None:
         h = self._h
@@ -160,6 +175,7 @@ class SearchRunner:
             self._say(cmd.speech)
         deadline = self._clock() + 30.0
         while self._h.inspector.busy and self._clock() < deadline and not self._arbiter():
+            self._watchdog.touch()  # esperar la inspección no es un bucle colgado
             outcome = self._h.inspector.poll()
             if outcome is not None:
                 self._handle_outcome(outcome, self._pose())
@@ -177,9 +193,10 @@ class SearchRunner:
         outcome = h.inspector.poll()
         if outcome is not None:
             self._handle_outcome(outcome, pose)
-        view = self._apply_forced_dodge(view)
+        self._guard.memory.observe(now, pose, view.distance_cm, seen.vision, self._pan())
         cmd = self._explorer_step(now, view, seen.candidate, pose)
         self._after_command(cmd, view, pose)
+        cmd = self._guard.review(now, pose, cmd)
         self._publish(cmd, view, seen.vision, pose)
         return cmd
 
@@ -191,7 +208,11 @@ class SearchRunner:
             residue = RESIDUE_CANDIDATE
         elif residue is None and candidate and not self._near_known(pose):
             residue = RESIDUE_CANDIDATE
-        return self._explorer.step(ExploreInputs(now, view, residue, self._pending is not None, None))
+        forced = self._force_dodge and self._pending is None and not self._h.inspector.busy
+        cmd = self._explorer.step(ExploreInputs(now, view, residue, self._pending is not None, None, forced))
+        if forced and cmd.state == S_DODGE:
+            self._force_dodge = False  # la esquiva pedida ya empezó (solo se AÑADE; nunca desbloquea)
+        return cmd
 
     def _after_command(self, cmd: ExploreCommand, view: ObstacleView, pose: tuple[float, float, float]) -> None:
         stats = self.stats
@@ -227,16 +248,14 @@ class SearchRunner:
         try:
             h.cliff, verdict = h.cliff.update(tuple(h.read_grayscale()))
         except Exception as error:  # noqa: BLE001
-            self._h.log(f"aviso: fallo en los grises ({type(error).__name__})")
+            self._cliff_failures += 1
+            if self._cliff_failures in (1, self._cfg.max_cliff_failures):  # sin inundar el log a 20 Hz
+                self._h.log(f"aviso: fallo en los grises ({type(error).__name__}), {self._cliff_failures} seguidos")
+            if self._cliff_failures >= self._cfg.max_cliff_failures:
+                return "SENSOR_DE_SUELO_SIN_LECTURA"  # sin sensor no hay protección: se trata como precipicio
             return None
+        self._cliff_failures = 0
         return verdict.reason if verdict.level is HazardLevel.STOP else None
-
-    def _apply_forced_dodge(self, view: ObstacleView) -> ObstacleView:
-        if not self._force_dodge or self._pending is not None or self._h.inspector.busy:
-            return view
-        self._force_dodge = False
-        return replace(view, verdict=VERDICT_BLOCKED, speed_factor=0.0, cliff=view.cliff or FORCED_DODGE_CLIFF,
-                       reason=FORCED_DODGE_CLIFF)
 
     # ---- inspección ----
     def _handle_outcome(self, out: InspectOutcome, pose: tuple[float, float, float]) -> None:
@@ -269,9 +288,20 @@ class SearchRunner:
             return f"más de {self._cfg.max_incidents_per_min} incidencias por minuto"
         gap = self._cfg.min_incident_gap_cm
         spot = _projected(pose)
-        if any(_dist((spot[0], spot[1], 0.0), xy) < gap for xy in self._incident_xy):
+        if any(_dist((spot[0], spot[1], 0.0), xy) < gap for xy in (*self._incident_xy, *self._registry_spots())):
             return f"ya hay una incidencia a menos de {gap:.0f} cm"
         return None
+
+    def _registry_spots(self) -> list[tuple[float, float]]:
+        """Residuos estimados de las incidencias abiertas del registro (incluye otras ejecuciones)."""
+        getter = getattr(self._h.inspector, "recorded_locations", None)
+        if getter is None:
+            return []
+        try:
+            return [_projected(pose) for pose in getter()]
+        except Exception as error:  # noqa: BLE001 - un registro ilegible no puede parar la búsqueda
+            self._h.log(f"aviso: no se pudo leer el registro de incidencias ({type(error).__name__})")
+            return []
 
     def _near_known(self, pose: tuple[float, float, float]) -> bool:
         radius = self._cfg.ignore_radius_cm
@@ -310,8 +340,9 @@ class SearchRunner:
             h.odometry.update(0.0, steer, False)
             return
         if cmd.action == A_BACK:
-            h.drive.drive_backward(min(cmd.speed, MAX_BACK_SPEED))
-            h.odometry.update(0.0, steer, False)  # la odometría no integra marcha atrás (tramo <= 0,5 s)
+            back = min(cmd.speed, MAX_BACK_SPEED)
+            h.drive.drive_backward(back)
+            h.odometry.update(back, steer, True, reverse=True)  # velocidad con signo: la marcha atrás se integra
             return
         speed = min(MAX_FORWARD_SPEED, max(cfg.min_drive, cmd.speed))
         h.drive.drive_forward(speed)
@@ -327,6 +358,9 @@ class SearchRunner:
             aim(*cmd.camera)
 
     # ---- utilidades ----
+    def _pan(self) -> float:
+        return self._last_aim[0] if self._last_aim is not None else 0.0
+
     def _pose(self) -> tuple[float, float, float]:
         snap = self._h.odometry.snapshot()
         return map_pose(snap.x, snap.y, snap.theta_deg)
@@ -362,5 +396,3 @@ def _projected(pose: tuple[float, float, float]) -> tuple[float, float]:
 def _dist(pose: tuple[float, float, float], xy: tuple[float, float]) -> float:
     return ((pose[0] - xy[0]) ** 2 + (pose[1] - xy[1]) ** 2) ** 0.5
 
-
-__all__ = ["SearchConfig", "SearchHooks", "SearchRunner", "SearchStats"]

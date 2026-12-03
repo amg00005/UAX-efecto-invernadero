@@ -34,6 +34,34 @@ def drive(trk, clock, speed, steer, armed, seconds, tick=0.1):
     return trk.snapshot()
 
 
+class ReverseTests(unittest.TestCase):
+    def test_reverse_flag_integrates_backwards_and_counts_distance(self):
+        trk, clock = tracker(10.0)
+        trk.update(0.5, 0.0, True, reverse=True)
+        clock.t += 1.0
+        snap = trk.update(0.0, 0.0, False)
+        self.assertAlmostEqual(snap.x, -5.0, places=3)
+        self.assertAlmostEqual(snap.distancia_cm, 5.0, places=3)
+
+    def test_reverse_with_right_steer_turns_the_opposite_way_than_forward(self):
+        fwd, c1 = tracker(10.0)
+        back, c2 = tracker(10.0)
+        theta_fwd = drive(fwd, c1, 0.5, 20.0, True, 2.0).theta_deg
+        snap = back.update(0.5, 20.0, True, reverse=True)
+        for _ in range(20):
+            c2.t = round(c2.t + 0.1, 6)
+            back.update(0.5, 20.0, True, reverse=True)
+        self.assertLess(theta_fwd, 0.0)
+        self.assertAlmostEqual(back.snapshot().theta_deg, -theta_fwd, places=3)
+        self.assertIsNotNone(snap)
+
+    def test_default_ignores_negative_speed_as_before(self):
+        trk, clock = tracker(10.0)
+        trk.update(-0.5, 0.0, True)
+        clock.t += 1.0
+        self.assertEqual(trk.update(0.0, 0.0, False).x, 0.0)
+
+
 class StraightAndTurnTests(unittest.TestCase):
     def test_straight_advances_along_x_with_scaled_speed(self):
         trk, clock = tracker(10.0)

@@ -60,20 +60,34 @@ class Inspector:
         self._policy, self._timeout, self._suppress = policy, timeout_s, suppress
         self._mono, self._wall, self._judge = monotonic, wall_clock, judge_fn
         self._work: _Work | None = None
+        self._orphan: threading.Thread | None = None  # hilo de una inspección que venció y sigue vivo
         self._counter = 0
         self._inline = inline  # solo pruebas deterministas: sin hilo
 
     @property
     def busy(self) -> bool:
-        return self._work is not None
+        return self._work is not None or (self._orphan is not None and self._orphan.is_alive())
 
     @property
     def api_expected(self) -> bool:
         return self._api_config is not None
 
+    def set_suppress(self, suppress: Callable[[tuple[float, float, float]], str | None] | None) -> None:
+        """Política de supresión de incidencias repetidas (la pone el runner)."""
+        self._suppress = suppress
+
+    def recorded_locations(self) -> list[tuple[float, float, float]]:
+        """(x, y, rumbo) de las incidencias PENDIENTES del registro que tienen ubicación estimada."""
+        spots = []
+        for incident in self._log.load().pending:
+            loc = incident.location
+            if loc and all(isinstance(loc.get(k), (int, float)) for k in ("x_cm", "y_cm", "rumbo_deg")):
+                spots.append((float(loc["x_cm"]), float(loc["y_cm"]), float(loc["rumbo_deg"])))
+        return spots
+
     def start(self, frame: Frame | None, pose: tuple[float, float, float], *, distance_cm: float | None,
               floor_doubt: bool = False) -> None:
-        if self._work is not None:
+        if self.busy:
             raise RuntimeError("ya hay una inspección en curso")
         self._counter += 1
         path = self._photo_dir / f"busqueda-{self._wall():%Y%m%dT%H%M%S}-{self._counter:03d}.jpg"
@@ -83,7 +97,8 @@ class Inspector:
         if self._inline:
             self._run(*args)
             return
-        threading.Thread(target=self._run, args=args, name="busqueda-inspeccion", daemon=True).start()
+        self._thread = threading.Thread(target=self._run, args=args, name="busqueda-inspeccion", daemon=True)
+        self._thread.start()
 
     def _run(self, work: _Work, frame: Frame | None, path: Path, distance_cm: float | None, floor_doubt: bool) -> None:
         try:
@@ -106,7 +121,7 @@ class Inspector:
                 work.verdict = replace(local_only, api_state=API_FAILED, api_detail=f"EXCEPCION_{type(error).__name__}",
                                        source=SOURCE_LOCAL)
         except Exception as error:  # noqa: BLE001 - un fallo aquí nunca debe tumbar el control
-            work.error = f"{type(error).__name__}: {str(error)[:60]}"
+            work.error = type(error).__name__  # solo el tipo: el texto crudo puede traer rutas o datos
             LOGGER.warning("inspección fallida: %s", work.error)
         finally:
             work.done.set()
@@ -119,6 +134,8 @@ class Inspector:
         if timed_out and self._mono() - work.started < self._timeout:
             return None
         self._work = None
+        if timed_out:
+            self._orphan = getattr(self, "_thread", None)  # no se inicia otra mientras siga viva
         return self._finish(work, timed_out)
 
     def _finish(self, work: _Work, timed_out: bool) -> InspectOutcome:

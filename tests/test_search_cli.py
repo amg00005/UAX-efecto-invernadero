@@ -23,6 +23,7 @@ class SearchCliTests(unittest.TestCase):
                           "--zona-despejada-confirmada", "--interruptor-hat-accesible", "--avance-fisico-supervisado")
         self.assertEqual(search_cli.validate(args), "SEARCH_REQUIRES_VERIFIED_STEERING_SERVO")
         args.servo_verificado = True
+        args.calibracion_grises = "g.json"
         self.assertIsNone(search_cli.validate(args))
 
     def test_simulado_no_exige_nada_fisico_ni_boton_hat(self) -> None:

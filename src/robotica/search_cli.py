@@ -29,6 +29,7 @@ from typing import Any, Sequence
 from robotica.control_bus import ControlBus
 from robotica.search_runner import MAX_FORWARD_SPEED, SearchConfig, SearchRunner, search_explore_config
 from robotica.stop_arbiter import StopArbiter, StopSource
+from robotica.teleop_safety import HardwareGate
 from robotica.telemetry import TelemetryRecorder
 
 TOKEN_ENV = "UAX_PANEL_TOKEN"
@@ -91,6 +92,8 @@ def build_parser() -> argparse.ArgumentParser:
     hw.add_argument("--calibracion-grises", type=Path, default=None, help="activa el precipicio por grises")
     hw.add_argument("--run-dir", type=Path)
     hw.add_argument("--sin-supervisor-autorizado-por", metavar="NOMBRE")
+    hw.add_argument("--sin-precipicio-autorizado-por", metavar="NOMBRE", default=None,
+                    help="sin --calibracion-grises, quién autoriza ir sin protección de precipicio")
     hw.add_argument("--registro-api", type=Path, default=Path("datos/informes_api.jsonl"))
     hw.add_argument("--sin-parada-teclado", dest="parada_teclado", action="store_false")
     hw.add_argument("--parada-boton-hat", action="store_true")
@@ -98,7 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
         hw.add_argument("--" + name.replace("_", "-"), action="store_true")
     panel = p.add_argument_group("panel web de la misión (opcional: INICIO, PARADA y latido)")
     panel.add_argument("--panel", action="store_true", help=f"arranca el panel (necesita {TOKEN_ENV})")
-    panel.add_argument("--panel-host", default="0.0.0.0")
+    panel.add_argument("--panel-host", default="127.0.0.1", help="por defecto solo local; 0.0.0.0 lo abre a la red")
     panel.add_argument("--panel-puerto", type=int, default=8080)
     panel.add_argument("--esperar-inicio", action="store_true", help="con --panel: espera el INICIO del panel")
     sim = p.add_argument_group("simulación")
@@ -111,7 +114,24 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _check_common(args: argparse.Namespace) -> str | None:
+    """Validación igual en simulado y real: nombres que autorizan, puerto y token del panel."""
+    from robotica.mission_cli import is_valid_authorizer_name
+
+    for name in (args.sin_supervisor_autorizado_por, args.sin_precipicio_autorizado_por):
+        if name is not None and not is_valid_authorizer_name(name):
+            return "INVALID_AUTHORIZER_NAME"
+    if not 1 <= args.panel_puerto <= 65535:
+        return "INVALID_PANEL_PORT"
+    if args.panel and len(os.environ.get(TOKEN_ENV, "").strip()) < MIN_TOKEN_LENGTH:
+        return f"{TOKEN_ENV}_MISSING_OR_SHORT"
+    return None
+
+
 def validate(args: argparse.Namespace) -> str | None:
+    problem = _check_common(args)
+    if problem:
+        return problem
     if args.simulado:
         return "SIMULATION_CANNOT_USE_HAT_BUTTON" if args.parada_boton_hat else None
     if args.ultrasonido is None:
@@ -124,8 +144,10 @@ def validate(args: argparse.Namespace) -> str | None:
         return "SEARCH_REQUIRES_VERIFIED_STEERING_SERVO"
     if bool(args.pan_pin) != bool(args.tilt_pin) or (args.pan_pin and not args.camara_verificada):
         return "CAMERA_PINS_NEED_BOTH_AND_CAMERA_VERIFIED"
-    if args.panel and len(os.environ.get(TOKEN_ENV, "").strip()) < MIN_TOKEN_LENGTH:
-        return f"{TOKEN_ENV}_MISSING_OR_SHORT"
+    if args.calibracion_grises is not None and args.sin_precipicio_autorizado_por is not None:
+        return "CLIFF_FLAGS_CONTRADICT"
+    if args.calibracion_grises is None and args.sin_precipicio_autorizado_por is None:
+        return "CLIFF_PROTECTION_REQUIRED"  # sin grises calibrados hace falta autorización con nombre
     return None
 
 
@@ -162,24 +184,26 @@ def _install_signals(arbiter: StopArbiter, runner_ref: list[SearchRunner]) -> No
             signal.signal(number, handler)
 
 
-def _simulated_runner(args: argparse.Namespace, base: Path, arbiter: StopArbiter, voice: Any, zones: Any
-                      ) -> tuple[SearchRunner, list]:
+def _simulated_runner(args: argparse.Namespace, base: Path, arbiter: StopArbiter, voice: Any, zones: Any,
+                      closers: list) -> SearchRunner:
     from robotica.search_sim import SearchWorld, default_layout
     from robotica.search_sim_ai import build_sim_runner
 
     world = SearchWorld(default_layout(invalid_prob=args.sim_fallo_us, accelerate=args.sim_acelerar,
                                        seed=args.sim_semilla), clock=time.monotonic)
     api_mode = None if args.sin_api else ("down" if args.sim_api_caida else "ok")
-    runner, kit = build_sim_runner(
+    runner, _ = build_sim_runner(
         world, base, zones=zones, config=_search_config(args), voice=voice, arbiter=arbiter, clock=time.monotonic,
         wait=time.sleep, api_mode=api_mode, ack_delay_s=None if args.sim_sin_aviso else args.sim_aviso_s,
         rng=random.Random(args.sim_semilla), log=_log)
     runner.sim_world = world  # type: ignore[attr-defined]
-    return runner, []
+    return runner
 
 
 def _real_runner(args: argparse.Namespace, base: Path, arbiter: StopArbiter, voice: Any, zones: Any,
-                 api_config: Any) -> tuple[SearchRunner, list]:
+                 api_config: Any, closers: list) -> SearchRunner:
+    """Monta el robot real. Cada recurso abierto se anota en ``closers`` AL MOMENTO: si el montaje falla a medias,
+    quien llama cierra lo ya abierto (cámara, hilos de servo)."""
     from robotica import mission_cli, search_hardware as hw
     from robotica.app_store import AppStore
     from robotica.external_client import ApiReportLog
@@ -190,8 +214,12 @@ def _real_runner(args: argparse.Namespace, base: Path, arbiter: StopArbiter, voi
     from robotica.search_state import RobotStateWriter
     from robotica.search_vision import SearchPerception
 
-    camera = hw.build_camera(args, _log)
+    gate = HardwareGate()  # un solo cerrojo para motores, dirección, servos y ADC de la HAT
+    camera = hw.build_camera(args, _log, gate)
+    closers.extend(camera["close"])
     cliff, read_gray = hw.build_cliff(args, _log)
+    if read_gray is not None:
+        read_gray = hw.gated_reader(read_gray, gate)
     try:
         speed = LinearCalibration(read_calibration_file(Path("velocidad_robot.txt")))
     except ValueError:
@@ -204,13 +232,16 @@ def _real_runner(args: argparse.Namespace, base: Path, arbiter: StopArbiter, voi
                           api_log=ApiReportLog(args.registro_api), monotonic=time.monotonic)
     perception = SearchPerception(camera["grab"], camera["classify_frame"], monotonic=time.monotonic,
                                   threaded=True, log=_log)
+    closers.append(perception.close)
     hooks = SearchHooks(
-        read_distance=hw.distance_cm_reader(args), drive=mission_cli._motion(),  # noqa: SLF001
-        steering=mission_cli._steering(args), perception=perception, inspector=inspector, voice=voice,  # noqa: SLF001
+        read_distance=hw.gated_reader(hw.distance_cm_reader(args), gate),
+        drive=hw.GatedDrive(mission_cli._motion(), gate),  # noqa: SLF001
+        steering=hw.GatedSteering(mission_cli._steering(args), gate),  # noqa: SLF001
+        perception=perception, inspector=inspector, voice=voice,
         odometry=OdometryTracker(cm_per_s_at_speed=speed),
         state_writer=RobotStateWriter(base / "robot_estado.json"), is_acknowledged=store.is_acknowledged,
         read_grayscale=read_gray, cliff=cliff, aim_camera=camera["aim"], log=_log, **hw.build_supervisor(args, _log))
-    return SearchRunner(_search_config(args), hooks, arbiter), camera["close"]
+    return SearchRunner(_search_config(args), hooks, arbiter)
 
 
 def _start_panel(args: argparse.Namespace, bus: ControlBus, runner: SearchRunner) -> Any:
@@ -250,26 +281,53 @@ def main(argv: Sequence[str] | None = None) -> int:
     voice = build_voice("log" if args.simulado and args.voz == "auto" else args.voz)
     arbiter, runner_ref = StopArbiter(), []
     bus = ControlBus(arbiter=arbiter)
-    closers: list = []
+    closers: list = []  # los rellena el montaje, recurso a recurso
     try:
-        runner, closers = (_simulated_runner(args, base, arbiter, voice, zones) if args.simulado
-                           else _real_runner(args, base, arbiter, voice, zones, api_config))
-    except (ValueError, RuntimeError, OSError) as error:
-        print(json.dumps({"tool": "busqueda", "outcome": "ERROR", "reason": f"SETUP_FAILED: {str(error)[:120]}"}))
+        runner = (_simulated_runner(args, base, arbiter, voice, zones, closers) if args.simulado
+                  else _real_runner(args, base, arbiter, voice, zones, api_config, closers))
+    except Exception as error:  # noqa: BLE001 - cualquier fallo de montaje: cerrar lo abierto y salir limpio
+        close_all(closers)
+        _close_voice(voice)
+        print(json.dumps({"tool": "busqueda", "outcome": "ERROR",
+                          "reason": f"SETUP_FAILED: {type(error).__name__}: {str(error)[:100]}"}))
         return 2
     runner_ref.append(runner)
     _install_signals(arbiter, runner_ref)
     runner._h.publish = bus.publish  # noqa: SLF001
     secrets = [api_config.api_key] if api_config is not None else []
-    recorder = TelemetryRecorder(args.telemetria_dir or base / "telemetria", bus.latest, secrets=secrets, log=_log)
+    try:
+        recorder = TelemetryRecorder(args.telemetria_dir or base / "telemetria", bus.latest, secrets=secrets, log=_log)
+    except Exception as error:  # noqa: BLE001
+        runner.emergency_stop()
+        close_all(closers)
+        _close_voice(voice)
+        print(json.dumps({"tool": "busqueda", "outcome": "ERROR", "reason": f"SETUP_FAILED: {type(error).__name__}"}))
+        return 2
     return _run(args, runner, bus, arbiter, recorder, closers, voice, base)
+
+
+def _safely(action: Any) -> None:
+    try:
+        action()
+    except Exception as error:  # noqa: BLE001 - un cierre que falla no salta el resto de la limpieza
+        _log(f"aviso al cerrar: {type(error).__name__}")
+
+
+def close_all(closers: list) -> None:
+    """Llama a todos los cierres aunque alguno lance."""
+    for close in closers:
+        _safely(close)
+
+
+def _close_voice(voice: Any) -> None:
+    _safely(voice.close)
 
 
 def _run(args: argparse.Namespace, runner: SearchRunner, bus: ControlBus, arbiter: StopArbiter,
          recorder: TelemetryRecorder, closers: list, voice: Any, base: Path) -> int:
     from robotica.stop_sources import start_stop_sources, stop_all
 
-    panel, sources, outcome = None, [], "NOT_STARTED"
+    panel, sources, outcome, stopped = None, [], "NOT_STARTED", False
     try:
         sources = start_stop_sources(arbiter, keyboard=args.parada_teclado and not args.simulado,
                                      hat_button=args.parada_boton_hat, log=_log)
@@ -283,17 +341,19 @@ def _run(args: argparse.Namespace, runner: SearchRunner, bus: ControlBus, arbite
             outcome = runner.run()
             recorder.end_round()
     finally:
-        runner.emergency_stop()
-        stop_all(sources)
-        for close in closers:
-            close()
+        stopped = runner.emergency_stop()
+        _safely(lambda: stop_all(sources))
+        close_all(closers)
         if panel is not None:
-            panel.stop()
-        recorder.close()
-        voice.close()
+            _safely(panel.stop)
+        _safely(recorder.close)
+        _close_voice(voice)
     stats = runner.stats
     print(json.dumps({"tool": "busqueda", "outcome": outcome, "ciclos": stats.cycles, "esquivas": stats.dodges,
                       "atascos": stats.unstuck, "incidencias": stats.incidents, "fallos_api": stats.api_failures}))
+    if not stopped or not runner.stop_confirmed:
+        _log("ERROR: no se pudo confirmar la parada de los motores; desconecta la batería")
+        return 3
     return 1 if outcome.startswith("ERROR") else 0
 
 

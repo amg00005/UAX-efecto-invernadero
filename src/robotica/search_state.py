@@ -19,10 +19,12 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
+from robotica.incident_app import MAX_STATE_BYTES
+
 LOGGER = logging.getLogger(__name__)
 STATE_FILE_NAME = "robot_estado.json"
 PUBLISH_INTERVAL_S = 1.0
-MAX_STATE_BYTES = 4096
+STATE_FILE_MODE = 0o644
 
 
 def normalize_deg(angle: float) -> float:
@@ -74,6 +76,9 @@ class RobotStateWriter:
             fd, tmp_name = tempfile.mkstemp(prefix=".robot_estado-", suffix=".tmp", dir=self._path.parent)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp_name, STATE_FILE_MODE)  # mkstemp crea 0600: la app (otro usuario) debe poder leerlo
             os.replace(tmp_name, self._path)
             return True
         except OSError as error:

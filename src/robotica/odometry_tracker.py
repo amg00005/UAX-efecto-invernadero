@@ -105,12 +105,17 @@ class OdometryTracker:
         self._cm_s = 0.0  # velocidad lineal del ciclo anterior (la que se integra)
         self._steer_deg = 0.0
 
-    def update(self, speed: float, steer_deg: float, armed: bool) -> OdometrySnapshot:
-        """Integra el ciclo ANTERIOR hasta ahora y memoriza el comando nuevo."""
+    def update(self, speed: float, steer_deg: float, armed: bool, *, reverse: bool = False) -> OdometrySnapshot:
+        """Integra el ciclo ANTERIOR hasta ahora y memoriza el comando nuevo.
+
+        ``speed`` sigue siendo una fracción >= 0; ``reverse=True`` indica marcha atrás (velocidad con signo
+        negativo internamente: el avance y el giro se integran al revés). Por defecto, como siempre, solo adelante.
+        """
         now = self._monotonic()
         with self._lock:
             self._integrate(now)
-            self._cm_s = self._speed_cm_s(speed) if armed else 0.0
+            cm_s = self._speed_cm_s(speed) if armed else 0.0
+            self._cm_s = -cm_s if reverse else cm_s
             self._steer_deg = _clamp_steer(steer_deg)
             return self._snapshot_locked()
 
@@ -132,14 +137,14 @@ class OdometryTracker:
 
     def _integrate(self, now: float) -> None:
         last, self._last_at = self._last_at, now
-        if last is None or self._cm_s <= 0.0:
+        if last is None or self._cm_s == 0.0:
             return
         dt = min(max(0.0, now - last), MAX_DT_S)
         if dt <= 0.0:
             return
         omega = -self._cm_s * math.tan(math.radians(self._steer_deg)) / self._wheelbase_cm
         self._odometry.update(self._cm_s, omega, dt)
-        self._distance_cm += self._cm_s * dt
+        self._distance_cm += abs(self._cm_s) * dt
 
     def _snapshot_locked(self) -> OdometrySnapshot:
         pose = self._odometry.get_pose()

@@ -18,7 +18,7 @@ STOP_CM = 30.0  # más margen que la misión: la dirección de un coche necesita
 TOO_CLOSE_CM = 22.0
 MAX_BACK_SPEED = 0.35
 MAX_STEER_DEG = 25.0
-RESIDUE_AHEAD_CM = 40.0  # el candidato se inspecciona a unos 40 cm del residuo
+RESIDUE_AHEAD_CM = 65.0  # el clasificador lo confirma a 25-90 cm (medido en el simulador): punto medio
 FORCED_DODGE_CLIFF = "SUELO_DUDOSO: la API pide esquivar esta zona"
 
 
@@ -38,11 +38,12 @@ class SearchConfig:
     min_drive: float = 0.2  # por debajo los motores reales no mueven el coche
     wait_for_ack: bool = True
     ack_poll_s: float = 0.5
-    supervisor_poll_s: float = 0.25
-    watchdog_s: float = 2.0
+    supervisor_poll_s: float = 0.05  # una lectura por ciclo (barata)
+    watchdog_s: float = 0.5  # los accesos lentos van en hilos aparte: el bucle debe latir bastante antes
     link_timeout_s: float = 3.0
     ignore_radius_cm: float = 70.0
     max_incidents_per_min: int = 6
+    max_cliff_failures: int = 20  # ciclos seguidos sin leer los grises: se deja de fiar y se bloquea
     min_incident_gap_cm: float = 40.0  # entre residuos estimados; >= 30 cm pedidos
 
     def __post_init__(self) -> None:

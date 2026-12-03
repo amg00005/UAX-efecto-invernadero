@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import random
 import tempfile
@@ -145,6 +146,22 @@ class FusionVisionStopTests(unittest.TestCase):
         near = RangeEstimate(10.0, QUALITY_OK, 0)
         self.assertEqual(fuse(near, clear, None, vision_stop_score=0.8).verdict, "BLOQUEADO")
 
+    def test_el_runner_no_avanza_con_la_camara_viendo_un_obstaculo_muy_cerca(self) -> None:
+        class Blocked:
+            def calibrate(self) -> bool:
+                return True
+
+            def update(self, cycle: int) -> SimpleNamespace:
+                return SimpleNamespace(vision=VisionAssessment(True, 0.95, None, "t"), candidate=False,
+                                       category=None, frame=None)
+
+            def fresh_frame(self) -> None:
+                return None
+        runner, drive, *_ = make_runner(lambda: 250.0, perception=Blocked(), max_s=3.0)
+        runner.run()
+        forward = [c for c in drive.calls if c[0] == "F" and c[1] > 0.2]
+        self.assertFalse(forward, "con score 0,95 el ultrasonido libre no debe permitir avanzar a ritmo normal")
+
 
 class SafetyTests(unittest.TestCase):
     def test_parada_del_arbitro_motores_a_cero_en_el_siguiente_ciclo(self) -> None:
@@ -198,11 +215,13 @@ class SafetyTests(unittest.TestCase):
     def test_limites_de_velocidad(self) -> None:
         with self.assertRaises(ValueError):
             SearchConfig(explore=ExploreConfig(cruise=0.7))
-        runner, drive, *_ = make_runner(cruise=0.6, max_s=20.0)
+        readings = itertools.cycle([200.0] * 30 + [5.0] * 8)  # obstáculos reales: fuerzan esquivas con marcha atrás
+        runner, drive, *_ = make_runner(lambda: next(readings), cruise=0.6, max_s=30.0)
         runner.run()
         speeds = [s for kind, s in drive.calls if kind == "F"]
         backs = [s for kind, s in drive.calls if kind == "B"]
         self.assertTrue(speeds)
+        self.assertTrue(backs, "la prueba debe forzar marcha atrás reales")
         self.assertLessEqual(max(speeds), MAX_FORWARD_SPEED)
         self.assertTrue(all(s <= MAX_BACK_SPEED for s in backs))
 

@@ -9,8 +9,7 @@ Estados: AVANZAR, ESQUIVAR (PARAR -> RETROCEDER corto -> GIRAR), INSPECCIONAR,
 ESPERAR_AVISO y FIN (tiempo máximo o ATASCADO). La espera de aviso no consume
 ``max_s`` y vence a los ``ack_timeout_s`` (SIN_AVISO: sigue buscando).
 Antiatasco escalonado: esquiva normal -> giro largo -> rumbo opuesto -> FIN.
-Un BLOQUEADO suelto se confirma en 2 ciclos (salvo precipicio o < stop_cm/2).
-``speech`` solo se emite en transiciones.
+Un BLOQUEADO suelto se confirma en 2 ciclos (salvo precipicio o < stop_cm/2). ``speech`` va en una cola.
 """
 
 from __future__ import annotations
@@ -28,9 +27,7 @@ S_WAIT = "ESPERAR_AVISO"
 S_END = "FIN"
 
 A_ADVANCE, A_BACK, A_TURN, A_STOP = "AVANZAR", "RETROCEDER", "GIRAR", "PARAR"
-
 P_STOP, P_BACK, P_TURN = "PARAR", "RETROCEDER", "GIRAR"
-
 RESIDUE_CANDIDATE = "CANDIDATO"
 MAX_BACK_S = 1.0  # no hay sensor detrás: cada tramo de retroceso nunca pasa de 1 s
 RECENT_DODGE_S = 12.0  # una esquiva tan reciente cuenta como «el mismo apuro»
@@ -43,8 +40,7 @@ KIND_LABEL = {None: "giro de esquiva", KIND_LONG: "giro largo antiatasco",
 OPPOSITE_TURN_FACTOR = 1.5
 SIDE_SLOW_FACTOR = 0.6  # más despacio mientras algo estorba por un lado: da tiempo a separarse
 SIDE_AVOID = 0.2  # fracción de «no suelo» lateral que hace separarse sin parar
-SIDE_LEFT = "IZQUIERDA"
-SIDE_RIGHT = "DERECHA"
+SIDE_LEFT, SIDE_RIGHT = "IZQUIERDA", "DERECHA"
 
 
 @dataclass(frozen=True)
@@ -101,6 +97,7 @@ class ExploreInputs:
     residue: str | None
     ack_pending: bool
     progress_hint: float | None = None  # cm recorridos (odometría) desde el ciclo anterior
+    forced_dodge: bool = False  # la API pide esquivar esta zona: gira sin retroceder a ciegas
 
 
 @dataclass(frozen=True)
@@ -125,7 +122,7 @@ class Explorer:
         self._wait_start: float | None = None
         self._ack_ignored = False
         self._fin_reason = ""
-        self._speech: str | None = None
+        self._speech_q: deque[str] = deque()  # eventos de voz pendientes: uno por ciclo, sin pisarse
         self._prefix = ""
         self._last_search = 0.0
         self._seg_end, self._seg_steer, self._seg_straight = 0.0, 0.0, False
@@ -147,11 +144,11 @@ class Explorer:
     def step(self, inputs: ExploreInputs) -> ExploreCommand:
         if self._start is None:
             self._start = self._start_time = self._last_search = inputs.now
-            self._speech = "EN_MARCHA"
+            self._say("EN_MARCHA")
         cmd = self._step(inputs)
-        speech, prefix, self._speech, self._prefix = self._speech, self._prefix, None, ""
-        if prefix:
-            cmd = replace(cmd, reason=prefix + cmd.reason)
+        speech = self._speech_q.popleft() if self._speech_q else None
+        prefix, self._prefix = self._prefix, ""
+        cmd = replace(cmd, reason=prefix + cmd.reason) if prefix else cmd
         return replace(cmd, speech=speech) if speech else cmd
 
     def _step(self, inputs: ExploreInputs) -> ExploreCommand:
@@ -172,13 +169,16 @@ class Explorer:
             return inspect
         return self._dodge(inputs) if self._state == S_DODGE else self._advance(inputs)
 
+    def _say(self, event: str) -> None:
+        self._speech_q.append(event)
+
     # ---- espera de aviso y fin ----
     def _wait(self, now: float) -> ExploreCommand | None:
         if self._ack_ignored:
             return None
         if self._wait_start is None:
             self._wait_start = now
-            self._speech = "ESPERANDO_AVISO"
+            self._say("ESPERANDO_AVISO")
             self._reset_progress()
         if now - self._wait_start >= self._cfg.ack_timeout_s:
             self._resume_after_wait(now, None)
@@ -195,13 +195,16 @@ class Explorer:
         self._wait_start = None
         self._state = S_ADVANCE
         self._seg_end = 0.0
-        self._speech = speech
+        if speech:
+            self._say(speech)
 
     def _end_command(self, reason: str) -> ExploreCommand:
         return ExploreCommand(S_END, 0.0, 0.0, None, S_END, reason)
 
     def _finish(self, reason: str) -> ExploreCommand:
-        self._state, self._fin_reason, self._speech = S_END, reason, "FIN"
+        self._state, self._fin_reason = S_END, reason
+        self._speech_q.clear()  # FIN tiene prioridad: el runner no pide más ciclos
+        self._say("FIN")
         return self._end_command(reason)
 
     # ---- inspección ----
@@ -218,7 +221,8 @@ class Explorer:
             self._state = S_ADVANCE
             return None
         if candidate and self._state != S_DODGE and now >= self._inspect_blocked_until:
-            self._state, self._inspect_start, self._speech = S_INSPECT, now, "INSPECCIONANDO"
+            self._state, self._inspect_start = S_INSPECT, now
+            self._say("INSPECCIONANDO")
             self._reset_progress()
             return self._inspect_command("candidato a residuo: paro para inspeccionar")
         return None
@@ -277,6 +281,8 @@ class Explorer:
 
     def _advance(self, inputs: ExploreInputs) -> ExploreCommand:
         now, view, cfg = inputs.now, inputs.view, self._cfg
+        if inputs.forced_dodge:
+            return self._start_dodge(inputs, "API_PIDE_ESQUIVAR")
         if view.verdict == VERDICT_BLOCKED:
             if self._block_pending or self._is_immediate(view):
                 self._block_pending = False
@@ -290,7 +296,8 @@ class Explorer:
         if now >= self._seg_end:
             self._next_segment(now, view.vision)
         if now - self._last_search >= cfg.search_speech_s:
-            self._last_search, self._speech = now, "BUSCANDO"
+            self._last_search = now
+            self._say("BUSCANDO")
         self._state = S_ADVANCE
         steer, kind = self._advance_steer(view)
         reason = f"explorando ({kind}); {view.verdict} x{view.speed_factor:.2f}: {view.reason}"
@@ -310,8 +317,7 @@ class Explorer:
     # ---- esquiva ----
     def _pick_sign(self, view: ObstacleView, recent: bool = False) -> float:
         hint = view.vision.side_hint if view.vision is not None else None
-        # Si acaba de esquivar, seguir girando al mismo lado aunque la cámara cambie de idea: en un rincón,
-        # alternar lados deja al coche bailando; mantenerlo va rotando el rumbo hasta salir.
+        # Si acaba de esquivar, seguir girando al mismo lado: alternar lados en un rincón deja al coche bailando.
         if recent:
             return self._last_sign
         if hint == SIDE_LEFT:
@@ -349,13 +355,13 @@ class Explorer:
         self._rebacks = 0
         self._reset_progress()
         stuck = kind is not None or cause == "SIN_PROGRESO"
-        self._speech = "ATASCADO" if stuck else ("PRECIPICIO" if view.cliff else "OBSTACULO")
+        self._say("ATASCADO" if stuck else ("PRECIPICIO" if view.cliff else "OBSTACULO"))
         return ExploreCommand(A_STOP, 0.0, 0.0, None, S_DODGE, f"{cause}: paro ({view.reason})")
 
     def _dodge(self, inputs: ExploreInputs) -> ExploreCommand:
         now, cfg = inputs.now, self._cfg
         if self._phase == P_STOP and now >= self._phase_end:
-            # Lo normal es girar hacia delante; solo se retrocede (a ciegas) si el obstáculo está pegado.
+            # Se gira hacia delante; solo se retrocede (a ciegas) si el obstáculo está pegado.
             if self._force_back or self._too_close(inputs.view):
                 self._phase, self._phase_end = P_BACK, now + min(cfg.back_s, MAX_BACK_S)
             else:
@@ -363,14 +369,14 @@ class Explorer:
         if self._phase == P_BACK and now >= self._phase_end:
             self._phase, self._phase_end = P_TURN, now + self._turn_s
         if self._phase == P_TURN and self._too_close(inputs.view) and self._rebacks < MAX_REBACKS:
-            # Un coche no gira parado: si sigue bloqueado, otro tramo marcha atrás con la dirección contraria.
+            # Un coche no gira parado: si sigue bloqueado, otro tramo atrás con la dirección contraria.
             self._rebacks += 1
             self._phase, self._phase_end = P_BACK, now + min(cfg.back_s, MAX_BACK_S)
         if self._phase == P_TURN and now >= self._phase_end:
             self._state = S_ADVANCE
             cmd = self._advance(inputs)
-            if cmd.state == S_ADVANCE and self._speech is None:
-                self._speech = "SIGO"
+            if cmd.state == S_ADVANCE and not self._speech_q:
+                self._say("SIGO")
             return cmd
         if self._phase == P_STOP:
             return ExploreCommand(A_STOP, 0.0, 0.0, None, S_DODGE, "esquivando: parado antes de maniobrar")

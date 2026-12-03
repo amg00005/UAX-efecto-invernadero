@@ -9,13 +9,61 @@ rampa duerme entre pasos y bloquearía el bucle de control.
 
 from __future__ import annotations
 
-import logging
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-LOGGER = logging.getLogger(__name__)
+from robotica.teleop_safety import HardwareBusy, HardwareGate
+
+
+class GatedDrive:
+    """Motores tras el cerrojo de E/S de la HAT (``HardwareGate`` de la teleoperación). Siempre urgente: un
+    movimiento o una parada no se abandonan por una HAT ocupada, solo esperan el tiempo del cerrojo."""
+
+    def __init__(self, drive: Any, gate: HardwareGate) -> None:
+        self._drive, self._gate = drive, gate
+
+    def drive_forward(self, speed: float) -> Any:
+        return self._gate.call(lambda: self._drive.drive_forward(speed), urgent=True)
+
+    def drive_backward(self, speed: float) -> Any:
+        return self._gate.call(lambda: self._drive.drive_backward(speed), urgent=True)
+
+    def stop(self) -> Any:
+        return self._gate.call(self._drive.stop, urgent=True)
+
+
+class GatedSteering:
+    def __init__(self, steering: Any, gate: HardwareGate) -> None:
+        self._steering, self._gate = steering, gate
+
+    def set_steering(self, angle: float) -> Any:
+        return self._gate.call(lambda: self._steering.set_steering(angle), urgent=True)
+
+    def center(self) -> Any:
+        return self._gate.call(self._steering.center, urgent=True)
+
+
+class GatedServo:
+    """Servos de la cámara: no urgentes (si la HAT está ocupada, ``HardwareBusy`` y se reintenta luego)."""
+
+    def __init__(self, servo: Any, gate: HardwareGate) -> None:
+        self._servo, self._gate = servo, gate
+
+    def set_pan(self, deg: float) -> Any:
+        return self._gate.call(lambda: self._servo.set_pan(deg))
+
+    def set_tilt(self, deg: float) -> Any:
+        return self._gate.call(lambda: self._servo.set_tilt(deg))
+
+    def park(self) -> Any:
+        return self._gate.call(self._servo.park, urgent=True)
+
+
+def gated_reader(read: Callable[[], Any], gate: HardwareGate) -> Callable[[], Any]:
+    """Lectura (ultrasonido, ADC de grises) tras el cerrojo; ocupada = excepción que el runner ya tolera."""
+    return lambda: gate.call(read)
 
 
 class CameraAimer:
@@ -46,6 +94,11 @@ class CameraAimer:
             try:
                 self._servo.set_pan(target[0])
                 self._servo.set_tilt(target[1])
+            except HardwareBusy:  # la HAT estaba ocupada: se reintenta con el último objetivo pedido
+                with self._lock:
+                    self._target = self._target or target
+                self._wake.set()
+                self._stop.wait(0.05)
             except Exception as error:  # noqa: BLE001 - sin servo, la búsqueda sigue con la cámara fija
                 self._log(f"AVISO: el servo de la cámara falla ({type(error).__name__}); se queda fija")
                 return
@@ -75,9 +128,10 @@ def distance_cm_reader(args: Any) -> Callable[[], float | None]:
 
 
 def build_cliff(args: Any, log: Callable[[str], None]) -> tuple[Any, Callable[[], Any] | None]:
-    """(detector, lector de grises) con --calibracion-grises, o (None, None) si no se pidió."""
+    """(detector, lector de grises) con --calibracion-grises; sin ella solo con autorización con nombre."""
     if args.calibracion_grises is None:
-        log("AVISO: sin --calibracion-grises no hay protección de precipicio (solo ultrasonido y cámara)")
+        who = (args.sin_precipicio_autorizado_por or "").strip()
+        log(f"AVISO: sin protección de precipicio (autorizado por {who or 'NADIE'}): solo ultrasonido y cámara")
         return None, None
     from robotica import mission_cli
     from robotica.grayscale_calibration import load_calibration
@@ -90,7 +144,7 @@ def build_cliff(args: Any, log: Callable[[str], None]) -> tuple[Any, Callable[[]
     return detector, mission_cli._gray_reader(args)  # noqa: SLF001
 
 
-def build_camera(args: Any, log: Callable[[str], None]) -> dict[str, Any]:
+def build_camera(args: Any, log: Callable[[str], None], gate: HardwareGate | None = None) -> dict[str, Any]:
     """Cámara persistente, clasificador de fotogramas, guardado de fotos y servos (si se indicaron)."""
     from robotica.camera_grabber import PersistentCamera
     from robotica.floor_classifier import encode_jpeg, frame_classifier
@@ -104,7 +158,11 @@ def build_camera(args: Any, log: Callable[[str], None]) -> dict[str, Any]:
                                                       dark_threshold=args.umbral_oscuridad),
         "aim": None}
     if args.pan_pin and args.tilt_pin:
-        aimer = CameraAimer(_servo(args, log), log)
+        try:
+            aimer = CameraAimer(GatedServo(_servo(args, log), gate or HardwareGate()), log)
+        except Exception:
+            camera.close()  # el montaje falló: no dejar la cámara abierta
+            raise
         parts["aim"] = aimer.aim
         parts["close"].append(aimer.close)
     return parts
@@ -130,6 +188,10 @@ def build_supervisor(args: Any, log: Callable[[str], None]) -> dict[str, Any]:
     control = HeartbeatWriter("control", run_dir=run_dir)
     unsupervised = args.sin_supervisor_autorizado_por is not None
     if unsupervised:
+        from robotica.mission_cli import is_valid_authorizer_name
+
+        if not is_valid_authorizer_name(args.sin_supervisor_autorizado_por):
+            raise ValueError("INVALID_AUTHORIZER_NAME")  # nunca se desactiva el supervisor con un nombre vacío
         log(f"AVISO: sin supervisor externo (autorizado por {args.sin_supervisor_autorizado_por.strip()}): "
             "la parada depende solo de este proceso y del interruptor de la HAT")
 

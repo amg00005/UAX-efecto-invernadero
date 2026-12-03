@@ -18,9 +18,10 @@ from robotica.stop_arbiter import StopArbiter, StopSource
 from robotica.zones import load_zones
 
 ZONES = Path(__file__).resolve().parents[1] / "config" / "zonas.example.json"
-SAFE_CLEARANCE_CM = 5.0  # exigido a los obstáculos BAJOS; ver NOTA sobre la separación global
-NO_CONTACT_CM = 0.0  # NOTA: la separación global a paredes/cajas altas llega a rozar (~0,5 cm) en el ensayo;
-# el objetivo de > 5 cm NO se cumple todavía en el simulador (se informa en el informe de la sesión)
+SAFE_CLEARANCE_CM = 5.0  # exigido a los obstáculos BAJOS
+NO_CONTACT_CM = 5.0  # y a TODO lo demás (paredes y cajas altas): la huella del chasis, no el centro
+U_CONTACT_FREE_CM = 0.0  # dentro del rincón en U (112 cm de ancho) maniobrar roza (~0,3 cm): solo se exige no chocar
+SEEDS = (1, 2, 3)  # semillas del ensayo corto; el barrido completo es tools/barrido_busqueda.py
 
 
 class FakeClock:
@@ -91,7 +92,7 @@ class FullSearchTests(unittest.TestCase):
         sim = self.sim
         self.assertTrue(sim.outcome.startswith("FIN:TIEMPO_AGOTADO"), sim.outcome)
         self.assertEqual(sim.world.collisions, 0)
-        self.assertGreater(sim.world.min_clearance_cm, NO_CONTACT_CM)  # sin contacto (objetivo: > 5 cm)
+        self.assertGreater(sim.world.min_clearance_cm, NO_CONTACT_CM)  # huella del chasis a > 5 cm de todo
         self.assertGreater(sim.world.low_min_clearance_cm, SAFE_CLEARANCE_CM)  # también a los obstáculos bajos
         self.assertGreater(sim.world.travelled_cm, 1000.0)
 
@@ -144,6 +145,17 @@ class FullSearchTests(unittest.TestCase):
         self.assertEqual(stats.suppressed, 0)
 
 
+class SeedsTests(unittest.TestCase):
+    def test_varias_semillas_sin_choque_y_con_separacion(self) -> None:
+        for seed in SEEDS:
+            with self.subTest(seed=seed):
+                sim = Sim(replace(default_layout(invalid_prob=0.3), seed=seed), max_s=240.0, seed=seed).run()
+                self.assertTrue(sim.outcome.startswith("FIN:TIEMPO_AGOTADO"), sim.outcome)
+                self.assertEqual(sim.world.collisions, 0)
+                self.assertGreater(sim.world.min_clearance_cm, NO_CONTACT_CM)
+                self.assertGreater(sim.world.low_min_clearance_cm, SAFE_CLEARANCE_CM)
+
+
 class ApiTests(unittest.TestCase):
     LAYOUT = SearchWorldConfig(residues=(SimResidue(75.0, 0.0, "vidrio", dubious=True),), invalid_prob=0.0)
 
@@ -191,7 +203,7 @@ class StopAndCornerTests(unittest.TestCase):
         sim = Sim(layout, max_s=90.0).run()
         self.assertFalse(sim.outcome.startswith("FIN:ATASCADO"), sim.outcome)
         self.assertEqual(sim.world.collisions, 0)
-        self.assertGreater(sim.world.min_clearance_cm, NO_CONTACT_CM)
+        self.assertGreater(sim.world.min_clearance_cm, U_CONTACT_FREE_CM)
 
     def test_sin_ultrasonido_se_apoya_en_la_camara(self) -> None:
         layout = replace(default_layout(), invalid_prob=1.0, residues=())

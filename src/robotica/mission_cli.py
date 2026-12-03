@@ -416,8 +416,8 @@ def _validate(args: argparse.Namespace) -> str | None:
         problem = _check_line_setup(args)
         if problem:
             return problem
-    if args.sin_supervisor_autorizado_por is not None and not re.fullmatch(
-            r"[^\W\d_][\w .'-]{1,40}", args.sin_supervisor_autorizado_por.strip()):
+    if args.sin_supervisor_autorizado_por is not None and not is_valid_authorizer_name(
+            args.sin_supervisor_autorizado_por):
         return "INVALID_AUTHORIZER_NAME"
     if not 1 <= args.panel_puerto <= 65535:
         return "INVALID_PANEL_PORT"
@@ -572,6 +572,14 @@ def _gray_reader(args: argparse.Namespace):
 
 def _without_supervisor(args: argparse.Namespace) -> bool:
     return args.sin_supervisor_autorizado_por is not None
+
+
+AUTHORIZER_NAME_PATTERN = r"[^\W\d_][\w .'-]{1,40}"
+
+
+def is_valid_authorizer_name(name: object) -> bool:
+    """Nombre de quien autoriza desactivar una protección (el mismo criterio en misión y búsqueda)."""
+    return isinstance(name, str) and re.fullmatch(AUTHORIZER_NAME_PATTERN, name.strip()) is not None
 
 
 def _check_ramp(args: argparse.Namespace) -> str | None:
