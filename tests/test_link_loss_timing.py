@@ -1,6 +1,8 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from robotica.link_loss_timing import link_loss_seconds, parse_line
+from robotica.link_loss_timing import link_loss_seconds, parse_line, summarize, times_in_folder
 
 
 class ParseLineTests(unittest.TestCase):
@@ -35,6 +37,37 @@ class LinkLossSecondsTests(unittest.TestCase):
 
     def test_no_json_line_returns_none(self):
         self.assertIsNone(link_loss_seconds(["Panel web: error en una petición"]))
+
+
+class SummarizeTests(unittest.TestCase):
+    def test_counts_within_limit_mean_and_max(self):
+        s = summarize([1.0, 1.5, 2.5])
+        self.assertEqual(s["count"], 3)
+        self.assertEqual(s["within_limit"], 2)
+        self.assertAlmostEqual(s["mean_s"], 1.667)
+        self.assertAlmostEqual(s["max_s"], 2.5)
+
+    def test_exactly_two_seconds_counts_as_within(self):
+        self.assertEqual(summarize([2.0])["within_limit"], 1)
+
+    def test_empty_list(self):
+        self.assertEqual(summarize([])["count"], 0)
+
+
+class TimesInFolderTests(unittest.TestCase):
+    def test_only_link_lost_logs_are_counted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "corte.log").write_text(
+                '{"final": {"stop_source": "LINK_LOST", "stop_reason": "PANEL_HEARTBEAT_AGE:1.2"}}\n',
+                encoding="utf-8",
+            )
+            (folder / "panel.log").write_text(
+                '{"final": {"stop_source": "PANEL", "stop_reason": "BUTTON"}}\n',
+                encoding="utf-8",
+            )
+            (folder / "notas.txt").write_text("no es un log", encoding="utf-8")
+            self.assertEqual(times_in_folder(folder), {"corte.log": 1.2})
 
 
 if __name__ == "__main__":
