@@ -1,8 +1,10 @@
 #!/bin/sh
 # Prueba P04: la IA local funciona SIN Internet. Quita la ruta por defecto, hace las inferencias
 # y RESTAURA la ruta siempre al salir (también con Ctrl+C o error).
-# Uso: sh scripts/p04_sin_internet.sh [--persona NOMBRE]
-# Variables inyectables (pruebas): SUDO, IP_CMD, PING_CMD, INFER_SH, PYTHON_BIN, DATOS_P04, SESION_ENV.
+# Uso: sh scripts/p04_sin_internet.sh [--persona NOMBRE] [--mision -- ARGS_DE_ensayo_mision.sh]
+# Con --mision, en vez de la inferencia aislada se ejecuta la misión completa (decisión local integrada)
+# con la LAN activa y sin Internet, y se registra un resumen del caso en datos/p04/resumen.md.
+# Variables inyectables (pruebas): SUDO, IP_CMD, PING_CMD, INFER_SH, MISION_SH, PYTHON_BIN, DATOS_P04, SESION_ENV.
 # AVISO: no la ejecutes por SSH sobre Wi-Fi si la ruta por defecto es la de tu conexión: perderías la sesión
 # hasta que se restaure (se restaura sola al terminar). Mejor desde la pantalla/teclado de la Raspberry.
 # Antes de cada caso se comprueba que sigue sin ruta por defecto IPv4/IPv6 y sin ping (NetworkManager puede
@@ -13,27 +15,51 @@ SUDO=${SUDO:-sudo}
 IP_CMD=${IP_CMD:-ip}
 PING_CMD=${PING_CMD:-ping}
 INFER_SH=${INFER_SH:-$project_dir/scripts/infer_image.sh}
+MISION_SH=${MISION_SH:-$project_dir/scripts/ensayo_mision.sh}
 PYTHON_BIN=${PYTHON_BIN:-python3}
 DATOS_P04=${DATOS_P04:-$project_dir/datos/p04}
 SESION_ENV=${SESION_ENV:-$project_dir/datos/sesion.env}
 
 persona=""
+modo_mision=0
 while [ $# -gt 0 ]; do
     case $1 in
         --persona)
             [ $# -ge 2 ] || { echo "Falta el NOMBRE tras --persona." >&2; exit 2; }
             persona=$2; shift 2 ;;
+        --mision) modo_mision=1; shift ;;
+        --) shift; break ;;
         -h|--help)
-            echo "Uso: sh scripts/p04_sin_internet.sh [--persona NOMBRE]"
+            echo "Uso: sh scripts/p04_sin_internet.sh [--persona NOMBRE] [--mision -- ARGS_DE_ensayo_mision.sh]"
             echo "Prueba P04: inferencia local sin Internet (quita y RESTAURA la ruta por defecto)."
             echo "Mantiene la LAN y el campus (rutas 10/8, 172.16/12, 192.168/16 por la pasarela)."
             echo "AVISO: si la sesión SSH se corta, espera 1 minuto: el script restaura la red al terminar;"
             echo "si no vuelve, apaga la Pi con 'sudo poweroff' desde otra terminal o pantalla y reinícala con el interruptor."
+            echo
+            echo "--mision -- ARGS: dentro de la misma ventana sin Internet y con la LAN activa (panel en el móvil) lanza"
+            echo "  'sh scripts/ensayo_mision.sh ARGS' en primer plano (pulsa INICIO en el panel); al acabar restaura la ruta."
+            echo "  Si no se logra dejar la Pi sin Internet, la misión NO se lanza (NO_VALIDO). Resumen en datos/p04/resumen.md."
+            echo "  No se admite --api/--api-externa salvo con --api-fallo-forzado (timeout|error): sin Internet la API no"
+            echo "  puede responder; con API real se vería el estado 'red'."
+            echo "Ejemplos (BANCO, ruedas en el aire; ensayo_mision.sh pide la lista de seguridad y escribir 's'):"
+            echo "  Caso limpio:  sh scripts/p04_sin_internet.sh --persona NOMBRE --mision -- --ensayo P04L --banco --rondas 1 --persona NOMBRE --notas 'suelo limpio sin Internet'"
+            echo "  Caso residuo: sh scripts/p04_sin_internet.sh --persona NOMBRE --mision -- --ensayo P04R --banco --rondas 1 --persona NOMBRE --notas 'residuo sin Internet'"
             exit 0 ;;
         *) echo "Opción desconocida: $1 (use --help)." >&2; exit 2 ;;
     esac
 done
 persona=${persona:-${USER:-desconocido}}
+if [ "$modo_mision" -eq 1 ]; then
+    [ $# -gt 0 ] || { echo "Error: --mision necesita argumentos de ensayo_mision.sh tras '--' (use --help)." >&2; exit 2; }
+    api_pedida=0; fallo_forzado=0
+    for a in "$@"; do
+        case $a in --api|--api-externa) api_pedida=1 ;; --api-fallo-forzado) fallo_forzado=1 ;; esac
+    done
+    if [ "$api_pedida" -eq 1 ] && [ "$fallo_forzado" -eq 0 ]; then
+        echo "Error: --api/--api-externa con --mision exige también --api-fallo-forzado timeout|error: sin Internet la API no puede responder (con API real se vería 'red')." >&2
+        exit 2
+    fi
+fi
 
 if [ -f "$SESION_ENV" ]; then
     set -a
@@ -212,6 +238,36 @@ if [ -n "$lan" ]; then
     estado_lan="activa"
 else
     echo "  ! No se ve ninguna dirección de LAN"; estado_lan="sin dirección"
+fi
+
+# Modo misión: decisión local integrada, en primer plano, con LAN y sin Internet.
+if [ "$modo_mision" -eq 1 ]; then
+    hora=$(date '+%Y-%m-%d %H:%M:%S')
+    sin_internet=sí; codigo=""
+    if ! asegurar_sin_internet; then
+        sin_internet=no
+        echo "  ✘ NO_VALIDO: sigue habiendo Internet (ruta por defecto o ping 8.8.8.8); la misión NO se lanza." >&2
+        codigo=1
+    fi
+    lan_ip=$(printf '%s\n' "$lan" | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n 1)
+    if $PING_CMD -c1 -W2 "$gw" >/dev/null 2>&1; then gw_ok=sí; else gw_ok=no; fi
+    if [ -z "$codigo" ]; then
+        echo "Lanzando la misión sin Internet (INICIO en el panel del móvil): sh $MISION_SH $*"
+        trap ':' INT   # Ctrl+C detiene la misión; aquí se sigue para anotar y restaurar
+        codigo=0
+        sh "$MISION_SH" "$@" || codigo=$?
+        trap 'exit 130' INT
+    fi
+    ultima=$(ls -dt "$project_dir"/datos/telemetria/mision_* 2>/dev/null | head -n 1 || true)
+    {
+        printf '\n## P04 misión sin Internet - %s - %s\n\n' "$fecha" "$persona"
+        printf -- '- hora: %s\n- sin_internet_verificado: %s\n- LAN_ip: %s\n- LAN_puerta_enlace_alcanzable: %s (%s)\n' \
+            "$hora" "$sin_internet" "${lan_ip:-ninguna}" "$gw_ok" "$gw"
+        printf -- '- codigo_salida_mision: %s\n- informe_telemetria_reciente: %s\n' "$codigo" "${ultima:-ninguno}"
+        [ "$sin_internet" = sí ] || printf -- '- NO_VALIDO: había Internet; la misión no se lanzó.\n'
+    } >> "$resumen"
+    echo "Resumen añadido a $resumen"
+    exit "$codigo"
 fi
 
 # caso etiqueta archivo

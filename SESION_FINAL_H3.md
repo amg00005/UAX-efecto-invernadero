@@ -120,7 +120,7 @@ Antes de cada prueba: si la misión anterior sigue abierta, **Ctrl+C** en su ter
   ```
 
   Ensayos: `latencia_parada_movil`, `latencia_tecla`, `latencia_boton_usr`, `perdida_enlace`. Si no da tiempo a contar fotogramas, se puede hacer en casa con los vídeos: lo importante es **grabarlos**.
-- [ ] **C7** (Si sobra tiempo) Repetir los ensayos de banco **B1–B3 de la guía larga** (`SESION_ROBOT_H3.md`, paso 4.3: `bench_stop_tests.sh`, tres terminales y **sudo**) hasta tener 5 de cada uno. No confundir con los pasos B1–B3 de esta guía.
+- [ ] **C7** (Si sobra tiempo) Repetir los ensayos de banco **B1–B2 de la guía larga** (**B3 suprimido** tras el incidente del 30 nov; no ejecutar) (`SESION_ROBOT_H3.md`, paso 4.3: `bench_stop_tests.sh`, tres terminales y **sudo**) hasta tener 5 de cada uno. No confundir con los pasos B1–B3 de esta guía.
 
 ## D. Los 3 ensayos en el suelo (30 min) · planos V2 y V3 — **lo más importante**
 

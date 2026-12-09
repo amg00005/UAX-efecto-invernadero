@@ -21,7 +21,7 @@ Fuera de alcance, salvo decisión registrada del equipo:
 
 El avance físico sigue las puertas D0–D6 documentadas en la [arquitectura del repositorio de clase](https://github.com/EuropeanValley/robotic-and-automation-proyecto-final-group-3/blob/main/docs/arquitectura.md#puertas-de-seguridad-y-calendario-de-hitos). No se abre una puerta sin la evidencia de la anterior. En resumen: D0–D1 misión, inventario, alimentación y corte; D2 arranque de la Pi sin HAT; D3 software sin hardware; D4 cámara con tracción inhibida; D5 banco con ruedas elevadas; D6 rondas lentas y supervisadas.
 
-- Una orden de software no garantiza una parada física. Existe un supervisor independiente del proceso Python ([H3](#supervisor-de-parada-independiente-h3)), pero **no está validado**: su eficacia depende de los ensayos de banco B1–B3. La única parada física es el interruptor de la HAT.
+- Una orden de software no garantiza una parada física. Existe un supervisor independiente del proceso Python ([H3](#supervisor-de-parada-independiente-h3)), pero **no está validado**: su eficacia depende de los ensayos de banco B1–B2. La única parada física es el interruptor de la HAT.
 - No energizar ni mover actuadores hasta cumplir las condiciones de la puerta correspondiente con un procedimiento aprobado.
 - No ejecutar `Picarx()`, scripts del fabricante ni el centrado de servos del fabricante (`ZERO`). El centrado de la dirección de la misión H3 (`steering_backend.center()`) es otra cosa: solo se usa con `--servo-verificado`, tras medir canal, signo y corrección en banco.
 - Apagar la Raspberry (`shutdown`) no corta la batería de la HAT.
@@ -219,7 +219,7 @@ Ante una lectura inválida, antigua o congelada, dos laterales bloqueados o una 
 
 ## H3: misión autónoma supervisada
 
-> **Estado:** implementado y probado con robot simulado (pruebas automáticas). **No está autorizado su uso en suelo** hasta completar en banco, con las ruedas elevadas, los ensayos B1–B3 del supervisor y la verificación del servo de dirección (ver [ensayos antes del suelo](#ensayos-antes-de-usar-la-misión-en-suelo)).
+> **Estado:** implementado y probado con robot simulado (pruebas automáticas). **No está autorizado su uso en suelo** hasta completar en banco, con las ruedas elevadas, los ensayos B1–B2 del supervisor y la verificación del servo de dirección (ver [ensayos antes del suelo](#ensayos-antes-de-usar-la-misión-en-suelo)).
 
 `scripts/mission.sh` reúne todas las piezas de H3 en un único programa:
 
@@ -356,7 +356,7 @@ Los canales de `--grises` deben coincidir con los de la calibración (si no, `GR
 Siempre con las ruedas elevadas primero y una mano en el interruptor de la HAT. En cada ensayo se registra persona, fecha, commit, tensión de batería, journal y vídeo con reloj visible. Ningún resultado se da por bueno sin registro en `docs/pruebas.md` del repositorio de clase.
 
 1. **Servo de dirección:** qué canal (P0, P1, P2) mueve la dirección, el signo y la corrección de centrado; topes mecánicos a ±10° y ±25°.
-2. **B1–B3** (`scripts/bench_stop_tests.sh`): ¿siguen girando los motores con Python muerto? ¿Los para el reset del MCU? ¿Siguen parados con el reset mantenido? Cinco repeticiones cada uno. **Si B2/B3 fallan, el supervisor no vale y no se pasa al suelo.**
+2. **B1–B2** (`scripts/bench_stop_tests.sh`): ¿siguen girando los motores con Python muerto? ¿Los para el pulso de reset del MCU y siguen parados 60 s? Cinco repeticiones cada uno (B3, reset mantenido, suprimido). **Si B2 falla, el supervisor no vale y no se pasa al suelo.**
 3. **Supervisor de extremo a extremo:** con la misión armada, `kill -STOP <pid>` y medir el tiempo hasta que paran las ruedas y se crea el latch.
 4. **Pérdida del panel:** modo avión en el móvil y cerrar la pestaña, cinco veces: tiempo hasta parar (objetivo ≤2 s).
 5. **PARADA, Ctrl+C y botón USR:** tiempos; polaridad de USR con `pinctrl get 25`.
@@ -412,11 +412,11 @@ sh scripts/check_steering.sh --canal P1 --invertir --ruedas-elevadas --interrupt
 
 ## Recoger las evidencias de una sesión
 
-`scripts/recoger_evidencias.sh sistema` guarda en `evidencias/` (solo lectura) la versión del sistema, Python, robot-hat, temperatura, red, modelo y estado de los servicios. `scripts/recoger_evidencias.sh empaquetar --nombre sesion-26nov` junta en un `.tar.gz` las evidencias, `datos/`, las mediciones, la calibración, los registros de B1–B3 y las fotos de la misión (sin modelos ni `dataset/`, y excluyendo cualquier archivo con una clave) e imprime el `scp` para traerlo al portátil.
+`scripts/recoger_evidencias.sh sistema` guarda en `evidencias/` (solo lectura) la versión del sistema, Python, robot-hat, temperatura, red, modelo y estado de los servicios. `scripts/recoger_evidencias.sh empaquetar --nombre sesion-26nov` junta en un `.tar.gz` las evidencias, `datos/`, las mediciones, la calibración, los registros de B1–B2 y las fotos de la misión (sin modelos ni `dataset/`, y excluyendo cualquier archivo con una clave) e imprime el `scp` para traerlo al portátil.
 
 ## Registrar mediciones de los ensayos
 
-`scripts/mediciones.sh` (o `python3 tools/mediciones.py`) apunta a mano en un CSV las mediciones de los ensayos con el robot, sin tocar hardware: latencias de parada (tecla, móvil, botón USR, pérdida de enlace), B1–B3 (SI = los motores se paran), margen de frenado, reanudación, línea perdida y polaridad del botón USR. Cada fila guarda fecha, persona, commit, batería, vídeo y notas; nunca sobrescribe.
+`scripts/mediciones.sh` (o `python3 tools/mediciones.py`) apunta a mano en un CSV las mediciones de los ensayos con el robot, sin tocar hardware: latencias de parada (tecla, móvil, botón USR, pérdida de enlace), B1–B2 (SI = los motores se paran), margen de frenado, reanudación, línea perdida y polaridad del botón USR. Cada fila guarda fecha, persona, commit, batería, vídeo y notas; nunca sobrescribe.
 
 ```sh
 sh scripts/mediciones.sh nuevo --ensayo perdida_enlace --persona NOMBRE --bateria-v 7.9   # pide las repeticiones
@@ -427,15 +427,15 @@ sh scripts/mediciones.sh markdown     # tabla para pegar en docs/pruebas.md del 
 
 ## Supervisor de parada independiente (H3)
 
-Un proceso aparte, el supervisor (`deploy/supervisor/uax-supervisor.sh`, servicio systemd de root escrito en `sh`, no en Python), vigila al proceso de control y puede parar el robot aunque ese proceso Python se cuelgue o muera. **Parte de una hipótesis que no está verificada:** que mantener en reset el microcontrolador de la HAT (GPIO5 en bajo) detiene los motores. Hasta superar los ensayos B1–B3 no es una parada válida.
+Un proceso aparte, el supervisor (`deploy/supervisor/uax-supervisor.sh`, servicio systemd de root escrito en `sh`, no en Python), vigila al proceso de control y puede parar el robot aunque ese proceso Python se cuelgue o muera. **Parte de una hipótesis que no está verificada:** que un pulso de reset de 10 ms del microcontrolador de la HAT (GPIO5 en bajo y de nuevo en alto) detiene los motores. El reset **mantenido** se eliminó tras el incidente del 30-nov-2026 (con el supervisor activo dejó girar sola una rueda): `RESET_HOLD=1` se rechaza. Hasta superar los ensayos B1–B2 con el supervisor activo no es una parada válida.
 
 **Capas:**
 
 1. **Interruptor físico de la HAT:** la única parada que no depende de la Pi. Siempre al alcance de la persona que supervisa.
 2. **Supervisor (root):** cada 50 ms escribe `supervisor.hb` y comprueba `control.hb` (edad máxima 0,5 s), `panel.hb` (1,0 s), el botón USR de la HAT (GPIO25) y `stop.latch`. Los dos latidos solo se exigen con el robot «armado» (existe `armed`, que la misión crea al empezar a moverse y borra al parar limpiamente).
-3. **Al disparar:** pone GPIO5 en bajo y lo mantiene, crea `stop.latch` con motivo y hora, envía SIGTERM a `uax-mision.service` (para que Python ordene `speed(0)`), espera 0,15 s y después SIGKILL, enciende el LED (GPIO26) y lo registra en el journal. También dispara si la misión deja `ctl/stop.request` (lo hace en cualquier parada enclavada estando armada), aunque no esté armado.
+3. **Al disparar:** da un pulso de reset de 10 ms en GPIO5 (no lo mantiene), deja GPIO23/24 (pines de dirección D4/D5) en entrada con pull-down (`ip pd`), crea `stop.latch` con motivo y hora, envía SIGTERM a `uax-mision.service` (para que Python ordene `speed(0)`), espera 0,15 s y después SIGKILL; también termina el proceso de control si se lanzó a mano (PID leído de `ctl/hat.lock` o `ctl/armed` y validado antes de señalarlo), enciende el LED (GPIO26) y lo registra en el journal. También dispara si la misión deja `ctl/stop.request` (lo hace en cualquier parada enclavada estando armada), aunque no esté armado.
 4. **Watchdog de systemd del proceso de control** (plantilla `deploy/systemd/uax-mision.service`: `WatchdogSec=1s`, SIGKILL, sin reinicio) y `ExecStopPost`, que dispara el supervisor si el control sale de forma anómala o estando armado.
-5. **Arranque:** `uax-mcu-hold.service` deja el MCU en reset y crea `stop.latch` con motivo `BOOT` en cada arranque. Por eso **tras encender la Pi hay que rearmar** antes de la primera misión.
+5. **Arranque:** `uax-mcu-hold.service` da un pulso de reset al MCU (no lo deja en reset) y crea `stop.latch` con motivo `BOOT` en cada arranque. Por eso **tras encender la Pi hay que rearmar** antes de la primera misión.
 
 Los ficheros viven en `/run/uax-robot` (configurable con `UAX_RUN_DIR`), separados por privilegios: la raíz es `root:root 0755` y solo el supervisor escribe en ella (`supervisor.hb`, `stop.latch`); el subdirectorio `ctl/` es `root:<grupo> 1770` y en él escribe la misión (`control.hb`, `panel.hb`, `armed`, `stop.request`). El supervisor solo lee `ctl/`, con lecturas acotadas, y dispara ante enlaces simbólicos, FIFO o contenido ilegible estando armado. `mission.sh` no acepta `INICIO` si `check_supervisor()` no indica `ready`, y lo comprueba en cada ciclo; prescindir de él exige `--sin-supervisor-autorizado-por NOMBRE`.
 
@@ -443,11 +443,12 @@ Los ficheros viven en `/run/uax-robot` (configurable con `UAX_RUN_DIR`), separad
 
 ```sh
 sh scripts/install_services.sh --simular             # ver qué haría
-sudo sh scripts/install_services.sh --confirmo --grupo admin   # instala y habilita; no arranca nada
+sudo sh scripts/install_services.sh --confirmo --grupo admin   # solo instala: NO habilita ni arranca nada
+sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar   # SOLO tras pasar el banco B1-B2
 sudo sh scripts/install_services.sh --desinstalar --confirmo
 ```
 
-Instala en `/usr/local/lib/uax-robot` y `/etc/systemd/system`. El grupo (`--grupo`, o el del usuario que usa `sudo`) es obligatorio: es el del usuario que ejecuta la misión y el único que puede escribir en `ctl/`; sin él la misión no puede moverse. Crea `/etc/default/uax-robot` con permisos `0600` de root, donde se guardan `UAX_RUN_GROUP` y, si se usa el servicio, `UAX_PANEL_TOKEN`. `uax-mision.service` es una plantilla: no se instala; se copia y edita a mano (usuario, rutas, token) solo después de superar los ensayos de banco.
+Sin `--habilitar` solo copia los ficheros; `--habilitar` es explícito y solo debe usarse tras pasar el banco. Instala en `/usr/local/lib/uax-robot` y `/etc/systemd/system`. El grupo (`--grupo`, o el del usuario que usa `sudo`) es obligatorio: es el del usuario que ejecuta la misión y el único que puede escribir en `ctl/`; sin él la misión no puede moverse. Crea `/etc/default/uax-robot` con permisos `0600` de root, donde se guardan `UAX_RUN_GROUP` y, si se usa el servicio, `UAX_PANEL_TOKEN`. `uax-mision.service` es una plantilla: no se instala; se copia y edita a mano (usuario, rutas, token) solo después de superar los ensayos de banco.
 
 **Rearme (siempre manual, nombrando a quien lo confirma):**
 
@@ -455,9 +456,9 @@ Instala en `/usr/local/lib/uax-robot` y `/etc/systemd/system`. El grupo (`--grup
 sudo /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por SU_NOMBRE
 ```
 
-Se rechaza si el servicio de control está activo o `control.hb` es reciente. Borra `stop.latch` y `armed` y libera GPIO5 (`pinctrl set 5 op dh`, como hace el SDK).
+Se rechaza si el servicio de control está activo o `control.hb` es reciente. Borra `stop.latch` y `armed` y deja GPIO5 en alto (`pinctrl set 5 op dh`, como hace el SDK).
 
-**Ensayos de banco B1–B3 (obligatorios antes de confiar en él).** Ruedas elevadas y una persona con la mano en el interruptor de la HAT:
+**Ensayos de banco B1–B2 (obligatorios antes de confiar en él).** B3 (reset mantenido) está suprimido: el script lo rechaza. Ruedas elevadas y una persona con la mano en el interruptor de la HAT:
 
 ```sh
 sh scripts/bench_stop_tests.sh
@@ -466,10 +467,10 @@ sh scripts/bench_stop_tests.sh
 En otra terminal se mueven los motores con `sh scripts/terminal_drive.sh --ultrasonido D2:D3 --umbral-obstaculo-cm 25 --recorrido-s 3 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado`.
 
 - **B1:** `kill -9` del proceso con los motores girando. ¿Siguen girando?
-- **B2:** pulso de reset de 10 ms en GPIO5. ¿Paran los motores?
-- **B3:** GPIO5 mantenido en bajo y después intentar mover. ¿Sigue parado?
+- **B2:** pulso de reset de 10 ms en GPIO5, repetible (`--repeticiones N`, 5 por defecto). En cada repetición se anota hora, ¿paró? (S/N) y ¿se movió algo en 60 s? (S/N).
+- ~~B3~~ (reset mantenido): **suprimido** tras el incidente del 30-nov; no se ejecuta.
 
-El script guarda un registro con fecha. Comprobad también con `pinctrl get 25` la polaridad del botón USR (`USR_ACTIVE_LEVEL`). **Si B2/B3 no paran los motores, el supervisor no es una parada válida.**
+El script guarda un registro con fecha. Comprobad también con `pinctrl get 25` la polaridad del botón USR (`USR_ACTIVE_LEVEL`). **Si B2 no para los motores, o algo se mueve después, el supervisor no es una parada válida.**
 
 **Límites honestos:** no es independiente de la Pi (corre en la misma Raspberry): si se cuelga la Pi entera, solo queda el interruptor de la HAT. Si el supervisor muere, systemd lo reinicia y la misión deja de considerarlo listo al caducar `supervisor.hb`. El reset del MCU puede mover los servos o dejarlos en posición indeterminada. Hay una ventana de unos segundos al encender antes de que `uax-mcu-hold` actúe. Solo `ctl/` es escribible por el grupo del usuario de control: un proceso comprometido de ese usuario podría falsificar latidos (pero ese usuario ya puede mover el robot con el SDK).
 

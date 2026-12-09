@@ -173,6 +173,8 @@ Robot **sobre una caja con las ruedas en el aire**. Mano en el interruptor de la
 
 ### 4.3 Ensayos B1–B3: ¿se paran los motores sin Python?
 
+> **AVISO (9 dic): B3 SUPRIMIDO.** El reset mantenido (B3) es la configuración del incidente del 30 nov, en el que una rueda volvió a girar sola. No se ejecuta: `bench_stop_tests.sh` lo rechaza desde el commit del robot posterior a `3877379`. El banco vigente está en [H3-correcciones §1](https://github.com/EuropeanValley/robotic-and-automation-proyecto-final-group-3/blob/main/docs/hitos/H3-correcciones.md#1-incidente-del-supervisor-h3-01-h3-06).
+
 Sirven para saber si el supervisor puede parar el robot aunque el programa se cuelgue. Las ruedas giran como mucho 15 s, así que conviene usar **tres terminales** (todas con `ssh` y `cd ~/UAX-efecto-invernadero`) y este orden:
 
 1. **Terminal 2:** `sudo sh scripts/bench_stop_tests.sh` y contestad hasta que pida el PID. Dejadlo esperando.
@@ -199,7 +201,7 @@ El ultrasonido necesita **un objeto a tiro y a más de 25 cm** (una caja plana a
   Seguid las instrucciones del script. Para B1 os pide el número (PID) que ha dado `pgrep`. Para B2 y B3, volved a poner las ruedas a girar en la terminal 1 cuando lo indique.
   - **B1:** mata el programa. ¿Siguen girando las ruedas? (Si siguen girando: **interruptor de la HAT**.)
   - **B2:** pulso de reset al microcontrolador. ¿Se paran?
-  - **B3:** reset mantenido e intentar mover. ¿Siguen paradas?
+  - ~~**B3:** reset mantenido e intentar mover.~~ **SUPRIMIDO** (ver aviso).
 
   🎥 Grabad las ruedas **y** la terminal 2 en cada ensayo. Repetid B1–B3 **5 veces**.
 - [ ] **4.3.3** Apuntar cada resultado (SI = los motores se paran):

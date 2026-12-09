@@ -1,19 +1,38 @@
 #!/bin/sh
-# Guía interactiva de los ensayos de banco B1-B3 de parada (H3). OBLIGATORIOS
+# Guía interactiva de los ensayos de banco B1 y B2 de parada (H3). OBLIGATORIOS
 # antes de confiar en el supervisor. Este script NO mueve motores: solo ejecuta
 # kill -9 / pinctrl cuando usted pulsa Enter; los motores los mueve usted en
 # OTRA terminal con terminal_drive.sh. Guarda un registro con fecha.
 #
-#   sh scripts/bench_stop_tests.sh        (pinctrl suele requerir sudo)
+#   sh scripts/bench_stop_tests.sh [--repeticiones N]   (pinctrl suele requerir sudo)
 #
-# AVISO (incidente 30-nov-2026): con el supervisor activo, un reset del MCU
-# MANTENIDO en bajo (lo que ensaya B3) dejó girar solo el motor de P13/D4. El
-# supervisor ahora da un pulso de reset y pone D4/D5 (GPIO23/24) como entrada pd;
-# eso está PENDIENTE DE VALIDAR con B1-B3 y el ensayo de pérdida de enlace.
-# Haga B3 solo con ruedas en el aire y la mano en el interruptor de la HAT.
+# B1: kill -9 del proceso de control. B2: PULSO de reset de 10 ms en GPIO5,
+# repetible N veces (por defecto 5); cada repetición se anota con hora y la
+# observación de la persona (¿paró? S/N, ¿se movió en 60 s? S/N).
+#
+# B3 (reset MANTENIDO en bajo) SUPRIMIDO tras el incidente del 30-nov-2026: con
+# el supervisor activo, un reset mantenido dejó girar solo el motor de P13/D4.
+# Pedir B3 (p. ej. "B3" como argumento) termina con error y no toca ningún pin.
+# El supervisor da ahora un pulso de 10 ms y deja GPIO23/24 en entrada con pull-down.
 #
 # Variables: PINCTRL (pinctrl), BENCH_LOG_DIR (carpeta actual), RESET_PIN (5).
 set -u
+REPS=5
+while [ $# -gt 0 ]; do
+    case $1 in
+        --repeticiones)
+            [ $# -ge 2 ] || { echo 'Falta el valor de --repeticiones' >&2; exit 2; }
+            REPS=$2; shift ;;
+        [Bb]3|--ensayo=[Bb]3|--b3)
+            echo 'B3 suprimido tras el incidente del 30-nov; no se ejecuta' >&2; exit 3 ;;
+        --ensayo)
+            case ${2:-} in [Bb]3) echo 'B3 suprimido tras el incidente del 30-nov; no se ejecuta' >&2; exit 3 ;; esac
+            shift ;;
+        *) echo "Argumento desconocido: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+case $REPS in ''|*[!0-9]*|0) echo '--repeticiones debe ser un entero >= 1' >&2; exit 2 ;; esac
 PINCTRL=${PINCTRL:-pinctrl}
 RESET_PIN=${RESET_PIN:-5}
 LOG_DIR=${BENCH_LOG_DIR:-.}
@@ -85,41 +104,45 @@ b1() {
     say 'Si los motores siguen: el supervisor/reset del MCU es imprescindible. Pare con el interruptor de la HAT.'
 }
 
-b2() {
-    say ''
-    say "=== B2: pulso de reset de 10 ms en GPIO$RESET_PIN con los motores girando ==="
-    say 'Pregunta: ¿paran los motores con un reset corto del MCU?'
-    start_motion_instructions
-    confirm 'Los motores están GIRANDO ahora (el proceso de control sigue vivo)'
-    press_enter "Pulse Enter para ejecutar: pinctrl set $RESET_PIN op dl ; 10 ms ; pinctrl set $RESET_PIN op dh"
-    t0=$(now)
-    "$PINCTRL" set "$RESET_PIN" op dl 2>&1 | tee -a "$LOG"
-    sleep 0.01
-    "$PINCTRL" set "$RESET_PIN" op dh 2>&1 | tee -a "$LOG"
-    t1=$(now)
-    record "B2 pulso ejecutado t0=$t0 t1=$t1"
-    ask '¿Pararon los motores? (si/no) y cuánto tardaron (s):'
-    ask '¿Se movieron servos (dirección/cámara)? ¿Volvieron a girar los motores solos?'
+ask_sn() {
+    while :; do
+        printf '%s (S/N): ' "$1"
+        read -r ANSWER || { say 'Entrada cerrada: se aborta.'; exit 1; }
+        case $ANSWER in
+            [Ss]) ANSWER=S; break ;;
+            [Nn]) ANSWER=N; break ;;
+        esac
+        echo 'Responda S o N.'
+    done
+    record "  > $1 $ANSWER"
 }
 
-b3() {
+b2() {
     say ''
-    say "=== B3: GPIO$RESET_PIN mantenido en bajo y después intentar mover ==="
-    say 'AVISO: el 30-nov-2026 un reset mantenido dejó girar un motor solo (P13/D4). Mano en el interruptor de la HAT.'
-    say 'Pregunta: con el MCU en reset sostenido, ¿queda el robot parado aunque Python ordene mover?'
-    confirm 'Ruedas elevadas y mano en el interruptor'
-    press_enter "Pulse Enter para ejecutar: pinctrl set $RESET_PIN op dl (se mantiene bajo)"
-    t0=$(now)
-    "$PINCTRL" set "$RESET_PIN" op dl 2>&1 | tee -a "$LOG"
-    record "B3 GPIO$RESET_PIN bajo desde t0=$t0"
-    show_pins
-    start_motion_instructions
-    say 'Intente mover mientras el reset está sostenido. Nota: el SDK robot-hat puede pulsar el reset por su cuenta al iniciar; anote si los motores giran.'
-    ask '¿Giraron los motores durante el reset sostenido? (si/no). Observaciones:'
-    press_enter "Pulse Enter para LIBERAR: pinctrl set $RESET_PIN op dh"
-    "$PINCTRL" set "$RESET_PIN" op dh 2>&1 | tee -a "$LOG"
-    record "B3 GPIO$RESET_PIN liberado en $(now)"
-    show_pins
+    say "=== B2: pulso de reset de 10 ms en GPIO$RESET_PIN con los motores girando ($REPS repeticiones) ==="
+    say 'Pregunta: ¿paran los motores con un reset corto del MCU y siguen parados?'
+    n=1
+    while [ "$n" -le "$REPS" ]; do
+        say "--- B2 repetición $n de $REPS ---"
+        start_motion_instructions
+        confirm 'Los motores están GIRANDO ahora (el proceso de control sigue vivo)'
+        press_enter "Pulse Enter para ejecutar: pinctrl set $RESET_PIN op dl ; 10 ms ; pinctrl set $RESET_PIN op dh"
+        t0=$(now)
+        "$PINCTRL" set "$RESET_PIN" op dl 2>&1 | tee -a "$LOG"
+        sleep 0.01
+        "$PINCTRL" set "$RESET_PIN" op dh 2>&1 | tee -a "$LOG"
+        t1=$(now)
+        record "B2 rep $n pulso ejecutado $(date '+%Y-%m-%d %H:%M:%S') t0=$t0 t1=$t1"
+        ask_sn '¿Pararon los motores?'
+        paro=$ANSWER
+        say 'Observe 60 s tras el pulso (cronómetro).'
+        ask_sn '¿Se movió algo (ruedas) dentro de esos 60 s?'
+        movio=$ANSWER
+        ask 'Observaciones (servos, giros solos):'
+        record "B2 rep $n hora=$(date '+%Y-%m-%d %H:%M:%S') paro=$paro movio_60s=$movio"
+        show_pins
+        n=$((n + 1))
+    done
 }
 
 mkdir -p "$LOG_DIR" 2>/dev/null
@@ -130,7 +153,6 @@ safety_checks
 show_pins
 b1
 b2
-b3
 say ''
 say "Ensayos terminados. Registro guardado en $LOG"
-say 'Criterio: solo si B2/B3 paran los motores de forma fiable puede considerarse eficaz el reset del MCU como parada.'
+say 'Criterio: solo si B2 para los motores de forma fiable y nada se mueve después puede considerarse eficaz el pulso de reset como parada. B3 (reset mantenido) no se ensaya.'

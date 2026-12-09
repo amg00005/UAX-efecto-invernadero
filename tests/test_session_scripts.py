@@ -315,7 +315,9 @@ case "$*" in
 esac
 """)
         ping = escribir_ejecutable(
-            self.fakes / "ping", "exit 0\n" if ping_siempre else f'[ -e "{self.tmp}/restaurada" ]\n')
+            self.fakes / "ping",
+            "exit 0\n" if ping_siempre else
+            f'case "$*" in *8.8.8.8*) [ -e "{self.tmp}/restaurada" ] ;; *) exit 0 ;; esac\n')
         infer = escribir_ejecutable(
             self.fakes / "infer.sh", f"echo '{INFER_JSON}'\n" + ("" if infer_ok else "exit 1\n"))
         return {"SUDO": "env", "IP_CMD": ip, "PING_CMD": ping, "INFER_SH": infer,
@@ -399,6 +401,76 @@ esac
         self.assertNotIn("route del default via 192.168.1.1 dev wlan0 metric 600", self.llamadas_ip())
         self.assertFalse(any(l.startswith(("route add", "route del", "-6 route del")) for l in self.llamadas_ip()))
 
+
+    # ---- p04 --mision (decisión integrada con LAN, sin Internet)
+    def falsa_mision_p04(self, codigo=0):
+        return escribir_ejecutable(self.fakes / "ensayo.sh", f"""
+echo "$*" > "{self.tmp}/mision_args.txt"
+[ -e "{self.tmp}/borrada" ] && touch "{self.tmp}/mision_sin_ruta"
+mkdir -p "{self.repo}/datos/telemetria/mision_20990101-000000"
+exit {codigo}
+""")
+
+    def p04_mision(self, *args, codigo=0, **kw):
+        extra = self.falsos_p04(**kw)
+        return self.ejecutar("p04_sin_internet", "--persona", "Ana", *args, entrada="s\n",
+                             MISION_SH=self.falsa_mision_p04(codigo), **extra)
+
+    def resumen_p04(self):
+        return (self.repo / "datos" / "p04" / "resumen.md").read_text(encoding="utf-8")
+
+    def test_p04_mision_restaura_la_ruta_aunque_la_mision_falle(self):
+        res = self.p04_mision("--mision", "--", "--ensayo", "5", "--banco", "--rondas", "1", codigo=3)
+        self.assertEqual(res.returncode, 3, res.stdout + res.stderr)
+        self.assertEqual((self.tmp / "mision_args.txt").read_text().strip(), "--ensayo 5 --banco --rondas 1")
+        self.assertTrue((self.tmp / "mision_sin_ruta").exists())
+        self.assertTrue((self.tmp / "restaurada").exists())
+        self.assertIn("route del 192.168.0.0/16 via 192.168.1.1 dev wlan0", self.llamadas_ip())
+        self.assertIn("Internet de vuelta", res.stdout)
+
+    def test_p04_mision_escribe_el_resumen(self):
+        res = self.p04_mision("--mision", "--", "--ensayo", "5")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        resumen = self.resumen_p04()
+        self.assertIn("sin_internet_verificado: sí", resumen)
+        self.assertIn("LAN_ip: 192.168.1.50", resumen)
+        self.assertIn("LAN_puerta_enlace_alcanzable: sí", resumen)
+        self.assertIn("codigo_salida_mision: 0", resumen)
+        self.assertIn("datos/telemetria/mision_20990101-000000", resumen)
+        self.assertNotIn("tok123", res.stdout + res.stderr + resumen)
+
+    def test_p04_mision_registra_codigo_de_fallo(self):
+        self.p04_mision("--mision", "--", "--ensayo", "5", codigo=4)
+        self.assertIn("codigo_salida_mision: 4", self.resumen_p04())
+
+    def test_p04_mision_no_se_lanza_si_sigue_habiendo_internet(self):
+        res = self.p04_mision("--mision", "--", "--ensayo", "5", ping_siempre=True)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertFalse((self.tmp / "mision_args.txt").exists())
+        self.assertIn("NO_VALIDO", res.stdout + res.stderr)
+        self.assertIn("sin_internet_verificado: no", self.resumen_p04())
+        self.assertTrue((self.tmp / "restaurada").exists())
+
+    def test_p04_mision_rechaza_api_externa_sin_fallo_forzado(self):
+        for api in ("--api-externa", "--api"):
+            with self.subTest(api=api):
+                res = self.p04_mision("--mision", "--", "--ensayo", "5", api)
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertIn("api-fallo-forzado", res.stderr)
+                self.assertFalse((self.tmp / "mision_args.txt").exists())
+                self.assertFalse((self.tmp / "ip.log").exists())
+
+    def test_p04_mision_acepta_api_externa_con_fallo_forzado(self):
+        res = self.p04_mision("--mision", "--", "--ensayo", "5", "--api", "--api-fallo-forzado", "error")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("--api-fallo-forzado error", (self.tmp / "mision_args.txt").read_text())
+
+    def test_p04_mision_exige_argumentos_y_documenta_ejemplos(self):
+        res = self.p04_mision("--mision")
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        ayuda = self.ejecutar("p04_sin_internet", "--help").stdout
+        self.assertIn("--mision -- --ensayo", ayuda)
+        self.assertIn("--rondas 1", ayuda)
 
     # ---- prueba_api
     def test_prueba_api_guarda_dos_salidas(self):

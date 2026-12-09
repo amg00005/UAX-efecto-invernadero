@@ -1122,9 +1122,10 @@ Comandos verificados con `--help` y con el código. Ninguna mueve motores, salvo
 
 **Decisión (3-dic, revisión de operaciones y de seguridad):** para las pruebas de suelo del H4 los servicios **no** se instalan. Motivos:
 - el arreglo del incidente del 30-nov (rueda que giró sola con el supervisor activo) sigue **sin validar en banco**;
-- al disparar, el supervisor solo mata `uax-mision.service`; la búsqueda y el mando se lanzan desde terminal y su proceso sigue vivo, peleándose con el supervisor por D4/D5;
+- el supervisor ya termina también el proceso de control lanzado a mano (PID de `ctl/hat.lock` o `ctl/armed`, validado), pero eso tampoco está medido en banco; hasta entonces un proceso vivo podría pelearse con el supervisor por D4/D5 (que quedan en entrada con pull-down tras el pulso de 10 ms);
 - aunque se use `--sin-supervisor-autorizado-por`, si el supervisor está instalado puede dar el pulso de reset a mitad de una prueba;
-- `uax-mcu-hold` crea el latch BOOT en cada arranque y obliga a rearmar a mano.
+- `uax-mcu-hold` da un pulso de reset al arrancar (no mantiene el MCU en reset), crea el latch BOOT en cada arranque y obliga a rearmar a mano;
+- `install_services.sh` no habilita nada sin `--habilitar` explícito, que solo se usa tras pasar el banco B1-B2 (B3, reset mantenido, ya no existe).
 
 `uax-mision.service` **no se instala nunca** (es plantilla y lleva `--zona-despejada-confirmada --avance-fisico-supervisado` escritos).
 
@@ -1140,7 +1141,7 @@ Este bloque solo se hace **después** de todas las pruebas H4 y si sobra tiempo.
   - `ls -ld /run/uax-robot/ctl`: `drwxrwx--T root admin`.
   - `pinctrl get 5,23,24,25`: GPIO5 `hi`; 23 y 24 `ip pd`; 25 `ip pu`. Resultado: ____
 - [ ] **11.4** Con el latch BOOT puesto, lanzar la búsqueda o el mando: **nada debe moverse**. Resultado: S / N
-- [ ] **11.5** Ensayos B1-B3: `sh scripts/bench_stop_tests.sh`; guardar el `bench_stop_*.txt`. Rearme manual: `sudo /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`.
+- [ ] **11.5** Ensayos B1-B2 (B3, reset mantenido, está suprimido tras el incidente del 30-nov): `sh scripts/bench_stop_tests.sh --repeticiones 5`; guardar el `bench_stop_*.txt`. Rearme manual: `sudo /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`.
 - [ ] **11.6** Prueba de parada real. Lanzar la búsqueda o el mando **sin** `--sin-supervisor-autorizado-por`, con las ruedas girando a 0.3. Hacer cada caso por separado, rearmando entre uno y otro:
 
 | Caso | Acción | Tiempo hasta rueda parada (vídeo) | ¿Gira algo en 30 s? | `pinctrl get 5,23,24` |
