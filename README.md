@@ -410,6 +410,16 @@ La web nunca envía órdenes de motor: solo deposita intenciones (`INICIO`, `PAR
 sh scripts/check_steering.sh --canal P1 --invertir --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE
 ```
 
+## Centrar las ruedas delanteras
+
+`scripts/centrar_ruedas.sh` es una utilidad **manual e independiente** (no forma parte del ciclo de la misión ni del panel): lleva el servo de dirección a **0° lógico** (aplicando el mismo `--offset-direccion` / inversión que la misión) y deja la **tracción a 0**. No mueve los servos de la cámara. Toda orden pasa por los backends de tracción/dirección y por `stop_arbiter`: si hay una parada enclavada no energiza el servo, intenta `stop` y sale con código `1`. En banco exige `--ruedas-elevadas` y `--interruptor-hat-accesible`; con `--simulado` ensaya la lógica sin `robot_hat`.
+
+```sh
+sh scripts/centrar_ruedas.sh --simulado
+sh scripts/centrar_ruedas.sh --ruedas-elevadas --interruptor-hat-accesible \
+    --servo-direccion P1 --offset-direccion 0
+```
+
 ## Recoger las evidencias de una sesión
 
 `scripts/recoger_evidencias.sh sistema` guarda en `evidencias/` (solo lectura) la versión del sistema, Python, robot-hat, temperatura, red, modelo y estado de los servicios. `scripts/recoger_evidencias.sh empaquetar --nombre sesion-26nov` junta en un `.tar.gz` las evidencias, `datos/`, las mediciones, la calibración, los registros de B1–B2 y las fotos de la misión (sin modelos ni `dataset/`, y excluyendo cualquier archivo con una clave) e imprime el `scp` para traerlo al portátil.
