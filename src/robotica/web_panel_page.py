@@ -58,6 +58,8 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 #revisada{display:block;width:100%;min-height:64px;margin-top:8px;font-size:20px;font-weight:700;background:#fff;color:#8a0018;border:0;border-radius:14px}
 #frec.ok{color:#0a6b2d;box-shadow:none}#frec.mal{color:#b00020;box-shadow:none}
 #bateria_baja,#avisos{color:#8a3a00;font-weight:700}
+#api_error{color:#8a0018;font-weight:700;font-size:17px;margin-bottom:6px}
+#sello_aviso{color:#8a0018;font-weight:700;font-size:18px}
 #sim{background:#8a4300;color:#fff;padding:10px;font-size:20px;font-weight:700;text-align:center;border-radius:18px;margin:10px 0;border:3px dashed #fff}
 #patrulla_tabla{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px}
 #patrulla_tabla th{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;text-align:left;color:#4a4a52;padding:4px 6px}
@@ -74,6 +76,7 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div id="oculta" role="alert"></div>
 <div id="cab" role="status"><div class="et">Hora robot</div><div id="hora_g">-</div><div id="fase_g">-</div><div class="valor" id="ronda"></div><div class="peq" id="hora"></div></div>
 <div id="msg" aria-live="polite"></div>
+<div class="caja" id="c_sello" hidden><h2>Sello de ejecuci&oacute;n</h2><div class="peq" id="sello_aviso" hidden></div><div class="peq" id="sello_txt"></div><div class="peq" id="sello_ensayo" hidden></div></div>
 <div id="revisada_caja" role="alert"><span id="revisada_titulo">INCIDENCIA ABIERTA: revisad la bah&iacute;a</span><div class="peq" id="revisada_hora"></div><button id="revisada" type="button">Incidencia revisada (no mueve el robot)</button><div class="peq" id="revisada_res" aria-live="polite"></div></div>
 <div id="rampa_caja" role="alert"><span id="rampa_titulo">Parado ante algo: &iquest;es la rampa?</span><div class="peq" id="rampa_txt"></div><button id="rampa" type="button">ES UNA RAMPA: SUBIR</button><div class="peq" id="rampa_res" aria-live="polite"></div></div>
 <div class="caja" id="c_stopinfo" hidden><h2>Parada aplicada</h2><div class="valor" id="stop_ms"></div><div class="peq" id="stop_enlace"></div></div>
@@ -86,8 +89,8 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div class="caja" id="c_patrulla" hidden><h2>Patrulla</h2><div class="valor" id="pat_res">-</div><div class="peq" id="pat_det"></div><table id="patrulla_tabla"><thead><tr><th>Bah&iacute;a</th><th>Trayecto</th><th>Decisi&oacute;n</th><th>Inspecci&oacute;n</th></tr></thead><tbody id="patrulla_cuerpo"></tbody></table></div>
 <div class="caja" id="c_vigilancia" hidden><h2>Vigilancia del suelo</h2><div class="valor" id="vig_res">-</div><div class="peq" id="vig_det"></div><div class="peq" id="vig_peligro"></div><div class="peq" id="vig_espera" hidden></div><div class="peq">Ojo: la cámara no protege ante bordes ni agua; solo los grises (precipicio) paran.</div><ol id="vig_lista"></ol></div>
 <div class="caja" id="c_odometria" hidden><h2>Odometr&iacute;a</h2><div class="valor" id="odo_dist">-</div><div class="peq" id="odo_pos"></div><div class="peq" id="odo_aviso">Posici&oacute;n ESTIMADA sin encoders: la deriva crece con el recorrido</div></div>
-<div class="caja" id="c_api"><h2>API externa</h2><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
-<div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="frec">Actualizaci&oacute;n del estado: esperando datos...</div></div>
+<div class="caja" id="c_api"><h2>API externa</h2><div class="peq" id="api_error" hidden role="alert"></div><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
+<div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="intervalo_med"></div><div class="peq" id="frec">Actualizaci&oacute;n del estado: esperando datos...</div></div>
 <div class="caja"><h2>Historial de eventos</h2><ol id="lista_ev"></ol><div class="peq" id="ev_txt">Sin eventos</div></div>
 <div class="caja"><h2>&Uacute;ltima inspecci&oacute;n</h2><img id="foto" alt="Foto de la &uacute;ltima inspecci&oacute;n" hidden><div class="peq" id="foto_txt">Sin foto</div><div class="peq" id="foto_hora"></div></div>
 <div class="caja"><h2>Incidencias</h2><ol id="lista_inc"></ol><div class="peq" id="inc_txt">Sin incidencias</div></div>
@@ -156,7 +159,28 @@ function renderDistance(s) {
   mark("c_dist", st === "FRESH" ? "ok" : (st === "-" ? "aviso" : "mal"));
 }
 
+function renderApiError(s) {
+  var e = (s.api_error && typeof s.api_error === "object") ? s.api_error : null;
+  var on = !!(e && typeof e.linea === "string" && e.linea);
+  show("api_error", on);
+  if (on) { put("api_error", e.linea); }
+}
+
+function renderStamp(s) {
+  var st = (s.sello && typeof s.sello === "object") ? s.sello : null;
+  show("c_sello", !!st);
+  if (!st) { return; }
+  var modified = st.arbol === "MODIFICADO", files = Array.isArray(st.archivos_modificados) ? st.archivos_modificados.join(", ") : "";
+  show("sello_aviso", modified);
+  if (modified) { put("sello_aviso", "CÓDIGO MODIFICADO respecto al commit: lo ejecutado no coincide con el repositorio (" + st.archivos_total + " archivos): " + files); }
+  put("sello_txt", "Código: " + String(st.sha || "desconocido").slice(0, 12) + " · Árbol: " + (st.arbol || "-") + " · Config: " + String(st.config_sha256 || "-").slice(0, 12) + " · Velocidad: " + (st.velocidad === undefined ? "-" : st.velocidad));
+  show("sello_ensayo", !!st.api_fallo_forzado);
+  if (st.api_fallo_forzado) { put("sello_ensayo", "ENSAYO: fallo de API forzado (" + st.api_fallo_forzado + "); no hay llamadas reales a la API"); }
+  mark("c_sello", modified ? "mal" : "ok");
+}
+
 function renderApi(s) {
+  renderApiError(s);
   var down = s.api_state === "UNAVAILABLE" || s.api_state === "API_NO_DISPONIBLE";
   var partial = s.api_state === "PARTIAL";
   var reps = Array.isArray(s.api_reports) ? s.api_reports : [], okCount = 0;
@@ -378,7 +402,7 @@ function render(s) {
   put("dec_det", cat + "Confianza: " + conf + " | Latencia: " + lat + why + (decAt ? " | Hora: " + hhmmss(decAt) : ""));
   put("con", s.link_connected === false ? "Enlace del robot: DESCONECTADO" : (s.link_connected === true ? "Enlace del robot: CONECTADO" : "-"));
   put("evento", s.waiting_round_confirmation === true ? "Coloca el robot en la salida y pulsa R en la terminal" : (s.last_event ? "Evento: " + s.last_event : ""));
-  renderStop(s); renderDistance(s); renderApi(s); renderBeatFreq();
+  renderStop(s); renderDistance(s); renderApi(s); renderStamp(s); renderBeatFreq();
 }
 
 var photoKey = null, photoUrl = null, photoBusy = false, photoRetryAt = 0, PHOTO_RETRY_MS = 10000, INC_MS = 5000, PHOTO_TIMEOUT_MS = 4000;
@@ -609,15 +633,38 @@ function checkLink() {
   renderBeatFreq();
 }
 
+var INTERVAL_FLUSH_MS = 5000, MAX_IVALS = 1000;
+var lastRecvAt = null, ivals = [], lostPolls = 0;
+function recordInterval() {
+  var now = performance.now();
+  if (lastRecvAt !== null) { ivals.push(now - lastRecvAt); if (ivals.length > MAX_IVALS) { ivals.shift(); } }
+  lastRecvAt = now;
+}
+function pct(sorted, p) { return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))]; }
+function r1(v) { return Math.round(v * 10) / 10; }
+function flushIntervals() {
+  var n = ivals.length, lostNow = lostPolls;
+  if (n === 0 && lostNow === 0) { return; }
+  var sorted = ivals.slice().sort(function (a, b) { return a - b; }), sum = 0, i;
+  for (i = 0; i < n; i++) { sum += sorted[i]; }
+  var batch = n ? { n: n, media_ms: r1(sum / n), p50_ms: r1(pct(sorted, 0.5)), p95_ms: r1(pct(sorted, 0.95)), max_ms: r1(sorted[n - 1]), perdidas: Math.min(lostNow, MAX_IVALS), nominal_ms: POLL_MS }
+                  : { n: 0, media_ms: 0, p50_ms: 0, p95_ms: 0, max_ms: 0, perdidas: Math.min(lostNow, MAX_IVALS), nominal_ms: POLL_MS };
+  ivals = []; lostPolls = 0;
+  put("intervalo_med", "Intervalo recibido (5 s): media " + batch.media_ms + " ms · p95 " + batch.p95_ms + " ms · máx " + batch.max_ms + " ms · pérdidas " + batch.perdidas);
+  call("POST", "/api/panel-intervalos", batch).then(function () {}, function () {});
+}
+
 function poll() {
-  if (document.hidden) { return; }
+  if (document.hidden) { lastRecvAt = null; return; }
   call("GET", "/api/estado").then(function (r) {
+    if (r.status !== 200) { lostPolls++; }
     if (r.status === 200) {
+      recordInterval();
       if (lost) { put("msg", "Contacto recuperado: latidos y sondeo reanudados."); }
       onInstance(r.data.instance_id);
       lastOk = stateOkAt = Date.now(); arrivals.push(lastOk); lastDataTime = r.data.server_time || new Date().toISOString(); render(r.data); maybePhoto(r.data); updateStart(); }
     else { put("msg", "Acceso denegado (token) o error " + r.status); }
-  }, function () {});
+  }, function () { lostPolls++; });
 }
 
 function beat() {
@@ -660,6 +707,7 @@ $("inicio").addEventListener("click", function () {
 document.addEventListener("visibilitychange", onVisibility);
 setInterval(beat, HEARTBEAT_MS);
 setInterval(poll, POLL_MS);
+setInterval(flushIntervals, INTERVAL_FLUSH_MS);
 setInterval(checkLink, 250);
 setInterval(pollIncidents, INC_MS);
 beat(); poll(); pollIncidents(); loadMap();

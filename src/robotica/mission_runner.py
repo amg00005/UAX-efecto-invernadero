@@ -48,6 +48,7 @@ from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.control_bus import ControlBus
 from robotica.mission_floor import FloorConfig, FloorMixin
 from robotica.mission_patrol import PatrolMixin
+from robotica.mission_report import api_error_kind, api_error_line
 from robotica.mission_state import MissionIntent, MissionIntentOperation, SupervisedMissionState
 from robotica.patrol import PatrolConfig
 from robotica.stop_arbiter import StopArbiter, StopSource
@@ -249,6 +250,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
         self._config = config
         # Identificador de la misión (el mismo stamp que la telemetría); va al registro de la API.
         self._mission_id = mission_id
+        self._run_stamp: dict[str, Any] | None = None  # sello de ejecución (H3-07), solo informativo
         self._autonomy = autonomy
         self._hooks = hooks
         self._bus = bus
@@ -1319,6 +1321,26 @@ class MissionRunner(PatrolMixin, FloorMixin):
             self._hooks.log(f"BATTERY_LOW:{volts}")
             self._record(f"BATTERY_LOW:{volts}")
 
+    def set_run_stamp(self, stamp: dict[str, Any] | None) -> None:
+        """Sello de ejecución (código, árbol, hash de configuración, velocidad) que se publica al panel."""
+        self._run_stamp = None if stamp is None else dict(stamp)
+
+    def _api_error_view(self, state: ApiReportState, report: dict[str, Any] | None,
+                        entries: list[dict[str, Any]]) -> dict[str, str] | None:
+        """Error de la API con la decisión local que se conserva (H3-04); None si no hay error."""
+        if state not in (ApiReportState.UNAVAILABLE, ApiReportState.RETRYING, ApiReportState.PARTIAL):
+            return None
+        failed = next((e for e in entries if e.get("state") in (ApiReportState.UNAVAILABLE.value,
+                                                               ApiReportState.RETRYING.value)
+                       and e.get("reason")), None)
+        reason = failed["reason"] if failed else (report or {}).get("reason")
+        if not reason:
+            return None
+        inspection = self._live.inspection
+        return {"tipo": api_error_kind(reason), "reason": str(reason)[:60],
+                "linea": api_error_line(reason, inspection.decision.value, inspection.category,
+                                        inspection.confidence)}
+
     def snapshot(self) -> dict[str, Any]:
         now = self._wall_clock()
         status = self._state.status()
@@ -1362,6 +1384,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             "api_state": api_state.value,
             "api_report": dict(api_report) if api_report else None,
             "api_reports": api_reports,
+            "api_error": self._api_error_view(api_state, api_report, api_reports),
             "mission_id": self._mission_id,
             "last_event": live.last_event,
             "final_state": live.final_state,
@@ -1384,6 +1407,8 @@ class MissionRunner(PatrolMixin, FloorMixin):
             **self._ramp_settings(),
             "telemetry_ok": getattr(self._recorder, "ok", True) is not False,
         }
+        if self._run_stamp is not None:
+            data["sello"] = dict(self._run_stamp)
         data.update(self._distance_fields(status, now))
         floor = self._floor_snapshot()
         if floor is not None:

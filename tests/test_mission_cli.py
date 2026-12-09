@@ -1114,5 +1114,93 @@ class HatLockWiringTests(unittest.TestCase):
         take.assert_not_called()
 
 
+class ForcedApiFailureOptionTests(unittest.TestCase):
+    """H3-04: --api-fallo-forzado solo afecta al cliente externo y nunca se mezcla con seguridad reducida."""
+
+    def _validate(self, extra):
+        args = mission_cli._parser().parse_args(["--simulado", *extra])
+        with patch.dict(os.environ, {mission_cli.TOKEN_ENV: "clave-de-prueba-suficientemente-larga"}):
+            return mission_cli._validate(args)
+
+    def test_default_is_off_and_choices_are_limited(self):
+        self.assertIsNone(mission_cli._parser().parse_args(["--simulado"]).api_fallo_forzado)
+        for kind in ("timeout", "error"):
+            self.assertEqual(mission_cli._parser().parse_args(
+                ["--simulado", "--api-fallo-forzado", kind]).api_fallo_forzado, kind)
+        with self.assertRaises(SystemExit), patch("sys.stderr", io.StringIO()):
+            mission_cli._parser().parse_args(["--simulado", "--api-fallo-forzado", "caida"])
+
+    def test_requires_api_externa(self):
+        self.assertEqual(self._validate(["--api-fallo-forzado", "timeout"]), "API_FORCED_FAILURE_REQUIRES_API")
+
+    def test_does_not_need_real_api_configuration(self):
+        with patch.object(mission_cli, "_load_api_config", return_value=None):
+            self.assertIsNone(self._validate(["--api-externa", "--api-fallo-forzado", "error"]))
+
+    def test_forbidden_with_reduced_safety(self):
+        self.assertEqual(self._validate(["--api-externa", "--api-fallo-forzado", "error", "--rampa"]),
+                         "API_FORCED_FAILURE_FORBIDDEN_WITH_REDUCED_SAFETY")
+
+    def test_allowed_without_supervisor_because_it_never_touches_motion(self):
+        self.assertNotEqual(self._validate(["--api-externa", "--api-fallo-forzado", "error",
+                                            "--sin-supervisor-autorizado-por", "Profe"]),
+                            "API_FORCED_FAILURE_FORBIDDEN_WITH_REDUCED_SAFETY")
+
+    def test_hooks_use_forced_sender_and_never_load_config(self):
+        args = mission_cli._parser().parse_args(["--simulado", "--api-externa", "--api-fallo-forzado", "error"])
+        with patch.object(mission_cli, "_load_api_config", side_effect=AssertionError("sin configuración real")):
+            hooks = mission_cli._api_hooks(args)
+        result = hooks["send_report"](object())
+        self.assertEqual((result.state, result.reason), ("UNAVAILABLE", "HTTP_500"))
+        self.assertIn("log_api", hooks)
+
+
+class RunStampWiringTests(unittest.TestCase):
+    def test_run_stamp_uses_effective_speed_and_hides_secrets(self):
+        args = mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.6"])
+        git = lambda a: (0, "c" * 40 + "\n") if a[0] == "rev-parse" else (0, " M x.py\n")
+        with patch.dict(os.environ, {mission_cli.TOKEN_ENV: "token-super-secreto-123456"}):
+            stamp = mission_cli._run_stamp(args, git=git)
+        self.assertEqual((stamp["sha"], stamp["arbol"], stamp["velocidad"]), ("c" * 40, "MODIFICADO", 0.6))
+        self.assertNotIn("token-super-secreto-123456", json.dumps(stamp))
+        again = mission_cli._run_stamp(mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.7"]),
+                                       git=git)
+        self.assertNotEqual(stamp["config_sha256"], again["config_sha256"])
+
+    def test_stamp_is_logged_and_given_to_the_runner(self):
+        logged, stamps = [], []
+        git = lambda a: (0, "d" * 40 + "\n") if a[0] == "rev-parse" else (0, " M y.py\n")
+        real = mission_cli._run_stamp
+
+        class FakeRunner:
+            rounds_started = rounds_reported = 1
+
+            def __init__(self, **kwargs):
+                pass
+
+            def set_run_stamp(self, stamp):
+                stamps.append(stamp)
+
+            def run(self):
+                return "ROUTE_COMPLETED"
+
+        class FakePanel:
+            address = ("0.0.0.0", 1)
+
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp,                 patch.dict("sys.modules", {"robot_hat": None, "robot_hat.utils": None}),                 patch.object(mission_cli, "_run_stamp", lambda a: real(a, git=git)),                 patch.object(mission_cli, "_log", logged.append),                 patch.object(mission_cli, "MissionRunner", FakeRunner),                 patch.object(mission_cli, "start_stop_sources", return_value=[]),                 patch("robotica.web_panel.build_panel", return_value=FakePanel()):
+            code, _ = run_main(["--simulado", "--run-dir", tmp])
+        self.assertEqual(code, 0)
+        self.assertEqual(stamps[0]["arbol"], "MODIFICADO")
+        text = "\n".join(str(x) for x in logged)
+        self.assertIn("d" * 40, text)
+        self.assertIn("CÓDIGO MODIFICADO", text)
+
+
 if __name__ == "__main__":
     unittest.main()

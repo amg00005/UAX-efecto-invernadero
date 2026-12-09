@@ -369,5 +369,35 @@ class ExcerptMaskingTests(unittest.TestCase):
             self.assertNotIn(secret, out)
 
 
+class ForcedFailureTests(unittest.TestCase):
+    """Ensayo controlado (H3-04): el fallo afecta solo al cliente externo y no abre red."""
+
+    def test_timeout_and_error_results(self):
+        from robotica.external_client import FORCED_FAILURE_MARKER, forced_failure_sender
+        for kind, reason in (("timeout", "TIMEOUT"), ("error", "HTTP_500")):
+            with self.subTest(kind=kind):
+                result = forced_failure_sender(kind, timeout_s=0.05)(object())
+                self.assertEqual((result.state, result.reason), ("UNAVAILABLE", reason))
+                self.assertIsNone(result.report)
+                self.assertEqual(result.raw_excerpt, FORCED_FAILURE_MARKER)
+
+    def test_timeout_waits_for_the_configured_timeout(self):
+        from robotica.external_client import forced_failure_sender
+        start = time.monotonic()
+        result = forced_failure_sender("timeout", timeout_s=0.1)(object())
+        self.assertGreaterEqual(time.monotonic() - start, 0.09)
+        self.assertGreaterEqual(result.latency_ms, 90.0)
+
+    def test_invalid_kind_is_rejected(self):
+        from robotica.external_client import forced_failure_sender
+        with self.assertRaises(ValueError):
+            forced_failure_sender("otro", timeout_s=1.0)
+
+    def test_never_opens_the_network(self):
+        from robotica.external_client import forced_failure_sender
+        with mock.patch.object(external_client, "_default_opener", side_effect=AssertionError("red")):
+            forced_failure_sender("error", timeout_s=0.01)(object())
+
+
 if __name__ == "__main__":
     unittest.main()

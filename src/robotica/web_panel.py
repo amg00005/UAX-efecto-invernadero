@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -39,7 +40,8 @@ LOGGER = logging.getLogger(__name__)
 MAX_BODY_BYTES = 1024
 MAX_DRAIN_BYTES = 65536
 TOKEN_HEADER = "X-Panel-Token"
-_POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada", "/api/rampa", "/api/mapa/estado")
+_POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada", "/api/rampa", "/api/mapa/estado",
+                "/api/panel-intervalos")
 _GET_ROUTES = ("/", "/api/estado", "/api/foto", "/api/incidencias", "/mapa", "/api/mapa",
                "/api/mapa/incidencias", "/api/mapa/foto", "/api/mapa/exportar.csv",
                "/api/mapa/exportar.geojson", "/api/misiones")
@@ -50,6 +52,12 @@ MAX_INCIDENTS = 10
 MAX_MISSIONS = 20
 MAX_BAYS_PER_MISSION = 20
 MAX_FIELD_CHARS = 64
+# Intervalos medidos por el navegador (H3-05): un lote cada ~5 s, con tope de lotes por sesión.
+MAX_INTERVAL_RECORDS = 5000
+INTERVAL_KEYS = frozenset({"n", "media_ms", "p50_ms", "p95_ms", "max_ms", "perdidas", "nominal_ms"})
+MAX_INTERVAL_COUNT = 1000
+MAX_INTERVAL_MS = 60_000.0
+MAX_NOMINAL_MS = 10_000
 _PHOTO_SUFFIXES = (".jpg", ".jpeg")
 _MISSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -126,6 +134,7 @@ class WebPanelServer:
         recent_incidents: Callable[[], list[dict]] | None = None,
         waste_map: Any = None,
         missions_dir: Path | Callable[[], Path | None] | None = None,
+        intervals_path: Path | Callable[[], Path | None] | None = None,
     ) -> None:
         if not isinstance(token, str) or not token.strip():
             raise ValueError("El token del panel no puede estar vacío.")
@@ -139,6 +148,9 @@ class WebPanelServer:
         self._recent_incidents = recent_incidents
         self.waste_map = waste_map  # web_map.WasteMapSource o None (mapa sin datos)
         self._missions_dir = missions_dir
+        self._intervals_path = intervals_path  # JSONL de sesión con los lotes del navegador
+        self._intervals_lock = threading.Lock()
+        self._intervals_count = 0
         self._httpd = _BoundedThreadingServer((host, port), _make_handler(self))
         self._thread: threading.Thread | None = None
 
@@ -292,6 +304,26 @@ class WebPanelServer:
         intent_id = body.get("id") if isinstance(body, dict) else None
         return self._bus.submit_start(intent_id)
 
+    def handle_intervals(self, body: Any) -> tuple[int, BusReply]:
+        """Guarda un lote de intervalos medidos en el navegador; solo informa, nunca mueve el robot."""
+        batch = _valid_interval_batch(body)
+        if batch is None:
+            return 400, BusReply(False, "INTERVALOS_INVALIDOS")
+        raw = self._intervals_path() if callable(self._intervals_path) else self._intervals_path
+        if raw is None:
+            return 503, BusReply(False, "INTERVALOS_NO_DISPONIBLES")
+        entry = {"recibido_en": self._clock().astimezone().isoformat(), "instance_id": self._instance_id, **batch}
+        with self._intervals_lock:
+            if self._intervals_count >= MAX_INTERVAL_RECORDS:
+                return 429, BusReply(False, "LIMITE_REGISTROS")
+            try:
+                _append_jsonl(Path(raw), entry)
+            except OSError:
+                LOGGER.warning("Panel web: no se pudo escribir el registro de intervalos.")
+                return 500, BusReply(False, "ERROR_ESCRITURA")
+            self._intervals_count += 1
+        return 200, BusReply(True, "OK")
+
     def handle_ack(self) -> tuple[int, BusReply]:
         """Confirma la revisión de la bahía; nunca mueve el robot. 503 si el bus no lo soporta."""
         post_ack = getattr(self._bus, "post_ack", None)
@@ -314,6 +346,37 @@ class WebPanelServer:
         if not token_valid:
             return BusReply(reply.accepted, "STOP_LATCHED_INVALID_TOKEN")
         return reply
+
+
+def _bounded_number(value: Any, maximum: float) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and 0.0 <= number <= maximum else None
+
+
+def _valid_interval_batch(body: Any) -> dict[str, Any] | None:
+    """Lote exacto {n, media_ms, p50_ms, p95_ms, max_ms, perdidas, nominal_ms} con números acotados."""
+    if not isinstance(body, dict) or set(body) != INTERVAL_KEYS:
+        return None
+    counts = (body["n"], body["perdidas"])
+    if any(isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= MAX_INTERVAL_COUNT for v in counts):
+        return None
+    nominal = body["nominal_ms"]
+    if isinstance(nominal, bool) or not isinstance(nominal, int) or not 1 <= nominal <= MAX_NOMINAL_MS:
+        return None
+    times = {key: _bounded_number(body[key], MAX_INTERVAL_MS) for key in ("media_ms", "p50_ms", "p95_ms", "max_ms")}
+    if any(v is None for v in times.values()) or not times["p50_ms"] <= times["p95_ms"] <= times["max_ms"]:
+        return None
+    return {"n": body["n"], "perdidas": body["perdidas"], "nominal_ms": nominal,
+            **{key: round(value, 1) for key, value in times.items()}}
+
+
+def _append_jsonl(path: Path, entry: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
 
 
 def _text(value: Any) -> str | None:
@@ -456,10 +519,11 @@ def build_panel(
     recent_incidents: Callable[[], list[dict]] | None = None,
     waste_map: Any = None,
     missions_dir: Path | Callable[[], Path | None] | None = None,
+    intervals_path: Path | Callable[[], Path | None] | None = None,
 ) -> WebPanelServer:
     return WebPanelServer(bus, host=host, port=port, token=token, on_heartbeat=on_heartbeat,
                           latest_photo=latest_photo, recent_incidents=recent_incidents,
-                          waste_map=waste_map, missions_dir=missions_dir)
+                          waste_map=waste_map, missions_dir=missions_dir, intervals_path=intervals_path)
 
 
 def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
@@ -657,6 +721,13 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                     return
                 status, reply = panel.handle_ramp()
                 self._reply(status, reply.accepted, reply.reason)
+            elif path == "/api/panel-intervalos":
+                body, status, reason = self._read_json()
+                if status:
+                    self._reply(status, False, reason)
+                else:
+                    code, reply = panel.handle_intervals(body)
+                    self._reply(code, reply.accepted, reply.reason)
             elif path == "/api/mapa/estado":
                 body, status, reason = self._read_json()
                 if status:

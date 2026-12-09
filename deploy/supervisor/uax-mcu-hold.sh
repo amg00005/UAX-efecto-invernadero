@@ -5,7 +5,7 @@
 # "23 24" = BCM de D4 y D5) como entrada con pull-down y enclava stop.latch con
 # motivo BOOT. NO deja el MCU en reset indefinido: el 30-nov-2026 un reset
 # mantenido con el supervisor activo dejó girar un motor solo. RESET_HOLD=1
-# recupera el reset mantenido (PELIGROSO). Solo un rearme manual
+# ya no existe: el script termina con error al arrancar. Solo un rearme manual
 # (uax-supervisor.sh --rearmar --confirmado-por NOMBRE) retira el latch.
 # PENDIENTE DE VALIDAR EN BANCO; los servicios siguen deshabilitados hasta
 # repetir B1-B3 y el ensayo de pérdida de enlace (ruedas en el aire).
@@ -24,6 +24,10 @@ MKTEMP=${MKTEMP:-mktemp}
 RESET_PIN=${RESET_PIN:-5}
 RESET_PULSE_MS=${RESET_PULSE_MS:-10}
 RESET_HOLD=${RESET_HOLD:-0}
+case $RESET_HOLD in
+    ''|0) ;;
+    *) echo "uax-mcu-hold: RESET_HOLD=$RESET_HOLD no está soportado: el reset mantenido se eliminó (incidente 30-nov-2026). Quite RESET_HOLD del EnvironmentFile." >&2; exit 2 ;;
+esac
 MOTOR_DIR_PINS=${MOTOR_DIR_PINS:-23 24}
 CTL_DIR="$RUN_DIR/ctl"
 LATCH="$RUN_DIR/stop.latch"
@@ -50,7 +54,7 @@ done
 if ! "$PINCTRL" set "$RESET_PIN" op dl; then
     echo "uax-mcu-hold: pinctrl no pudo poner GPIO$RESET_PIN en bajo" >&2
     status=1
-elif [ "$RESET_HOLD" != 1 ]; then
+else
     case $RESET_PULSE_MS in ''|*[!0-9]*|????*) pulse_ms=10 ;; *) pulse_ms=$RESET_PULSE_MS ;; esac
     while :; do
         case $pulse_ms in 0?*) pulse_ms=${pulse_ms#0} ;; *) break ;; esac

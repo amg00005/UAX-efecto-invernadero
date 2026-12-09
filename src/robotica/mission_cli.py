@@ -144,6 +144,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--api-externa", action="store_true",
                    help="tras la inspección envía el informe a la API multimodal externa en segundo plano "
                         "(configuración y clave por variables de entorno; desactivada por defecto)")
+    p.add_argument("--api-fallo-forzado", choices=("timeout", "error"), default=None,
+                   help="ENSAYO: la API externa falla a propósito (timeout o HTTP 500) sin abrir ninguna conexión; "
+                        "solo afecta al cliente externo, no al movimiento ni a la decisión local. Exige "
+                        "--api-externa y no se admite con --sin-supervisor-autorizado-por ni --rampa")
     p.add_argument("--registro-api", type=Path, default=Path("datos/informes_api.jsonl"),
                    help="registro de informes de la API (JSON Lines; datos/ no se sube a Git)")
     p.add_argument("--api-reintento-s", type=_bounded(5, 120), default=15.0, metavar="5-120",
@@ -432,14 +436,29 @@ def _validate(args: argparse.Namespace) -> str | None:
         _autonomy(args)
     except ValueError:
         return "INCOHERENT_THRESHOLDS"
+    problem = _check_forced_api_failure(args)
+    if problem:
+        return problem
     if args.api_externa:
         if args.modelo_dir is None and not args.simulado:
             return "API_REQUIRES_LOCAL_MODEL"  # el informe sale de la foto de la inspección
-        problem = _check_api_config()
+        problem = None if args.api_fallo_forzado else _check_api_config()
         if problem:
             return problem
     if args.modelo_dir is not None and not args.simulado:  # simulado: si no carga, se usa la IA simulada
         return _check_model(args.modelo_dir)
+    return None
+
+
+def _check_forced_api_failure(args: argparse.Namespace) -> str | None:
+    if args.api_fallo_forzado is None:
+        return None
+    if not args.api_externa:
+        return "API_FORCED_FAILURE_REQUIRES_API"
+    # Sin supervisor SI se permite: el fallo forzado no toca el movimiento y el supervisor sigue
+    # bloqueado hasta pasar el banco (incidente del 30-nov); sin esto no se podría ensayar H3-04.
+    if args.rampa:
+        return "API_FORCED_FAILURE_FORBIDDEN_WITH_REDUCED_SAFETY"
     return None
 
 
@@ -474,10 +493,16 @@ def _api_hooks(args: argparse.Namespace) -> dict:
     """send_report y log_api; la clave vive solo dentro de ApiConfig, nunca se imprime."""
     from functools import partial
 
-    from robotica.external_client import ApiReportLog, send_report
+    from robotica.external_client import DEFAULT_TIMEOUT_S, ApiReportLog, forced_failure_sender, send_report
 
-    config = _load_api_config()
     log = ApiReportLog(args.registro_api)
+    if args.api_fallo_forzado:  # ensayo: sin configuración ni clave reales, sin red
+        return {
+            "send_report": forced_failure_sender(args.api_fallo_forzado, timeout_s=DEFAULT_TIMEOUT_S),
+            "log_api": partial(log.record, provider="ensayo", model="fallo-forzado"),
+            "api_timeout_s": DEFAULT_TIMEOUT_S,
+        }
+    config = _load_api_config()
     return {
         "send_report": partial(send_report, config=config),
         "log_api": partial(log.record, provider=config.provider, model=config.model),
@@ -1145,8 +1170,30 @@ def _print_round(number: int, total: int, outcome: str, snapshot: dict[str, Any]
         _log(format_patrol_summary(summary))
 
 
+def _run_stamp(args: argparse.Namespace, *, git: Any = None) -> dict:
+    """Sello de ejecución (H3-07): SHA, árbol, hash de la configuración efectiva y velocidad."""
+    from robotica.run_stamp import build_stamp
+
+    autonomy = _autonomy(args)
+    derived = {"cruise_speed": autonomy.cruise_speed, "avoid_speed": autonomy.avoid_speed,
+               "stop_cm": autonomy.stop_cm, "avoid_cm": autonomy.avoid_cm, "clear_cm": autonomy.clear_cm}
+    return build_stamp(args, speed=autonomy.cruise_speed, extra=derived, git=git,
+                       api_forced_failure=args.api_fallo_forzado)
+
+
+def _stamp_lines(stamp: dict) -> list[str]:
+    from robotica.run_stamp import stamp_lines
+
+    return stamp_lines(stamp)
+
+
+def _panel_intervals_path(args: argparse.Namespace, mission_id: str) -> Path:
+    return Path(args.telemetria_dir) / f"mision_{mission_id}_panel_intervalos.jsonl"
+
+
 def _write_mission_report(*, runner: Any, args: argparse.Namespace, mission_id: str,
-                          outcome: str, started_at: datetime, hooks: Any) -> Path | None:
+                          outcome: str, started_at: datetime, hooks: Any,
+                          run_stamp: dict | None = None) -> Path | None:
     """Espera acotada a envíos de API en curso y genera informe.html y resumen.json sin lanzar."""
     from robotica.mission_report import collect_mission, write_report
 
@@ -1168,6 +1215,8 @@ def _write_mission_report(*, runner: Any, args: argparse.Namespace, mission_id: 
             incidents_path=args.incidencias,
             telemetry_dir=args.telemetria_dir,
             secrets=_telemetry_secrets(),
+            run_stamp=run_stamp,
+            panel_intervals_path=_panel_intervals_path(args, mission_id),
         )
         result = write_report(data, args.informes_dir, log=_log)
         if result.ok and result.html_path is not None:
@@ -1277,7 +1326,8 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
                             latest_photo=_latest_photo_provider(args.fotos_dir),
                             recent_incidents=_recent_incidents_provider(args.incidencias),
                             waste_map=_waste_map(args),
-                            missions_dir=getattr(args, "informes_dir", Path("datos/misiones")))
+                            missions_dir=getattr(args, "informes_dir", Path("datos/misiones")),
+                            intervals_path=lambda: _panel_intervals_path(args, recorder.stamp))
     except OSError as error:
         return _panel_port_error(args.panel_puerto, error)
     recorder = TelemetryRecorder(args.telemetria_dir, bus.latest,
@@ -1286,6 +1336,9 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     mission_id = recorder.stamp
     started_at = datetime.now(timezone.utc)
     _log(f"misión {mission_id}")
+    stamp = _run_stamp(args)
+    for line in _stamp_lines(stamp):
+        _log(line)
     patrol = _patrol_config(args)
     if patrol is not None:
         _log(f"PATRULLA de {patrol.bays} bahías: --exigir-estacion implícito; --duracion-s ({args.duracion_s:g} s) "
@@ -1306,6 +1359,9 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
         on_round_end=lambda number, result, snap: _print_round(number, args.rondas, result, snap),
         recorder=recorder, mission_id=mission_id,
     )
+    set_stamp = getattr(runner, "set_run_stamp", None)
+    if callable(set_stamp):
+        set_stamp(stamp)
     if floor.watch is not None:
         floor.probe.bind(runner.current_speed)
         floor.gate.bind(runner.floor_motion_allowed)
@@ -1361,7 +1417,7 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
         if outcome is not None and callable(getattr(runner, "round_records", None)):
             _write_mission_report(
                 runner=runner, args=args, mission_id=mission_id, outcome=outcome,
-                started_at=started_at, hooks=hooks,
+                started_at=started_at, hooks=hooks, run_stamp=stamp,
             )
     # Las rondas intermedias ya imprimieron su línea al cerrarse; la última (o la
     # que acaba en parada) se imprime aquí, con el estado más reciente.

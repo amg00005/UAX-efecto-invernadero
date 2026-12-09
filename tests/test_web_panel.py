@@ -679,5 +679,158 @@ class MissionHistoryRoutesTests(unittest.TestCase):
                 self.assertNotIn(b"SECRETO", body)
 
 
+class PanelIntervalsRouteTests(unittest.TestCase):
+    """H3-05: el navegador env\u00eda el intervalo medido entre respuestas de estado (lotes de 5 s)."""
+
+    GOOD = {"n": 10, "media_ms": 500.4, "p50_ms": 498.0, "p95_ms": 560.0, "max_ms": 640.0, "perdidas": 1,
+            "nominal_ms": 500}
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "sub" / "panel_intervalos.jsonl"
+        self.bus = ControlBus(arbiter=StopArbiter())
+        self.server = build_panel(self.bus, host="127.0.0.1", port=0, token=TOKEN, intervals_path=self.path)
+        self.server.start()
+        host, port = self.server.address
+        self.base = f"http://{host}:{port}"
+
+    def tearDown(self) -> None:
+        self.server.stop()
+        self.tmp.cleanup()
+
+    def post(self, body=None, *, token=TOKEN, raw=None, ctype="application/json"):
+        data = raw if raw is not None else json.dumps(body).encode()
+        req = urllib.request.Request(self.base + "/api/panel-intervalos", data=data, method="POST")
+        if token is not None:
+            req.add_header("X-Panel-Token", token)
+        if ctype:
+            req.add_header("Content-Type", ctype)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as error:
+            payload = error.read()
+            error.close()
+            return error.code, json.loads(payload)
+
+    def lines(self):
+        if not self.path.exists():
+            return []
+        return [json.loads(x) for x in self.path.read_text(encoding="utf-8").splitlines()]
+
+    def test_requires_token(self) -> None:
+        for token in (None, "mal"):
+            with self.subTest(token=token):
+                status, body = self.post(self.GOOD, token=token)
+                self.assertEqual((status, body["reason"]), (403, "TOKEN_INVALIDO"))
+        self.assertEqual(self.lines(), [])
+
+    def test_valid_batch_is_appended_with_server_metadata(self) -> None:
+        status, body = self.post(self.GOOD)
+        self.assertEqual((status, body["accepted"]), (200, True))
+        self.post(dict(self.GOOD, n=20))
+        rows = self.lines()
+        self.assertEqual([r["n"] for r in rows], [10, 20])
+        self.assertEqual(rows[0]["p95_ms"], 560.0)
+        self.assertIn("recibido_en", rows[0])
+        self.assertEqual(rows[0]["instance_id"], self.server.instance_id)
+        self.assertNotIn(TOKEN, self.path.read_text(encoding="utf-8"))
+
+    def test_strict_validation_rejects_bad_batches(self) -> None:
+        bad = [
+            [1, 2, 3], "texto", None,
+            {k: v for k, v in self.GOOD.items() if k != "p95_ms"},
+            dict(self.GOOD, extra=1),
+            dict(self.GOOD, n=-1), dict(self.GOOD, n=1001), dict(self.GOOD, n=1.5), dict(self.GOOD, n=True),
+            dict(self.GOOD, perdidas=-1), dict(self.GOOD, perdidas="1"),
+            dict(self.GOOD, media_ms=-0.1), dict(self.GOOD, media_ms=60001), dict(self.GOOD, p95_ms="560"),
+            dict(self.GOOD, max_ms=None), dict(self.GOOD, nominal_ms=0), dict(self.GOOD, nominal_ms=10001),
+            dict(self.GOOD, p50_ms=700.0), dict(self.GOOD, p95_ms=700.0),  # p50 <= p95 <= max
+        ]
+        for item in bad:
+            with self.subTest(item=item):
+                status, body = self.post(item)
+                self.assertEqual((status, body["accepted"]), (400, False))
+        self.assertEqual(self.lines(), [])
+
+    def test_non_finite_numbers_are_rejected(self) -> None:
+        for token in ("NaN", "Infinity", "-Infinity"):
+            raw = ('{"n":1,"media_ms":%s,"p50_ms":1,"p95_ms":1,"max_ms":1,"perdidas":0,"nominal_ms":500}'
+                   % token).encode()
+            with self.subTest(token=token):
+                self.assertEqual(self.post(raw=raw)[0], 400)
+        self.assertEqual(self.lines(), [])
+
+    def test_body_size_and_type_are_limited(self) -> None:
+        self.assertEqual(self.post(raw=b"x" * 5000)[0], 413)
+        self.assertEqual(self.post(raw=b"{no json")[0], 400)
+        self.assertEqual(self.post(self.GOOD, ctype="text/plain")[0], 400)
+        self.assertEqual(self.lines(), [])
+
+    def test_record_cap_protects_the_disk(self) -> None:
+        from robotica import web_panel
+        original = web_panel.MAX_INTERVAL_RECORDS
+        web_panel.MAX_INTERVAL_RECORDS = 3
+        try:
+            codes = [self.post(self.GOOD)[0] for _ in range(5)]
+        finally:
+            web_panel.MAX_INTERVAL_RECORDS = original
+        self.assertEqual(codes, [200, 200, 200, 429, 429])
+        self.assertEqual(len(self.lines()), 3)
+
+    def test_without_destination_answers_503(self) -> None:
+        bus = ControlBus(arbiter=StopArbiter())
+        server = build_panel(bus, host="127.0.0.1", port=0, token=TOKEN)
+        server.start()
+        try:
+            host, port = server.address
+            req = urllib.request.Request(f"http://{host}:{port}/api/panel-intervalos",
+                                         data=json.dumps(self.GOOD).encode(), method="POST")
+            req.add_header("X-Panel-Token", TOKEN)
+            req.add_header("Content-Type", "application/json")
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(ctx.exception.code, 503)
+            ctx.exception.close()
+        finally:
+            server.stop()
+
+    def test_get_is_not_allowed(self) -> None:
+        req = urllib.request.Request(self.base + "/api/panel-intervalos", method="GET")
+        req.add_header("X-Panel-Token", TOKEN)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 405)
+        ctx.exception.close()
+
+    def test_callable_path_is_resolved_late(self) -> None:
+        late = Path(self.tmp.name) / "tarde.jsonl"
+        server = build_panel(ControlBus(arbiter=StopArbiter()), host="127.0.0.1", port=0, token=TOKEN,
+                             intervals_path=lambda: late)
+        server.start()
+        try:
+            status, body = server.handle_intervals(dict(self.GOOD))
+            self.assertEqual((status, body.accepted), (200, True))
+            self.assertTrue(late.exists())
+        finally:
+            server.stop()
+
+
+class PanelPageTraceabilityTests(unittest.TestCase):
+    def test_page_measures_received_intervals_in_the_browser(self) -> None:
+        self.assertIn("performance.now()", PAGE_HTML)
+        self.assertIn("/api/panel-intervalos", PAGE_HTML)
+        for field in ("n:", "media_ms", "p50_ms", "p95_ms", "max_ms", "perdidas", "nominal_ms"):
+            self.assertIn(field, PAGE_HTML)
+        self.assertIn("INTERVAL_FLUSH_MS = 5000", PAGE_HTML)
+
+    def test_page_shows_api_error_and_stamp_boxes_with_text_content(self) -> None:
+        for element in ('id="api_error"', 'id="c_sello"', 'id="sello_aviso"'):
+            self.assertIn(element, PAGE_HTML)
+        self.assertIn("s.api_error", PAGE_HTML)
+        self.assertIn("s.sello", PAGE_HTML)
+        self.assertNotIn("innerHTML", PAGE_HTML)
+
+
 if __name__ == "__main__":
     unittest.main()

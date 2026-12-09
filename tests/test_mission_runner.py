@@ -1911,5 +1911,78 @@ class PoseTests(unittest.TestCase):
         self.assertIsNone(world.bus.latest()["pose"])
 
 
+class ApiErrorPublishedToPanelTests(unittest.TestCase):
+    """H3-04: con la API caída, lo publicado al panel lleva el error y la decisión local intacta."""
+
+    def _run(self, result, **config):
+        world = World()
+        config.setdefault("api_retry_window_s", 0.0)
+        runner = build(world, drive_s=1.0, **config)
+        runner._hooks.prepare_report = lambda photo, **kw: SimpleNamespace(ok=True, request=object(), reason=None)
+        runner._hooks.send_report = lambda request: result
+        start_at(world, 0.2)
+        world.exit_at = 2.0
+        runner.run()
+        want = "AVAILABLE" if result.state == "AVAILABLE" else "UNAVAILABLE"
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == want)
+        runner._publish()
+        return runner, world.bus.latest()
+
+    def test_timeout_publishes_error_line_and_keeps_local_decision(self):
+        result = SimpleNamespace(state="UNAVAILABLE", reason="TIMEOUT", latency_ms=10000.0, report=None)
+        runner, published = self._run(result)
+        self.assertEqual(published["api_state"], "UNAVAILABLE")
+        self.assertEqual(published["api_error"]["tipo"], "timeout")
+        self.assertEqual(published["api_error"]["linea"],
+                         "API: ERROR (timeout) — decisión local conservada: OK, clase sin_residuo, confianza 0.93")
+        self.assertEqual((published["local_decision"], published["local_confidence"]), ("OK", 0.93))
+        self.assertEqual(runner.round_records()[0]["local_decision"], "OK")
+
+    def test_http_error_names_the_code(self):
+        result = SimpleNamespace(state="UNAVAILABLE", reason="HTTP_500", latency_ms=20.0, report=None)
+        _, published = self._run(result)
+        self.assertEqual(published["api_error"]["tipo"], "HTTP 500")
+        self.assertIn("API: ERROR (HTTP 500)", published["api_error"]["linea"])
+
+    def test_local_incident_stays_incident_when_api_fails(self):
+        result = SimpleNamespace(state="UNAVAILABLE", reason="NETWORK_ERROR", latency_ms=None, report=None)
+        world = World()
+        runner = build(world, drive_s=1.0, api_retry_window_s=0.0,
+                       classify=lambda path: FakeResult("INCIDENCIA", 0.88, 40.0, "WASTE", category="plastico"))
+        runner._hooks.prepare_report = lambda photo, **kw: SimpleNamespace(ok=True, request=object(), reason=None)
+        runner._hooks.send_report = lambda request: result
+        start_at(world, 0.2)
+        world.exit_at = 2.0
+        runner.run()
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "UNAVAILABLE")
+        snap = runner.snapshot()
+        self.assertEqual(snap["local_decision"], "INCIDENCIA")
+        self.assertIn("(red) — decisión local conservada: INCIDENCIA, clase plastico, confianza 0.88",
+                      snap["api_error"]["linea"])
+
+    def test_no_error_when_api_answers(self):
+        result = ApiRetryTests._ok()
+        _, published = self._run(result)
+        self.assertIsNone(published["api_error"])
+
+    def test_no_error_before_any_request(self):
+        world = World()
+        runner = build(world, drive_s=1.0)
+        self.assertIsNone(runner.snapshot()["api_error"])
+
+
+class RunStampPublishedTests(unittest.TestCase):
+    def test_stamp_is_in_the_snapshot_only_when_set(self):
+        runner = build(World(), drive_s=1.0)
+        self.assertNotIn("sello", runner.snapshot())
+        stamp = {"sha": "a" * 40, "arbol": "MODIFICADO", "archivos_modificados": ["x.py"],
+                 "archivos_total": 1, "config_sha256": "b" * 64, "velocidad": 0.6, "api_fallo_forzado": None}
+        runner.set_run_stamp(stamp)
+        snap = runner.snapshot()
+        self.assertEqual(snap["sello"], stamp)
+        stamp["arbol"] = "LIMPIO"  # el runner guarda una copia
+        self.assertEqual(runner.snapshot()["sello"]["arbol"], "MODIFICADO")
+
+
 if __name__ == "__main__":
     unittest.main()

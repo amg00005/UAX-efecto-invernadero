@@ -14,7 +14,7 @@
 # interruptor de la HAT). Hipótesis: con el MCU en reset sus salidas PWM quedan
 # flotando y, con D4/D5 aún como salida desde la misión, el puente H se activa.
 # El ensayo B2 (pulso de 10 ms) sí paró los motores el 24-nov. Por eso la acción
-# es ahora un PULSO (RESET_HOLD=1 recupera el mantenido: PELIGROSO, no usar) y
+# es ahora un PULSO (el modo mantenido RESET_HOLD=1 se ELIMINÓ: el script se niega a arrancar con él) y
 # los pines de dirección (MOTOR_DIR_PINS, por defecto 23 y 24 = D4 y D5 de
 # robot-hat 2.5.x) pasan a "ip pd". Antes de confiar en esto hay que repetir
 # B1-B3 y el ensayo de pérdida de enlace con el supervisor activo, ruedas en el
@@ -41,12 +41,12 @@
 #   UAX_RUN_DIR (/run/uax-robot)  PINCTRL (pinctrl)  SYSTEMCTL (systemctl)
 #   UPTIME_FILE (/proc/uptime)    CONTROL_MAX_AGE (0.5)  PANEL_MAX_AGE (1.0)
 #   LOOP_INTERVAL (0.05)          USR_PIN (25)  USR_ACTIVE_LEVEL (0 = bajo al pulsar)
-#   RESET_PIN (5)  RESET_PULSE_MS (10)  RESET_HOLD (0; 1 = mantener bajo, PELIGROSO)
+#   RESET_PIN (5)  RESET_PULSE_MS (10)  RESET_HOLD (debe ser 0 o vacío; otro valor = error al arrancar)
 #   MOTOR_DIR_PINS ("23 24": BCM de D4 y D5)  LED_PIN (26)   MISSION_UNIT (uax-mision.service)
 #   REARM_QUIET_S (2)  REARM_SETTLE (0.2)  UAX_RUN_GROUP (grupo de ctl)
 #   ROOT_UID (0; solo pruebas: uid que se considera "root" para stop.latch)
 #   MKTEMP (mktemp)  READ_TIMEOUT (0.2 s por lectura en ctl)
-#   TERM_WAIT (0.15 s entre SIGTERM y SIGKILL al control)
+#   TERM_WAIT (0.15 s entre SIGTERM y SIGKILL al control)  PROC_DIR (/proc)
 #
 # Petición de parada: si el control crea ctl/stop.request (motivo corto), el
 # supervisor dispara con PETICION_CONTROL:<motivo> aunque no esté armado.
@@ -84,8 +84,10 @@ ROOT_UID=${ROOT_UID:-0}
 MKTEMP=${MKTEMP:-mktemp}
 READ_TIMEOUT=${READ_TIMEOUT:-0.2}
 TERM_WAIT=${TERM_WAIT:-0.15}
+PROC_DIR=${PROC_DIR:-/proc}
 
 CTL_DIR="$RUN_DIR/ctl"
+HAT_LOCK="$CTL_DIR/hat.lock"
 CONTROL_HB="$CTL_DIR/control.hb"
 PANEL_HB="$CTL_DIR/panel.hb"
 ARMED="$CTL_DIR/armed"
@@ -101,6 +103,12 @@ die() {
     log "ERROR: $1"
     exit "${2:-1}"
 }
+
+# El reset mantenido (RESET_HOLD=1) provocó el incidente del 30-nov-2026: ya no existe.
+case ${RESET_HOLD:-0} in
+    ''|0) ;;
+    *) die "RESET_HOLD=${RESET_HOLD} no está soportado: el reset mantenido se eliminó (incidente 30-nov-2026). Quite RESET_HOLD del EnvironmentFile." 2 ;;
+esac
 
 # to_ms VALOR -> REPLY_MS (milisegundos enteros). Falla si no es decimal válido.
 to_ms() {
@@ -242,14 +250,9 @@ pulse_sleep_s() {
     REPLY_S=$(printf '%d.%03d' $((_ms / 1000)) $((_ms % 1000)))
 }
 
-# Acción de disparo sobre el MCU: pulso de reset (o, con RESET_HOLD=1, el
-# mantenido antiguo) y pines de dirección sin excitar.
+# Acción de disparo sobre el MCU: pulso de reset y pines de dirección sin excitar.
 hold_reset() {
     safe_motor_dir_pins
-    if [ "$RESET_HOLD" = 1 ]; then
-        "$PINCTRL" set "$RESET_PIN" op dl >/dev/null 2>&1             || log "aviso: pinctrl no pudo poner GPIO$RESET_PIN en bajo"
-        return 0
-    fi
     pulse_sleep_s
     "$PINCTRL" set "$RESET_PIN" op dl >/dev/null 2>&1         || log "aviso: pinctrl no pudo poner GPIO$RESET_PIN en bajo"
     sleep "$REPLY_S"
@@ -257,12 +260,8 @@ hold_reset() {
 }
 
 # Con el latch ya presente: pulso una sola vez por proceso; los pines de
-# dirección se reafirman en cada vuelta. Con RESET_HOLD=1 se reafirma el bajo.
+# dirección se reafirman en cada vuelta.
 reassert_latched() {
-    if [ "$RESET_HOLD" = 1 ]; then
-        hold_reset
-        return 0
-    fi
     if [ "${_latched_pulsed:-0}" -eq 0 ]; then
         _latched_pulsed=1
         hold_reset
@@ -275,18 +274,72 @@ sanitize() {
     printf '%s' "$1" | tr -c 'A-Za-z0-9._:= -' '_' | cut -c1-120
 }
 
-# trip MOTIVO: orden fijo (a) pulso de reset de GPIO5 + pines de dirección, (b) latch, (c) SIGTERM al control y
-# una pausa breve para que Python ordene speed(0), (d) SIGKILL, (e) LED,
-# (f) registro.
+# pid_is_control PID: 0 solo si PID es numérico, >1, distinto del supervisor y
+# de su padre, existe en PROC_DIR y su cmdline contiene "robotica". Un zombi
+# (cmdline vacía) no cuenta como vivo.
+pid_is_control() {
+    case $1 in ''|*[!0-9]*) return 1 ;; esac
+    [ "${#1}" -le 9 ] || return 1
+    [ "$1" -gt 1 ] || return 1
+    [ "$1" -ne "$$" ] && [ "$1" -ne "${PPID:-0}" ] || return 1
+    [ -d "$PROC_DIR/$1" ] || return 1
+    _cmd=$(timeout "$READ_TIMEOUT" tr '\0' ' ' < "$PROC_DIR/$1/cmdline" 2>/dev/null) || return 1
+    case $_cmd in *robotica*) return 0 ;; *) return 1 ;; esac
+}
+
+# control_pids -> CONTROL_PIDS (PIDs validados de ctl/hat.lock "<PID> <modo>" y
+# ctl/armed "control <t> <pid> <modo>", sin repetir). Debe llamarse ANTES de
+# matar nada: armed puede desaparecer. Nunca devuelve un PID sin validar.
+control_pids() {
+    CONTROL_PIDS=
+    _c1=
+    _c2=
+    if safe_read "$HAT_LOCK"; then
+        set -- $REPLY_TXT
+        _c1=${1:-}
+    fi
+    if safe_read "$ARMED"; then
+        set -- $REPLY_TXT
+        [ "${1:-}" = control ] && _c2=${3:-}
+    fi
+    for _c in $_c1 $_c2; do
+        if pid_is_control "$_c"; then
+            case " $CONTROL_PIDS " in *" $_c "*) ;; *) CONTROL_PIDS="$CONTROL_PIDS $_c" ;; esac
+        else
+            log "PID $_c de hat.lock/armed NO validado (no es proceso robotica): no se toca"
+        fi
+    done
+}
+
+# signal_control_pids SEÑAL: envía la señal solo a los PID validados que siguen
+# siendo del control (se revalida justo antes de enviar).
+signal_control_pids() {
+    for _p in $CONTROL_PIDS; do
+        pid_is_control "$_p" || continue
+        if kill -s "$1" "$_p" 2>/dev/null; then
+            log "señal $1 enviada al PID $_p del control"
+        else
+            log "aviso: no se pudo enviar $1 al PID $_p"
+        fi
+    done
+}
+
+# trip MOTIVO: orden fijo (a) pulso de reset de GPIO5 + pines de dirección, (b) latch,
+# (c) SIGTERM a la unidad de misión Y a los PID del control (hat.lock/armed: la
+# misión lanzada a mano no es la unidad) y pausa breve para que Python ordene
+# speed(0), (d) SIGKILL a los que sigan vivos, (e) LED, (f) registro.
 trip() {
     _reason=$(sanitize "$1")
+    control_pids
     hold_reset
     ensure_latch "$_reason"
     "$SYSTEMCTL" kill -s TERM "$MISSION_UNIT" >/dev/null 2>&1 || true
+    signal_control_pids TERM
     sleep "$TERM_WAIT"
     "$SYSTEMCTL" kill -s KILL "$MISSION_UNIT" >/dev/null 2>&1 || true
+    signal_control_pids KILL
     "$PINCTRL" set "$LED_PIN" op dh >/dev/null 2>&1 || true
-    log "PARADA DISPARADA: $_reason"
+    log "PARADA DISPARADA: $_reason (PID control:${CONTROL_PIDS:- ninguno})"
 }
 
 # Petición de parada del control (ctl/stop.request). Devuelve 0 si disparó.

@@ -4,6 +4,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -142,13 +143,93 @@ class SupervisorScriptTests(unittest.TestCase):
         self.assertIn("pinctrl set 24 ip pd", calls)
         self.assertLess(calls.index("pinctrl set 24 ip pd"), calls.index("pinctrl set 5 op dl"))
 
-    def test_trip_with_reset_hold_keeps_reset_low(self):
+    def test_reset_hold_is_rejected_at_startup(self):
         self.extra_env["RESET_HOLD"] = "1"
+        result = self.run_script("--disparar", "X")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("RESET_HOLD", result.stderr)
+        self.assertEqual(self.calls_text(), "")
+        self.assertFalse((self.run_dir / "stop.latch").exists())
+
+    def test_reset_hold_zero_or_empty_is_accepted(self):
+        for value in ("0", ""):
+            with self.subTest(value=value):
+                self.extra_env["RESET_HOLD"] = value
+                result = self.run_script("--disparar", "X")
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    # --- F1: el disparo también mata el PID del control (hat.lock / armed) ---
+
+    def spawn_decoy(self, tag, ignore_term=False):
+        """Proceso señuelo con `tag` en argv; vive como mucho 20 s. Devuelve Popen listo."""
+        lines = ["import signal,sys,time"]
+        if ignore_term:
+            lines.append("signal.signal(signal.SIGTERM, signal.SIG_IGN)")
+        lines += ["print('ready',flush=True)", "time.sleep(20)"]
+        code = chr(10).join(lines)
+        proc = subprocess.Popen([sys.executable, "-c", code, tag], stdout=subprocess.PIPE,
+                                text=True)
+        self.addCleanup(self.reap, proc)
+        self.assertEqual(proc.stdout.readline().strip(), "ready")
+        return proc
+
+    @staticmethod
+    def reap(proc):
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=10)
+        proc.stdout.close()
+
+    def test_trip_kills_decoy_from_hat_lock_and_logs_pid(self):
+        decoy = self.spawn_decoy("robotica")
+        (self.ctl / "hat.lock").write_text(f"{decoy.pid} mision")
+        result = self.run_script("--disparar", "X")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        decoy.wait(timeout=10)
+        self.assertIsNotNone(decoy.returncode)
+        self.assertIn(f"PID {decoy.pid}", result.stderr)
+
+    def test_trip_kills_decoy_from_armed_pid(self):
+        decoy = self.spawn_decoy("robotica")
+        (self.ctl / "armed").write_text(f"control 999.0 {decoy.pid} mision")
+        (self.ctl / "control.hb").write_text("999.9")
+        result = self.run_script("--disparar", "X")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        decoy.wait(timeout=10)
+        self.assertIn(f"PID {decoy.pid}", result.stderr)
+
+    def test_trip_sigkills_decoy_that_ignores_sigterm(self):
+        decoy = self.spawn_decoy("robotica", ignore_term=True)
+        (self.ctl / "hat.lock").write_text(f"{decoy.pid} mision")
+        self.extra_env["TERM_WAIT"] = "0.1"
         self.run_script("--disparar", "X")
-        calls = self.calls_text().splitlines()
-        self.assertIn("pinctrl set 5 op dl", calls)
-        self.assertNotIn("pinctrl set 5 op dh", calls)
-        self.assertIn("pinctrl set 23 ip pd", calls)
+        decoy.wait(timeout=10)
+        self.assertEqual(decoy.returncode, -9)
+
+    def test_trip_never_kills_pid_without_robotica_in_cmdline(self):
+        decoy = self.spawn_decoy("otra-cosa")
+        (self.ctl / "hat.lock").write_text(f"{decoy.pid} mision")
+        (self.ctl / "armed").write_text(f"control 999.0 {decoy.pid} mision")
+        result = self.run_script("--disparar", "X")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNone(decoy.poll(), "el señuelo sin 'robotica' no debe morir")
+        self.assertIn("NO validado", result.stderr)
+
+    def test_trip_ignores_invalid_pids_and_missing_files(self):
+        for lock in ("", "abc mision", "1 mision", "0 mision", "-5 x", "99999999999 x",
+                     "4194303 x", f"{os.getpid()} x"):
+            with self.subTest(lock=lock):
+                (self.ctl / "hat.lock").write_text(lock + "")
+                result = self.run_script("--disparar", "X")
+                self.assertEqual(result.returncode, 0, result.stderr)
+        (self.ctl / "hat.lock").unlink()
+        result = self.run_script("--disparar", "X")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PID control: ninguno", result.stderr)
+
+    def test_trip_still_kills_mission_unit_when_no_pid_files(self):
+        self.run_script("--disparar", "X")
+        self.assertIn("systemctl kill -s KILL uax-mision.service", self.calls_text())
 
     def test_motor_dir_pins_and_pulse_are_configurable(self):
         self.extra_env.update({"MOTOR_DIR_PINS": "7 8", "RESET_PULSE_MS": "abc"})
@@ -282,12 +363,13 @@ class SupervisorScriptTests(unittest.TestCase):
         env.update(extra)
         return env
 
-    def test_mcu_hold_with_reset_hold_keeps_reset_low(self):
-        subprocess.run(["sh", str(HOLD)], env=self.hold_env(RESET_HOLD="1"),
-                       capture_output=True, text=True, timeout=30)
-        calls = self.calls_text().splitlines()
-        self.assertIn("pinctrl set 5 op dl", calls)
-        self.assertNotIn("pinctrl set 5 op dh", calls)
+    def test_mcu_hold_rejects_reset_hold(self):
+        result = subprocess.run(["sh", str(HOLD)], env=self.hold_env(RESET_HOLD="1"),
+                                capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("RESET_HOLD", result.stderr)
+        self.assertEqual(self.calls_text(), "")
+        self.assertFalse((self.run_dir / "stop.latch").exists())
 
     def test_mcu_hold_uses_mktemp(self):
         subprocess.run(["sh", str(HOLD)], env=self.hold_env(), capture_output=True,
@@ -463,6 +545,18 @@ class SupervisorScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("UAX_RUN_GROUP=robots", result.stdout)
         self.assertIn("0600", result.stdout)
+
+    def test_install_does_not_enable_by_default(self):
+        result = self.run_install("--simular", "--grupo", "robots")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(" enable ", result.stdout)
+        self.assertNotIn("deja el MCU en reset", INSTALL.read_text(encoding="utf-8"))
+        self.assertIn("NO habilitado", result.stdout)
+
+    def test_install_enables_only_with_explicit_flag(self):
+        result = self.run_install("--simular", "--grupo", "robots", "--habilitar")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("enable uax-mcu-hold.service uax-supervisor.service", result.stdout)
 
     def test_install_rejects_invalid_group_name(self):
         result = self.run_install("--simular", "--grupo", "a;b")

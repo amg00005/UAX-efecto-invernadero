@@ -296,6 +296,108 @@ def _merge_photo_api(
     }
 
 
+API_ERROR_STATES = ("UNAVAILABLE", "RETRYING")
+_REASON_CLEAN = re.compile(r"[^A-Za-z0-9_ .-]")
+MAX_INTERVAL_BATCH_N = 1000
+MAX_INTERVAL_MS = 60_000.0
+
+
+def _clean_token(value: object, max_chars: int) -> str:
+    return _REASON_CLEAN.sub("", str(value))[:max_chars]
+
+
+def api_error_kind(reason: object) -> str:
+    """Tipo legible del fallo de la API: timeout, HTTP <código>, red o respuesta inválida."""
+    text = _clean_token(reason or "", 40)
+    upper = text.upper()
+    if upper == "TIMEOUT":
+        return "timeout"
+    if re.fullmatch(r"HTTP_\d{3}", upper):
+        return "HTTP " + upper[5:]
+    return {"NETWORK_ERROR": "red", "INVALID_RESPONSE": "respuesta inv\u00e1lida",
+            "CLIENT_ERROR": "error del cliente"}.get(upper, text.lower() or "desconocido")
+
+
+def api_error_line(reason: object, decision: object, category: object, confidence: object) -> str:
+    """Una sola frase con el error de la API y la decisi\u00f3n local que se conserva (panel e informe)."""
+    conf = f"{float(confidence):.2f}" if isinstance(confidence, (int, float)) \
+        and not isinstance(confidence, bool) and confidence == confidence else "-"
+    return (f"API: ERROR ({api_error_kind(reason)}) \u2014 decisi\u00f3n local conservada: "
+            f"{_clean_token(decision or 'UNKNOWN', 20)}, clase {_clean_token(category or '-', 40) or '-'}, "
+            f"confianza {conf}")
+
+
+def _interval_number(value: object, maximum: float) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if 0.0 <= number <= maximum else None
+
+
+def _valid_interval_batch(item: object) -> dict[str, Any] | None:
+    if not isinstance(item, Mapping):
+        return None
+    n = item.get("n")
+    lost = item.get("perdidas")
+    if any(isinstance(v, bool) or not isinstance(v, int) for v in (n, lost)):
+        return None
+    if not 0 <= n <= MAX_INTERVAL_BATCH_N or not 0 <= lost <= MAX_INTERVAL_BATCH_N:
+        return None
+    values = {key: _interval_number(item.get(key), MAX_INTERVAL_MS)
+              for key in ("media_ms", "p50_ms", "p95_ms", "max_ms")}
+    nominal = _interval_number(item.get("nominal_ms"), 10_000.0)
+    if nominal is None or any(v is None for v in values.values()):
+        return None
+    return {"n": n, "perdidas": lost, "nominal_ms": int(nominal), **values}
+
+
+def summarize_panel_intervals(path: Path | str | None) -> dict[str, Any] | None:
+    """Cifras del intervalo entre respuestas de estado recibidas en el navegador (H3-05).
+
+    Agrega los lotes que envi\u00f3 el panel (``panel_intervalos.jsonl``): media ponderada por n, mediana de
+    las p50, peor p95 y m\u00e1ximo de los lotes (los percentiles no se pueden fusionar con exactitud), y
+    p\u00e9rdidas. Ignora l\u00edneas inv\u00e1lidas; None si no hay ning\u00fan lote v\u00e1lido.
+    """
+    batches = [b for b in (_valid_interval_batch(i) for i in _read_jsonl(Path(path) if path else None)) if b]
+    if not batches:
+        return None
+    total_n = sum(b["n"] for b in batches)
+    lost = sum(b["perdidas"] for b in batches)
+    weighted = sum(b["media_ms"] * b["n"] for b in batches)
+    p50s = sorted(b["p50_ms"] for b in batches if b["n"]) or [0.0]
+    middle = len(p50s) // 2
+    p50 = p50s[middle] if len(p50s) % 2 else (p50s[middle - 1] + p50s[middle]) / 2
+    return {
+        "lotes": len(batches), "n": total_n,
+        "media_ms": round(weighted / total_n, 1) if total_n else 0.0,
+        "p50_mediana_lotes_ms": round(p50, 1),
+        "p95_max_lotes_ms": max(b["p95_ms"] for b in batches),
+        "max_ms": max(b["max_ms"] for b in batches),
+        "perdidas": lost,
+        "tasa_perdida": round(lost / (total_n + lost), 4) if total_n + lost else 0.0,
+        "nominal_ms": batches[-1]["nominal_ms"],
+    }
+
+
+def _clean_stamp(stamp: object, secrets: Sequence[str]) -> dict[str, Any] | None:
+    """Sello de ejecuci\u00f3n acotado y sin secretos (para resumen.json e informe)."""
+    if not isinstance(stamp, Mapping):
+        return None
+    files = stamp.get("archivos_modificados")
+    speed = stamp.get("velocidad")
+    forced = stamp.get("api_fallo_forzado")
+    return {
+        "sha": _scrub_text(stamp.get("sha") or "desconocido", secrets, max_chars=64),
+        "arbol": _scrub_text(stamp.get("arbol") or "DESCONOCIDO", secrets, max_chars=16),
+        "archivos_modificados": [_scrub_text(f, secrets, max_chars=120)
+                                 for f in (files if isinstance(files, (list, tuple)) else ())][:20],
+        "archivos_total": int(stamp["archivos_total"]) if isinstance(stamp.get("archivos_total"), int) else 0,
+        "config_sha256": _scrub_text(stamp.get("config_sha256") or "", secrets, max_chars=64),
+        "velocidad": float(speed) if isinstance(speed, (int, float)) and not isinstance(speed, bool) else None,
+        "api_fallo_forzado": _scrub_text(forced, secrets, max_chars=16) if forced else None,
+    }
+
+
 def collect_mission(
     runner: Any,
     *,
@@ -310,6 +412,8 @@ def collect_mission(
     incidents_path: Path | str | None = None,
     telemetry_dir: Path | str | None = None,
     secrets: Sequence[str] = (),
+    run_stamp: Mapping[str, Any] | None = None,
+    panel_intervals_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Reúne todos los datos de la misión desde el runner y los registros en disco."""
     all_secrets = _env_secrets(secrets)
@@ -450,7 +554,12 @@ def collect_mission(
             })
 
         photos_total += len(votes_in)
+        failing = next((p["api"] for p in photos_out
+                        if p["api"]["state"] in API_ERROR_STATES and p["api"].get("reason")), None)
+        local_decision = str(rec.get("local_decision") or "UNKNOWN")
         rounds_out.append({
+            "api_error": (api_error_line(failing["reason"], local_decision, rec.get("local_category"),
+                                         rec.get("local_confidence")) if failing else None),
             "round": rnd,
             "station_id": st_id,
             "started_at": rec.get("started_at"),
@@ -534,6 +643,12 @@ def collect_mission(
         "api_calls_failed": api_calls_failed,
         "has_report_html": True,
     }
+    stamp = _clean_stamp(run_stamp, all_secrets)
+    intervals = summarize_panel_intervals(panel_intervals_path)
+    if stamp is not None:
+        summary["sello"] = stamp
+    if intervals is not None:
+        summary["intervalos_panel"] = intervals
     return {
         "summary": summary,
         "default_station": default_station,
@@ -559,7 +674,7 @@ def build_summary(data: Mapping[str, Any], *, has_report_html: bool = True) -> d
             "final_state": _scrub_text(final_state, secrets, max_chars=40) if final_state else None,
             "local_decision": _scrub_text(bay.get("local_decision") or "UNKNOWN", secrets, max_chars=32),
         })
-    return {
+    result = {
         "mission_id": _scrub_text(raw.get("mission_id") or "", secrets, max_chars=64),
         "started_at": _scrub_text(raw.get("started_at") or "", secrets, max_chars=64),
         "ended_at": _scrub_text(raw.get("ended_at") or "", secrets, max_chars=64),
@@ -575,6 +690,12 @@ def build_summary(data: Mapping[str, Any], *, has_report_html: bool = True) -> d
         "api_calls_failed": int(raw.get("api_calls_failed", 0)),
         "has_report_html": bool(has_report_html),
     }
+    stamp = _clean_stamp(raw.get("sello"), secrets)
+    if stamp is not None:
+        result["sello"] = stamp
+    if isinstance(raw.get("intervalos_panel"), Mapping):
+        result["intervalos_panel"] = dict(raw["intervalos_panel"])
+    return result
 
 
 def _embed_photo(
@@ -797,6 +918,46 @@ def _render_photo_card(
     return card, added
 
 
+def _render_stamp(stamp: Mapping[str, Any] | None, secrets: Sequence[str]) -> str:
+    if not stamp:
+        return ""
+    modified = stamp.get("arbol") == "MODIFICADO"
+    files = ", ".join(_esc(f, secrets, max_chars=120) for f in stamp.get("archivos_modificados") or ())
+    warning = (
+        '<div class="valor">CÓDIGO MODIFICADO respecto al commit: lo ejecutado no coincide con el '
+        f'repositorio ({int(stamp.get("archivos_total") or 0)} archivos)</div>'
+        f'<div class="peq mono">{files}</div>'
+    ) if modified else ""
+    forced = stamp.get("api_fallo_forzado")
+    forced_html = (f'<div class="peq"><strong>ENSAYO:</strong> fallo de API forzado '
+                   f'({_esc(forced, secrets, max_chars=16)}); no hubo llamadas reales a la API.</div>'
+                   if forced else "")
+    speed = stamp.get("velocidad")
+    return (
+        f'<section class="caja {"mal" if modified else "ok"}" id="sello"><h2>Sello de ejecución</h2>{warning}'
+        f'<div class="peq mono">Código (git): {_esc(stamp.get("sha"), secrets, max_chars=64)} · '
+        f'Árbol: {_esc(stamp.get("arbol"), secrets, max_chars=16)}</div>'
+        f'<div class="peq mono">Configuración SHA-256: {_esc(stamp.get("config_sha256"), secrets, max_chars=64)}</div>'
+        f'<div class="peq">Velocidad efectiva: {_esc(speed, secrets, max_chars=16)}</div>{forced_html}</section>'
+    )
+
+
+def _render_intervals(summary: Mapping[str, Any] | None) -> str:
+    if not summary:
+        return ""
+    lost = summary.get("perdidas", 0)
+    return (
+        '<section class="caja" id="intervalos"><h2>Intervalo de sondeo en el navegador</h2>'
+        f'<div class="peq">Nominal: {summary.get("nominal_ms")} ms · respuestas medidas: {summary.get("n")} '
+        f'en {summary.get("lotes")} lotes de 5 s</div>'
+        f'<div class="peq">Media: {summary.get("media_ms")} ms · p50 (mediana de lotes): '
+        f'{summary.get("p50_mediana_lotes_ms")} ms · p95 (peor lote): {summary.get("p95_max_lotes_ms")} ms '
+        f'· máximo: {summary.get("max_ms")} ms</div>'
+        f'<div class="peq">Pérdidas (sondeos sin respuesta): {lost} '
+        f'({float(summary.get("tasa_perdida", 0.0)) * 100:.1f} %)</div></section>'
+    )
+
+
 def render_html(
     data: Mapping[str, Any],
     *,
@@ -810,6 +971,8 @@ def render_html(
     rounds = list(data.get("rounds") or ())
     incidents = list(data.get("incidents") or ())
 
+    stamp_html = _render_stamp(summary.get("sello"), secrets)
+    intervals_html_block = _render_intervals(summary.get("intervalos_panel"))
     mid_esc = _esc(summary["mission_id"], secrets, max_chars=64)
     start_esc = _esc(summary["started_at"], secrets, max_chars=64)
     end_esc = _esc(summary["ended_at"], secrets, max_chars=64)
@@ -881,6 +1044,9 @@ def render_html(
             if cards
             else '<div class="peq">0 fotos capturadas en esta ronda.</div>'
         )
+        api_err = rnd.get("api_error")
+        api_err_html = (f'<div class="peq"><strong>{_esc(api_err, secrets, max_chars=300)}</strong></div>'
+                        if api_err else "")
         r_cls = "ok" if final_state == "BAHIA_LIMPIA" else ("mal" if final_state else "aviso")
         rounds_html_parts.append(
             f'<section class="caja {r_cls}">'
@@ -890,6 +1056,7 @@ def render_html(
             f'<div class="peq"><strong>Resultado de ronda:</strong> {r_outcome} · '
             f"<strong>Decisión agregada local:</strong> {local_dec} (categoría: {local_cat}, "
             f"confianza: {local_conf_str}, motivo: {local_reason})</div>"
+            f"{api_err_html}"
             f'<div class="peq"><strong>Telemetría:</strong> {_esc(telem_line, secrets, max_chars=200)}</div>'
             f"{photos_grid}"
             "</section>"
@@ -981,6 +1148,8 @@ h1{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1
   <div class="caja"><h2>Incidencias</h2><div class="valor">{summary["incidents_total"]}</div><div class="peq">Anotadas en la misión</div></div>
   <div class="caja"><h2>API externa</h2><div class="valor">{summary["api_calls_ok"]}/{summary["api_calls_total"]}</div><div class="peq">Fallidas: {summary["api_calls_failed"]}</div></div>
 </div>
+{stamp_html}
+{intervals_html_block}
 <section class="caja">
   <h2>Mapa esquemático del circuito de patrulla</h2>
   {svg_map}

@@ -22,6 +22,7 @@ from robotica.external_report import ExternalReport, build_report_request
 from robotica.incident_log import IncidentLog
 from robotica.mission_report import (
     SAFETY_NOTICE,
+    build_summary,
     collect_mission,
     render_html,
     write_report,
@@ -577,6 +578,152 @@ class MissionReportTests(unittest.TestCase):
         lines = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
         self.assertEqual(len(lines), 1)
         self.assertEqual((lines[0]["tool"], lines[0]["outcome"]), ("mission", "ROUTE_COMPLETED"))
+
+
+class ApiErrorLineTests(unittest.TestCase):
+    def test_line_names_error_type_and_keeps_local_decision(self) -> None:
+        from robotica.mission_report import api_error_line
+        self.assertEqual(
+            api_error_line("TIMEOUT", "INCIDENCIA", "plastico", 0.93),
+            "API: ERROR (timeout) \u2014 decisi\u00f3n local conservada: INCIDENCIA, clase plastico, confianza 0.93")
+        self.assertIn("(HTTP 503)", api_error_line("HTTP_503", "OK", None, None))
+        self.assertIn("(red)", api_error_line("NETWORK_ERROR", "OK", None, None))
+        self.assertIn("(respuesta inv\u00e1lida)", api_error_line("INVALID_RESPONSE", "OK", None, None))
+        self.assertIn("OK, clase -, confianza -", api_error_line("TIMEOUT", "OK", None, None))
+
+    def test_unknown_reason_is_bounded_and_cleaned(self) -> None:
+        from robotica.mission_report import api_error_line
+        line = api_error_line("x<b>" * 100, "OK", "a" * 200, 0.5)
+        self.assertLess(len(line), 300)
+
+
+class PanelIntervalsSummaryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="test-intervalos-")
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "panel_intervalos.jsonl"
+
+    def _write(self, *items) -> None:
+        self.path.write_text("".join((i if isinstance(i, str) else json.dumps(i)) + "\n" for i in items),
+                             encoding="utf-8")
+
+    def test_summary_aggregates_batches(self) -> None:
+        from robotica.mission_report import summarize_panel_intervals
+        self._write(
+            {"n": 10, "media_ms": 500.0, "p50_ms": 498.0, "p95_ms": 560.0, "max_ms": 600.0, "perdidas": 0,
+             "nominal_ms": 500},
+            {"n": 30, "media_ms": 520.0, "p50_ms": 505.0, "p95_ms": 700.0, "max_ms": 900.0, "perdidas": 2,
+             "nominal_ms": 500},
+            "basura que no es json",
+            {"n": -5, "media_ms": 1.0, "p50_ms": 1.0, "p95_ms": 1.0, "max_ms": 1.0, "perdidas": 0,
+             "nominal_ms": 500},
+        )
+        summary = summarize_panel_intervals(self.path)
+        self.assertEqual(summary["lotes"], 2)
+        self.assertEqual(summary["n"], 40)
+        self.assertAlmostEqual(summary["media_ms"], 515.0)  # media ponderada por n
+        self.assertEqual(summary["p95_max_lotes_ms"], 700.0)
+        self.assertEqual(summary["max_ms"], 900.0)
+        self.assertEqual(summary["perdidas"], 2)
+        self.assertEqual(summary["nominal_ms"], 500)
+        self.assertAlmostEqual(summary["tasa_perdida"], 2 / 42, places=4)
+
+    def test_batches_without_samples_do_not_distort_p50(self) -> None:
+        from robotica.mission_report import summarize_panel_intervals
+        self._write(
+            {"n": 10, "media_ms": 500.0, "p50_ms": 500.0, "p95_ms": 550.0, "max_ms": 560.0, "perdidas": 0,
+             "nominal_ms": 500},
+            {"n": 0, "media_ms": 0, "p50_ms": 0, "p95_ms": 0, "max_ms": 0, "perdidas": 9, "nominal_ms": 500},
+        )
+        summary = summarize_panel_intervals(self.path)
+        self.assertEqual((summary["p50_mediana_lotes_ms"], summary["perdidas"]), (500.0, 9))
+
+    def test_missing_or_empty_file_gives_none(self) -> None:
+        from robotica.mission_report import summarize_panel_intervals
+        self.assertIsNone(summarize_panel_intervals(self.path))
+        self.assertIsNone(summarize_panel_intervals(None))
+        self._write("")
+        self.assertIsNone(summarize_panel_intervals(self.path))
+
+
+class TraceabilityReportTests(unittest.TestCase):
+    """H3-04/05/07 en el informe: error de API con decisi\u00f3n local, intervalos del navegador y sello."""
+
+    STAMP = {"sha": "b" * 40, "arbol": "MODIFICADO", "archivos_modificados": ["autonomy.py"],
+             "archivos_total": 1, "config_sha256": "c" * 64, "velocidad": 0.6, "api_fallo_forzado": "timeout"}
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="test-traza-")
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def _mission_with_failing_api(self):
+        from functools import partial
+        photos = _write_photos(self.tmp / "fotos", 2, residue=True)
+        api_path = self.tmp / "informes_api.jsonl"
+        api_log = ApiReportLog(api_path)
+        world = _FakeWorld()
+        runner = _build_runner(
+            world, photos=photos,
+            classify_fn=lambda path: SimpleNamespace(decision="INCIDENCIA", confidence=0.89, latency_ms=38.0,
+                                                     reason="WASTE_DETECTED", category="plastico",
+                                                     can_report_ok=True),
+            prepare_report=partial(build_report_request, mission_state="SAFE_STOPPED",
+                                   max_distance_age=timedelta(seconds=30)),
+            send_report=lambda req: ApiCallResult(state="UNAVAILABLE", reason="TIMEOUT", latency_ms=10000.0),
+            log_api=partial(api_log.record, provider="openai", model="m"),
+        )
+        world.script.append((0.2, lambda: world.bus.submit_start("t1")))
+        world.exit_at = 3.0
+        outcome = runner.run()
+        runner.await_pending_api(timeout_s=5.0)
+        return runner, outcome, api_path
+
+    def test_report_records_api_error_and_local_decision_together(self) -> None:
+        runner, outcome, api_path = self._mission_with_failing_api()
+        data = collect_mission(runner, mission_id=MISSION_ID, outcome=outcome, api_log_path=api_path)
+        html_text = render_html(data)
+        self.assertIn("API: ERROR (timeout)", html_text)
+        self.assertIn("decisi\u00f3n local conservada: INCIDENCIA, clase plastico, confianza 0.89", html_text)
+
+    def test_report_and_summary_carry_stamp_and_intervals(self) -> None:
+        runner, outcome, api_path = self._mission_with_failing_api()
+        intervals = self.tmp / "panel_intervalos.jsonl"
+        intervals.write_text(json.dumps({"n": 10, "media_ms": 501.0, "p50_ms": 500.0, "p95_ms": 560.0,
+                                         "max_ms": 640.0, "perdidas": 1, "nominal_ms": 500}) + "\n",
+                             encoding="utf-8")
+        data = collect_mission(runner, mission_id=MISSION_ID, outcome=outcome, api_log_path=api_path,
+                               run_stamp=self.STAMP, panel_intervals_path=intervals)
+        res = write_report(data, self.tmp / "misiones")
+        self.assertTrue(res.ok, res.reason)
+        html_text = res.html_path.read_text(encoding="utf-8")
+        self.assertIn("b" * 40, html_text)
+        self.assertIn("c" * 64, html_text)
+        self.assertIn("C\u00d3DIGO MODIFICADO", html_text)
+        self.assertIn("autonomy.py", html_text)
+        self.assertIn("0.6", html_text)
+        self.assertIn("Intervalo de sondeo en el navegador", html_text)
+        self.assertIn("560", html_text)
+        summary = json.loads(res.summary_path.read_text(encoding="utf-8"))
+        self.assertEqual(summary["sello"]["sha"], "b" * 40)
+        self.assertEqual(summary["sello"]["arbol"], "MODIFICADO")
+        self.assertEqual(summary["intervalos_panel"]["n"], 10)
+
+    def test_clean_stamp_has_no_modified_warning_and_no_stamp_keeps_old_summary(self) -> None:
+        runner, outcome, api_path = self._mission_with_failing_api()
+        clean = dict(self.STAMP, arbol="LIMPIO", archivos_modificados=[], archivos_total=0)
+        html_text = render_html(collect_mission(runner, mission_id=MISSION_ID, outcome=outcome,
+                                                run_stamp=clean))
+        self.assertNotIn("C\u00d3DIGO MODIFICADO", html_text)
+        plain = build_summary(collect_mission(runner, mission_id=MISSION_ID, outcome=outcome))
+        self.assertNotIn("sello", plain)
+        self.assertNotIn("intervalos_panel", plain)
+
+    def test_stamp_text_is_escaped(self) -> None:
+        runner, outcome, _ = self._mission_with_failing_api()
+        evil = dict(self.STAMP, archivos_modificados=["<script>alert(1)</script>"])
+        html_text = render_html(collect_mission(runner, mission_id=MISSION_ID, outcome=outcome, run_stamp=evil))
+        self.assertNotIn("<script>alert(1)", html_text)
 
 
 if __name__ == "__main__":

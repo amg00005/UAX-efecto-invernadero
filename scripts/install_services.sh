@@ -5,12 +5,14 @@
 #   sudo sh scripts/install_services.sh --confirmo [--grupo GRUPO]
 #   sudo sh scripts/install_services.sh --desinstalar --confirmo
 #   sh scripts/install_services.sh --simular      (solo muestra las acciones)
+#   sudo sh scripts/install_services.sh --confirmo --habilitar   (SOLO tras pasar el banco)
 #
 # Instala los scripts en /usr/local/lib/uax-robot y las unidades uax-mcu-hold y
-# uax-supervisor en /etc/systemd/system; las HABILITA pero NO las arranca ni
-# mueve motores. uax-mision.service es una plantilla y no se instala aquí.
-# Habilitar uax-mcu-hold deja el MCU en reset en cada arranque hasta un rearme
-# manual: uax-supervisor.sh --rearmar --confirmado-por NOMBRE.
+# uax-supervisor en /etc/systemd/system; NO las habilita, NO las arranca ni
+# mueve motores. Solo con --habilitar explícito se ejecuta systemctl enable, y
+# eso únicamente tras pasar el banco (scripts/bench_stop_tests.sh). Habilitadas,
+# en cada arranque se da un pulso de reset al MCU y queda el latch BOOT hasta un
+# rearme manual: uax-supervisor.sh --rearmar --confirmado-por NOMBRE.
 #
 # GRUPO (obligatorio, no vacío) es el grupo del usuario de control: escribe en
 # /run/uax-robot/ctl (root:GRUPO 1770). Por defecto el grupo primario de
@@ -30,6 +32,7 @@ SYSTEMCTL=${SYSTEMCTL:-systemctl}
 confirmed=0
 uninstall=0
 dry=0
+habilitar=0
 grupo_arg=
 expect_grupo=0
 for arg in "$@"; do
@@ -43,7 +46,8 @@ for arg in "$@"; do
         --confirmo) confirmed=1 ;;
         --desinstalar) uninstall=1 ;;
         --simular) dry=1 ;;
-        -h|--ayuda) sed -n '2,22p' "$0"; exit 0 ;;
+        --habilitar) habilitar=1 ;;
+        -h|--ayuda) sed -n '2,24p' "$0"; exit 0 ;;
         *) printf 'Argumento desconocido: %s\n' "$arg" >&2; exit 2 ;;
     esac
 done
@@ -153,13 +157,22 @@ else
 fi
 
 run "$SYSTEMCTL" daemon-reload
-run "$SYSTEMCTL" enable uax-mcu-hold.service uax-supervisor.service
-cat <<'EOT'
-Instalado y habilitado (no arrancado). En el próximo arranque el MCU de la HAT
-quedará en reset con latch BOOT. Para operar:
+if [ "$habilitar" -eq 1 ]; then
+    run "$SYSTEMCTL" enable uax-mcu-hold.service uax-supervisor.service
+    cat <<'EOT'
+Instalado y HABILITADO (no arrancado). En el próximo arranque se dará un pulso
+de reset al MCU de la HAT y quedará el latch BOOT. Para operar:
   1. Ejecute ANTES los ensayos de banco: sh scripts/bench_stop_tests.sh
   2. Rearme manual:
      sudo /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por SU_NOMBRE
+EOT
+else
+    cat <<'EOT'
+Instalado, NO habilitado ni arrancado. Para habilitarlo (solo tras pasar el banco,
+sh scripts/bench_stop_tests.sh): repita con --habilitar.
+EOT
+fi
+cat <<'EOT'
 Arrancar ya: sudo systemctl start uax-supervisor (OJO: arrastra uax-mcu-hold por
 Wants=, que da el pulso en GPIO5, pone D4/D5 en pull-down y crea el latch BOOT).
 EOT

@@ -389,6 +389,32 @@ class ApiReportLog:
             handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
 
 
+FORCED_FAILURE_KINDS = {"timeout": "TIMEOUT", "error": "HTTP_500"}
+FORCED_FAILURE_MARKER = "FALLO_FORZADO_ENSAYO"
+
+
+def forced_failure_sender(kind: str, *, timeout_s: float = DEFAULT_TIMEOUT_S,
+                          sleep: Callable[[float], None] = time.sleep) -> Callable[..., ApiCallResult]:
+    """Sustituye a ``send_report`` en un ensayo: devuelve el fallo pedido sin abrir ninguna conexión.
+
+    Solo afecta al cliente externo (el movimiento y la decisión local no lo ven). ``timeout`` espera
+    ``timeout_s`` antes de fallar, como un TIMEOUT real; ``error`` devuelve HTTP_500 al instante. El
+    resultado lleva ``FALLO_FORZADO_ENSAYO`` en ``raw_excerpt`` para distinguirlo en el registro.
+    """
+    if kind not in FORCED_FAILURE_KINDS:
+        raise ValueError(f"fallo forzado debe ser uno de: {', '.join(FORCED_FAILURE_KINDS)}")
+    reason = FORCED_FAILURE_KINDS[kind]
+
+    def send(request: object = None, *args: object, **kwargs: object) -> ApiCallResult:
+        start = time.monotonic()
+        if kind == "timeout":
+            sleep(timeout_s)
+        latency = max(0.0, (time.monotonic() - start) * 1000.0)
+        return ApiCallResult(STATE_UNAVAILABLE, reason, latency, None, FORCED_FAILURE_MARKER)
+
+    return send
+
+
 def _models_request(config: ApiConfig) -> urllib.request.Request:
     headers = {"Accept": "application/json"}
     if config.provider == "openai":

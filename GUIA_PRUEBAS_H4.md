@@ -1133,7 +1133,7 @@ Este bloque solo se hace **después** de todas las pruebas H4 y si sobra tiempo.
 **Condiciones obligatorias:** robot sobre una caja con las ruedas en el aire, mano en el interruptor de la HAT, vídeo grabando, nadie cerca, nada sobre una mesa, velocidad 0.3 como máximo, ningún otro programa del robot en marcha.
 
 - [ ] **11.1** Revisar sin tocar nada: `sh scripts/install_services.sh --simular`.
-- [ ] **11.2** Instalar y reiniciar: `sudo sh scripts/install_services.sh --confirmo --grupo admin` y `sudo reboot`.
+- [ ] **11.2** Instalar y reiniciar: `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar` y `sudo reboot` (sin `--habilitar` solo se instala; habilitad únicamente tras pasar el banco).
 - [ ] **11.3** Verificar:
   - `systemctl status uax-mcu-hold uax-supervisor`: los dos `active`.
   - `journalctl -b -u uax-mcu-hold -u uax-supervisor --no-pager`: «pulso de reset dado y latch BOOT creado» y «supervisor en marcha».
