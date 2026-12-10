@@ -2,6 +2,8 @@
 
 **Para:** estudiantes que van a trabajar con el robot PiCar-X, el portátil y los móviles.
 **Base:** commit `55042b4` (en `main`): arreglos de seguridad de la búsqueda sobre `65c5b6c` (que incluye `d121893`: búsqueda con mapa, preflight, batería y vuelta a la salida). Cada comando, flag, puerto y valor por defecto se ha sacado del código o se ha comprobado con `--help` en el PC. Lo que aún no está comprobado en el robot se marca **POR VERIFICAR**.
+> **RETO H4 (17-dic) = MODO LÍNEA.** El camino completo con comandos está en **§13** y en la hoja de una página [CHECKLIST_RETO_LINEA.md](CHECKLIST_RETO_LINEA.md). Código mínimo en la Pi: el último de `main` del 10-dic o posterior (`git log --oneline -1`). Las secciones 4-7 (mando, app, voz, búsqueda) son extras.
+
 **Antes de empezar:** leed [SESION_ROBOT_H4.md](SESION_ROBOT_H4.md). Esa guía cubre la patrulla, la cámara, la odometría y la búsqueda básica (pasos 0 a 7). **Esta guía no repite esos pasos**: los enlaza. Aquí están las pruebas nuevas (mando, app de incidencias, voz, calibraciones nuevas, simuladores y las fases a-l de la búsqueda).
 
 **Cómo usarla:** `- [ ]` marcad lo hecho. `____` y las tablas vacías se rellenan con lo medido, nunca con ejemplos. `AAAA-MM-DD` es la fecha de la sesión, `NOMBRE` es quien supervisa, `PX`/`PY` son los canales de cámara medidos (P0 o P2, según la calibración 1.5 de SESION). `<TOKEN>` y `<CLAVE>` son secretos: no se escriben en ningún fichero del repo, ni en capturas, ni en el grupo.
@@ -33,13 +35,15 @@
 | 8 | Consulta | Problemas típicos (códigos de error) | - |
 | 9 | Pi | Evidencias | 20 min |
 | 10 | Lectura | Límites conocidos (no prometer lo que no hay) | 5 min |
-| 11 | Banco | Supervisor y servicios: validación opcional, solo al final | 40 min |
+| 11 | Banco | Supervisor: validación **obligatoria** y queda siempre encendido (decisión 10-dic) | 40 min |
+| 12 | Banco | Banco del modo línea L1-L8 (ruedas en el aire) | 10-30 min |
+| 13 | Pi + pista | **Reto en modo línea**: calibración, sonda, previos 1-3, intentos 1-2, sin Internet, evidencias | 2-3 h |
 
 **Reglas de orden:**
 - El bloque 3 (PC) **antes** de tocar la búsqueda (7). Los simuladores no mueven nada.
 - El bloque 2 (calibraciones) **antes** del 4 y del 7: el mando y la búsqueda piden los canales de cámara y el fichero de grises.
 - Una sola cosa con la cámara a la vez: mando y búsqueda **no** pueden usarla al mismo tiempo. Antes de lanzar uno, parad el otro.
-- Supervisor DESACTIVADO (reglas de SESION). Toda orden de movimiento lleva `--sin-supervisor-autorizado-por NOMBRE`.
+- Supervisor **encendido** tras pasar §11 (decisión 10-dic). Solo si §11 no pasa se trabaja sin supervisor, con `--sin-supervisor-autorizado-por NOMBRE` y mano en el interruptor.
 - El **preflight** (§7.0) corre antes de armar en el robot real: un FALLO impide arrancar. No se salta con `--sin-preflight-autorizado-por` salvo decisión de quien supervisa, anotada.
 - Orden: 3 (simuladores) → 7.A (banco) → 7.B (suelo). Sin 7.A completa, no se pasa a 7.B.
 
@@ -53,12 +57,11 @@
 
 ### 0.3 Puesta a punto en la Pi (bloque 0)
 
-- [ ] **0.a** Ver los cambios locales (solo lectura): `cd ~/UAX-efecto-invernadero && git status --short`. Esperado: `M` solo en `src/robotica/autonomy.py` y `src/robotica/mission_cli.py`. Si sale algo más, avisad antes de seguir.
-- [ ] **0.b** Descartar esos cambios antiguos: `git checkout -- src/robotica/autonomy.py src/robotica/mission_cli.py`
+- [ ] **0.a** Ver los cambios locales (solo lectura): `cd ~/UAX-efecto-invernadero && git status --short`. Esperado: vacío. Si sale algo, avisad antes de seguir (no descartéis nada sin mirarlo).
 - [ ] **0.c** Actualizar: `git pull` (si pide passphrase o da `Permission denied`: paso 1.3 de `SESION_ROBOT_H3.md`).
-- [ ] **0.d** Comprobar el commit: `git log --oneline -3`. Debe aparecer `55042b4` (o posterior). Si sale un commit anterior, no hagáis 7.A. Resultado: ____
-- [ ] **0.e** Supervisor y servicios, **solo comprobar**: `sh scripts/preparar_sesion.sh --persona NOMBRE`. Si pide sudo para instalar o habilitar algo, contestad `n`. No ejecutéis `scripts/install_services.sh` ni `systemctl enable`: Decisión del 3-dic: los servicios **no** se instalan para las pruebas de suelo; la validación en banco es opcional y va al final (§11). Resultado: ____
-- [ ] **0.f** Hora correcta: `date`. Si no es hoy: `sudo timedatectl set-ntp true`, esperar 20 s y repetir.
+- [ ] **0.d** Comprobar el commit: `git log --oneline -3`. Debe ser el último de `main` del 10-dic o posterior. Si sale uno anterior, no sigáis. Resultado: ____
+- [ ] **0.e** Hora correcta (la Pi no tiene RTC y en clase no hay NTP): `date`. Si no es la hora real: `sudo timedatectl set-ntp false && sudo date -s 'AAAA-MM-DD HH:MM:SS'`. `ensayo_mision.sh` se niega a arrancar con un año anterior a 2026.
+- [ ] **0.f** Preparación: `sh scripts/preparar_sesion.sh --sin-red --persona NOMBRE` (en clase, sin Internet; sin `--sin-red` si hay red). Ofrece poner la hora a mano y compara el supervisor instalado con `deploy/supervisor/`: si sale FALLO «supervisor desactualizado», reinstalad con `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar` (solo si §11 ya pasó). Esperado: «Todo listo». Resultado: ____
 
 ---
 
@@ -1144,7 +1147,7 @@ Este bloque se hace **antes** de cualquier prueba en suelo (decisión del 10-dic
 **Condiciones obligatorias:** robot sobre una caja con las ruedas en el aire, mano en el interruptor de la HAT, vídeo grabando, nadie cerca, nada sobre una mesa, velocidad 0.3 como máximo, ningún otro programa del robot en marcha.
 
 - [ ] **11.1** Revisar sin tocar nada: `sh scripts/install_services.sh --simular`.
-- [ ] **11.2** Instalar y reiniciar: `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar` y `sudo reboot` (sin `--habilitar` solo se instala; habilitad únicamente tras pasar el banco).
+- [ ] **11.2** Instalar y arrancar para el banco: `sudo sh scripts/install_services.sh --confirmo --grupo admin` y `sudo systemctl start uax-supervisor`. Al **pasar** el banco (11.5-11.7) se deja permanente: `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar` y `sudo reboot`. Tras cada `git pull` que cambie `deploy/supervisor/`, repetir la instalación (`preparar_sesion.sh` lo detecta).
 - [ ] **11.3** Verificar:
   - `systemctl status uax-mcu-hold uax-supervisor`: los dos `active`.
   - `journalctl -b -u uax-mcu-hold -u uax-supervisor --no-pager`: «pulso de reset dado y latch BOOT creado» y «supervisor en marcha».
@@ -1194,3 +1197,69 @@ Comportamiento esperado por código (10-dic): ante cualquier fallo el robot para
 | L8 | `kill -9 PID` | con supervisor: para sola en < 1 s. Sin supervisor: **sigue girando** → cortar con el interruptor y anotar el tiempo de reacción | ____ |
 
 Cualquier giro espontáneo o tener que usar el interruptor en L1–L7 = NO PASA: no se pasa a la pista.
+
+**Cómo lanzar cada caso** (misma orden para todos; en el banco el ultrasonido apunta a > 60 cm libres salvo en L6):
+
+```sh
+sh scripts/ensayo_mision.sh --ensayo L1 --linea --persona NOMBRE --notas "banco L1" -- --camara-suelo --pan-pin PX --tilt-pin PY --camara-verificada
+```
+
+- PID para L7/L8 (segunda terminal SSH): `pgrep -f "robotica.mission_cli"`.
+- `link_lost_age_s` (L3): en el log del ensayo (`datos/ensayos/ensayo_L3_*.log`) y en `datos/misiones/<id>/resumen.json`.
+- L5: repetir con `-- --precipicio-grises parar` además de lo anterior. Si solo para con ese flag, **se añade a todos los previos e intentos**.
+- Anotar cada caso: `sh scripts/mediciones.sh anotar --ensayo l1 --valor PASA --persona NOMBRE` (`l1`…`l8`; valor `PASA` o `"NO PASA"`). Pérdida de enlace medida en vídeo: `--ensayo perdida_enlace --valor <ms>` (objetivo ≤ 1000 ms).
+
+## 13. Reto en modo línea (H4): de la calibración a las evidencias
+
+Hoja de una página para el día 17: [CHECKLIST_RETO_LINEA.md](CHECKLIST_RETO_LINEA.md). Aquí está el detalle. Antes: §0 (hora y preparación), §11 (supervisor) y §12 (banco L1-L8) en verde.
+
+**Pista:** cinta negra de ~2 cm sobre suelo claro, 2-2,5 m, una curva de radio ≥ 40 cm, bloque antes de la bahía y bahía = banda transversal de 5-10 cm de otro color. Bloque colocado a **más de 60 cm** de la salida (si está más cerca, el robot espera sin avanzar, que es lo correcto).
+
+### 13.1 Calibraciones (se congelan después de 13.2)
+
+- [ ] **13.1.a** Cámara (un canal cada vez): `sh scripts/check_camera_servo.sh --canal P0 --persona NOMBRE` y luego `--canal P2`. Anotad qué canal es pan (`PX`) y cuál tilt (`PY`).
+- [ ] **13.1.b** Dirección: `sh scripts/check_steering.sh --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE`. Copiad el offset medido a `SERVO_ARGS` en `datos/sesion.env` (el ejemplo trae `--offset-direccion 2`: poned el **medido**).
+- [ ] **13.1.c** Grises con marca: `sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --cableado-verificado --sobrescribir` (siempre se guarda en la raíz del proyecto).
+- [ ] **13.1.d** Sonda sin motores, robot movido a mano por línea, curva y bahía: `sh scripts/probar_linea.sh --calibracion calibracion_grises.json --cableado-verificado --registro datos/linea/sonda_AAAA-MM-DD.jsonl` y después `python3 tools/analizar_linea.py datos/linea/sonda_AAAA-MM-DD.jsonl --calibracion calibracion_grises.json`. Comprobad que izquierda/derecha no están invertidas y que la bahía no salta en la curva.
+- [ ] **13.1.e** Altura de la cámara: `sh scripts/mediciones.sh anotar --ensayo altura_camara --valor <cm> --persona NOMBRE`.
+
+### 13.2 Ensayos previos (3) y ajuste
+
+Comando base (añadid tras `--` los ajustes que se estén probando; quedan en el log como `SELLO ajustes`):
+
+```sh
+sh scripts/ensayo_mision.sh --ensayo previo1 --linea --persona NOMBRE --intervenciones 0 \
+  -- --camara-suelo --pan-pin PX --tilt-pin PY --camara-verificada \
+     --linea-kp 22 --linea-kd 1.5 --linea-velocidad 0.25 --via-libre-s 2.0
+```
+
+- previo1: sin bloque (¿llega a la bahía? anotad el tiempo: la duración por defecto es 60 s, `DURACION_LINEA_S` la cambia).
+- previo2: con bloque; retirarlo a los ~5 s. Medid **10 veces** la distancia del robot parado a la caja: `sh scripts/mediciones.sh anotar --ensayo distancia_parada --valor <cm> --persona NOMBRE` (objetivo ≥ 10 cm).
+- previo3: completo con API (`--api`).
+- `--intervenciones N`: cuántas veces tocó alguien el robot (va a la tabla comparativa).
+- Tras los previos, **congelad** kp, kd, velocidad, umbrales, `--via-libre-s` y canales: son los del intento. El commit también (`git log --oneline -1`).
+
+### 13.3 Caso sin Internet (IA1) y API tras restaurar (M5)
+
+- Dos casos sin red (decisión local con latencia): `sh scripts/p04_sin_internet.sh --persona NOMBRE --mision -- --ensayo P04a --linea --persona NOMBRE --notas "sin Internet" -- <mismos ajustes que 13.2>`. Si ya no hay Internet, el script lo acepta («Ya sin Internet»).
+- Sin red y luego API en el mismo intento: con la misión ya en la bahía, desde una segunda terminal `sh scripts/red_internet.sh cortar` antes de INICIO, y `sh scripts/red_internet.sh restaurar` tras la decisión local. La API se reintenta cada 15 s durante 10 min **mientras la misión siga viva** (no cerréis con Ctrl+C hasta ver el informe). `sh scripts/red_internet.sh estado` dice en qué punto está.
+- API caída forzada (API3): `... --api -- --api-fallo-forzado timeout` (va **después** de `--`). El informe debe decir `API_NO_DISPONIBLE` y conservar la decisión local.
+
+### 13.4 Intentos 1 y 2 (día 17)
+
+```sh
+sh scripts/ensayo_mision.sh --intento 1 --linea --api --persona NOMBRE --intervenciones 0 -- <ajustes congelados de 13.2>
+```
+
+Vídeo grabando **antes** de INICIO; anotad la hora UTC del primer fotograma (hora local − 1 h en diciembre). Cerrad siempre con normalidad o Ctrl+C: con `kill` o corte de corriente no se genera el informe.
+
+### 13.5 Evidencias
+
+En la Pi:
+- Veredicto del panel ≤ 1 s: `python3 tools/resumen_intervalos_panel.py --archivo datos/telemetria/mision_<id>_panel_intervalos.jsonl` (decide el p95).
+- Línea de tiempo para el vídeo: `python3 tools/linea_tiempo.py --log datos/ensayos/ensayo_1_*.log --resumen datos/misiones/<id>/eventos.json --inicio-video HH:MM:SS --salida linea_1.md`.
+- Extracto de la API para `docs/ia.md`: `python3 tools/extraer_api.py --registro datos/informes_api.jsonl --n 2 --salida api.md`.
+- Tabla comparativa solo con los intentos: `python3 tools/comparar_ensayos.py --archivo datos/ensayos.csv --mediciones mediciones_AAAA-MM-DD.csv --ensayos 1,2 --salida comparacion.md`.
+- Empaquetar: `sh scripts/recoger_evidencias.sh sistema` y `PI_HOST=admin@<IP> sh scripts/recoger_evidencias.sh empaquetar`; copiad con el `scp` que imprime (en el PC, `python` en vez de `python3`).
+
+Lo que sale de aquí va al repo de clase (`docs/hitos/H4.md`, `docs/pruebas.md`, `docs/ia.md`) **solo con datos medidos**.
