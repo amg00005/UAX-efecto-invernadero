@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import csv
 import math
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -25,8 +26,15 @@ ARCHIVO_DEFECTO = RAIZ_REPO / "datos" / "ensayos.csv"
 EXITOS = ("ROUTE_COMPLETED", "MISSION_COMPLETE")
 GRUPOS = (("H3 (suelo/banco)", ("suelo", "banco")), ("H4 (línea, reto)", ("linea",)))
 COLUMNAS_MINIMAS = ("ensayo", "tipo", "outcome")
+# "intervenciones" no es columna del CSV: se deriva de notas (ver extraer_intervenciones).
 COLUMNAS_TABLA = ("ensayo", "ronda", "tipo", "outcome", "elapsed_s", "stop_reason", "local_decision",
-                  "local_latency_ms", "api_state", "api_latency_ms", "notas")
+                  "local_category", "local_confidence", "local_latency_ms", "api_state", "api_latency_ms",
+                  "intervenciones", "notas")
+COLUMNA_DERIVADA = "intervenciones"
+# Contrato: en notas el texto es exactamente `intervenciones=N` (N entero), separado de otros textos
+# por `;` o espacio (p. ej. "intervenciones=2; bateria baja"). Si falta o no cumple, la celda queda vacía.
+RE_INTERVENCIONES = re.compile(r"(?:^|[;\s])intervenciones=(\d+)(?=$|[;\s])")
+MEDICION_PARADA = "distancia_parada"
 
 
 def leer_filas(archivo: Path) -> tuple[list[dict[str, str]], list[str]]:
@@ -46,12 +54,24 @@ def leer_filas(archivo: Path) -> tuple[list[dict[str, str]], list[str]]:
     faltan = [c for c in COLUMNAS_MINIMAS if c not in campos]
     if faltan:
         return [], [f"{archivo} no tiene las columnas {', '.join(faltan)}: se omite."]
-    ausentes = [c for c in COLUMNAS_TABLA if c not in campos]
+    ausentes = [c for c in COLUMNAS_TABLA if c != COLUMNA_DERIVADA and c not in campos]
     if ausentes:
         avisos.append(f"{archivo} no tiene las columnas {', '.join(ausentes)} (¿CSV antiguo?): salen vacías.")
     if not filas:
         avisos.append(f"{archivo} no tiene filas.")
     return filas, avisos
+
+
+def extraer_intervenciones(notas: str) -> str:
+    """N de `intervenciones=N` en notas (primera aparición) o cadena vacía."""
+    encontrado = RE_INTERVENCIONES.search(mediciones.desproteger_celda(notas or ""))
+    return encontrado.group(1) if encontrado else ""
+
+
+def _valor_tabla(fila: Mapping[str, str], columna: str) -> str:
+    if columna == COLUMNA_DERIVADA:
+        return extraer_intervenciones(fila.get("notas", ""))
+    return fila.get(columna, "")
 
 
 def _numeros(filas: Sequence[Mapping[str, str]], campo: str) -> list[float]:
@@ -108,11 +128,24 @@ def resumen_grupo(titulo: str, filas: Sequence[Mapping[str, str]]) -> list[str]:
 def tabla_intentos(filas: Sequence[Mapping[str, str]]) -> list[str]:
     lineas = ["| " + " | ".join(COLUMNAS_TABLA) + " |", "|" + "---|" * len(COLUMNAS_TABLA)]
     for f in filas:
-        lineas.append("| " + " | ".join(_celda(f.get(c, "")) for c in COLUMNAS_TABLA) + " |")
+        lineas.append("| " + " | ".join(_celda(_valor_tabla(f, c)) for c in COLUMNAS_TABLA) + " |")
     return lineas + [""]
 
 
-def generar_markdown(filas: Sequence[Mapping[str, str]]) -> tuple[str, list[str]]:
+def resumen_parada(filas_med: Sequence[Mapping[str, str]]) -> list[str]:
+    """Media y mínimo de distancia_parada (cm) de un CSV de mediciones."""
+    valores = _numeros([f for f in filas_med
+                        if f.get("ensayo") == MEDICION_PARADA and f.get("unidad") == "cm"], "valor")
+    titulo = f"{MEDICION_PARADA} (cm)"
+    if not valores:
+        return ["## Mediciones", "", f"- {titulo}: sin datos", ""]
+    fmt = mediciones.formatear_numero
+    return ["## Mediciones", "",
+            f"- {titulo}: media {fmt(sum(valores) / len(valores))} / mín {fmt(min(valores))} (n={len(valores)})", ""]
+
+
+def generar_markdown(filas: Sequence[Mapping[str, str]],
+                     filas_med: Sequence[Mapping[str, str]] | None = None) -> tuple[str, list[str]]:
     conocidos = {t for _, tipos in GRUPOS for t in tipos}
     avisos = []
     ignoradas = sum(1 for f in filas if f.get("tipo", "") not in conocidos)
@@ -125,13 +158,27 @@ def generar_markdown(filas: Sequence[Mapping[str, str]]) -> tuple[str, list[str]
         salida += [f"## Detalle por intento: {titulo}", ""]
         sel = [f for f in filas if f.get("tipo", "") in tipos]
         salida += tabla_intentos(sel) if sel else ["Sin datos.", ""]
+    if filas_med is not None:
+        salida += resumen_parada(filas_med)
     return "\n".join(salida).rstrip() + "\n", avisos
+
+
+def _leer_mediciones(ruta: str | None) -> list[dict[str, str]] | None:
+    if not ruta:
+        return None
+    try:
+        return mediciones.leer_filas(Path(ruta))
+    except mediciones.ErrorMedicion as exc:
+        print(f"AVISO: {exc}", file=sys.stderr)
+        return []
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compara ensayos H3 (suelo/banco) con intentos H4 (línea).")
     parser.add_argument("--archivo", action="append", default=None,
                         help="CSV de ensayos (repetible; por defecto datos/ensayos.csv)")
+    parser.add_argument("--mediciones", default=None,
+                        help="CSV de mediciones.py: añade media y mínimo de distancia_parada")
     parser.add_argument("--salida", default=None, help="escribe el Markdown en este archivo")
     args = parser.parse_args(argv)
     filas: list[dict[str, str]] = []
@@ -140,7 +187,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         filas += nuevas
         for aviso in avisos:
             print(f"AVISO: {aviso}", file=sys.stderr)
-    texto, avisos = generar_markdown(filas)
+    filas_med = _leer_mediciones(args.mediciones)
+    texto, avisos = generar_markdown(filas, filas_med)
     for aviso in avisos:
         print(f"AVISO: {aviso}", file=sys.stderr)
     if args.salida:

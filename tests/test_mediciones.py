@@ -240,6 +240,30 @@ class MedicionesTests(unittest.TestCase):
         with mock.patch.object(med.subprocess, "run", side_effect=FileNotFoundError):
             self.assertEqual(med.obtener_commit(), "")
 
+    def test_altura_camara_anota_y_valida_rango(self):
+        code, _, err = self.anotar("altura_camara", "12", "X")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.filas()[0]["unidad"], "cm")
+        self.assertEqual(med.ENSAYOS["altura_camara"].repeticiones, 3)
+        for malo in ("-1", "101", "abc"):
+            self.assertEqual(self.anotar("altura_camara", malo)[0], 2, malo)
+        self.assertEqual(self.anotar("altura_camara", "0")[0], 0)
+        self.assertEqual(self.anotar("altura_camara", "100")[0], 0)
+
+    def test_distancia_parada_objetivo_10_cm_y_10_repeticiones(self):
+        self.assertEqual(med.ENSAYOS["distancia_parada"].repeticiones, 10)
+        self.assertEqual(self.anotar("distancia_parada", "12")[0], 0)
+        self.assertEqual(self.anotar("distancia_parada", "8")[0], 0)
+        _, salida, _ = self.run_cli("resumen", "--archivo", str(self.csv))
+        self.assertIn("objetivo >=10 cm", salida)
+        self.assertIn("OBJETIVO NO CUMPLIDO", salida)
+
+    def test_distancia_frenado_sigue_siendo_margen_sobre_umbral(self):
+        ens = med.ENSAYOS["distancia_frenado"]
+        self.assertIn("umbral", ens.ayuda)
+        self.assertIn("distancia_parada", ens.ayuda)
+        self.assertEqual(self.anotar("distancia_frenado", "-3")[0], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

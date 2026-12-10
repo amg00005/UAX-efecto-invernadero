@@ -77,7 +77,16 @@ ENSAYOS: Mapping[str, Ensayo] = {
         "sino", (UNIDAD_SINO,), {}, {UNIDAD_SINO: ("=", "SI")}, 5, "B3 reset mantenido: SI = siguen parados"
     ),
     "distancia_frenado": Ensayo(
-        "num", ("cm",), {"cm": (-500, 500)}, {"cm": (">=", 10)}, 10, "Margen de frenado en cm sobre el umbral (>=10; negativo = por debajo)"
+        "num", ("cm",), {"cm": (-500, 500)}, {"cm": (">=", 10)}, 10,
+        "Margen de frenado en cm SOBRE EL UMBRAL de parada, no la distancia a la caja "
+        "(>=10; negativo = frena por debajo del umbral). La distancia real a la caja es distancia_parada",
+    ),
+    "distancia_parada": Ensayo(
+        "num", ("cm",), {"cm": (0, 500)}, {"cm": (">=", 10)}, 10,
+        "Distancia en cm del robot YA PARADO a la caja, medida con regla (objetivo >=10)",
+    ),
+    "altura_camara": Ensayo(
+        "num", ("cm",), {"cm": (0, 100)}, {}, 3, "Altura de la camara sobre el suelo en cm (0-100)"
     ),
     "reanudacion": Ensayo("num", ("s",), {"s": (0, 600)}, {}, 5, "Tiempo de reanudacion al retirar el bloque"),
     "linea_perdida": Ensayo(

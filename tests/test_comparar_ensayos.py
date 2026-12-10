@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import comparar_ensayos as ce  # noqa: E402
+import mediciones  # noqa: E402
 import resumen_ensayos as re_  # noqa: E402
 
 CABECERA = ",".join(re_.CABECERA)
@@ -106,6 +107,52 @@ class CompararEnsayosTests(unittest.TestCase):
         ruta = self.escribir("p.csv", [CABECERA, fila("1", "linea", "ROUTE_COMPLETED", "1", notas="a|b")])
         _, texto, _ = self.ejecutar("--archivo", str(ruta))
         self.assertIn("a/b", texto)
+
+    def test_columnas_local_e_intervenciones(self):
+        self.assertIn("local_category", ce.COLUMNAS_TABLA)
+        self.assertIn("local_confidence", ce.COLUMNAS_TABLA)
+        self.assertIn("intervenciones", ce.COLUMNAS_TABLA)
+        for col in ("local_category", "local_confidence"):
+            self.assertIn(col, re_.CABECERA)
+        self.assertNotIn("intervenciones", re_.CABECERA)
+
+    def test_extrae_intervenciones_de_notas(self):
+        casos = {"intervenciones=2": "2", "ok; intervenciones=0": "0", "x intervenciones=13 y": "13",
+                 "mis_intervenciones=4": "", "intervenciones=": "", "intervenciones=a": "", "": "",
+                 "intervenciones=1;intervenciones=2": "1"}
+        for notas, esperado in casos.items():
+            self.assertEqual(ce.extraer_intervenciones(notas), esperado, notas)
+
+    def test_tabla_muestra_intervenciones_y_local(self):
+        ruta = self.escribir("i.csv", [CABECERA, fila(
+            "1", "linea", "ROUTE_COMPLETED", "5", notas="intervenciones=3", local_category="botella",
+            local_confidence="0.9")])
+        _, texto, _ = self.ejecutar("--archivo", str(ruta))
+        cabecera = next(l for l in texto.splitlines() if l.startswith("| ensayo"))
+        cols = [c.strip() for c in cabecera.strip("|").split("|")]
+        filas = [l for l in texto.splitlines() if l.startswith("| 1 |")]
+        celdas = [c.strip() for c in filas[0].strip("|").split("|")]
+        datos = dict(zip(cols, celdas))
+        self.assertEqual(datos["intervenciones"], "3")
+        self.assertEqual(datos["local_category"], "botella")
+        self.assertEqual(datos["local_confidence"], "0.9")
+
+    def test_mediciones_media_y_minimo_de_distancia_parada(self):
+        med = self.tmp / "m.csv"
+        filas = ["t,distancia_parada,1,12,cm,A,,,,", "t,distancia_parada,2,8,cm,A,,,,",
+                 "t,altura_camara,1,12,cm,A,,,,"]
+        cuerpo = [",".join(mediciones.CABECERA), *filas]
+        med.write_text("\n".join(cuerpo) + "\n", encoding="utf-8-sig")
+        codigo, texto, errores = self.ejecutar("--archivo", str(self.csv_mixto()), "--mediciones", str(med))
+        self.assertEqual(codigo, 0, errores)
+        self.assertIn("distancia_parada (cm): media 10 / mín 8 (n=2)", texto)
+
+    def test_mediciones_ausente_avisa_y_no_falla(self):
+        codigo, texto, errores = self.ejecutar("--archivo", str(self.csv_mixto()),
+                                               "--mediciones", str(self.tmp / "no.csv"))
+        self.assertEqual(codigo, 0)
+        self.assertIn("AVISO", errores)
+        self.assertIn("distancia_parada (cm): sin datos", texto)
 
 
 if __name__ == "__main__":
