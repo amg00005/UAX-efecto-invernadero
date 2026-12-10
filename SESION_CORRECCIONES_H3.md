@@ -19,14 +19,21 @@ Guía para cerrar en el robot lo que pidió la revisión del 8 dic (Issue #10). 
 ## 0. Preparar (15 min)
 
 ```sh
-cd ~/robot && git pull && git log -1 --oneline       # debe ser el último commit de main
-sudo timedatectl set-ntp true; timedatectl              # reloj sincronizado ANTES de empezar
-sh scripts/sesion_correcciones.sh preparar --dia 2026-12-10
+cd ~/UAX-efecto-invernadero && git status --short   # anotar si hay cambios locales ANTES de actualizar
+git pull && git log -1 --oneline                      # debe ser el último commit de main
+sudo date -s "AAAA-MM-DD HH:MM:SS"                    # la Pi no tiene pila ni NTP en el aula: hora del móvil
+mkdir -p ~/evidencias_h3_previas                      # archivos sueltos fuera del repo (no se borran)
+echo "sesiones/$(date +%F)/" >> .git/info/exclude     # que la carpeta de la sesión no marque el árbol como MODIFICADO
+sh scripts/sesion_correcciones.sh preparar --dia $(date +%F)
 ```
 
 - `preparar` crea `sesiones/2026-12-10/` y guarda el SHA, el estado del árbol, los hashes del supervisor (repositorio frente a instalado), los pines, el reloj y la alimentación. **Si sale con aviso en rojo, no se empieza** hasta resolverlo: árbol modificado, hashes distintos o `RESET_HOLD` activo.
 - Instalar el supervisor nuevo **sin habilitarlo al arranque**: `sudo sh scripts/install_services.sh --confirmo --grupo <grupo>`. Después repetid `preparar`: los hashes deben salir `COINCIDEN`.
-- 🎥 **V0:** 10 s del terminal con `git log -1` y la salida de `preparar`.
+- Antes de cada misión: `sudo systemctl start uax-supervisor` (una vez) y **rearmar** (cada vez, también tras cada disparo): `sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por <alias>`.
+- URL del panel: `sh scripts/preparar_sesion.sh` la imprime. Se abre después de lanzar la misión. No se pega en ningún sitio.
+- 🎥 **V0:** 10 s del terminal con `date`, `git log -1` y la salida de `preparar`.
+
+> **Registro del 10 dic:** la Pi estaba en `d121893` y limpia: el cambio local de velocidad del 30 nov ya no existía (se perdió al actualizar el 3 dic) y no se puede recuperar. El reloj marcaba 24 nov; se puso a mano a las 17:16 con la hora de un móvil. Los archivos sueltos de noviembre se movieron a `~/evidencias_h3_previas/`.
 
 ## 1. Banco del supervisor (H3-01/06) · 90 min
 
