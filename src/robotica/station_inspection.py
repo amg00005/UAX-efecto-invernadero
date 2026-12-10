@@ -121,6 +121,8 @@ class StationInspection:
     # Una solicitud por cada foto con archivo, con la decisión local de ESA foto y su
     # photo_index; la misión las envía en serie (una llamada a la API por foto).
     report_requests: tuple[Any, ...] = field(default=(), repr=False, compare=False)
+    # Fotos con archivo que no se pudieron preparar para la API, con su motivo ("foto N: motivo").
+    report_problems: tuple[str, ...] = ()
 
     @property
     def photo_latencies_ms(self) -> tuple[float, ...]:
@@ -140,6 +142,7 @@ class StationInspection:
             "report_reason": self.report_reason,
             "report_image_sha256": getattr(request, "image_sha256", None),
             "report_photo_indexes": [getattr(r, "photo_index", None) for r in self.report_requests],
+            "report_problems": list(self.report_problems),
         }
 
 
@@ -302,6 +305,7 @@ def _prepare_report(prepare_report: Callable[..., Any], inspection: StationInspe
             inspection.photo, distance=distance_obs, local_decision=inspection.decision,
             local_confidence=min(1.0, max(0.0, inspection.confidence)),
             local_category=inspection.category, station_id=inspection.station_id, now=now,
+            local_reason=inspection.reason,
         )
     except Exception as error:
         return {"report_prepared": False, "report_reason": f"{type(error).__name__}: {error}"[:200]}
@@ -322,8 +326,9 @@ def _vote_decision(vote: PhotoVote) -> tuple[str, str | None, float]:
 
 def _prepare_photo_reports(prepare_report: Callable[..., Any], inspection: StationInspection,
                            distance_obs: Any, now: datetime) -> dict[str, Any]:
-    """Una solicitud por foto con archivo; una foto que no se pueda preparar se omite."""
+    """Una solicitud por foto con archivo; una foto que no se pueda preparar se omite (y se anota el motivo)."""
     requests: list[Any] = []
+    problems: list[str] = []
     for vote in inspection.votes:
         if vote.path is None:
             continue
@@ -332,13 +337,18 @@ def _prepare_photo_reports(prepare_report: Callable[..., Any], inspection: Stati
             outcome = prepare_report(
                 vote.path, distance=distance_obs, local_decision=decision, local_confidence=confidence,
                 local_category=category, station_id=inspection.station_id, now=now, photo_index=vote.index,
+                local_reason=vote.reason,
             )
-        except Exception:
+        except Exception as error:
+            problems.append(f"foto {vote.index}: {type(error).__name__}: {error}"[:200])
             continue
         request = getattr(outcome, "request", None)
         if getattr(outcome, "ok", False) is True and request is not None:
             requests.append(request)
-    return {"report_requests": tuple(requests)}
+        else:
+            reason = str(getattr(outcome, "reason", "") or "") or "SIN_SOLICITUD"
+            problems.append(f"foto {vote.index}: {reason}"[:200])
+    return {"report_requests": tuple(requests), "report_problems": tuple(problems)}
 
 
 # --- API pública ------------------------------------------------------------------

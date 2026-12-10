@@ -91,6 +91,10 @@ def _parser() -> argparse.ArgumentParser:
                         "con sensor válido) SEGUNDOS seguidos (1-30), se da por alcanzada la bahía e inspecciona")
     p.add_argument("--exigir-estacion", action="store_true",
                    help="si se agota --duracion-s sin llegar a la bahía, para sin inspeccionar (STATION_NOT_REACHED)")
+    p.add_argument("--max-espera-obstaculo-s", type=_bounded(1, 600), default=None, metavar="S",
+                   help=f"con bahía exigida (--modo linea, --exigir-estacion, --patrulla) la espera ante el "
+                        f"obstáculo no consume --duracion-s; este es su tope acumulado por tramo (1-600; por "
+                        f"defecto {DEFAULT_MAX_OBSTACLE_HOLD_S:g}); al agotarlo, parada OBSTACLE_HOLD_TIMEOUT")
     p.add_argument("--rondas", type=int, choices=range(1, 11), default=1, metavar="1-10",
                    help="rondas en el mismo proceso; cada una exige un INICIO nuevo del panel y solo se encadenan "
                         "tras una parada limpia (una parada enclavada termina todo). Desde la ronda 2 hay que "
@@ -186,9 +190,23 @@ def _parser() -> argparse.ArgumentParser:
 
 LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("linea_velocidad", "--linea-velocidad"), ("recuperar_linea", "--recuperar-linea"),
-                       ("recuperar_linea_s", "--recuperar-linea-s"))
+                       ("recuperar_linea_s", "--recuperar-linea-s"),
+                       ("linea_confirmacion_libre_s", "--linea-confirmacion-libre-s"),
+                       ("max_ciego_s", "--max-ciego-s"), ("linea_perdida_max_s", "--linea-perdida-max-s"))
 DEFAULT_RECOVER_LINE_S = 1.5
 MAX_RECOVER_LINE_ARG_S = 3.0
+DEFAULT_CLEAR_CONFIRM_S = 2.0  # vía libre continua exigida para reanudar tras el obstáculo
+# Modo línea: hueco tolerado del ultrasonido (lecturas -1 sin eco sueltas). Con 0 cada -1
+# paraba y exigía 2 s de vía libre. 0,5 s cubre UNA lectura fallida (tick 0,1 s + lectura sin
+# eco ~0,2 s, tope 0,3 s); a 0,30 son ~4 cm recorridos sin distancia. Más seguidas: parada.
+# Una lectura válida REPETIDA (hilo del sensor congelado) caduca a los 0,3 s en este modo
+# (mission_runner.MAX_DISTANCE_AGE_WITH_BLIND_S): como mucho ≈0,8 s sin distancia nueva.
+DEFAULT_LINE_MAX_BLIND_S = 0.5
+# Modo línea: tiempo máximo con la línea perdida antes del bloqueo. 0,5 s no cruzaba un hueco
+# de 4 cm (a 0,21 de potencia, ~5 cm/s, son ~0,8 s); 1,0 s son ~5 cm a ciegas manteniendo la
+# dirección, con el ultrasonido vigilando cada ciclo.
+DEFAULT_LINE_LOST_MAX_S = 1.0
+DEFAULT_MAX_OBSTACLE_HOLD_S = 120.0
 
 
 def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
@@ -207,6 +225,15 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--recuperar-linea-s", type=_bounded(0.1, MAX_RECOVER_LINE_ARG_S), default=None, metavar="S",
                    help=f"tiempo máximo de recuperación (0,1-{MAX_RECOVER_LINE_ARG_S:g}; por defecto "
                         f"{DEFAULT_RECOVER_LINE_S:g}); exige --recuperar-linea")
+    g.add_argument("--linea-confirmacion-libre-s", type=_bounded(0.3, 5), default=None, metavar="S",
+                   help=f"vía libre continua exigida para reanudar tras el obstáculo (0,3-5; por defecto "
+                        f"{DEFAULT_CLEAR_CONFIRM_S:g})")
+    g.add_argument("--max-ciego-s", type=_bounded(0, 1), default=None, metavar="S",
+                   help=f"hueco máximo tolerado sin lectura válida del ultrasonido (lecturas -1 sueltas) "
+                        f"antes de parar (0-1; por defecto {DEFAULT_LINE_MAX_BLIND_S:g}; 0 = para en el mismo ciclo)")
+    g.add_argument("--linea-perdida-max-s", type=_bounded(0.1, 1), default=None, metavar="S",
+                   help=f"tiempo máximo con la línea perdida antes del bloqueo (0,1-1; por defecto "
+                        f"{DEFAULT_LINE_LOST_MAX_S:g})")
 
 
 PATROL_OPTIONS = (("patrulla_volver", "--patrulla-volver"), ("patrulla_esperar_ack", "--patrulla-esperar-ack"),
@@ -575,6 +602,8 @@ def _line_follow_config(args: argparse.Namespace):
 
     changes = {name: value for name, value in (("kp_deg", args.linea_kp), ("kd_deg_s", args.linea_kd))
                if value is not None}
+    lost = getattr(args, "linea_perdida_max_s", None)
+    changes["max_lost_s"] = DEFAULT_LINE_LOST_MAX_S if lost is None else lost
     return replace(LineFollowConfig(), **changes)
 
 
@@ -663,8 +692,24 @@ def _autonomy(args: argparse.Namespace) -> AutonomyConfig:
         cruise_speed=cruise, avoid_speed=args.velocidad,
         avoid_side="LEFT" if args.lado_esquiva == "izquierda" else "RIGHT",
         avoid_steer_deg=args.angulo_esquiva,
-        max_blind_s=0.0,  # misión: sensor inválido = parada en el mismo ciclo, sin tolerancia a ciegas
+        # Misión: sensor inválido = parada en el mismo ciclo; en línea se toleran huecos breves (--max-ciego-s).
+        max_blind_s=_line_option(args, "max_ciego_s", DEFAULT_LINE_MAX_BLIND_S, 0.0),
+        clear_confirm_s=_line_option(args, "linea_confirmacion_libre_s", DEFAULT_CLEAR_CONFIRM_S,
+                                     DEFAULT_CLEAR_CONFIRM_S),
     )
+
+
+def _line_option(args: argparse.Namespace, name: str, line_default: float, other_default: float) -> float:
+    """Valor de un flag del modo línea: el indicado, su valor por defecto en línea o el del resto de modos."""
+    if args.modo != "linea":
+        return other_default
+    value = getattr(args, name, None)
+    return line_default if value is None else float(value)
+
+
+def _max_obstacle_hold_s(args: argparse.Namespace) -> float:
+    value = getattr(args, "max_espera_obstaculo_s", None)
+    return DEFAULT_MAX_OBSTACLE_HOLD_S if value is None else float(value)
 
 
 class _SystemdNotifier:
@@ -1184,18 +1229,54 @@ def _patrol_summary_from(data: Any):
         return None
 
 
-def _print_round(number: int, total: int, outcome: str, snapshot: dict[str, Any]) -> None:
+def _print_round(number: int, total: int, outcome: str, snapshot: dict[str, Any],
+                 extra: dict[str, Any] | None = None) -> None:
     line: dict[str, Any] = {"tool": "mission", "ronda": number, "rondas": total, "outcome": outcome,
                             "final": snapshot}
     patrol = snapshot.get("patrulla") if isinstance(snapshot, dict) else None
     if patrol is not None:
         line["patrulla"] = patrol
+    if extra:
+        line.update(extra)
     print(json.dumps(line, ensure_ascii=False, default=str), flush=True)
     summary = _patrol_summary_from(patrol) if patrol is not None else None
     if summary is not None:
         from robotica.patrol import format_patrol_summary
 
         _log(format_patrol_summary(summary))
+
+
+def _evidence_failures(runner: Any, *, report_failed: bool) -> list[str]:
+    """Fallos de evidencia de la misión (solo informa: no cambia el estado final ni el código de salida).
+
+    Fotos todas en CAPTURE_ERROR, incidencia que no se pudo anotar e informe de misión no generado.
+    """
+    fallos: list[str] = []
+    records_fn = getattr(runner, "round_records", None)
+    if callable(records_fn):
+        try:
+            records = list(records_fn())
+        except Exception as error:  # noqa: BLE001 - el resumen final nunca debe tumbar la salida
+            records = []
+            fallos.append(f"registro de rondas ilegible ({type(error).__name__})")
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            ronda = rec.get("round", "?")
+            votes = [v for v in rec.get("votes") or () if isinstance(v, dict)]
+            if votes and all(str(v.get("reason") or "").startswith("CAPTURE_ERROR") for v in votes):
+                fallos.append(f"R{ronda}: todas las fotos CAPTURE_ERROR ({len(votes)})")
+            if rec.get("incident_logged") is False:
+                fallos.append(f"R{ronda}: incidencia no anotada")
+    if report_failed:
+        fallos.append("informe de misión no generado")
+    return fallos
+
+
+def _lan_warning(host: str) -> str | None:
+    from robotica.incident_app_cli import lan_warning
+
+    return lan_warning(host)
 
 
 def _run_stamp(args: argparse.Namespace, *, git: Any = None) -> dict:
@@ -1381,7 +1462,8 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
                              station_by_obstacle_s=args.estacion_por_obstaculo, rounds=args.rondas,
                              api_retry_s=args.api_reintento_s,
                              api_retry_window_s=args.api_reintentos_min * 60.0,
-                             battery_low_v=args.bateria_baja_v, ramp=_ramp_config(args), floor=floor.config),
+                             battery_low_v=args.bateria_baja_v, ramp=_ramp_config(args), floor=floor.config,
+                             max_obstacle_hold_s=_max_obstacle_hold_s(args)),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
@@ -1409,6 +1491,7 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
 
     sources: list = []
     outcome: str | None = None
+    report_failed = False
     try:
         sources = start_stop_sources(
             arbiter, keyboard=args.parada_teclado,
@@ -1438,20 +1521,25 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
         if args.rondas > 1:
             keys += " · R confirma «robot colocado en la salida» antes de cada ronda nueva"
         _log(f"panel en http://<IP-de-la-Pi>:{panel.address[1]}/?clave=<{TOKEN_ENV}>{keys} · Ctrl+C para salir")
+        warning = _lan_warning(args.panel_host)  # 0.0.0.0 por defecto: el móvil entra por la wifi
+        if warning:
+            print(warning, file=sys.stderr, flush=True)
         outcome = runner.run()
     finally:
         stop_all(sources)
         panel.stop()
         recorder.close()
         if outcome is not None and callable(getattr(runner, "round_records", None)):
-            _write_mission_report(
+            report_failed = _write_mission_report(
                 runner=runner, args=args, mission_id=mission_id, outcome=outcome,
                 started_at=started_at, hooks=hooks, run_stamp=stamp,
-            )
+            ) is None
     # Las rondas intermedias ya imprimieron su línea al cerrarse; la última (o la
-    # que acaba en parada) se imprime aquí, con el estado más reciente.
+    # que acaba en parada) se imprime aquí, con el estado más reciente y los fallos
+    # de evidencia (fotos, incidencia, informe), que no cambian el estado ni el código.
     if runner.rounds_reported < max(runner.rounds_started, 1):
-        _print_round(max(runner.rounds_started, 1), args.rondas, outcome, bus.latest())
+        _print_round(max(runner.rounds_started, 1), args.rondas, outcome, bus.latest(),
+                     {"evidencia_fallos": _evidence_failures(runner, report_failed=report_failed)})
     # Una parada ordenada (panel, enlace, Ctrl+C) es una salida limpia: así el
     # ExecStopPost del servicio no la confunde con un fallo. STOP_FAILED o
     # INTERNAL_ERROR sí devuelven 1 y el supervisor enclava.

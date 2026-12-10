@@ -14,6 +14,14 @@ rango. Por canal se deriva:
   ``MIN_MARGIN_SIGMA`` (3) o si la separación absoluta es menor de
   ``MIN_SEPARATION`` cuentas ADC.
 
+Modo BARRIDO de la línea (``--linea-barrido``, para cinta estrecha: no caben los tres
+sensores encima a la vez): tras el suelo, el operador desliza el robot A MANO de lado,
+despacio, cruzando la cinta entera durante ``--barrido-s`` segundos. Cada canal guarda como
+«línea» sus muestras más alejadas del suelo (el ``SWEEP_DARKEST_FRACTION`` = 10 % más
+oscuro, o más claro si su polaridad es inversa; al menos ``MIN_SAMPLES``): media y
+desviación de esas muestras, es decir, el valor con la cinta justo debajo de ESE sensor. Un
+barrido que no cruza la cinta se rechaza por margen. El JSON no cambia de formato.
+
 Este módulo NUNCA mueve motores: solo crea un lector de solo lectura. El lector
 se inyecta, de modo que las pruebas no necesitan SDK. El fichero JSON resultante
 (``calibracion_grises.json``) es local del robot y no debe subirse a Git.
@@ -50,9 +58,16 @@ ADC_MAX = 4095.0  # ADC de 12 bits de la Robot HAT
 MIN_STD = 1.0  # cuentas ADC: evita márgenes infinitos con lecturas cuantizadas
 MIN_MARGIN_SIGMA = 3.0
 MIN_SEPARATION = 50.0  # cuentas ADC entre suelo y línea
+MARK_MIN_FLOOR_SIGMA = 2.0  # una lectura es MARCA solo si se aleja del suelo >= k·s_suelo
 MIN_SAMPLES = 5
 MAX_SAMPLES = 200
 FORMAT_VERSION = 1
+SWEEP_DARKEST_FRACTION = 0.10
+MIN_SWEEP_SAMPLES = 20
+MAX_SWEEP_SAMPLES = 3000
+MIN_SWEEP_S = 1.0
+MAX_SWEEP_S = 30.0
+DEFAULT_SWEEP_S = 4.0
 DEFAULT_OUTPUT = "calibracion_grises.json"
 _REL_TOL = 1e-6
 
@@ -177,11 +192,28 @@ class ChannelCalibration:
         return min(1.0, max(0.0, (value - self.floor.mean) / span))
 
     def classify(self, value: float, use_mark: bool) -> str:
-        """Superficie cuyo valor medio está más cerca de ``value``."""
+        """Superficie cuyo valor medio está más cerca de ``value``.
+
+        MARCA exige además alejarse del suelo, hacia el lado de la marca, al menos
+        ``MARK_MIN_FLOOR_SIGMA`` desviaciones del suelo: una mancha clara de moqueta no
+        basta. No descarta lecturas reales de la marca: una calibración válida separa
+        marca y suelo >= 3 desviaciones combinadas, y 2·s_suelo <= 2,83 de ellas.
+        """
         candidates = [(SURFACE_FLOOR, self.floor.mean), (SURFACE_LINE, self.line.mean)]
         if use_mark and self.mark is not None:
             candidates.append((SURFACE_MARK, self.mark.mean))
-        return min(candidates, key=lambda item: abs(value - item[1]))[0]
+        surface = min(candidates, key=lambda item: abs(value - item[1]))[0]
+        if surface == SURFACE_MARK and not self._beyond_floor(value, self.mark.mean):  # type: ignore[union-attr]
+            return min(candidates[:2], key=lambda item: abs(value - item[1]))[0]
+        return surface
+
+    def beyond_floor_toward_line(self, value: float) -> bool:
+        """True si ``value`` se aleja del suelo hacia la línea >= ``MARK_MIN_FLOOR_SIGMA`` desviaciones."""
+        return self._beyond_floor(value, self.line.mean)
+
+    def _beyond_floor(self, value: float, target: float) -> bool:
+        direction = 1.0 if target > self.floor.mean else -1.0
+        return (value - self.floor.mean) * direction >= MARK_MIN_FLOOR_SIGMA * max(self.floor.std, MIN_STD)
 
     def to_dict(self) -> dict[str, object]:
         stats = {"suelo": self.floor.to_dict(), "linea": self.line.to_dict()}
@@ -315,16 +347,56 @@ def collect_surface(read_triplet: TripletReader, *, samples: int, interval_s: fl
     return {name: SurfaceStats.from_samples(values[name]) for name in CHANNEL_NAMES}
 
 
+def collect_line_sweep(read_triplet: TripletReader, *, samples: int, interval_s: float,
+                       sleep: Callable[[float], None], floor: Mapping[str, SurfaceStats],
+                       names: Sequence[str] = CHANNEL_NAMES) -> dict[str, SurfaceStats]:
+    """Barrido cruzando la cinta: por canal, estadísticas de las muestras más alejadas del suelo.
+
+    El lado (más oscuro o más claro que el suelo) lo decide la muestra más alejada, así la
+    polaridad sigue siendo por canal. Cualquier lectura inválida aborta.
+    """
+    if not MIN_SWEEP_SAMPLES <= samples <= MAX_SWEEP_SAMPLES:
+        raise CalibrationError(f"el barrido necesita entre {MIN_SWEEP_SAMPLES} y {MAX_SWEEP_SAMPLES} lecturas")
+    values: dict[str, list[float]] = {name: [] for name in names}
+    for index in range(samples):
+        reading = read_triplet()
+        for name in names:
+            value = reading.get(name)
+            if not _valid_adc(value):
+                raise CalibrationError(f"lectura inválida en el sensor {name} durante el barrido (muestra {index + 1})")
+            values[name].append(float(value))  # type: ignore[arg-type]
+        if index < samples - 1:
+            sleep(interval_s)
+    keep = max(MIN_SAMPLES, math.ceil(SWEEP_DARKEST_FRACTION * samples))
+    result: dict[str, SurfaceStats] = {}
+    for name in names:
+        base = floor[name].mean
+        extreme = max(values[name], key=lambda v: abs(v - base))
+        side = 1.0 if extreme >= base else -1.0
+        ranked = sorted(values[name], key=lambda v: (v - base) * side, reverse=True)
+        result[name] = SurfaceStats.from_samples(ranked[:keep])
+    return result
+
+
 def calibrate(read_triplet: TripletReader, adc_channels: Mapping[str, str], *, samples: int = 20,
               interval_s: float = 0.05, with_mark: bool = False,
               prompt: Callable[[str], None] = lambda surface: None,
               sleep: Callable[[float], None] = time.sleep,
-              min_margin: float = MIN_MARGIN_SIGMA) -> GrayscaleCalibration:
-    """Ejecuta la secuencia suelo -> línea (-> marca) y devuelve una calibración válida o falla."""
+              min_margin: float = MIN_MARGIN_SIGMA,
+              line_sweep_s: float | None = None) -> GrayscaleCalibration:
+    """Ejecuta la secuencia suelo -> línea (-> marca) y devuelve una calibración válida o falla.
+
+    ``line_sweep_s``: si se indica, la LÍNEA se calibra por barrido durante esos segundos
+    (``round(line_sweep_s / interval_s)`` lecturas; ver ``collect_line_sweep``).
+    """
     surfaces = [SURFACE_FLOOR, SURFACE_LINE] + ([SURFACE_MARK] if with_mark else [])
     stats: dict[str, dict[str, SurfaceStats]] = {}
     for surface in surfaces:
         prompt(surface)
+        if surface == SURFACE_LINE and line_sweep_s is not None:
+            stats[surface] = collect_line_sweep(read_triplet, samples=round(line_sweep_s / interval_s),
+                                                interval_s=interval_s, sleep=sleep, floor=stats[SURFACE_FLOOR])
+            continue
         stats[surface] = collect_surface(read_triplet, samples=samples, interval_s=interval_s,
                                          sleep=sleep, surface=surface)
     channels = [ChannelCalibration(adc_channels[name], stats[SURFACE_FLOOR][name], stats[SURFACE_LINE][name],
@@ -360,6 +432,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--derecho", type=_adc_channel, default="A2", metavar="AN",
                         help="Canal ADC del sensor derecho (por defecto A2)")
     parser.add_argument("--con-marca", action="store_true", help="Calibra también la marca de la bahía")
+    parser.add_argument("--linea-barrido", action="store_true",
+                        help="cinta estrecha: la LÍNEA se calibra deslizando el robot de lado, cruzando la cinta "
+                             "(cada sensor guarda sus lecturas más oscuras); suelo y marca, igual que siempre")
+    parser.add_argument("--barrido-s", type=float, default=DEFAULT_SWEEP_S,
+                        help=f"segundos del barrido de la línea ({MIN_SWEEP_S:g}-{MAX_SWEEP_S:g}; por defecto "
+                             f"{DEFAULT_SWEEP_S:g}); solo con --linea-barrido")
     parser.add_argument("--muestras", type=int, default=20, help=f"Lecturas por superficie ({MIN_SAMPLES}-{MAX_SAMPLES})")
     parser.add_argument("--intervalo", type=float, default=0.05, help="Segundos entre lecturas (0.01-2)")
     parser.add_argument("--salida", default=DEFAULT_OUTPUT, help=f"JSON de salida (por defecto {DEFAULT_OUTPUT})")
@@ -385,6 +463,18 @@ def _make_triplet_reader(args: argparse.Namespace, backend: ReadOnlySensorBacken
     return read_triplet
 
 
+def _prompt_text(surface: str, sweep_s: float | None, input_fn: Callable[[str], str]) -> None:
+    """Pide colocar el robot (o, con barrido, deslizarlo cruzando la cinta) y espera Enter."""
+    if surface == SURFACE_LINE and sweep_s is not None:
+        input_fn(f"Robot con los motores PARADOS. Ponlo con los tres sensores sobre el SUELO a un lado de la "
+                 f"cinta; al pulsar Enter deslízalo a mano, de lado y despacio, cruzando la cinta entera "
+                 f"hasta el otro lado durante {sweep_s:g} s... ")
+        return
+    where = {SURFACE_FLOOR: "el SUELO (sin línea)", SURFACE_LINE: "la LÍNEA",
+             SURFACE_MARK: "la MARCA de la bahía"}[surface]
+    input_fn(f"Robot DETENIDO. Coloca los tres sensores sobre {where} y pulsa Enter... ")
+
+
 def main(argv: Sequence[str] | None = None, *, module_loader: Callable[[], object] | None = None,
          clock: Callable[[], datetime] | None = None, sleep: Callable[[float], None] = time.sleep,
          stdout: TextIO | None = None, input_fn: Callable[[str], str] = input,
@@ -397,6 +487,12 @@ def main(argv: Sequence[str] | None = None, *, module_loader: Callable[[], objec
         parser.error(f"--muestras debe estar entre {MIN_SAMPLES} y {MAX_SAMPLES}")
     if not (math.isfinite(args.intervalo) and 0.01 <= args.intervalo <= 2.0):
         parser.error("--intervalo debe estar entre 0.01 y 2 segundos")
+    if not (math.isfinite(args.barrido_s) and MIN_SWEEP_S <= args.barrido_s <= MAX_SWEEP_S):
+        parser.error(f"--barrido-s debe estar entre {MIN_SWEEP_S:g} y {MAX_SWEEP_S:g} segundos")
+    sweep_samples = round(args.barrido_s / args.intervalo)
+    if args.linea_barrido and not MIN_SWEEP_SAMPLES <= sweep_samples <= MAX_SWEEP_SAMPLES:
+        parser.error(f"--barrido-s/--intervalo dan {sweep_samples} lecturas (entre {MIN_SWEEP_SAMPLES} y "
+                     f"{MAX_SWEEP_SAMPLES})")
     if not args.cableado_verificado:
         parser.error("falta --cableado-verificado: sin esa declaración no se accede a la HAT")
     adc_channels = {name: getattr(args, name) for name in CHANNEL_NAMES}
@@ -414,15 +510,15 @@ def main(argv: Sequence[str] | None = None, *, module_loader: Callable[[], objec
         backend = RobotHatV4ReadOnlyBackend(**options)
     read_triplet = _make_triplet_reader(args, backend, clock)
 
+    sweep_s = args.barrido_s if args.linea_barrido else None
+
     def prompt(surface: str) -> None:
-        where = {SURFACE_FLOOR: "el SUELO (sin línea)", SURFACE_LINE: "la LÍNEA",
-                 SURFACE_MARK: "la MARCA de la bahía"}[surface]
-        input_fn(f"Robot DETENIDO. Coloca los tres sensores sobre {where} y pulsa Enter... ")
+        _prompt_text(surface, sweep_s, input_fn)
 
     print("Calibración de solo lectura: no crea Picarx(), PWM, servos ni motores.", file=out)
     try:
         calibration = calibrate(read_triplet, adc_channels, samples=args.muestras, interval_s=args.intervalo,
-                                with_mark=args.con_marca, prompt=prompt, sleep=sleep)
+                                with_mark=args.con_marca, prompt=prompt, sleep=sleep, line_sweep_s=sweep_s)
     except CalibrationError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         print("No se guardó ningún fichero.", file=sys.stderr)

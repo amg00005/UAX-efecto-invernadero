@@ -457,7 +457,10 @@ def write_sim_calibration(path: Path, channels: tuple[str, str, str] = ("A0", "A
     """Escribe una calibración de grises coherente con ``SimWorld`` (con marca de bahía)."""
     def stats(mean: float) -> SurfaceStats:
         spread = 2.5 * CALIBRATION_STD
-        return SurfaceStats(mean, CALIBRATION_STD, mean - spread, mean + spread, CALIBRATION_SAMPLES)
+        # Rango acotado al ADC: con la cinta cubriendo el sensor (~6 cuentas) el mínimo saldría
+        # negativo y load_calibration rechazaría el fichero.
+        return SurfaceStats(mean, CALIBRATION_STD, max(0.0, mean - spread), min(ADC_MAX, mean + spread),
+                            CALIBRATION_SAMPLES)
 
     items = [ChannelCalibration(channels[i], stats(GRAY_FLOOR[i]), stats(GRAY_LINE[i]), stats(GRAY_MARK[i]))
              for i in range(3)]

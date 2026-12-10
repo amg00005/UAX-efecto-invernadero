@@ -19,14 +19,18 @@ Modelo:
 
 Estados (``LineState``):
 
-- ``FOLLOWING``: al menos un sensor ve la línea.
+- ``FOLLOWING``: al menos un sensor ve la LÍNEA (un canal en MARCA nunca cuenta como
+  línea: se toma como suelo; revisión del 10 dic, una mancha clara de la moqueta en
+  un lateral hacía girar al robot en círculos sin llegar a ``LINE_LOST``).
 - ``LINE_LOST``: ningún sensor la ve. Mantiene la última dirección como mucho
   ``max_lost_s``; pasado ese tiempo para y se ENCLAVA (no busca girando). Solo
   ``reset()`` lo libera.
 - ``STATION``: llegada a la bahía, enclavada (``reset()`` para rearmar). Se
   decide con ``station_mode``:
-  ``MARK`` (por defecto) los tres sensores ven la MARCA calibrada durante
-  ``station_confirm_s``; exige calibración con ``--con-marca``.
+  ``MARK`` (por defecto) los tres sensores ven la MARCA calibrada, o dos y el tercero
+  no parece suelo (el papel sobre la cinta oscurece el central), durante
+  ``station_confirm_s`` (recto y despacio mientras tanto); exige calibración con
+  ``--con-marca``. MARCA exige alejarse del suelo >= 2·s_suelo (ver ``classify``).
   ``CROSS``: los tres ven línea (cruce perpendicular) durante
   ``station_confirm_s``; sirve si la bahía se marca con una banda transversal,
   pero una línea muy ancha o un cruce intermedio también lo dispararían.
@@ -70,6 +74,7 @@ GATE_STUCK_REASON = "STATION_GATE_STUCK"
 GATE_BLIND_REASON = "STATION_GATE_BLIND"  # recto «a ciegas»: tres MARK con la compuerta cerrada
 DEFAULT_MAX_MARK_S = 1.5
 MAX_MARK_S_LIMIT = 10.0
+STATION_GAP_S = 0.25  # lecturas inválidas toleradas sin reiniciar la confirmación de la bahía
 
 
 class LineState(str, Enum):
@@ -173,12 +178,15 @@ class LineFollowPolicy:
         self._last_time_s: float | None = None
         self._soft_reset()
 
-    def _soft_reset(self) -> None:
+    def _soft_reset(self, keep_station: bool = False) -> None:
         self._prev_error: float | None = None
         self._deriv = 0.0
         self._last_steer = 0.0
         self._lost_since_s: float | None = None
-        self._station_since_s: float | None = None
+        self._blind_extra_s = 0.0
+        if not keep_station:
+            self._station_since_s: float | None = None
+            self._station_invalid_s: float | None = None
         self._gate_clear_since_s = None  # una lectura inválida rompe la continuidad
         self._gate_mark_since_s = None
 
@@ -247,52 +255,102 @@ class LineFollowPolicy:
             return self._latched
         raw = (left, center, right)
         if not all(_is_number(v) and 0.0 <= v <= ADC_MAX for v in raw):
-            self._soft_reset()
+            # La confirmación de bahía sobrevive a una lectura inválida suelta (ver _confirm_station).
+            if self._station_since_s is not None and self._station_invalid_s is None:
+                self._station_invalid_s = now_s
+            self._soft_reset(keep_station=True)
             return _stop(LineState.SENSOR_INVALID, "SENSOR_READING_INVALID")
-        classes = tuple(c.classify(float(v), self._uses_mark()) for c, v in zip(self._cal.channels, raw))
-        positions = tuple(1.0 if k == SURFACE_MARK else c.position(float(v))
-                          for c, v, k in zip(self._cal.channels, raw, classes))
+        values = tuple(float(v) for v in raw)  # type: ignore[arg-type]
+        classes = tuple(c.classify(v, self._uses_mark()) for c, v in zip(self._cal.channels, values))
         if self._gate_closed:
             self._update_gate(classes, now_s)
-        if self._latched is not None:
-            return self._latched
+            if self._latched is not None:
+                return self._latched
         if self._gate_closed:
-            self._station_since_s = None
-            station = None
-        else:
-            station = self._check_station(classes, now_s)
-        if station is not None:
-            return station
+            return self._gate_step(classes, values, now_s, dt)
+        if self._is_station_candidate(classes, values):
+            return self._confirm_station(now_s)
+        self._station_since_s = self._station_invalid_s = None
+        if SURFACE_LINE not in classes:
+            # Ningún canal ve la LÍNEA: la marca (o una mancha clara) nunca cuenta como línea.
+            return self._lost(now_s)
+        self._lost_since_s = None
+        self._blind_extra_s = 0.0
+        positions = tuple(0.0 if k == SURFACE_MARK else c.position(v)
+                          for c, v, k in zip(self._cal.channels, values, classes))
+        return self._follow(positions, dt)
+
+    def _gate_step(self, classes: tuple[str, ...], values: tuple[float, ...], now_s: float,
+                   dt: float | None) -> LineCommand:
+        """Compuerta cerrada (salida de la bahía): sin estación y MARK cuenta como línea centrada."""
+        self._station_since_s = self._station_invalid_s = None
         if all(k == SURFACE_FLOOR for k in classes):
             return self._lost(now_s)
         self._lost_since_s = None
-        blind = self._gate_closed and all(k == SURFACE_MARK for k in classes)
-        return self._follow(positions, dt, blind)
+        self._blind_extra_s = 0.0
+        positions = tuple(1.0 if k == SURFACE_MARK else c.position(v)
+                          for c, v, k in zip(self._cal.channels, values, classes))
+        return self._follow(positions, dt, all(k == SURFACE_MARK for k in classes))
 
     def _uses_mark(self) -> bool:
         return self._config.station_mode is StationMode.MARK
 
-    def _check_station(self, classes: tuple[str, ...], now_s: float) -> LineCommand | None:
+    def _is_station_candidate(self, classes: tuple[str, ...], values: tuple[float, ...]) -> bool:
+        """Lecturas compatibles con la bahía (sin mirar el tiempo).
+
+        MARK: los tres en MARCA, o dos en MARCA y el tercero SIN parecer suelo: en LÍNEA
+        o más oscuro que el suelo >= k·s_suelo (el papel sobre la cinta oscurece el
+        central: ~600 medido). Dos en MARCA y uno en suelo NO es bahía: dos manchas
+        claras de moqueta podrían dar eso con la línea perdida (y entonces se para).
+        CROSS: los tres en LÍNEA. OFF: nunca.
+        """
         mode = self._config.station_mode
         if mode is StationMode.OFF:
-            return None
-        target = {SURFACE_MARK} if mode is StationMode.MARK else {SURFACE_LINE, SURFACE_MARK}
-        if not all(k in target for k in classes):
-            self._station_since_s = None
-            return None
-        if self._station_since_s is None:
+            return False
+        if mode is StationMode.CROSS:
+            return all(k == SURFACE_LINE for k in classes)
+        others = [(c, v, k) for c, v, k in zip(self._cal.channels, values, classes) if k != SURFACE_MARK]
+        if not others:
+            return True
+        if len(others) != 1:
+            return False
+        channel, value, surface = others[0]
+        return surface == SURFACE_LINE or channel.beyond_floor_toward_line(value)
+
+    def _confirm_station(self, now_s: float) -> LineCommand:
+        """Confirmación de la bahía: recto y despacio; STATION tras ``station_confirm_s``.
+
+        Una lectura inválida suelta (robot parado ese ciclo) no reinicia la confirmación;
+        lecturas inválidas durante más de ``STATION_GAP_S`` sí (no se sabe qué hubo debajo).
+        Cualquier lectura válida que no sea de bahía la reinicia siempre. En MARK el
+        tiempo cuenta como «sin línea»: el avance a ciegas total queda acotado a
+        ``max_lost_s + station_confirm_s`` aunque la confirmación se rompa y rehaga.
+        """
+        config = self._config
+        invalid_since, self._station_invalid_s = self._station_invalid_s, None
+        if self._station_since_s is None or (invalid_since is not None and now_s - invalid_since > STATION_GAP_S):
             self._station_since_s = now_s
-        if now_s - self._station_since_s >= self._config.station_confirm_s:
-            self._latched = _stop(LineState.STATION, f"STATION_REACHED_{mode.value}")
+        if now_s - self._station_since_s >= config.station_confirm_s:
+            self._latched = _stop(LineState.STATION, f"STATION_REACHED_{config.station_mode.value}")
             return self._latched
-        return None
+        self._prev_error = None
+        if config.station_mode is StationMode.CROSS:
+            self._lost_since_s = None  # los tres ven línea
+        else:
+            self._blind_extra_s = config.station_confirm_s
+            if self._lost_since_s is None:
+                self._lost_since_s = now_s
+            if now_s - self._lost_since_s > config.max_lost_s + self._blind_extra_s:
+                self._latched = _stop(LineState.LINE_LOST, "LINE_LOST_TIMEOUT")
+                return self._latched
+        return LineCommand(0.0, config.min_speed_factor, LineState.FOLLOWING, "STATION_CONFIRMING")
 
     def _lost(self, now_s: float) -> LineCommand:
         config = self._config
         self._prev_error = None
         if self._lost_since_s is None:
             self._lost_since_s = now_s
-        if now_s - self._lost_since_s > config.max_lost_s:
+        if now_s - self._lost_since_s > config.max_lost_s + self._blind_extra_s:
             self._latched = _stop(LineState.LINE_LOST, "LINE_LOST_TIMEOUT")
             return self._latched
         return LineCommand(self._last_steer, config.lost_speed_factor, LineState.LINE_LOST,
@@ -312,11 +370,7 @@ class LineFollowPolicy:
         steer = max(-config.max_steer_deg, min(config.max_steer_deg, steer))
         self._last_steer = steer
         factor = 1.0 - (1.0 - config.min_speed_factor) * abs(steer) / config.max_steer_deg
-        reason = "STATION_CONFIRMING" if self._station_since_s is not None else "LINE_TRACKED"
-        if self._station_since_s is not None:
-            factor = min(factor, config.min_speed_factor)
-        if blind:
-            reason = GATE_BLIND_REASON
+        reason = GATE_BLIND_REASON if blind else "LINE_TRACKED"
         return LineCommand(steer, factor, LineState.FOLLOWING, reason, error)
 
 

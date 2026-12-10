@@ -107,7 +107,12 @@ class LineDrivePolicyTests(unittest.TestCase):
         run(policy, [(150, lost)] * 4, start=t)  # 0,15 s sin línea
         run(policy, [(15, lost)] * 10, start=t + 0.2)  # espera por obstáculo
         after = run(policy, [(150, lost)] * 20, start=t + 0.7)
-        self.assertTrue(all(c.speed == 0.0 for c in after))
+        # Revisión 10 dic: la espera no suma tiempo sin línea (antes bloqueaba nada más
+        # reanudar), pero tampoco lo pone a cero: solo queda lo que faltaba de max_lost_s.
+        moving = [c for c in after if c.speed > 0.0]
+        self.assertTrue(moving)
+        self.assertLessEqual(0.15 + 0.05 * len(moving), 0.5 + 1e-9)
+        self.assertEqual((after[-1].state, after[-1].reason), (MotionState.BLOCKED, "LINE_NOT_SEEN_TIMEOUT"))
 
     def test_invalid_grayscale_stops_that_cycle(self):
         policy = drive_policy()

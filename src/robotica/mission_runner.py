@@ -58,6 +58,12 @@ from robotica.telemetry import ApiReportState, LocalDecision, build_telemetry
 START_TTL = timedelta(seconds=5)
 STOP_ATTEMPTS = 3
 MAX_DISTANCE_AGE = timedelta(milliseconds=500)
+# Con hueco ciego tolerado (modo línea, --max-ciego-s) la MISMA lectura repetida caduca antes:
+# así el tiempo total sin distancia nueva queda en 0,3 s + max_blind_s (≈0,8 s), no 0,5 + 0,5.
+MAX_DISTANCE_AGE_WITH_BLIND_S = 0.3
+MAX_OBSTACLE_HOLD_LIMIT_S = 600.0
+# Esperas de la política ante el obstáculo (AutonomyPolicy en ESPERAR): pausan drive_s.
+OBSTACLE_HOLD_REASONS = frozenset({"OBSTACLE_STOP_DISTANCE", "WAITING_OBSTACLE_REMOVAL", "CONFIRMING_PATH_CLEAR"})
 SENSOR_WARN_INTERVAL_S = 5.0  # repetición máxima del aviso de ultrasonido sin lectura
 INSPECTION_PUBLISH_S = 0.5  # periodo de publicación al panel desde el hilo auxiliar de la inspección
 LIGHT_CHECK_JOIN_S = 5.0  # espera máxima a la foto de prueba antes de inspeccionar (cámara libre)
@@ -106,6 +112,9 @@ class MissionConfig:
     patrol: PatrolConfig | None = None
     # Vigilancia del suelo (mission_floor.FloorConfig) o None: sin ella nada cambia.
     floor: FloorConfig | None = None
+    # Con require_station: la espera ante el obstáculo NO consume drive_s (se pausa) y
+    # tiene su propio tope acumulado por tramo; al agotarlo, parada OBSTACLE_HOLD_TIMEOUT.
+    max_obstacle_hold_s: float = 120.0
 
     def __post_init__(self) -> None:
         if not _finite(self.drive_s) or not 1 <= self.drive_s <= 60:
@@ -133,6 +142,9 @@ class MissionConfig:
             raise ValueError("api_retry_window_s debe estar entre 0 y 1800 s")
         if not _finite(self.battery_low_v) or not 0 <= self.battery_low_v <= 30:
             raise ValueError("battery_low_v debe estar entre 0 y 30 V")
+        if (isinstance(self.max_obstacle_hold_s, bool) or not _finite(self.max_obstacle_hold_s)
+                or not 1 <= self.max_obstacle_hold_s <= MAX_OBSTACLE_HOLD_LIMIT_S):
+            raise ValueError(f"max_obstacle_hold_s debe estar entre 1 y {MAX_OBSTACLE_HOLD_LIMIT_S:g} s")
         self._validate_patrol()
         if self.floor is not None and not isinstance(self.floor, FloorConfig):
             raise ValueError("floor debe ser FloorConfig o None")
@@ -228,6 +240,8 @@ class _Live:
     stop_applied_ms: float | None = None
     link_lost_age_s: float | None = None
     ramp_offered: bool = False  # el panel puede pedir «ES UNA RAMPA: SUBIR»
+    obstacle_hold_s: float = 0.0  # espera acumulada ante el obstáculo en el tramo (pausa drive_s)
+    obstacle_hold_at: float | None = None  # instante del último ciclo en espera ante el obstáculo
     inspection: _Inspection = field(default_factory=_Inspection)
 
 
@@ -298,6 +312,8 @@ class MissionRunner(PatrolMixin, FloorMixin):
         self._battery_low = False
         self._battery_streak = 0  # lecturas seguidas que contradicen el estado actual de battery_low
         self._sensor_warning: str | None = None
+        self._distance_key: tuple | None = None  # última lectura de distancia vista (ver _distance_age_s)
+        self._distance_seen_at: float | None = None
         self._sensor_warned_at: float | None = None
         self._light_warning: str | None = None
         self._light_thread: threading.Thread | None = None
@@ -561,6 +577,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
                 raise RuntimeError("CONTROL_HEARTBEAT_UNWRITABLE")
             self._hooks.set_armed(True)  # lanza si no puede armar: se para sin moverse
             self._live.drive_started = self._monotonic()
+            self._live.obstacle_hold_s, self._live.obstacle_hold_at = 0.0, None
             self._floor_leg_begin()
             outcome = self._drive_loop(policy)
         except Exception as error:  # cualquier fallo acaba en parada
@@ -602,7 +619,10 @@ class MissionRunner(PatrolMixin, FloorMixin):
             self._check_floor()
             if self._arbiter():
                 continue
-            if self._monotonic() - (self._live.drive_started or 0.0) >= self._config.drive_s:
+            if self._config.require_station and self._live.obstacle_hold_s > self._config.max_obstacle_hold_s:
+                self._arbiter.request(StopSource.MISSION, "OBSTACLE_HOLD_TIMEOUT")
+                continue
+            if self._drive_budget_used() >= self._config.drive_s:
                 if self._config.require_station:
                     self._arbiter.request(StopSource.MISSION, "STATION_NOT_REACHED")
                     continue
@@ -620,6 +640,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             else:
                 command = policy.step(distance, elapsed)
             command = self._floor_limit(command)
+            self._track_obstacle_hold(command)
             if command.state is MotionState.BLOCKED:
                 self._arbiter.request(StopSource.MISSION, command.reason)
             # La lectura de grises también tarda: no mandar avance si entretanto
@@ -637,6 +658,20 @@ class MissionRunner(PatrolMixin, FloorMixin):
                 return "ROUTE_COMPLETED"
             self._publish()
             self._wait(self._config.tick_s)
+
+    def _drive_budget_used(self) -> float:
+        """Tiempo del tramo que cuenta para drive_s; con require_station no cuenta la espera ante el obstáculo."""
+        used = self._monotonic() - (self._live.drive_started or 0.0)
+        return used - self._live.obstacle_hold_s if self._config.require_station else used
+
+    def _track_obstacle_hold(self, command: DriveCommand) -> None:
+        """Acumula (en monotónico) el tiempo parado esperando a que se retire el obstáculo."""
+        live = self._live
+        now = self._monotonic()
+        holding = command.state is MotionState.HOLD and command.reason in OBSTACLE_HOLD_REASONS
+        if holding and live.obstacle_hold_at is not None and now > live.obstacle_hold_at:
+            live.obstacle_hold_s += now - live.obstacle_hold_at
+        live.obstacle_hold_at = now if holding else None
 
     # --- modo rampa (ramp.py): solo con confirmación de una persona -------
     def _take_ramp_request(self, policy: Any, elapsed: float) -> None:
@@ -830,11 +865,27 @@ class MissionRunner(PatrolMixin, FloorMixin):
         if observation.quality is not ObservationQuality.VALID or observation.value is None:
             self._sensor_unavailable(f"calidad {observation.quality.value}")
             return None
-        if not observation.is_fresh(max_age=MAX_DISTANCE_AGE, now=self._wall_clock()):
+        max_age_s = MAX_DISTANCE_AGE.total_seconds()
+        if getattr(self._autonomy, "max_blind_s", 0.0) > 0:
+            max_age_s = min(max_age_s, MAX_DISTANCE_AGE_WITH_BLIND_S)
+        if self._distance_age_s(observation) > max_age_s:
             self._sensor_unavailable("lectura caducada")
             return None
         self._sensor_recovered()
         return float(observation.value)
+
+    def _distance_age_s(self, observation: SensorObservation) -> float:
+        """Edad de la lectura en reloj MONOTÓNICO, desde la primera vez que se vio.
+
+        No se compara ``observed_at`` con la hora de pared: el reloj de la Pi puede estar
+        mal y NTP saltar en mitad de la misión. Una lectura nueva (otra hora, secuencia o
+        valor) tiene edad 0; la misma lectura devuelta una y otra vez envejece y caduca.
+        """
+        key = (observation.observed_at, observation.sequence, observation.value)
+        now = self._monotonic()
+        if key != self._distance_key or self._distance_seen_at is None:
+            self._distance_key, self._distance_seen_at = key, now
+        return now - self._distance_seen_at
 
     def _latch_sensor_timeout(self, sensor: str) -> None:
         """Lectura colgada: parada enclavada inmediata (no se espera a nada más)."""

@@ -368,6 +368,19 @@ class StationInspectionTests(unittest.TestCase):
         result = self.rig([clean()] * 3).run(prepare_report=flaky, distance_obs=self.distance())
         self.assertEqual([0, 2], [r.photo_index for r in result.report_requests])
         self.assertEqual("OK", result.decision)
+        # El motivo no se pierde: queda por foto (y en to_dict) en vez de un continue silencioso.
+        self.assertEqual(("foto 1: OSError: disco",), result.report_problems)
+        self.assertEqual(["foto 1: OSError: disco"], result.to_dict()["report_problems"])
+
+    def test_photo_rejected_by_prepare_keeps_its_reason(self):
+        result = self.rig([waste()] * 3).run(prepare_report=self.prepare())  # sin distancia: rechaza
+        self.assertEqual(3, len(result.report_problems))
+        self.assertTrue(all(p.startswith(f"foto {i}: ") and len(p) > len(f"foto {i}: ")
+                            for i, p in enumerate(result.report_problems)))
+
+    def test_no_problems_when_all_photos_prepare(self):
+        result = self.rig([clean()] * 3).run(prepare_report=self.prepare(), distance_obs=self.distance())
+        self.assertEqual((), result.report_problems)
 
     def test_no_requests_without_distance(self):
         result = self.rig([waste()] * 3).run(prepare_report=self.prepare())

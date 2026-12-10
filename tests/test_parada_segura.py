@@ -82,11 +82,19 @@ class ZeroBlindToleranceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             AutonomyConfig(mode=DriveMode.ESPERAR, stop_cm=20, avoid_cm=40, clear_cm=60, max_blind_s=-0.1)
 
-    def test_mission_cli_sets_zero_tolerance_in_line_and_wait_modes(self):
-        for mode in ("linea", "esperar", "sortear"):
+    def test_mission_cli_sets_zero_tolerance_in_wait_modes(self):
+        for mode in ("esperar", "sortear"):
             with self.subTest(mode=mode):
                 args = mission_cli._parser().parse_args([*CONFIRMED, "--modo", mode])
                 self.assertEqual(mission_cli._autonomy(args).max_blind_s, 0.0)
+
+    def test_line_mode_tolerates_short_ultrasonic_gaps_only_if_configured(self):
+        # Revisión 10 dic: en línea cada lectura -1 suelta paraba y exigía 2 s de vía libre.
+        args = mission_cli._parser().parse_args([*CONFIRMED, "--modo", "linea"])
+        self.assertEqual(mission_cli._autonomy(args).max_blind_s, mission_cli.DEFAULT_LINE_MAX_BLIND_S)
+        self.assertLessEqual(mission_cli.DEFAULT_LINE_MAX_BLIND_S, 0.5)
+        args = mission_cli._parser().parse_args([*CONFIRMED, "--modo", "linea", "--max-ciego-s", "0"])
+        self.assertEqual(mission_cli._autonomy(args).max_blind_s, 0.0)
 
     def test_runner_stops_on_the_first_invalid_reading(self):
         world = World(distances=lambda t: None if t >= 1.0 else 150.0)

@@ -15,7 +15,7 @@ Si la línea se pierde más de lo permitido, el estado pasa a ``BLOCKED`` (la mi
 enclava la parada; no busca girando). Una lectura de grises no válida para el robot
 en ese ciclo. El tiempo sin ver la línea lo cuenta esta clase aparte, y solo se
 reinicia cuando la línea se vuelve a ver de verdad: ni las lecturas inválidas ni las
-esperas por obstáculo lo ponen a cero, así que parpadeos del sensor fuera de la línea
+esperas por obstáculo lo ponen a cero (la espera tampoco suma: al reanudar se descuenta), así que parpadeos del sensor fuera de la línea
 no pueden alargar el avance a ciegas más allá de ``max_lost_s``. Sin marcha atrás. Es lógica pura: no lee sensores ni mueve motores.
 
 Recuperación de línea (OPCIONAL, ``recover_line_s`` > 0; desactivada por defecto): al
@@ -90,6 +90,7 @@ class LineDrivePolicy:
         self._last_now_s: float | None = None
         self._follow_since_s: float | None = None  # inicio del seguimiento continuo durante la recuperación
         self._last_side = 0  # +1 línea vista a la derecha, -1 a la izquierda, 0 desconocido
+        self._stopped_since_s: float | None = None  # inicio de la espera por obstáculo en curso
 
     def leave_station(self, min_gap_s: float, clear_s: float = 0.3,
                       max_mark_s: float = DEFAULT_MAX_MARK_S) -> None:
@@ -110,10 +111,13 @@ class LineDrivePolicy:
         if obstacle.speed <= 0:
             self._was_stopped = True
             self._last_now_s = None  # parado por obstáculo: no cuenta como tiempo sin línea
+            if self._stopped_since_s is None:
+                self._stopped_since_s = now_s
             return DriveCommand(0.0, 0.0, obstacle.state, obstacle.reason)
         if self._was_stopped:
             self._line.reset()
             self._was_stopped = False
+            self._shift_unseen_by_wait(now_s)
         left, center, right = gray if gray is not None else (None, None, None)
         recovering = self._recover_since_s is not None
         if recovering:
@@ -184,6 +188,17 @@ class LineDrivePolicy:
         if not self._is_free(distance_cm):
             return DriveCommand(0.0, 0.0, MotionState.HOLD, "RECOVERY_NEEDS_CLEAR_ULTRASOUND")
         return self._recovery_command()
+
+    def _shift_unseen_by_wait(self, now_s: float) -> None:
+        """Al reanudar, la espera por obstáculo no cuenta como tiempo sin ver la línea.
+
+        Se desplaza el inicio del tiempo sin línea lo que duró la espera: conserva lo que
+        ya se llevaba sin verla antes de parar (no se pone a cero), pero no se bloquea
+        con LINE_NOT_SEEN_TIMEOUT nada más reanudar por haber esperado.
+        """
+        stopped, self._stopped_since_s = self._stopped_since_s, None
+        if stopped is not None and self._unseen_since_s is not None and now_s > stopped:
+            self._unseen_since_s += now_s - stopped
 
     def _line_unseen_too_long(self, line, now_s: float) -> bool:
         if line.state is LineState.FOLLOWING:

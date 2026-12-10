@@ -199,7 +199,8 @@ class StationTests(unittest.TestCase):
         p = LineFollowPolicy(make_calibration(), LineFollowConfig(station_confirm_s=0.1))
         left, center, _ = mark_readings()
         for i in range(10):
-            self.assertEqual(p.step(left, center, FLOOR["R"], i * 0.05).state, LineState.FOLLOWING)
+            # Sin canal en LÍNEA la marca no se sigue: línea perdida (y bloqueo tras max_lost_s), nunca bahía.
+            self.assertNotEqual(p.step(left, center, FLOOR["R"], i * 0.05).state, LineState.STATION)
 
     def test_cross_mode_three_on_line(self):
         p = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.CROSS,

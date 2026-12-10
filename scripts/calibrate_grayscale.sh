@@ -2,6 +2,8 @@
 # Calibración de solo lectura de los sensores de grises (suelo, línea, marca). Sin Picarx(), PWM, servos ni motores.
 # Robot DETENIDO. Ejemplo:
 #   scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --cableado-verificado
+# Cinta estrecha (no caben los tres sensores encima): añadir --linea-barrido [--barrido-s 4] y, en el
+# paso de la LÍNEA, deslizar el robot a mano de lado, cruzando la cinta entera, durante esos segundos.
 # Genera calibracion_grises.json en la raíz del proyecto (no subir a Git); --salida RUTA lo sobrescribe.
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
