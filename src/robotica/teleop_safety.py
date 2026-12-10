@@ -5,6 +5,8 @@
   la PARADA (``urgent``) lo intenta igualmente aunque no consiga el cerrojo.
 * ``TeleopLimits`` / ``TeleopReply``: configuración y respuesta del controlador (se reexportan desde
   ``robotica.teleop``) y las lecturas protegidas de supervisor, distancia y precipicio.
+* ``LatestReading``: hilo lector que publica la última lectura de un sensor lento con su hora; el bucle
+  de control nunca espera al sensor y nunca se lanzan dos lecturas a la vez.
 * ``DistanceTracker``: conserva la última distancia válida unos instantes y mide cuánto lleva el
   robot sin ninguna lectura válida (el modo ciego no puede durar para siempre).
 
@@ -18,12 +20,14 @@ from dataclasses import dataclass
 import logging
 from math import isfinite
 import threading
+import time
 from typing import Any
 
 LOGGER = logging.getLogger(__name__)
 HW_LOCK_TIMEOUT_S = 0.15
 HOLD_DISTANCE_S = 0.5
 BLIND_LIMIT_S = 3.0
+READER_JOIN_S = 0.2
 
 
 def is_number(value: object) -> bool:
@@ -62,6 +66,47 @@ class HardwareGate:
         finally:
             if got:
                 self._lock.release()
+
+
+class LatestReading:
+    """Lee ``read`` en un hilo daemon propio y publica ``(valor, hora)`` de la última lectura.
+
+    Un único hilo lee en bucle: si ``read`` se cuelga no se lanza otra lectura (nunca dos accesos
+    al bus a la vez) y la lectura publicada simplemente envejece. ``read`` debe capturar sus errores.
+    """
+
+    def __init__(self, read: Callable[[], Any], *, period_s: float, name: str,
+                 monotonic: Callable[[], float] = time.monotonic) -> None:
+        self._read, self._period_s, self._name, self._monotonic = read, period_s, name, monotonic
+        self._latest: tuple[Any, float] | None = None  # asignación atómica: se publica de una vez
+        self._halt = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def latest(self) -> tuple[Any, float] | None:
+        return self._latest
+
+    def start(self) -> None:
+        if self.running:
+            return
+        self._halt.clear()
+        self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._halt.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(READER_JOIN_S)  # si está colgado en el bus se abandona (es daemon)
+
+    def _run(self) -> None:
+        while not self._halt.is_set():
+            value = self._read()
+            self._latest = (value, self._monotonic())
+            self._halt.wait(self._period_s)
 
 
 class DistanceTracker:

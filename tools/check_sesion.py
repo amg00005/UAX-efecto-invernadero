@@ -44,6 +44,25 @@ def collect(root: Path, *, disk_free: int | None = None,
     return tuple(checks)
 
 
+def check_hora(returncode: int, salida: str) -> Check:
+    """La Pi no tiene RTC: solo `NTPSynchronized=yes` da la hora por buena."""
+    valor = salida.strip().split("=", 1)[-1].strip().lower()
+    if returncode == 0 and valor == "yes":
+        return Check("hora", "OK", "reloj sincronizado (NTP)")
+    if returncode != 0:
+        return Check("hora", "AVISO", f"no se pudo leer NTPSynchronized: {salida.strip()[:120]}")
+    return Check("hora", "AVISO", "NTP NO sincronizado: la hora puede ser falsa (sudo date -s 'AAAA-MM-DD HH:MM:SS')")
+
+
+def run_hora() -> Check:
+    try:
+        result = subprocess.run(["timedatectl", "show", "--property=NTPSynchronized"],
+                                capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return Check("hora", "AVISO", f"no disponible: {type(error).__name__}")
+    return check_hora(result.returncode, result.stdout or result.stderr)
+
+
 def run_command(name: str, command: list[str]) -> Check:
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=5, check=False)
@@ -57,7 +76,7 @@ def main() -> int:
     parser.add_argument("--modelo-dir", type=Path, default=DEFAULT_MODEL_DIR,
                         help="carpeta con model.tflite y labels.txt (por defecto models/actual)")
     args = parser.parse_args(); checks = list(collect(args.raiz, model_dir=args.modelo_dir))
-    checks += [run_command("hora", ["timedatectl", "show", "--property=NTPSynchronized"]),
+    checks += [run_hora(),
                run_command("audio", ["sh", "-c", "command -v espeak && command -v aplay"])]
     args.salida.parent.mkdir(parents=True, exist_ok=True); args.salida.write_text(json.dumps([asdict(c) for c in checks], ensure_ascii=False, indent=2), encoding="utf-8")
     for check in checks: print(f"{check.status}: {check.name} — {check.detail}")

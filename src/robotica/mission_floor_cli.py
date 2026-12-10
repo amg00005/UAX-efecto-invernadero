@@ -30,6 +30,7 @@ STEERING_PIN = "P1"  # medido el 24 nov: P1 es la dirección; P0 y P2 mueven la 
 MAX_PAN_SWEEP_DEG = 35.0
 TILT_RANGE_DEG = (-35.0, 20.0)
 DEFAULT_TILT_DEG = -30.0
+DEFAULT_PAN_DEG = 0.0
 DEFAULT_PAN_SWEEP_DEG = 30.0
 DEFAULT_GRACE_S = 2.0
 DEFAULT_RESIDUE_CONF = 0.75
@@ -66,9 +67,15 @@ def add_floor_options(p: argparse.ArgumentParser, bounded: Callable[[float, floa
                    help="JSON de scripts/check_camera_servo.sh: con la cámara real exige la última verificación OK "
                         "de cada canal con su eje (pan/tilt) y aplica el signo y el rango medidos "
                         f"(por defecto {DEFAULT_VERIFICATION_PATH}; no se exige en simulado)")
+    g.add_argument("--camara-suelo", action="store_true",
+                   help="al empezar, con el robot parado y antes de armar, orienta la cámara al suelo (--pan-suelo, "
+                        "--tilt-suelo) para la foto de la bahía, SIN activar la vigilancia por cámara; exige "
+                        "--pan-pin, --tilt-pin y --camara-verificada")
+    g.add_argument("--pan-suelo", type=bounded(-MAX_PAN_SWEEP_DEG, MAX_PAN_SWEEP_DEG), default=DEFAULT_PAN_DEG,
+                   metavar="GRADOS", help=f"giro de la cámara con --camara-suelo (por defecto {DEFAULT_PAN_DEG:g}: al frente)")
     g.add_argument("--tilt-suelo", type=bounded(*TILT_RANGE_DEG), default=DEFAULT_TILT_DEG, metavar="GRADOS",
                    help=f"inclinación de la cámara hacia el suelo ({TILT_RANGE_DEG[0]:g} a {TILT_RANGE_DEG[1]:g}; "
-                        f"por defecto {DEFAULT_TILT_DEG:g})")
+                        f"por defecto {DEFAULT_TILT_DEG:g}); también con --camara-suelo")
     g.add_argument("--barrido-pan", type=bounded(0, MAX_PAN_SWEEP_DEG), default=DEFAULT_PAN_SWEEP_DEG,
                    metavar="GRADOS", help="amplitud del barrido lateral (0 = fija al frente; por defecto 30)")
     g.add_argument("--umbral-residuo-ruta", type=bounded(0.5, 0.99), default=DEFAULT_RESIDUE_CONF, metavar="CONF",
@@ -103,8 +110,11 @@ def check_floor(args: argparse.Namespace) -> str | None:
     """Motivo (código) si las opciones de vigilancia no son válidas; None si lo son."""
     pins = [pin for pin in (args.pan_pin, args.tilt_pin) if pin is not None]
     mode = args.vigilancia_camara
-    if pins and mode == "off":
+    aim = bool(getattr(args, "camara_suelo", False))
+    if pins and mode == "off" and not aim:
         return "CAMERA_PINS_REQUIRE_FLOOR_WATCH"
+    if aim and len(pins) != 2:
+        return "CAMERA_FLOOR_REQUIRES_PAN_AND_TILT_PINS"
     if pins and not args.camara_verificada:
         return "CAMERA_PINS_REQUIRE_CAMERA_VERIFIED"
     steering = {STEERING_PIN, str(args.servo_direccion).upper()}
@@ -112,6 +122,11 @@ def check_floor(args: argparse.Namespace) -> str | None:
         return "CAMERA_PIN_IS_STEERING"
     if len(pins) == 2 and args.pan_pin == args.tilt_pin:
         return "CAMERA_PINS_MUST_DIFFER"
+    if aim and mode == "off" and not args.simulado:
+        try:
+            load_camera_verification(args.verificacion_camara, args.pan_pin, args.tilt_pin)
+        except CameraVerificationError as error:
+            return error.code
     if mode != "off" and not args.simulado:
         if len(pins) != 2:
             return "FLOOR_WATCH_REQUIRES_PAN_AND_TILT_PINS"

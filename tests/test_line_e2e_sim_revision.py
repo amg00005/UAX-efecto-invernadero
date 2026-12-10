@@ -76,7 +76,7 @@ class MissionDefaultsTests(unittest.TestCase):
         self.assertEqual((autonomy.max_blind_s, autonomy.clear_confirm_s), (0.0, 2.0))
 
     def test_flags_change_the_configuration(self):
-        args = args_for("--linea-confirmacion-libre-s", "3", "--max-ciego-s", "0.25", "--linea-perdida-max-s", "0.6")
+        args = args_for("--via-libre-s", "3", "--max-ciego-s", "0.25", "--linea-perdida-max-s", "0.6")
         autonomy = mission_cli._autonomy(args)
         self.assertEqual((autonomy.clear_confirm_s, autonomy.max_blind_s), (3.0, 0.25))
         self.assertEqual(mission_cli._line_follow_config(args).max_lost_s, 0.6)
@@ -85,15 +85,14 @@ class MissionDefaultsTests(unittest.TestCase):
 
     def test_flag_ranges_are_validated(self):
         for extra in (["--max-ciego-s", "1.5"], ["--max-ciego-s", "-0.1"], ["--linea-perdida-max-s", "0"],
-                      ["--linea-perdida-max-s", "1.5"], ["--linea-confirmacion-libre-s", "0.1"],
-                      ["--linea-confirmacion-libre-s", "6"], ["--max-espera-obstaculo-s", "0"],
+                      ["--linea-perdida-max-s", "1.5"], ["--via-libre-s", "0.1"],
+                      ["--via-libre-s", "6"], ["--max-espera-obstaculo-s", "0"],
                       ["--max-espera-obstaculo-s", "601"]):
             with self.subTest(extra=extra), mock.patch("sys.stderr"), self.assertRaises(SystemExit):
                 args_for(*extra)
 
     def test_line_only_flags_are_rejected_in_other_modes(self):
-        for flag, value in (("--max-ciego-s", "0.2"), ("--linea-perdida-max-s", "0.6"),
-                            ("--linea-confirmacion-libre-s", "3")):
+        for flag, value in (("--max-ciego-s", "0.2"), ("--linea-perdida-max-s", "0.6")):
             with self.subTest(flag=flag), mock.patch("sys.stderr"):
                 args = mission_cli._parser().parse_args(["--modo", "esperar", "--simulado", flag, value])
                 self.assertEqual(mission_cli._check_line_tuning(args), "LINE_TUNING_REQUIRES_LINE_MODE")

@@ -53,6 +53,8 @@ from robotica.mission_state import MissionIntent, MissionIntentOperation, Superv
 from robotica.patrol import PatrolConfig
 from robotica.sensor_timeout import SensorTimeout
 from robotica.stop_arbiter import StopArbiter, StopSource
+from robotica.mission_model import DEFAULT_MIN_CONFIDENCE
+from robotica.mission_trace import line_sample, line_snapshot_fields, model_fields
 from robotica.telemetry import ApiReportState, LocalDecision, build_telemetry
 
 START_TTL = timedelta(seconds=5)
@@ -73,6 +75,7 @@ API_JOIN_MARGIN_S = 2.0
 API_JOIN_MAX_S = 35.0
 API_JOIN_POLL_S = 0.2
 MAX_EVENTS = 12
+MAX_EVENT_LOG = 5000  # historial completo para eventos.json (el panel solo ve los últimos MAX_EVENTS)
 BATTERY_PERIOD_S = 2.0
 # Batería 2S del PiCar-X (30-nov-2026): con el MCU de la HAT en reset se leyó 0,0 V y
 # hubo lecturas sueltas de 6,8 V con ~7,4 V reales. Fuera de este rango la lectura se
@@ -184,7 +187,9 @@ class MissionHooks:
     # Inspección en la bahía (station_inspection.inspect_station): nº de fotos con
     # votación conservadora, umbral, identificador y registro/informe opcionales.
     station_photos: int = 1
-    min_confidence: float = 0.7
+    min_confidence: float = DEFAULT_MIN_CONFIDENCE
+    # Versión del modelo local (metadata.json) para el estado y el informe; solo informa.
+    model_version: str | None = None
     station_id: str = "BAHIA-1"
     log_incident: Callable[..., Any] | None = None
     prepare_report: Callable[..., Any] | None = None
@@ -219,6 +224,7 @@ class _Inspection:
     incident_logged: bool | None = None
     report_prepared: bool | None = None
     decided_at: str | None = None  # hora (ISO) de la decisión local, para el panel
+    model_sha256: str | None = None  # SHA-256 del modelo local que decidió
 
 
 @dataclass
@@ -242,6 +248,7 @@ class _Live:
     ramp_offered: bool = False  # el panel puede pedir «ES UNA RAMPA: SUBIR»
     obstacle_hold_s: float = 0.0  # espera acumulada ante el obstáculo en el tramo (pausa drive_s)
     obstacle_hold_at: float | None = None  # instante del último ciclo en espera ante el obstáculo
+    line: dict[str, Any] | None = None  # última muestra del modo línea (grises, estado, motivo)
     inspection: _Inspection = field(default_factory=_Inspection)
 
 
@@ -301,6 +308,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
         self._last_api_text: str | None = None
         self._recorder = recorder
         self._events: deque[dict[str, str]] = deque(maxlen=MAX_EVENTS)
+        self._event_log: deque[dict[str, str]] = deque(maxlen=MAX_EVENT_LOG)
         self._events_lock = threading.Lock()
         self._incident_unacked = False
         self._station_id_override: str | None = None
@@ -636,7 +644,9 @@ class MissionRunner(PatrolMixin, FloorMixin):
             elapsed = self._monotonic() - (self._live.drive_started or 0.0)
             self._take_ramp_request(policy, elapsed)
             if self._hooks.read_grayscale is not None:
-                command = policy.step(distance, elapsed, self._policy_grayscale())
+                gray = self._policy_grayscale()
+                command = policy.step(distance, elapsed, gray)
+                self._live.line = line_sample(gray, command)
             else:
                 command = policy.step(distance, elapsed)
             command = self._floor_limit(command)
@@ -1033,6 +1043,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
         inspection.incident_logged = result.incident_logged
         inspection.report_prepared = result.report_prepared
         self._apply_result(inspection, result)
+        inspection.model_sha256 = model_fields(getattr(result, "model_sha256", None), None, None)["model_sha256"]
         inspection.decided_at = self._wall_clock().isoformat()
         self._set_final_state(inspection.decision)
         requests = [r for r in (getattr(result, "report_requests", None) or ()) if r is not None]
@@ -1177,6 +1188,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
                 "local_confidence": None,
                 "local_latency_ms": None,
                 "local_reason": None,
+                **model_fields(None, self._hooks.model_version, self._hooks.min_confidence),
                 "incident_id": None,
                 "incident_logged": None,
                 "votes": [],
@@ -1195,6 +1207,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             rec["station_id"] = station_id
             rec["incident_id"] = incident_id if isinstance(incident_id, str) else None
             rec["votes"] = votes
+            rec["model_sha256"] = model_fields(getattr(result, "model_sha256", None), None, None)["model_sha256"]
 
     def _end_round_record(self, number: int, outcome: str) -> None:
         live = self._live
@@ -1352,7 +1365,14 @@ class MissionRunner(PatrolMixin, FloorMixin):
     def _record(self, text: str) -> None:
         """Historial de estados (últimos MAX_EVENTS), sin tocar last_event."""
         with self._events_lock:
-            self._events.append({"t": self._wall_clock().isoformat(), "event": text})
+            entry = {"t": self._wall_clock().isoformat(), "event": text}
+            self._events.append(entry)
+            self._event_log.append(entry)
+
+    def events_log(self) -> list[dict[str, str]]:
+        """Historial completo de eventos de la misión (acotado), para ``eventos.json``."""
+        with self._events_lock:
+            return [dict(entry) for entry in self._event_log]
 
     def _publish(self) -> None:
         # Nunca toca hardware: usa el último valor de batería conocido.
@@ -1459,6 +1479,9 @@ class MissionRunner(PatrolMixin, FloorMixin):
             "local_latency_ms": live.inspection.latency_ms,
             "local_reason": live.inspection.reason,
             "local_decision_at": live.inspection.decided_at,
+            "local_model_sha256": live.inspection.model_sha256,
+            "local_model_version": self._hooks.model_version,
+            "local_threshold": self._hooks.min_confidence,
             "local_photos": live.inspection.photos,
             "incident_logged": live.inspection.incident_logged,
             "api_state": api_state.value,
@@ -1487,6 +1510,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             **self._ramp_settings(),
             "telemetry_ok": getattr(self._recorder, "ok", True) is not False,
         }
+        data.update(line_snapshot_fields(live.line))
         if self._run_stamp is not None:
             data["sello"] = dict(self._run_stamp)
         data.update(self._distance_fields(status, now))

@@ -1,7 +1,10 @@
 #!/bin/sh
 # Lanza un ensayo de la misión, guarda todo el texto en datos/ensayos/ y lo anota en datos/ensayos.csv.
 # Uso: sh scripts/ensayo_mision.sh (--ensayo N | --intento N | --previo N) [--banco|--suelo|--linea] [--rondas K]
-#                                  [--api] [--simulado] [--persona NOMBRE] [--notas TEXTO] [-- args extra para mission.sh]
+#                                  [--api] [--simulado] [--persona NOMBRE] [--notas TEXTO] [--intervenciones N]
+#                                  [-- args extra para mission.sh]
+# --intervenciones N añade `intervenciones=N` a las notas (lo lee tools/comparar_ensayos.py).
+# Aborta si el año del sistema es anterior a 2026 (la Pi no tiene RTC): pon la hora con sudo date -s.
 # --linea lanza el modo línea del reto (H4). El nombre del ensayo distingue los intentos del reto de los
 # ensayos previos: --intento 1 -> intento1, --previo 2 -> previo2 (log datos/ensayos/ensayo_intento1_*.log
 # y columna «ensayo» del CSV); --ensayo N usa N tal cual.
@@ -9,7 +12,7 @@
 # Lee datos/sesion.env (UAX_PANEL_TOKEN, UAX_PYTHON, SERVO_ARGS, BOTON_ARGS, UAX_API_*).
 # Ctrl+C detiene la misión; el log no se pierde (tee -i) y el ensayo se anota igualmente.
 # Antes de lanzar exige escribir `s` en la terminal tras una lista de comprobación de seguridad.
-# Variables inyectables (pruebas): MISSION_SH, RESUMEN_PY, PYTHON_BIN, SESION_ENV, HOSTNAME_CMD,
+# Variables inyectables (pruebas): DATE_CMD, MISSION_SH, RESUMEN_PY, PYTHON_BIN, SESION_ENV, HOSTNAME_CMD,
 # DURACION_LINEA_S (60; tope 60 en modo línea), MODELO_DIR (models/actual),
 # ENTRADA_CONFIRMACION (fichero del que se lee la confirmación; por defecto /dev/tty).
 set -eu
@@ -17,6 +20,8 @@ project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 MISSION_SH=${MISSION_SH:-$project_dir/scripts/mission.sh}
 RESUMEN_PY=${RESUMEN_PY:-$project_dir/tools/resumen_ensayos.py}
 PYTHON_BIN=${PYTHON_BIN:-python3}
+DATE_CMD=${DATE_CMD:-date}
+ANIO_MINIMO=2026
 SESION_ENV=${SESION_ENV:-$project_dir/datos/sesion.env}
 HOSTNAME_CMD=${HOSTNAME_CMD:-hostname}
 PUERTO_PANEL=${PUERTO_PANEL:-8080}
@@ -28,7 +33,9 @@ MODELO_DIR=${MODELO_DIR:-models/actual}
 uso() {
     cat <<'EOF'
 Uso: sh scripts/ensayo_mision.sh (--ensayo N | --intento N | --previo N) [--banco|--suelo|--linea] [--rondas K]
-                                 [--api] [--simulado] [--persona NOMBRE] [--notas TEXTO] [-- args extra para mission.sh]
+                                 [--api] [--simulado] [--persona NOMBRE] [--notas TEXTO] [--intervenciones N]
+                                 [-- args extra para mission.sh]
+  --intervenciones N  número de intervenciones humanas en el intento: añade «intervenciones=N» a las notas
   --banco   ruedas elevadas, caja a ~75 cm, 8 s, sin estación (por defecto)
   --suelo   salida a 100 cm de la caja con pared detrás, 20 s, estación de 3 s ante la caja
   --linea   modo línea del reto (H4): sigue la línea con los grises, 60 s (DURACION_LINEA_S), exige llegar a la bahía.
@@ -45,17 +52,17 @@ Uso: sh scripts/ensayo_mision.sh (--ensayo N | --intento N | --previo N) [--banc
 EOF
 }
 
-ensayo=""; tipo=banco; rondas=""; api=0; simulado=0; sin_supervisor=0; persona=${USER:-}; notas=""
+ensayo=""; intervenciones=""; con_interv=0; tipo=banco; rondas=""; api=0; simulado=0; sin_supervisor=0; persona=${USER:-}; notas=""
 while [ $# -gt 0 ]; do
     case $1 in
-        --ensayo|--intento|--previo|--rondas|--persona|--notas)
+        --ensayo|--intento|--previo|--rondas|--persona|--notas|--intervenciones)
             [ $# -ge 2 ] || { echo "Falta el valor tras $1." >&2; exit 2; }
             case $1 in
                 --ensayo) ensayo=$2 ;;
                 --intento) case $2 in intento*) ensayo=$2 ;; *) ensayo="intento$2" ;; esac ;;
                 --previo) case $2 in previo*) ensayo=$2 ;; *) ensayo="previo$2" ;; esac ;;
                 --rondas) rondas=$2 ;;
-                --persona) persona=$2 ;; --notas) notas=$2 ;;
+                --persona) persona=$2 ;; --notas) notas=$2 ;; --intervenciones) intervenciones=$2; con_interv=1 ;;
             esac
             shift 2 ;;
         --banco) tipo=banco; shift ;;
@@ -78,6 +85,19 @@ case $rondas in
     '') ;;
     *[!0-9]*|0) echo "Error: --rondas debe ser un entero positivo." >&2; exit 2 ;;
 esac
+if [ "$con_interv" -eq 1 ]; then
+    case $intervenciones in
+        ''|*[!0-9]*) echo "Error: --intervenciones debe ser un entero >= 0." >&2; exit 2 ;;
+    esac
+    notas="${notas:+$notas; }intervenciones=$intervenciones"
+fi
+anio=$($DATE_CMD +%Y 2>/dev/null || echo 0)
+case $anio in ''|*[!0-9]*) anio=0 ;; esac
+if [ "$anio" -lt "$ANIO_MINIMO" ]; then
+    echo "Error: el año del sistema es $anio (anterior a $ANIO_MINIMO): la Pi no tiene RTC y la hora es falsa." >&2
+    echo "Pon la hora y repite: sudo date -s 'AAAA-MM-DD HH:MM:SS'  (o sh scripts/preparar_sesion.sh)" >&2
+    exit 1
+fi
 [ -n "$persona" ] || { echo "Error: indica --persona NOMBRE." >&2; exit 2; }
 for extra in "$@"; do
     if [ "$extra" = --sin-supervisor-autorizado-por ] && [ "$sin_supervisor" -ne 1 ]; then
@@ -265,12 +285,12 @@ else
     echo "AVISO: no se pudo anotar el ensayo; el log sigue en $log." >&2
 fi
 if [ "$simulado" -eq 1 ]; then
-    echo "Ensayo SIMULADO: no hay robot, así que no hay distancia de frenado que medir."
+    echo "Ensayo SIMULADO: no hay robot, así que no hay distancia de parada que medir."
     exit "$codigo"
 fi
 cat <<EOF
 
-Ahora mide con cinta la distancia entre el robot parado y la caja y anótala:
-  sh scripts/mediciones.sh anotar --ensayo distancia_frenado --valor <cm> --persona "$persona"
+Ahora mide con cinta la distancia entre el robot YA PARADO y la caja y anótala:
+  sh scripts/mediciones.sh anotar --ensayo distancia_parada --valor <cm> --persona "$persona"
 EOF
 exit "$codigo"

@@ -104,15 +104,28 @@ def config_sha256(config: Mapping[str, Any]) -> str:
 
 
 def build_stamp(args: Any, *, speed: float, extra: Mapping[str, Any] | None = None,
-                git: GitRunner | None = None, api_forced_failure: str | None = None) -> dict[str, Any]:
-    """Sello público (JSON simple, sin secretos) que va al log, al panel y al informe."""
+                git: GitRunner | None = None, api_forced_failure: str | None = None,
+                settings: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Sello público (JSON simple, sin secretos) que va al log, al panel y al informe.
+
+    ``settings`` es la configuración YA resuelta (kp, kd, umbrales, SHA del modelo y de la calibración...).
+    """
     state = read_git_state(git)
-    return {**state, "config_sha256": config_sha256(effective_config(args, extra)),
-            "velocidad": speed, "api_fallo_forzado": api_forced_failure}
+    stamp = {**state, "config_sha256": config_sha256(effective_config(args, extra)),
+             "velocidad": speed, "api_fallo_forzado": api_forced_failure}
+    if settings:
+        stamp["ajustes"] = _plain(dict(settings))
+    return stamp
 
 
 def is_modified(stamp: Mapping[str, Any]) -> bool:
     return stamp.get("arbol") == TREE_MODIFIED
+
+
+def _flat(value: Any) -> str:
+    if isinstance(value, Mapping):
+        return "{" + ",".join(f"{k}={_flat(v)}" for k, v in value.items()) + "}"
+    return str(value)
 
 
 def stamp_lines(stamp: Mapping[str, Any]) -> list[str]:
@@ -120,6 +133,9 @@ def stamp_lines(stamp: Mapping[str, Any]) -> list[str]:
     lines = [f"SELLO código: {stamp.get('sha', UNKNOWN)} · árbol: {stamp.get('arbol', TREE_UNKNOWN)}",
              f"SELLO configuración SHA-256: {stamp.get('config_sha256', UNKNOWN)} · "
              f"velocidad efectiva: {stamp.get('velocidad')}"]
+    settings = stamp.get("ajustes")
+    if isinstance(settings, Mapping) and settings:
+        lines.append("SELLO ajustes: " + " ".join(f"{key}={_flat(value)}" for key, value in settings.items()))
     if is_modified(stamp):
         files = ", ".join(stamp.get("archivos_modificados") or ())
         lines.append(f"AVISO: CÓDIGO MODIFICADO respecto al commit ({stamp.get('archivos_total', 0)} "

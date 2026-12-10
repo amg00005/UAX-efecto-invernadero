@@ -54,6 +54,7 @@ ANTHROPIC_VERSION = "2023-06-01"
 MIN_TIMEOUT_S = 0.01
 MAX_TIMEOUT_S = 30.0
 DEFAULT_TIMEOUT_S = 10.0
+MISSION_MAX_TIMEOUT_S = 10.0  # en la misión el tope total de la API es duro (reto: 10 s)
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_EXCERPT_CHARS = 300
 MAX_RAW_TEXT_CHARS = 1200
@@ -187,6 +188,15 @@ def load_api_config(environ: Mapping[str, str] = os.environ) -> ApiConfig | None
     return ApiConfig(provider=provider, base_url=base_url, model=values["UAX_API_MODEL"],
                      api_key=values["UAX_API_KEY"], timeout_s=timeout_s, max_tokens=max_tokens,
                      reasoning_effort=effort, json_mode=json_mode)
+
+
+def cap_mission_timeout(config: ApiConfig, log) -> ApiConfig:
+    """Config con el tope duro de la misión: un ``timeout_s`` mayor se limita y se avisa (sin datos sensibles)."""
+    if config.timeout_s <= MISSION_MAX_TIMEOUT_S:
+        return config
+    log(f"AVISO: UAX_API_TIMEOUT_S={config.timeout_s:g} s supera el tope de la misión; "
+        f"se usa {MISSION_MAX_TIMEOUT_S:g} s")
+    return replace(config, timeout_s=MISSION_MAX_TIMEOUT_S)
 
 
 def _build_http_request(request: ExternalReportRequest, config: ApiConfig) -> urllib.request.Request:
@@ -456,8 +466,7 @@ def list_models(config: ApiConfig, *, opener=None) -> tuple[list[str] | None, st
     """GET {base_url}/models: (ids, "OK") o (None, motivo) sin lanzar ni exponer la clave."""
     open_url = opener or _default_opener
     try:
-        with open_url(_models_request(config), config.timeout_s) as response:
-            raw = _read_limited(response)
+        raw = _fetch_with_deadline(open_url, _models_request(config), config.timeout_s)
     except urllib.error.HTTPError as error:
         error.close()
         return None, f"HTTP_{error.code}"

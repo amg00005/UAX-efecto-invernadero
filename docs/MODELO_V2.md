@@ -3,6 +3,13 @@
 Receta para entrenar, evaluar y desplegar el modelo v2 sin romper el v1. La IA solo
 decide OK/INCIDENCIA (umbral 0,7, regla sin cambios); nunca mueve el robot.
 
+**Flujo principal:** [models/README.md](../models/README.md) (`scripts/reentrenar_modelo.sh`,
+`tools/elegir_umbral.py`, `scripts/instalar_modelo.sh` con vuelta atrás). Esta página lo
+complementa con la captura por zonas, la división sin fugas de fondo y el criterio de
+aceptación v1 frente a v2 (`tools/comparar_modelos.py`). La comprobación de `metadata.json`
+al cargar el modelo (SHA y orden de clases) es compatible con `instalar_modelo.sh`, que copia
+`model.tflite`, `labels.txt` y `metadata.json` juntos.
+
 ## 1. Datos: zonas, no fotos sueltas
 
 Unas **10 zonas** de suelo distintas (`z01`…`z10`). Clases: `sin_residuo`, `metal`,

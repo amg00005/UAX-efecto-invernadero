@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -26,17 +28,21 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
+from robotica.local_inference import warm_up as default_warm_up  # noqa: E402
 from robotica.station_inspection import DECISION_INCIDENCIA, DECISION_OK, inspect_station  # noqa: E402
 
 REQUIRED_COLUMNS = ("id", "archivo", "etiqueta_humana", "objeto", "iluminacion", "distancia_cm", "autor_alias")
 LABELS = (DECISION_OK, DECISION_INCIDENCIA)
 TECHNICAL_FAILURES = frozenset({"MODEL_ERROR", "IMAGEN_OSCURA", "INSUFFICIENT_PHOTOS", "CAPTURE_FAILED",
                                 "INSPECTION_ERROR", "INVALID_CONFIG", "TIMEOUT", "IMAGE_INVALID"})
-DEFAULT_MODEL_DIR = ROOT / "models"
+DEFAULT_MODEL_DIR = ROOT / "models" / "actual"
 DEFAULT_OUTPUT_DIR = ROOT / "datos" / "validacion_modelo"
 DEFAULT_MIN_CONFIDENCE = 0.7
 DEFAULT_DARK_THRESHOLD = 35.0
 DEFAULT_TIMEOUT_S = 5.0
+# Criterio de aceptacion del H3 (compartido con tools/elegir_umbral.py)
+MAX_FALSE_INCIDENT_RATE = 0.10
+MIN_RECALL = 0.90
 
 
 @dataclass(frozen=True)
@@ -136,7 +142,7 @@ def _percentile(values: Sequence[float], fraction: float) -> float:
     return ordered[max(1, math.ceil(fraction * len(ordered))) - 1]
 
 
-def summarize(results: Sequence[ImageResult]) -> dict:
+def summarize(results: Sequence[ImageResult], meta: dict | None = None) -> dict:
     done = [r for r in results if r.evaluated]
     pos, neg = DECISION_INCIDENCIA, DECISION_OK
 
@@ -148,9 +154,10 @@ def summarize(results: Sequence[ImageResult]) -> dict:
     recall = _ratio(m["tp"], m["tp"] + m["fn"])
     f1 = _ratio(2 * precision * recall, precision + recall) if precision is not None and recall is not None else None
     clean = m["fp"] + m["tn"]
-    lat = [r.latency_ms for r in done if not r.technical_failure]
+    # la primera muestra se descarta: aun arrastra efectos de arranque del intérprete
+    lat = [r.latency_ms for r in done if not r.technical_failure][1:]
     with_api = [r for r in results if r.ref.opinion_api]
-    return {
+    summary = {
         "imagenes": len(results), "evaluadas": len(done), "no_evaluadas": len(results) - len(done),
         "matriz": m, "precision": precision, "recall": recall, "f1": f1,
         "exactitud": _ratio(m["tp"] + m["tn"], len(done)),
@@ -165,6 +172,42 @@ def summarize(results: Sequence[ImageResult]) -> dict:
             "distinta_de_humana": sum(r.ref.opinion_api != r.ref.etiqueta_humana for r in with_api),
         },
     }
+    if meta is not None:
+        summary["metadatos"] = meta
+    return summary
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def build_meta(args, model_sha256: str | None, csv_sha256: str, warm) -> dict:
+    return {
+        "modelo_sha256": model_sha256, "modelo_dir": str(args.modelo_dir),
+        "confianza_minima": args.confianza_minima, "umbral_oscuridad": args.umbral_oscuridad,
+        "csv_sha256": csv_sha256, "fecha_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "calentamiento": ({"carga_ms": warm.load_ms, "primera_inferencia_ms": warm.inference_ms}
+                          if warm is not None else None),
+    }
+
+
+def _meta_lines(meta: dict | None) -> list[str]:
+    if not meta:
+        return []
+    warm = meta.get("calentamiento")
+    return ["| Dato | Valor |", "| --- | --- |",
+            f"| SHA-256 del modelo | `{meta.get('modelo_sha256') or 'n/d'}` |",
+            f"| Umbral de confianza | {meta['confianza_minima']} |",
+            f"| Umbral de oscuridad | {meta['umbral_oscuridad']} |",
+            f"| SHA-256 del CSV de validación | `{meta['csv_sha256']}` |",
+            f"| Fecha (UTC) | {meta['fecha_utc']} |",
+            "| Calentamiento (fuera de las medidas) | "
+            + (f"carga {warm['carga_ms']:.0f} ms, primera inferencia {warm['primera_inferencia_ms']:.0f} ms |"
+               if warm else "n/d |"), ""]
 
 
 def _pct(value: float | None) -> str:
@@ -177,6 +220,7 @@ def markdown_report(summary: dict, results: Sequence[ImageResult]) -> str:
         "# Validación del modelo local con escenas propias", "",
         f"Imágenes: {summary['imagenes']} (evaluadas {summary['evaluadas']}, no evaluadas {summary['no_evaluadas']}). "
         "Verdad = referencia humana; INCIDENCIA es la clase positiva.", "",
+        *_meta_lines(summary.get("metadatos")),
         "| Real \\ Decisión local | OK | INCIDENCIA |", "| --- | --- | --- |",
         f"| OK (humano) | {m['tn']} | {m['fp']} |", f"| INCIDENCIA (humano) | {m['fn']} | {m['tp']} |", "",
         "| Métrica | Valor |", "| --- | --- |",
@@ -188,7 +232,7 @@ def markdown_report(summary: dict, results: Sequence[ImageResult]) -> str:
         f"| Falsos INCIDENCIA en suelo limpio | {m['fp']} de {summary['suelo_limpio_total']} "
         f"({_pct(summary['tasa_falso_incidencia_suelo_limpio'])}) |",
         f"| Fallos técnicos (modelo, oscuridad, ...) | {summary['fallos_tecnicos']} |",
-        "| Latencia p50 / p95 | " + (f"{lat['p50']:.1f} / {lat['p95']:.1f} ms (n={lat['n']}) |" if lat else "n/d |"), "",
+        "| Latencia p50 / p95 (sin la primera muestra) | " + (f"{lat['p50']:.1f} / {lat['p95']:.1f} ms (n={lat['n']}) |" if lat else "n/d |"), "",
         "## FALLOS (se conservan, no se ocultan)", ""]
     failures = [r for r in results if r.evaluated and (not r.acierto or r.technical_failure)]
     if failures:
@@ -230,21 +274,88 @@ def write_outputs(out_dir: Path, summary: dict, results: Sequence[ImageResult], 
     return [md_path, csv_path, json_path]
 
 
+def _model_label(summary: dict, name: str) -> str:
+    sha = (summary.get("metadatos") or {}).get("modelo_sha256")
+    return f"{name} (`{sha[:8]}…`)" if sha else name
+
+
+def _cumple(summary: dict) -> bool:
+    recall, rate = summary["recall"], summary["tasa_falso_incidencia_suelo_limpio"]
+    return (summary["falsos_ok"] == 0 and rate <= MAX_FALSE_INCIDENT_RATE
+            and recall is not None and recall >= MIN_RECALL)
+
+
+def _comparison_row(name: str, s: dict) -> str:
+    m, lat = s["matriz"], s["latencia_ms"]
+    prf = " / ".join(_pct(s[k]) for k in ("precision", "recall", "f1"))
+    speed = f"{lat['p50']:.1f} / {lat['p95']:.1f} ms" if lat else "n/d"
+    return (f"| {_model_label(s, name)} | {m['tn'] + m['fp']} / {m['tp'] + m['fn']} | {s['falsos_ok']} | "
+            f"{m['fp']} de {s['suelo_limpio_total']} ({_pct(s['tasa_falso_incidencia_suelo_limpio'])}) | {prf} | "
+            f"{speed} | {'CUMPLE' if _cumple(s) else 'NO CUMPLE'} |")
+
+
+def compare_text(summary_v1: dict, summary_v2: dict) -> str:
+    """Tabla v1 frente a v2 (formato de docs/hitos/H3-correcciones.md §2) con los datos de dos resumen.json."""
+    lines = ["| Modelo | Fotos OK / INC | Falsos OK | Falsas INCIDENCIA en limpio | "
+             "Precisión / Recall / F1 | p50 / p95 | Estado |", "| --- | --- | --- | --- | --- | --- | --- |",
+             _comparison_row("v1", summary_v1), _comparison_row("v2", summary_v2), "",
+             f"Criterio: falsos OK = 0, falsas INCIDENCIA en limpio <= {MAX_FALSE_INCIDENT_RATE:.0%}, "
+             f"recall INCIDENCIA >= {MIN_RECALL:.0%}. Se publican los fallos de ambos (`informe.md`)."]
+    hashes = {(s.get("metadatos") or {}).get("csv_sha256") for s in (summary_v1, summary_v2)}
+    if len(hashes) != 1 or None in hashes:
+        lines.append("AVISO: los dos informes NO usan el mismo CSV de validación (o falta su hash): "
+                     "la comparación no es válida.")
+    return "\n".join(lines) + "\n"
+
+
+def _compare_command(dirs: Sequence[Path], salida: Path | None, out: Callable[[str], None]) -> int:
+    try:
+        summaries = [json.loads((Path(d) / "resumen.json").read_text(encoding="utf-8")) for d in dirs]
+    except (OSError, ValueError) as error:
+        out(f"Error: no se puede leer resumen.json de las carpetas indicadas: {error}")
+        return 2
+    text = compare_text(*summaries)
+    out(text)
+    if salida is not None:
+        salida.mkdir(parents=True, exist_ok=True)
+        (salida / "comparacion.md").write_text(text, encoding="utf-8")
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Valida la decisión local contra una referencia humana (sin red).")
-    p.add_argument("--referencia", type=Path, required=True, help="CSV de referencia humana")
-    p.add_argument("--imagenes", type=Path, required=True, help="carpeta con las imágenes del CSV")
+    p.add_argument("--referencia", type=Path, help="CSV de referencia humana")
+    p.add_argument("--imagenes", type=Path, help="carpeta con las imágenes del CSV")
     p.add_argument("--modelo-dir", type=Path, default=DEFAULT_MODEL_DIR)
-    p.add_argument("--salida", type=Path, default=DEFAULT_OUTPUT_DIR)
+    p.add_argument("--salida", type=Path, default=None, help=f"por defecto {DEFAULT_OUTPUT_DIR}")
     p.add_argument("--confianza-minima", type=float, default=DEFAULT_MIN_CONFIDENCE)
     p.add_argument("--umbral-oscuridad", type=float, default=DEFAULT_DARK_THRESHOLD)
     p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S)
+    p.add_argument("--comparar", nargs=2, type=Path, metavar=("DIR_V1", "DIR_V2"),
+                   help="no valida: compara dos carpetas de salida (resumen.json) y escribe la tabla v1 frente a v2")
     return p
 
 
+class _ShaRecorder:
+    """Envuelve el clasificador y recuerda el SHA-256 del modelo que contestó."""
+
+    def __init__(self, classify: Callable[[Path], object]) -> None:
+        self.classify, self.sha = classify, None
+
+    def __call__(self, photo: Path) -> object:
+        result = self.classify(photo)
+        self.sha = self.sha or getattr(result, "model_sha256", None)
+        return result
+
+
 def main(argv: Sequence[str] | None = None, *, classify: Callable[[Path], object] | None = None,
-         out: Callable[[str], None] = print) -> int:
+         out: Callable[[str], None] = print, make_classifier=default_classifier, warmup=default_warm_up) -> int:
     args = _build_parser().parse_args(argv)
+    if args.comparar:
+        return _compare_command(args.comparar, args.salida, out)
+    if not args.referencia or not args.imagenes:
+        out("Error: --referencia y --imagenes son obligatorios (salvo con --comparar)")
+        return 2
     if not 0 < args.confianza_minima <= 1 or args.timeout <= 0 or args.umbral_oscuridad < 0:
         out("Error: confianza en (0, 1], timeout > 0 y umbral de oscuridad >= 0")
         return 2
@@ -256,12 +367,16 @@ def main(argv: Sequence[str] | None = None, *, classify: Callable[[Path], object
     if not args.imagenes.is_dir():
         out(f"Error: no existe la carpeta de imágenes {args.imagenes}")
         return 2
-    classifier = classify or default_classifier(args.modelo_dir, min_confidence=args.confianza_minima,
-                                                dark_threshold=args.umbral_oscuridad, timeout_s=args.timeout)
-    results = evaluate(refs, args.imagenes, classifier, min_confidence=args.confianza_minima)
-    summary = summarize(results)
+    warm = None
+    if classify is None:  # modelo real: se calienta ANTES de medir y la carga se informa aparte
+        warm = warmup(args.modelo_dir)
+        classify = make_classifier(args.modelo_dir, min_confidence=args.confianza_minima,
+                                   dark_threshold=args.umbral_oscuridad, timeout_s=args.timeout)
+    recorder = _ShaRecorder(classify)
+    results = evaluate(refs, args.imagenes, recorder, min_confidence=args.confianza_minima)
+    summary = summarize(results, build_meta(args, recorder.sha, sha256_file(args.referencia), warm))
     report = markdown_report(summary, results)
-    paths = write_outputs(args.salida, summary, results, report)
+    paths = write_outputs(args.salida or DEFAULT_OUTPUT_DIR, summary, results, report)
     out(report)
     out("Archivos: " + ", ".join(str(p) for p in paths))
     return 0

@@ -93,7 +93,7 @@ class ScriptsConFalsosTests(unittest.TestCase):
                          "--boton-falso x", "--servo-falso", "--extra", "--ultrasonido D2:D3"):
             self.assertIn(esperado, texto)
         self.assertIn("http://10.0.0.9:8080/?clave=tok123", res.stdout)
-        self.assertIn("distancia_frenado", res.stdout)
+        self.assertIn("distancia_parada", res.stdout)
         self.assertIn("Tras cada ronda: coloca el robot en la salida y pulsa R", res.stdout)
         self.assertIn("Zona despejada", res.stdout)
         csv_texto = (self.repo / "datos" / "ensayos.csv").read_text(encoding="utf-8-sig")
@@ -630,16 +630,20 @@ exit {codigo}
             self.fakes / "td", f'echo "$*" >> "{ordenes}"\n[ "$1" = show ] && echo no\nexit 0\n')
         git = escribir_ejecutable(
             self.fakes / "git", 'case "$*" in *status*) echo "fatal: repo roto" >&2; exit 128 ;; esac\nexit 0\n')
+        fecha = escribir_ejecutable(
+            self.fakes / "fecha",
+            f'echo "date $*" >> "{ordenes}"\ncase "$1" in +%Y) echo 2026 ;; +%Y-%m-%d) echo 2026-12-03 ;; '
+            f'-s) exit 0 ;; *) echo "2026-12-03 09:30:00 UTC" ;; esac\n')
         res = self.ejecutar(
-            "preparar_sesion", entrada="s\ns\n09:30\n2026-12-03\n", GIT_CMD=git, TIMEDATECTL_CMD=td,
+            "preparar_sesion", entrada="s\n09:30\n2026-12-03\n", GIT_CMD=git, TIMEDATECTL_CMD=td, DATE_CMD=fecha,
             SUDO="env", NTP_ESPERA_S=1, PINCTRL_CMD="no-existe-2", VCGENCMD_CMD="no-existe-3",
             QRENCODE_CMD="no-existe-4", HOSTNAME_CMD="echo", SYSTEMCTL_CMD="false",
             SENSORS_SH=self.tmp / "no.sh", RUN_DIR=self.tmp / "run", VENV_PY=self.tmp / "nopy",
             MODEL_FILE=self.tmp / "nomodel", EXTERNAL_SH=self.fakes / "no.sh")
         texto = ordenes.read_text(encoding="utf-8")
-        self.assertIn("set-ntp true", texto)
+        self.assertNotIn("set-ntp true", texto)  # sin red no se intenta NTP (10-dic)
         self.assertIn("set-ntp false", texto)
-        self.assertIn("set-time 2026-12-03 09:30:00", texto)
+        self.assertIn("date -s 2026-12-03 09:30:00", texto)
         self.assertIn("TLS", res.stdout)
         self.assertIn("✘ git status falla", res.stdout)
         self.assertIn("fatal: repo roto", res.stdout)

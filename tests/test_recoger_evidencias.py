@@ -13,7 +13,7 @@ SCRIPT = ROOT / "scripts" / "recoger_evidencias.sh"
 SH = shutil.which("sh")
 POSIX = os.name == "posix" and SH is not None
 TOOLS = ("date", "mkdir", "cat", "tr", "head", "rm", "ls", "find", "grep",
-         "mktemp", "tar", "gzip", "du", "cut", "wc", "dirname", "uname", "df")
+         "mktemp", "tar", "gzip", "du", "cut", "wc", "dirname", "uname", "df", "sed")
 
 
 @unittest.skipUnless(POSIX, "requiere sh nativo de POSIX")
@@ -72,6 +72,7 @@ class RecogerEvidenciasTests(unittest.TestCase):
         self.assertEqual(len(paquetes), 1)
         with tarfile.open(paquetes[0]) as tar:
             nombres = tar.getnames()
+            texto = tar.extractfile("datos/secreto.txt").read().decode()
         self.assertIn("datos/incidencias.jsonl", nombres)
         self.assertIn("mediciones_1.csv", nombres)
         self.assertIn("calibracion_grises.json", nombres)
@@ -79,7 +80,10 @@ class RecogerEvidenciasTests(unittest.TestCase):
         self.assertTrue(any(n.endswith("20260101-000000-sistema/RESUMEN.txt")
                             for n in nombres))
         self.assertFalse(any(n.endswith(".tflite") for n in nombres))
-        self.assertFalse(any("secreto" in n for n in nombres))
+        # El log con clave se incluye censurado, no se pierde ni se filtra.
+        self.assertIn("datos/secreto.txt", nombres)
+        self.assertIn("UAX_API_KEY=CENSURADO", texto)
+        self.assertNotIn("abc", texto)
 
     def _empaquetar(self):
         res = self.run_script("empaquetar", "--salida", str(self.salida),

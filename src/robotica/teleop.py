@@ -28,8 +28,9 @@ import time
 from typing import Any
 
 from robotica.stop_arbiter import StopArbiter, StopSource
-from robotica.teleop_safety import (DistanceTracker, HardwareBusy, HardwareGate, TeleopLimits, TeleopReply, clamp,
-                                    guarded, in_range, is_number, read_cliff, read_distance_cm, read_supervisor)
+from robotica.teleop_safety import (DistanceTracker, HardwareBusy, HardwareGate, LatestReading, TeleopLimits,
+                                    TeleopReply, clamp, guarded, in_range, is_number, read_cliff,
+                                    read_distance_cm, read_supervisor)
 
 LOGGER = logging.getLogger(__name__)
 MIN_SPEED = 0.01  # por debajo se considera parado
@@ -44,6 +45,8 @@ CLOSE_STOP_ATTEMPTS = 3
 CLOSE_RETRY_PAUSE_S = 0.02
 WATCHDOG_PERIODS = 3
 WATCHDOG_MIN_S = 0.3  # suelo: un tick lento (sensores) no debe contar como hilo colgado
+CLIFF_MAX_AGE_S = 0.5  # una lectura de grises más vieja no garantiza suelo: no se avanza
+SENSOR_PERIOD_S = 0.05
 MAX_TRACKED_CLIENTS = 16
 MAX_SEQ = 2 ** 53
 LOCAL_REARM_SOURCES = (StopSource.INTERNAL_ERROR, StopSource.SUPERVISOR)
@@ -61,6 +64,7 @@ class _Sample:
     supervisor: tuple[bool, str]
     distance: float | None
     cliff: str | None
+    distance_at: float | None = None  # hora de la lectura de distancia (None = la del tick)
 
 
 def _drive_values_ok(throttle: object, steering: object, speed: object) -> bool:
@@ -86,6 +90,13 @@ class TeleopController:
         self._lock = threading.RLock()  # estado; la E/S de la HAT va por self._gate
         self._gate = HardwareGate()
         self._tracker = DistanceTracker(limits.distance_hold_s, limits.blind_limit_s)
+        # Sensores lentos (ultrasonido sin eco: 0,2-0,7 s) en hilos propios, solo con el bucle en marcha;
+        # sin ellos (tests, uso síncrono) el tick lee directamente.
+        self._distance_reader = LatestReading(lambda: read_distance_cm(read_distance), period_s=SENSOR_PERIOD_S,
+                                              name="teleop-distancia", monotonic=monotonic)
+        self._cliff_reader = None if cliff_check is None else LatestReading(
+            lambda: read_cliff(cliff_check), period_s=SENSOR_PERIOD_S, name="teleop-precipicio",
+            monotonic=monotonic)
         self._halt = threading.Event()
         self._thread: threading.Thread | None = None
         self._closed = False
@@ -215,13 +226,34 @@ class TeleopController:
         self._send_beat()
 
     def _sample(self) -> _Sample:
-        return _Sample(self._read_supervisor(), read_distance_cm(self._read_distance), read_cliff(self._cliff_check))
+        if not self._distance_reader.running:
+            return _Sample(self._read_supervisor(), read_distance_cm(self._read_distance),
+                           read_cliff(self._cliff_check))
+        distance, at = None, None
+        latest = self._distance_reader.latest()
+        if latest is not None:
+            distance, at = latest
+            if self._monotonic() - at > self._limits.distance_hold_s:
+                distance, at = None, None  # lectura vieja: sin distancia (ciego)
+        return _Sample(self._read_supervisor(), distance, self._latest_cliff(), at)
+
+    def _latest_cliff(self) -> str | None:
+        reader = self._cliff_reader
+        if reader is None:
+            return None
+        latest = reader.latest()
+        if latest is None:
+            return "ERROR_PRECIPICIO:SIN_LECTURA"
+        if self._monotonic() - latest[1] > CLIFF_MAX_AGE_S:
+            return "ERROR_PRECIPICIO:LECTURA_CADUCADA"
+        return latest[0]
 
     def _control_cycle(self, now: float, sample: _Sample) -> None:
         dt = min(max(now - self._last_tick, 0.0), MAX_TICK_DT_S)
         self._last_tick = now
         self._supervisor, self._cliff = sample.supervisor, sample.cliff
-        self._distance = self._tracker.update(sample.distance, now)
+        stamp = now if sample.distance_at is None else sample.distance_at
+        self._distance = self._tracker.update(sample.distance, stamp if sample.distance is not None else now)
         self._blind_expired = self._tracker.blind_expired(now)
         order = self._fresh_order(now)
         if self._arbiter() or not self._supervisor[0]:
@@ -370,8 +402,19 @@ class TeleopController:
             if not got or self._closed or (self._thread is not None and self._thread.is_alive()):
                 return
             self._last_ok_tick = self._monotonic()
+            self._start_sensors()
             self._thread = threading.Thread(target=self._run, name="teleop-control", daemon=True)
             self._thread.start()
+
+    def _start_sensors(self) -> None:
+        self._distance_reader.start()
+        if self._cliff_reader is not None:
+            self._cliff_reader.start()
+
+    def _stop_sensors(self) -> None:
+        self._distance_reader.stop()
+        if self._cliff_reader is not None:
+            self._cliff_reader.stop()
 
     def _run(self) -> None:
         period = 1.0 / self._limits.loop_hz
@@ -389,6 +432,7 @@ class TeleopController:
             return
         self._raw_stop()  # antes del join: el hilo podría estar colgado
         self._halt.set()
+        self._stop_sensors()
         thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(JOIN_TIMEOUT_S)

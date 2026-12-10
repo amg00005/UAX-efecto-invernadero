@@ -43,7 +43,7 @@ from robotica.waste_classes import CLEAN_CLASS, WASTE_CLASSES
 
 DEFAULT_PHOTOS_DIR = Path("validacion_real")
 DEFAULT_OUTPUT_DIR = Path("datos/evaluacion_real")
-DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[2] / "models"
+DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[2] / "models" / "actual"
 IMAGE_SUFFIXES = {".jpg", ".jpeg"}
 THRESHOLDS = (0.5, 0.6, 0.7, 0.8, 0.9)
 NO_DECISION = "sin_decision"          # fallo de imagen/modelo: no hay clase

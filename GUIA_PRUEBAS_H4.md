@@ -2,6 +2,8 @@
 
 **Para:** estudiantes que van a trabajar con el robot PiCar-X, el portátil y los móviles.
 **Base:** commit `55042b4` (en `main`): arreglos de seguridad de la búsqueda sobre `65c5b6c` (que incluye `d121893`: búsqueda con mapa, preflight, batería y vuelta a la salida). Cada comando, flag, puerto y valor por defecto se ha sacado del código o se ha comprobado con `--help` en el PC. Lo que aún no está comprobado en el robot se marca **POR VERIFICAR**.
+> **RETO H4 (17-dic) = MODO LÍNEA.** El camino completo con comandos está en **§13** y en la hoja de una página [CHECKLIST_RETO_LINEA.md](CHECKLIST_RETO_LINEA.md). Código mínimo en la Pi: el último de `main` del 10-dic o posterior (`git log --oneline -1`). Las secciones 4-7 (mando, app, voz, búsqueda) son extras.
+
 **Antes de empezar:** leed [SESION_ROBOT_H4.md](SESION_ROBOT_H4.md). Esa guía cubre la patrulla, la cámara, la odometría y la búsqueda básica (pasos 0 a 7). **Esta guía no repite esos pasos**: los enlaza. Aquí están las pruebas nuevas (mando, app de incidencias, voz, calibraciones nuevas, simuladores y las fases a-l de la búsqueda).
 
 **Cómo usarla:** `- [ ]` marcad lo hecho. `____` y las tablas vacías se rellenan con lo medido, nunca con ejemplos. `AAAA-MM-DD` es la fecha de la sesión, `NOMBRE` es quien supervisa, `PX`/`PY` son los canales de cámara medidos (P0 o P2, según la calibración 1.5 de SESION). `<TOKEN>` y `<CLAVE>` son secretos: no se escriben en ningún fichero del repo, ni en capturas, ni en el grupo.
@@ -33,15 +35,15 @@
 | 8 | Consulta | Problemas típicos (códigos de error) | - |
 | 9 | Pi | Evidencias | 20 min |
 | 10 | Lectura | Límites conocidos (no prometer lo que no hay) | 5 min |
-| 11 | Banco | Supervisor y servicios: validación en banco **antes de cualquier prueba en suelo** (regla del 10-dic) | 40 min |
-| 12 | Banco | Banco del modo línea L1–L8 (antes de la pista) | 10 min |
-| 13 | Suelo | Modo línea en suelo: calibración en la pista, sonda, previos 1–3 e intentos | 60–90 min |
+| 11 | Banco | Supervisor: validación **obligatoria** y queda siempre encendido (decisión 10-dic) | 40 min |
+| 12 | Banco | Banco del modo línea L1-L8 (ruedas en el aire) | 10-30 min |
+| 13 | Pi + pista | **Reto en modo línea**: calibración, sonda, previos 1-3, intentos 1-2, sin Internet, evidencias | 2-3 h |
 
 **Reglas de orden:**
 - El bloque 3 (PC) **antes** de tocar la búsqueda (7). Los simuladores no mueven nada.
 - El bloque 2 (calibraciones) **antes** del 4 y del 7: el mando y la búsqueda piden los canales de cámara y el fichero de grises.
 - Una sola cosa con la cámara a la vez: mando y búsqueda **no** pueden usarla al mismo tiempo. Antes de lanzar uno, parad el otro.
-- **Supervisor (regla vigente, 10-dic):** encendido y habilitado tras pasar §11 en banco; §11 va **antes** de cualquier prueba en suelo. Con el supervisor encendido, las órdenes se lanzan **sin** `--sin-supervisor-autorizado-por`. Solo si §11 falla (algo gira solo) se desinstala y se trabaja sin él: entonces cada orden de movimiento lleva `--sin-supervisor-autorizado-por NOMBRE` (en `ensayo_mision.sh`, `--sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE`), con el interruptor de la HAT y una persona al lado. Los comandos de §4 y §7 que llevan ese flag se escribieron con la regla anterior (3-dic): son la variante sin supervisor. Ver «Contradicción resuelta» en §13.0.
+- Supervisor **encendido** tras pasar §11 (decisión 10-dic). Solo si §11 no pasa se trabaja sin supervisor, con `--sin-supervisor-autorizado-por NOMBRE` y mano en el interruptor.
 - El **preflight** (§7.0) corre antes de armar en el robot real: un FALLO impide arrancar. No se salta con `--sin-preflight-autorizado-por` salvo decisión de quien supervisa, anotada.
 - Orden: 3 (simuladores) → 7.A (banco) → 7.B (suelo). Sin 7.A completa, no se pasa a 7.B.
 
@@ -55,12 +57,11 @@
 
 ### 0.3 Puesta a punto en la Pi (bloque 0)
 
-- [ ] **0.a** Ver los cambios locales (solo lectura): `cd ~/UAX-efecto-invernadero && git status --short`. Esperado: `M` solo en `src/robotica/autonomy.py` y `src/robotica/mission_cli.py`. Si sale algo más, avisad antes de seguir.
-- [ ] **0.b** Descartar esos cambios antiguos: `git checkout -- src/robotica/autonomy.py src/robotica/mission_cli.py`
+- [ ] **0.a** Ver los cambios locales (solo lectura): `cd ~/UAX-efecto-invernadero && git status --short`. Esperado: vacío. Si sale algo, avisad antes de seguir (no descartéis nada sin mirarlo).
 - [ ] **0.c** Actualizar: `git pull` (si pide passphrase o da `Permission denied`: paso 1.3 de `SESION_ROBOT_H3.md`).
-- [ ] **0.d** Comprobar el commit: `git log --oneline -3`. Debe aparecer `55042b4` (o posterior). Si sale un commit anterior, no hagáis 7.A. Resultado: ____
-- [ ] **0.e** Supervisor y servicios: `sh scripts/preparar_sesion.sh --persona NOMBRE`. Si pide sudo para instalar o habilitar algo, contestad `n`: la instalación solo se hace dentro de §11 (`install_services.sh --habilitar`), con las ruedas en el aire. Si §11 ya pasó, el supervisor debe salir activo; rearmadlo al empezar la sesión (§11, «Si pasa»). Regla del 10-dic (sustituye a la del 3-dic, que dejaba los servicios sin instalar). Resultado: ____
-- [ ] **0.f** Hora correcta: `date`. Si no es hoy: `sudo timedatectl set-ntp true`, esperar 20 s y repetir.
+- [ ] **0.d** Comprobar el commit: `git log --oneline -3`. Debe ser el último de `main` del 10-dic o posterior. Si sale uno anterior, no sigáis. Resultado: ____
+- [ ] **0.e** Hora correcta (la Pi no tiene RTC y en clase no hay NTP): `date`. Si no es la hora real: `sudo timedatectl set-ntp false && sudo date -s 'AAAA-MM-DD HH:MM:SS'`. `ensayo_mision.sh` se niega a arrancar con un año anterior a 2026.
+- [ ] **0.f** Preparación: `sh scripts/preparar_sesion.sh --sin-red --persona NOMBRE` (en clase, sin Internet; sin `--sin-red` si hay red). Ofrece poner la hora a mano y compara el supervisor instalado con `deploy/supervisor/`: si sale FALLO «supervisor desactualizado», reinstalad con `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar` (solo si §11 ya pasó). Esperado: «Todo listo». Resultado: ____
 
 ---
 
@@ -1146,7 +1147,7 @@ Este bloque se hace **antes** de cualquier prueba en suelo (decisión del 10-dic
 **Condiciones obligatorias:** robot sobre una caja con las ruedas en el aire, mano en el interruptor de la HAT, vídeo grabando, nadie cerca, nada sobre una mesa, velocidad 0.3 como máximo, ningún otro programa del robot en marcha.
 
 - [ ] **11.1** Revisar sin tocar nada: `sh scripts/install_services.sh --simular`.
-- [ ] **11.2** Instalar y reiniciar: `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar` y `sudo reboot` (sin `--habilitar` solo se instala; habilitad únicamente tras pasar el banco).
+- [ ] **11.2** Instalar y arrancar para el banco: `sudo sh scripts/install_services.sh --confirmo --grupo admin` y `sudo systemctl start uax-supervisor`. Al **pasar** el banco (11.5-11.7) se deja permanente: `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar` y `sudo reboot`. Tras cada `git pull` que cambie `deploy/supervisor/`, repetir la instalación (`preparar_sesion.sh` lo detecta).
 - [ ] **11.3** Verificar:
   - `systemctl status uax-mcu-hold uax-supervisor`: los dos `active`.
   - `journalctl -b -u uax-mcu-hold -u uax-supervisor --no-pager`: «pulso de reset dado y latch BOOT creado» y «supervisor en marcha».
@@ -1197,27 +1198,84 @@ Comportamiento esperado por código (10-dic): ante cualquier fallo el robot para
 
 Cualquier giro espontáneo o tener que usar el interruptor en L1–L7 = NO PASA: no se pasa a la pista.
 
-## 13. Modo línea en suelo: sonda, previos e intentos
+**Cómo lanzar cada caso** (misma orden para todos; en el banco el ultrasonido apunta a > 60 cm libres salvo en L6):
 
-Para el reto del 17-dic ([docs/GUION_RETO_17DIC.md](docs/GUION_RETO_17DIC.md)). Comandos sacados de las cabeceras de `scripts/calibrate_grayscale.sh`, `scripts/probar_linea.sh`, `tools/analizar_linea.py`, `scripts/ensayo_mision.sh` y `tools/mediciones.py` (10-dic). Nada de esta sección está medido en la pista real salvo los valores de la moqueta del 3-dic: lo demás es **POR MEDIR**.
+```sh
+sh scripts/ensayo_mision.sh --ensayo L1 --linea --persona NOMBRE --notas "banco L1" -- --camara-suelo --pan-pin PX --tilt-pin PY --camara-verificada
+```
 
-**Requisitos previos:** §11 (supervisor) y §12 (banco L1–L8) pasados; dirección verificada (`SERVO_ARGS` en `datos/sesion.env`, §2.2); `UAX_PYTHON` y `models/actual` listos (`sh scripts/check_sesion.sh` sin FALLO).
+- PID para L7/L8 (segunda terminal SSH): `pgrep -f "robotica.mission_cli"`.
+- `link_lost_age_s` (L3): en el log del ensayo (`datos/ensayos/ensayo_L3_*.log`) y en `datos/misiones/<id>/resumen.json`.
+- L5: repetir con `-- --precipicio-grises parar` además de lo anterior. Si solo para con ese flag, **se añade a todos los previos e intentos**.
+- Anotar cada caso: `sh scripts/mediciones.sh anotar --ensayo l1 --valor PASA --persona NOMBRE` (`l1`…`l8`; valor `PASA` o `"NO PASA"`). Pérdida de enlace medida en vídeo: `--ensayo perdida_enlace --valor <ms>` (objetivo ≤ 1000 ms).
 
-### 13.0 Contradicción resuelta: ¿supervisor en las pruebas de suelo?
+## 13. Reto en modo línea (H4): de la calibración a las evidencias
 
-- `SESION_ROBOT_H4.md` («Reglas que no cambian») decía **supervisor DESACTIVADO** en suelo (decisión del 3-dic, commit `9de6e3b`: el arreglo del incidente del 30-nov estaba sin validar).
-- §11 dice **siempre encendido tras pasar el banco** (decisión del 10-dic, commit `e24c51d`: «Guía: supervisor siempre encendido tras la comprobación en banco (§11)»; el supervisor ya no da reset en paradas confirmadas por Python).
-- **Regla vigente:** la del 10-dic, por ser posterior y decir expresamente que sustituye a la del 3-dic. Orden: §11 en banco → si pasa, supervisor encendido en todas las pruebas de suelo y en el reto, lanzando **sin** `--sin-supervisor-*`; si no pasa, desinstalar (§11, «Revertir») y trabajar sin supervisor con `--sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE`, interruptor de la HAT y una persona al lado. `SESION_ROBOT_H4.md` y §0 ya están alineados con esta regla.
-- Estado de §11 en el robot: **POR MEDIR** (anotad aquí la fecha y el resultado: ____).
+Hoja de una página para el día 17: [CHECKLIST_RETO_LINEA.md](CHECKLIST_RETO_LINEA.md). Aquí está el detalle. Antes: §0 (hora y preparación), §11 (supervisor) y §12 (banco L1-L8) en verde.
 
-### 13.1 Montaje de la pista
+**Pista:** cinta negra de ~2 cm sobre suelo claro, 2-2,5 m, una curva de radio ≥ 40 cm, bloque antes de la bahía y bahía = banda transversal de 5-10 cm de otro color. Bloque colocado a **más de 60 cm** de la salida (si está más cerca, el robot espera sin avanzar, que es lo correcto).
+
+### 13.1 Calibraciones (se congelan después de 13.2)
+
+- [ ] **13.1.a** Cámara (un canal cada vez): `sh scripts/check_camera_servo.sh --canal P0 --persona NOMBRE` y luego `--canal P2`. Anotad qué canal es pan (`PX`) y cuál tilt (`PY`).
+- [ ] **13.1.b** Dirección: `sh scripts/check_steering.sh --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE`. Copiad el offset medido a `SERVO_ARGS` en `datos/sesion.env` (el ejemplo trae `--offset-direccion 2`: poned el **medido**).
+- [ ] **13.1.c** Grises con marca: `sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --cableado-verificado --sobrescribir` (siempre se guarda en la raíz del proyecto).
+- [ ] **13.1.d** Sonda sin motores, robot movido a mano por línea, curva y bahía: `sh scripts/probar_linea.sh --calibracion calibracion_grises.json --cableado-verificado --registro datos/linea/sonda_AAAA-MM-DD.jsonl` y después `python3 tools/analizar_linea.py datos/linea/sonda_AAAA-MM-DD.jsonl --calibracion calibracion_grises.json`. Comprobad que izquierda/derecha no están invertidas y que la bahía no salta en la curva.
+- [ ] **13.1.e** Altura de la cámara: `sh scripts/mediciones.sh anotar --ensayo altura_camara --valor <cm> --persona NOMBRE`.
+
+### 13.2 Ensayos previos (3) y ajuste
+
+Comando base (añadid tras `--` los ajustes que se estén probando; quedan en el log como `SELLO ajustes`):
+
+```sh
+sh scripts/ensayo_mision.sh --ensayo previo1 --linea --persona NOMBRE --intervenciones 0 \
+  -- --camara-suelo --pan-pin PX --tilt-pin PY --camara-verificada \
+     --linea-kp 22 --linea-kd 1.5 --linea-velocidad 0.25 --via-libre-s 2.0
+```
+
+- previo1: sin bloque (¿llega a la bahía? anotad el tiempo: la duración por defecto es 60 s, `DURACION_LINEA_S` la cambia).
+- previo2: con bloque; retirarlo a los ~5 s. Medid **10 veces** la distancia del robot parado a la caja: `sh scripts/mediciones.sh anotar --ensayo distancia_parada --valor <cm> --persona NOMBRE` (objetivo ≥ 10 cm).
+- previo3: completo con API (`--api`).
+- `--intervenciones N`: cuántas veces tocó alguien el robot (va a la tabla comparativa).
+- Tras los previos, **congelad** kp, kd, velocidad, umbrales, `--via-libre-s` y canales: son los del intento. El commit también (`git log --oneline -1`).
+
+### 13.3 Caso sin Internet (IA1) y API tras restaurar (M5)
+
+- Dos casos sin red (decisión local con latencia): `sh scripts/p04_sin_internet.sh --persona NOMBRE --mision -- --ensayo P04a --linea --persona NOMBRE --notas "sin Internet" -- <mismos ajustes que 13.2>`. Si ya no hay Internet, el script lo acepta («Ya sin Internet»).
+- Sin red y luego API en el mismo intento: con la misión ya en la bahía, desde una segunda terminal `sh scripts/red_internet.sh cortar` antes de INICIO, y `sh scripts/red_internet.sh restaurar` tras la decisión local. La API se reintenta cada 15 s durante 10 min **mientras la misión siga viva** (no cerréis con Ctrl+C hasta ver el informe). `sh scripts/red_internet.sh estado` dice en qué punto está.
+- API caída forzada (API3): `... --api -- --api-fallo-forzado timeout` (va **después** de `--`). El informe debe decir `API_NO_DISPONIBLE` y conservar la decisión local.
+
+### 13.4 Intentos 1 y 2 (día 17)
+
+```sh
+sh scripts/ensayo_mision.sh --intento 1 --linea --api --persona NOMBRE --intervenciones 0 -- <ajustes congelados de 13.2>
+```
+
+Vídeo grabando **antes** de INICIO; anotad la hora UTC del primer fotograma (hora local − 1 h en diciembre). Cerrad siempre con normalidad o Ctrl+C: con `kill` o corte de corriente no se genera el informe.
+
+### 13.5 Evidencias
+
+En la Pi:
+- Veredicto del panel ≤ 1 s: `python3 tools/resumen_intervalos_panel.py --archivo datos/telemetria/mision_<id>_panel_intervalos.jsonl` (decide el p95).
+- Línea de tiempo para el vídeo: `python3 tools/linea_tiempo.py --log datos/ensayos/ensayo_intento1_*.log --resumen datos/misiones/<id>/eventos.json --inicio-video HH:MM:SS --salida linea_1.md`.
+- Extracto de la API para `docs/ia.md`: `python3 tools/extraer_api.py --registro datos/informes_api.jsonl --n 2 --salida api.md`.
+- Tabla comparativa solo con los intentos: `python3 tools/comparar_ensayos.py --archivo datos/ensayos.csv --mediciones mediciones_AAAA-MM-DD.csv --ensayos intento1,intento2 --salida comparacion.md`.
+- Empaquetar: `sh scripts/recoger_evidencias.sh sistema` y `PI_HOST=admin@<IP> sh scripts/recoger_evidencias.sh empaquetar`; copiad con el `scp` que imprime (en el PC, `python` en vez de `python3`).
+
+Lo que sale de aquí va al repo de clase (`docs/hitos/H4.md`, `docs/pruebas.md`, `docs/ia.md`) **solo con datos medidos**.
+
+## 14. Calibración en moqueta y parámetros de la revisión del 10-dic
+
+Complementa §13 (13.1.c y 13.1.d) con lo aprendido en la moqueta el 3-dic y con los parámetros nuevos de la revisión del 10-dic (rama `h4/cierre-revision`). Si la pista es cinta estrecha sobre moqueta, la calibración de 13.1.c se hace como se explica aquí.
+
+### 14.1 Pista sobre moqueta
 
 - Línea: cinta aislante negra sobre la moqueta, 2–2,5 m, curva suave (radio ≥ 40 cm, como el barrido de simulación). El 3-dic la cinta estrecha solo cubría el **sensor central** en la postura normal: ver 13.2.
 - **Marca de bahía:** papel higiénico **doblado en 3–4 capas**, transversal y **centrado en la línea**, tapando los **tres** sensores con margen a los lados y de al menos 15 cm en el sentido de la marcha (SESION §4.0; la cabecera de `probar_linea.sh` habla de 5–10 cm: con 15 cm sobra para los 0,3 s de confirmación). Plano, sujeto por fuera del paso de los sensores.
 - **Fondo del ultrasonido:** en cada tramo (también después de la curva), algo que devuelva eco a **menos de 3 m** en la dirección en que mira el robot: sin eco (≥ 4 m) la lectura es `INVALID` y la misión para en el mismo ciclo (§12, L6). Ese fondo debe quedar a más de ~80 cm de la bahía: más cerca de 25 cm para por obstáculo antes de la marca, y por debajo de 60 cm (umbral libre) no reanuda tras retirar el bloque.
 - Bloque antes de la bahía, en la línea; salida marcada en el suelo.
 
-### 13.2 Procedimiento de calibración de grises en la moqueta (aprendido el 3-dic)
+### 14.2 Procedimiento de calibración de grises en la moqueta (aprendido el 3-dic)
 
 Comando (pregunta en orden SUELO, LÍNEA y MARCA, con el robot detenido):
 
@@ -1232,9 +1290,9 @@ Comando (pregunta en orden SUELO, LÍNEA y MARCA, con el robot detenido):
 **Postura LÍNEA: parche negro, no la postura normal.**
 - En la postura normal la cinta estrecha solo queda bajo el sensor central: los sensores izquierdo y derecho leerían moqueta tanto en SUELO como en LÍNEA, su separación sería ~0 y la calibración se **rechaza** («separación suelo/línea de solo N cuentas»). El código no tiene un modo «solo el central sobre la línea».
 - Por eso el paso LÍNEA se hace con un **parche negro de 4 tiras de la misma cinta (≈ 7 × 10 cm) sobre la misma moqueta**, con los tres sensores encima. Así cada canal guarda cómo lee la cinta cuando la línea pasa bajo él, que es lo que necesitan la clase y la posición (los laterales ven la cinta cuando el robot se desvía).
-- **Contrapartida:** el parche llena todo el campo de visión del sensor; la tira real, estrecha, quizá no. Sobre la tira el central puede leer más claro que sobre el parche (valor intermedio). Si queda por encima del punto medio entre moqueta y parche, se clasifica SUELO, el robot «no ve» la línea y se bloquea a los 0,5 s; en la curva, con la línea entre dos sensores, pasa lo mismo antes. Además la posición sale menor que con una línea ancha y el PD (kp 22, ajustado en simulación) gira menos de lo previsto. **Comprobación obligatoria:** sonda (13.3) con el central sobre la **tira real**: debe salir LÍNEA en todo el recorrido, también en la curva. Si no: ensanchar la línea (dos tiras juntas) antes que calibrar LÍNEA sobre la tira estrecha (los laterales lo rechazarían) o editar el JSON a mano (`load_calibration` comprueba que los valores derivados cuadran con las estadísticas, y ocultaría el problema).
+- **Contrapartida:** el parche llena todo el campo de visión del sensor; la tira real, estrecha, quizá no. Sobre la tira el central puede leer más claro que sobre el parche (valor intermedio). Si queda por encima del punto medio entre moqueta y parche, se clasifica SUELO, el robot «no ve» la línea y se bloquea a los 0,5 s; en la curva, con la línea entre dos sensores, pasa lo mismo antes. Además la posición sale menor que con una línea ancha y el PD (kp 22, ajustado en simulación) gira menos de lo previsto. **Comprobación obligatoria:** sonda (14.3) con el central sobre la **tira real**: debe salir LÍNEA en todo el recorrido, también en la curva. Si no: ensanchar la línea (dos tiras juntas) antes que calibrar LÍNEA sobre la tira estrecha (los laterales lo rechazarían) o editar el JSON a mano (`load_calibration` comprueba que los valores derivados cuadran con las estadísticas, y ocultaría el problema).
 - Los valores sobre el parche del 3-dic: **cinta ≈ 6–470** según el canal.
-- **Alternativa sin parche: barrido** (`--linea-barrido`, nuevo el 10-dic). En el paso LÍNEA se desliza el robot **de lado, despacio, a través de la cinta** durante `--barrido-s` segundos (4 por defecto, 1–30), de modo que la cinta pase bajo los tres sensores; cada canal guarda el 10 % de sus lecturas más alejadas del suelo. Comando: `sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --linea-barrido --barrido-s 6 --muestras 20 --cableado-verificado --sobrescribir`. Usa el parche o el barrido, y comprueba siempre con la sonda (13.3). Con 6/11/403 el robot centrado sigue teniendo un sesgo de unos +4° (A2 responde menos que A0 y A1): es del sensor, no del método; si en la recta se desvía siempre hacia el mismo lado, anotadlo para ajustar kp/kd.
+- **Alternativa sin parche: barrido** (`--linea-barrido`, nuevo el 10-dic). En el paso LÍNEA se desliza el robot **de lado, despacio, a través de la cinta** durante `--barrido-s` segundos (4 por defecto, 1–30), de modo que la cinta pase bajo los tres sensores; cada canal guarda el 10 % de sus lecturas más alejadas del suelo. Comando: `sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --linea-barrido --barrido-s 6 --muestras 20 --cableado-verificado --sobrescribir`. Usa el parche o el barrido, y comprueba siempre con la sonda (14.3). Con 6/11/403 el robot centrado sigue teniendo un sesgo de unos +4° (A2 responde menos que A0 y A1): es del sensor, no del método; si en la recta se desvía siempre hacia el mismo lado, anotadlo para ajustar kp/kd.
 
 **SUELO:** sobre el **tono dominante** de la moqueta, el que ocupa más pista (3-dic: **≈ 793 / 1086 / 933** en A0 / A1 / A2). Si la moqueta tiene zonas más oscuras, la sonda debe seguir clasificándolas SUELO; si alguna sale LÍNEA, el robot la seguirá: mover la pista.
 
@@ -1247,7 +1305,7 @@ Comando (pregunta en orden SUELO, LÍNEA y MARCA, con el robot detenido):
 | Flag | Por defecto | Qué hace |
 |---|---|---|
 | `--max-espera-obstaculo-s` | 120 (1–600) | Con bahía exigida, la espera ante el bloque **ya no gasta** los 60 s de conducción; tiene su propio tope y para con `OBSTACLE_HOLD_TIMEOUT` |
-| `--linea-confirmacion-libre-s` | 2,0 (0,3–5) | Vía libre que exige para reanudar tras retirar el bloque |
+| `--via-libre-s` (de §13) | 2,0 (0,3–5) | Vía libre que exige para reanudar tras retirar el bloque |
 | `--max-ciego-s` | 0,5 (0–1) | Tolera una lectura suelta sin eco del ultrasonido; dos seguidas paran |
 | `--linea-perdida-max-s` | 1,0 (0,1–1) | Tiempo sin ver línea antes de `BLOCKED` (un hueco de ~4 cm ya no bloquea) |
 
@@ -1259,32 +1317,10 @@ Rellenad (valores de `describe` al terminar la calibración):
 | LÍNEA (parche de 4 tiras) | | | | |
 | MARCA (papel 3–4 capas) | | | | |
 
-### 13.3 Sonda sin motores (paso previo, no cuenta como ensayo)
+### 14.3 Criterio de la sonda en moqueta
 
 Robot sin motores, movido a mano por la salida, la recta, la curva, el bloque y la marca. Se niega a arrancar si hay una misión en marcha.
 
-- [ ] **13.3.a** `sh scripts/probar_linea.sh --calibracion calibracion_grises.json --cableado-verificado --registro datos/linea/sonda_AAAA-MM-DD.jsonl` (Ctrl+C muestra el resumen; `--duracion-s` por defecto 120).
-- [ ] **13.3.b** `python3 tools/analizar_linea.py datos/linea/sonda_AAAA-MM-DD.jsonl --calibracion calibracion_grises.json`
-- [ ] **13.3.c** Criterio: sobre la tira real el central da LÍNEA en la recta y en la curva; la moqueta da SUELO en los tres; la marca da MARCA en los tres; sin `SENSOR_INVALID`. Resultado: ____
-
-### 13.4 Ensayos previos 1–3 e intentos
-
-Nombres: `--previo N` guarda el ensayo como `previoN` y `--intento N` como `intentoN` (log `datos/ensayos/ensayo_previoN_*.log` o `ensayo_intentoN_*.log` y columna `ensayo` de `datos/ensayos.csv`). Antes de cada uno: robot en la salida, panel en el móvil en primer plano, INICIO solo con CONECTADO, mano en el interruptor. `--linea` fija `--duracion-s 60` y `--exigir-estacion`, y exige `calibracion_grises.json` y `SERVO_ARGS`.
-
-| Ensayo | Qué prueba | Comando | Criterio propuesto | Resultado |
-|---|---|---|---|---|
-| Previo 1 | Pista sin bloque: seguimiento y bahía | `sh scripts/ensayo_mision.sh --linea --previo 1 --persona NOMBRE` | Para en la bahía (`STATION_REACHED_MARK`), inspecciona y termina sin `BLOCKED` | ____ |
-| Previo 2 | Bloque en la pista: parada y reanudación | `sh scripts/ensayo_mision.sh --linea --previo 2 --persona NOMBRE` | Para antes del bloque sin tocarlo; reanuda al retirarlo; termina en la bahía | ____ |
-| Previo 3 | Como en el reto, con API | `sh scripts/ensayo_mision.sh --linea --previo 3 --api --persona NOMBRE` | Misión completa; informe de la API en el panel; la respuesta no mueve el robot | ____ |
-| Intento 1 y 2 (17-dic) | Reto | `sh scripts/ensayo_mision.sh --linea --intento N --api --persona NOMBRE` | [Guion](docs/GUION_RETO_17DIC.md) | ____ |
-
-Sin supervisor (solo si §11 falló): añadid `--sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE` al final.
-
-**Mediciones tras cada ensayo con bloque** (`tools/mediciones.py`):
-- Parada ante el bloque, con cinta, robot ya parado: `sh scripts/mediciones.sh anotar --ensayo distancia_frenado --valor <cm> --persona NOMBRE` (diez medidas en total, plan de P2 de la ficha H4). **POR_DECIDIR:** `ensayo_mision.sh` pide «la distancia entre el robot parado y la caja», pero `mediciones.py` describe `distancia_frenado` como «margen de frenado en cm sobre el umbral (objetivo ≥ 10)». Acordad cuál se anota y ponedlo en `--notas`.
-- Reanudación al retirar el bloque (vídeo): `--ensayo reanudacion --valor <s>`.
-- Línea perdida (si ocurre): `--ensayo linea_perdida --valor <cm> --unidad cm` y `--valor <ms> --unidad ms` (bloquea a los 1000 ms, `--linea-perdida-max-s`).
-- Pérdida de enlace (demo del guion): `--ensayo perdida_enlace --valor <ms>` (objetivo ≤ 2000 ms).
-- Resumen: `sh scripts/mediciones.sh resumen`.
-
-**Comparación con H3:** `python3 tools/comparar_ensayos.py --solo reales --salida comparacion.md`. `--solo reales` deja fuera las filas `[SIMULADO]` y las de patrulla (`--patrulla N`, nombres `pat…` o notas con «patrulla»; si el log de la fila no se puede leer, la conserva y avisa).
+- [ ] **14.3.a** `sh scripts/probar_linea.sh --calibracion calibracion_grises.json --cableado-verificado --registro datos/linea/sonda_AAAA-MM-DD.jsonl` (Ctrl+C muestra el resumen; `--duracion-s` por defecto 120).
+- [ ] **14.3.b** `python3 tools/analizar_linea.py datos/linea/sonda_AAAA-MM-DD.jsonl --calibracion calibracion_grises.json`
+- [ ] **14.3.c** Criterio: sobre la tira real el central da LÍNEA en la recta y en la curva; la moqueta da SUELO en los tres; la marca da MARCA en los tres; sin `SENSOR_INVALID`. Resultado: ____

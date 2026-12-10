@@ -32,7 +32,9 @@ from typing import Any, Sequence
 
 from robotica.autonomy import DEFAULT_SPEED, AutonomyConfig, DriveMode, MAX_SPEED, MIN_SPEED
 from robotica.control_bus import ControlBus
+from robotica.mission_camera_aim import CameraAimError, aim_camera
 from robotica.mission_floor_cli import add_floor_options, add_floor_sim_options, build_floor, check_floor
+from robotica.mission_model import model_version, resolve_min_confidence
 from robotica.mission_runner import MissionConfig, MissionHooks, MissionRunner
 from robotica.sensor_timeout import SENSOR_FIRST_READ_TIMEOUT_S, SENSOR_READ_TIMEOUT_S, bounded
 from robotica.stop_arbiter import StopArbiter, StopSource
@@ -106,6 +108,9 @@ def _parser() -> argparse.ArgumentParser:
                    help="distancia de parada (cm); por defecto 25 a 0,30 y más a mayor velocidad")
     p.add_argument("--umbral-esquiva-cm", type=_bounded(15, 150), default=45.0)
     p.add_argument("--umbral-libre-cm", type=_bounded(15, 300), default=60.0)
+    p.add_argument("--via-libre-s", type=_bounded(0.3, 5), default=2.0, metavar="0.3-5",
+                   help="segundos con la vía libre antes de reanudar tras una parada por obstáculo "
+                        "(clear_confirm_s; por defecto 2,0)")
     p.add_argument("--lado-esquiva", choices=("izquierda", "derecha"), default="izquierda")
     p.add_argument("--angulo-esquiva", type=_bounded(5, 25), default=20.0)
     p.add_argument("--servo-direccion", default="P1",
@@ -122,7 +127,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--panel-puerto", type=int, default=8080)
     p.add_argument("--modelo-dir", type=Path, help="carpeta con model.tflite y labels.txt")
     p.add_argument("--fotos-dir", type=Path, default=Path("capturas/mision"))
-    p.add_argument("--confianza-minima", type=_bounded(0.5, 0.99), default=0.7)
+    p.add_argument("--confianza-minima", type=_bounded(0.5, 0.99), default=None, metavar="0.5-0.99",
+                   help="confianza mínima de la IA local; sin ella se usa umbral_validado de "
+                        "<modelo-dir>/metadata.json si existe y, si no, 0,7")
     ramp = p.add_argument_group("modo rampa (subida confirmada desde el panel; probar antes en banco)")
     ramp.add_argument("--rampa", action="store_true",
                       help="parado ante algo, el panel ofrece «ES UNA RAMPA: SUBIR»; solo si una persona "
@@ -191,11 +198,9 @@ def _parser() -> argparse.ArgumentParser:
 LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("linea_velocidad", "--linea-velocidad"), ("recuperar_linea", "--recuperar-linea"),
                        ("recuperar_linea_s", "--recuperar-linea-s"),
-                       ("linea_confirmacion_libre_s", "--linea-confirmacion-libre-s"),
                        ("max_ciego_s", "--max-ciego-s"), ("linea_perdida_max_s", "--linea-perdida-max-s"))
 DEFAULT_RECOVER_LINE_S = 1.5
 MAX_RECOVER_LINE_ARG_S = 3.0
-DEFAULT_CLEAR_CONFIRM_S = 2.0  # vía libre continua exigida para reanudar tras el obstáculo
 # Modo línea: hueco tolerado del ultrasonido (lecturas -1 sin eco sueltas). Con 0 cada -1
 # paraba y exigía 2 s de vía libre. 0,5 s cubre UNA lectura fallida (tick 0,1 s + lectura sin
 # eco ~0,2 s, tope 0,3 s); a 0,30 son ~4 cm recorridos sin distancia. Más seguidas: parada.
@@ -225,9 +230,6 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--recuperar-linea-s", type=_bounded(0.1, MAX_RECOVER_LINE_ARG_S), default=None, metavar="S",
                    help=f"tiempo máximo de recuperación (0,1-{MAX_RECOVER_LINE_ARG_S:g}; por defecto "
                         f"{DEFAULT_RECOVER_LINE_S:g}); exige --recuperar-linea")
-    g.add_argument("--linea-confirmacion-libre-s", type=_bounded(0.3, 5), default=None, metavar="S",
-                   help=f"vía libre continua exigida para reanudar tras el obstáculo (0,3-5; por defecto "
-                        f"{DEFAULT_CLEAR_CONFIRM_S:g})")
     g.add_argument("--max-ciego-s", type=_bounded(0, 1), default=None, metavar="S",
                    help=f"hueco máximo tolerado sin lectura válida del ultrasonido (lecturas -1 sueltas) "
                         f"antes de parar (0-1; por defecto {DEFAULT_LINE_MAX_BLIND_S:g}; 0 = para en el mismo ciclo)")
@@ -521,7 +523,8 @@ def _api_hooks(args: argparse.Namespace) -> dict:
     """send_report y log_api; la clave vive solo dentro de ApiConfig, nunca se imprime."""
     from functools import partial
 
-    from robotica.external_client import DEFAULT_TIMEOUT_S, ApiReportLog, forced_failure_sender, send_report
+    from robotica.external_client import (DEFAULT_TIMEOUT_S, ApiReportLog, cap_mission_timeout, forced_failure_sender,
+                                          send_report)
 
     log = ApiReportLog(args.registro_api)
     if args.api_fallo_forzado:  # ensayo: sin configuración ni clave reales, sin red
@@ -530,7 +533,7 @@ def _api_hooks(args: argparse.Namespace) -> dict:
             "log_api": partial(log.record, provider="ensayo", model="fallo-forzado"),
             "api_timeout_s": DEFAULT_TIMEOUT_S,
         }
-    config = _load_api_config()
+    config = cap_mission_timeout(_load_api_config(), _log)
     return {
         "send_report": partial(send_report, config=config),
         "log_api": partial(log.record, provider=config.provider, model=config.model),
@@ -676,6 +679,11 @@ def stop_distance_cm(speed: float, explicit: float | None) -> float:
     return round(BASE_STOP_CM + max(0.0, speed - DEFAULT_SPEED) * STOP_CM_PER_SPEED, 1)
 
 
+def _min_confidence(args: argparse.Namespace) -> float:
+    """Umbral de confianza efectivo (única fuente): explícito, umbral_validado del modelo o 0,7."""
+    return resolve_min_confidence(args.confianza_minima, args.modelo_dir)[0]
+
+
 def _autonomy(args: argparse.Namespace) -> AutonomyConfig:
     line_speed = getattr(args, "linea_velocidad", None) if args.modo == "linea" else None
     cruise = line_speed if line_speed is not None else args.velocidad
@@ -689,13 +697,11 @@ def _autonomy(args: argparse.Namespace) -> AutonomyConfig:
     return AutonomyConfig(
         mode={"sortear": DriveMode.SORTEAR, "linea": DriveMode.LINEA}.get(args.modo, DriveMode.ESPERAR),
         stop_cm=stop_cm, avoid_cm=avoid_cm, clear_cm=clear_cm,
-        cruise_speed=cruise, avoid_speed=args.velocidad,
+        cruise_speed=cruise, avoid_speed=args.velocidad, clear_confirm_s=args.via_libre_s,
         avoid_side="LEFT" if args.lado_esquiva == "izquierda" else "RIGHT",
         avoid_steer_deg=args.angulo_esquiva,
         # Misión: sensor inválido = parada en el mismo ciclo; en línea se toleran huecos breves (--max-ciego-s).
         max_blind_s=_line_option(args, "max_ciego_s", DEFAULT_LINE_MAX_BLIND_S, 0.0),
-        clear_confirm_s=_line_option(args, "linea_confirmacion_libre_s", DEFAULT_CLEAR_CONFIRM_S,
-                                     DEFAULT_CLEAR_CONFIRM_S),
     )
 
 
@@ -829,7 +835,8 @@ def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[
         capture_photo=_photo_capturer(args.fotos_dir) if args.modelo_dir else None,
         classify=_classifier(args) if args.modelo_dir else None,
         check_light=_light_checker(args) if args.modelo_dir else None,
-        station_photos=args.fotos_estacion, min_confidence=args.confianza_minima, station_id=args.estacion,
+        station_photos=args.fotos_estacion, min_confidence=_min_confidence(args), model_version=model_version(args.modelo_dir),
+        station_id=args.estacion,
         read_grayscale=_gray_reader(args) if args.modo == "linea" else None,
         **(_station_extras(args, pose=None) if args.modelo_dir else {}),
         **(_api_hooks(args) if args.api_externa and args.modelo_dir else {}),
@@ -950,7 +957,8 @@ def _build_simulated_hooks(args: argparse.Namespace, notifier: _SystemdNotifier)
         beat_control=control.beat, set_armed=set_armed, supervisor_ready=lambda: (True, "SIMULADO"),
         request_external_stop=external_stop_hook(run_dir),
         capture_photo=camera.capture, classify=classify, check_light=camera.check_light,
-        station_photos=args.fotos_estacion, min_confidence=args.confianza_minima, station_id=args.estacion,
+        station_photos=args.fotos_estacion, min_confidence=_min_confidence(args), model_version=model_version(args.modelo_dir),
+        station_id=args.estacion,
         read_grayscale=world.read_grayscale if args.modo == "linea" else None,
         **_station_extras(args, pose=read_pose),
         **(_api_hooks(args) if args.api_externa else {}),
@@ -1172,7 +1180,7 @@ def _station_extras(args: argparse.Namespace, pose=None) -> dict:
 def _classifier(args: argparse.Namespace):
     from robotica.local_inference import classify_photo
 
-    return lambda photo: classify_photo(args.modelo_dir, photo, min_confidence=args.confianza_minima,
+    return lambda photo: classify_photo(args.modelo_dir, photo, min_confidence=_min_confidence(args),
                                         dark_threshold=args.umbral_oscuridad)
 
 
@@ -1279,15 +1287,39 @@ def _lan_warning(host: str) -> str | None:
     return lan_warning(host)
 
 
-def _run_stamp(args: argparse.Namespace, *, git: Any = None) -> dict:
-    """Sello de ejecución (H3-07): SHA, árbol, hash de la configuración efectiva y velocidad."""
+def _effective_settings(args: argparse.Namespace, autonomy: AutonomyConfig, camera_aim: dict | None) -> dict:
+    """Configuración YA resuelta que se ejecuta (sin secretos): ganancias, umbrales, SHA del modelo y de la calibración."""
+    from robotica.mission_model import file_sha256
+    from robotica.vision_model import MODEL_FILENAME
+
+    threshold, origin = resolve_min_confidence(args.confianza_minima, args.modelo_dir)
+    settings: dict = {
+        "cruise_speed": autonomy.cruise_speed, "stop_cm": autonomy.stop_cm, "avoid_cm": autonomy.avoid_cm,
+        "clear_cm": autonomy.clear_cm, "clear_confirm_s": autonomy.clear_confirm_s,
+        "link_timeout_s": MissionConfig(drive_s=1.0).link_timeout_s,
+        "min_confidence": threshold, "min_confidence_origen": origin,
+        "modelo_sha256": file_sha256(Path(args.modelo_dir) / MODEL_FILENAME) if args.modelo_dir else None,
+        "modelo_version": model_version(args.modelo_dir),
+    }
+    if args.modo == "linea":
+        line = _line_follow_config(args)
+        settings.update(kp_deg=line.kp_deg, kd_deg_s=line.kd_deg_s,
+                        calibracion_grises_sha256=file_sha256(args.calibracion_grises))
+    if camera_aim is not None:
+        settings["camara"] = dict(camera_aim)
+    return settings
+
+
+def _run_stamp(args: argparse.Namespace, *, git: Any = None, camera_aim: dict | None = None) -> dict:
+    """Sello de ejecución (H3-07): SHA, árbol, hash de la configuración efectiva, velocidad y ajustes resueltos."""
     from robotica.run_stamp import build_stamp
 
     autonomy = _autonomy(args)
     derived = {"cruise_speed": autonomy.cruise_speed, "avoid_speed": autonomy.avoid_speed,
                "stop_cm": autonomy.stop_cm, "avoid_cm": autonomy.avoid_cm, "clear_cm": autonomy.clear_cm}
     return build_stamp(args, speed=autonomy.cruise_speed, extra=derived, git=git,
-                       api_forced_failure=args.api_fallo_forzado)
+                       api_forced_failure=args.api_fallo_forzado,
+                       settings=_effective_settings(args, autonomy, camera_aim))
 
 
 def _stamp_lines(stamp: dict) -> list[str]:
@@ -1425,6 +1457,12 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     if odometry is not None:
         hooks.odometry = odometry
     floor = build_floor(args, sim_world, _log)
+    try:
+        camera_aim = aim_camera(args, _log)  # solo servos de la cámara, parado y sin armar
+    except CameraAimError as error:
+        _log(f"AVISO: no se pudo orientar la cámara al suelo ({error}); no se arranca la misión")
+        print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": "CAMERA_AIM_FAILED"}))
+        return 2
     if floor.config is not None:  # con todo en off no se toca nada
         hooks.floor_watch, hooks.cliff = floor.watch, floor.cliff
     if _without_supervisor(args) and not args.simulado:
@@ -1446,7 +1484,7 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     mission_id = recorder.stamp
     started_at = datetime.now(timezone.utc)
     _log(f"misión {mission_id}")
-    stamp = _run_stamp(args)
+    stamp = _run_stamp(args, camera_aim=camera_aim)
     for line in _stamp_lines(stamp):
         _log(line)
     patrol = _patrol_config(args)

@@ -388,6 +388,21 @@ def summarize_panel_intervals(path: Path | str | None) -> dict[str, Any] | None:
     }
 
 
+def _clean_settings(raw: object, secrets: Sequence[str]) -> dict[str, Any]:
+    """Ajustes resueltos del sello (escalares y un nivel de diccionarios); vacío si no hay."""
+    if not isinstance(raw, Mapping) or not raw:
+        return {}
+
+    def scalar(value: object) -> Any:
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        return _scrub_text(value, secrets, max_chars=80)
+
+    return {"ajustes": {str(k)[:40]: ({str(k2)[:40]: scalar(v2) for k2, v2 in v.items()}
+                                      if isinstance(v, Mapping) else scalar(v))
+                        for k, v in list(raw.items())[:40]}}
+
+
 def _clean_stamp(stamp: object, secrets: Sequence[str]) -> dict[str, Any] | None:
     """Sello de ejecuci\u00f3n acotado y sin secretos (para resumen.json e informe)."""
     if not isinstance(stamp, Mapping):
@@ -404,7 +419,30 @@ def _clean_stamp(stamp: object, secrets: Sequence[str]) -> dict[str, Any] | None
         "config_sha256": _scrub_text(stamp.get("config_sha256") or "", secrets, max_chars=64),
         "velocidad": float(speed) if isinstance(speed, (int, float)) and not isinstance(speed, bool) else None,
         "api_fallo_forzado": _scrub_text(forced, secrets, max_chars=16) if forced else None,
+        **_clean_settings(stamp.get("ajustes"), secrets),
     }
+
+
+def _clean_events(events: object, secrets: Sequence[str]) -> list[dict[str, str]]:
+    if not isinstance(events, (list, tuple)):
+        return []
+    return [{"t": _scrub_text(e.get("t") or "", secrets, max_chars=40),
+             "event": _scrub_text(e.get("event") or "", secrets, max_chars=200)}
+            for e in events if isinstance(e, Mapping)]
+
+
+def _model_info(rounds: Sequence[Mapping[str, Any]], secrets: Sequence[str]) -> dict[str, Any] | None:
+    """SHA-256, versión y umbral del modelo local (el de la primera ronda que lo tenga) o None."""
+    def first(key: str) -> Any:
+        return next((r.get(key) for r in rounds if r.get(key) not in (None, "")), None)
+
+    sha, version, threshold = first("model_sha256"), first("model_version"), first("min_confidence")
+    if sha is None and version is None and threshold is None:
+        return None
+    return {"sha256": _scrub_text(sha, secrets, max_chars=64) if sha else None,
+            "version": _scrub_text(version, secrets, max_chars=64) if version else None,
+            "umbral": float(threshold) if isinstance(threshold, (int, float)) and not isinstance(threshold, bool)
+            else None}
 
 
 def collect_mission(
@@ -585,6 +623,9 @@ def collect_mission(
             if rec.get("local_reason") else None,
             "incident_logged": rec.get("incident_logged"),
             "incident_id": rec.get("incident_id"),
+            "model_sha256": rec.get("model_sha256"),
+            "model_version": rec.get("model_version"),
+            "min_confidence": rec.get("min_confidence"),
             "telemetry": telemetry_by_round.get(rnd),
             "photos": photos_out,
         })
@@ -653,6 +694,9 @@ def collect_mission(
         "has_report_html": True,
     }
     stamp = _clean_stamp(run_stamp, all_secrets)
+    model = _model_info(rounds_out, all_secrets)
+    if model is not None:
+        summary["modelo"] = model
     intervals = summarize_panel_intervals(panel_intervals_path)
     if stamp is not None:
         summary["sello"] = stamp
@@ -660,7 +704,9 @@ def collect_mission(
         summary["intervalos_panel"] = intervals
     if incidents_problem:
         summary["registro_incidencias"] = incidents_problem
+    events_fn = getattr(runner, "events_log", None)
     return {
+        "events": _clean_events(events_fn() if callable(events_fn) else (), all_secrets),
         "summary": summary,
         "default_station": default_station,
         "rounds": rounds_out,
@@ -704,6 +750,8 @@ def build_summary(data: Mapping[str, Any], *, has_report_html: bool = True) -> d
     stamp = _clean_stamp(raw.get("sello"), secrets)
     if stamp is not None:
         result["sello"] = stamp
+    if isinstance(raw.get("modelo"), Mapping):
+        result["modelo"] = dict(raw["modelo"])
     if isinstance(raw.get("intervalos_panel"), Mapping):
         result["intervalos_panel"] = dict(raw["intervalos_panel"])
     if raw.get("registro_incidencias"):
@@ -931,6 +979,19 @@ def _render_photo_card(
     return card, added
 
 
+API_UNAVAILABLE_LABEL = "API_NO_DISPONIBLE"
+EOL = chr(10)
+
+
+def _round_model_text(rnd: Mapping[str, Any], secrets: Sequence[str]) -> str:
+    sha, version, threshold = rnd.get("model_sha256"), rnd.get("model_version"), rnd.get("min_confidence")
+    if not (sha or version or threshold):
+        return ""
+    threshold_s = f"{float(threshold):.2f}" if isinstance(threshold, (int, float)) else "-"
+    return (f'<div class="peq mono">Modelo: SHA-256 {_esc(sha or "-", secrets, max_chars=64)} '
+            f'· versión {_esc(version or "-", secrets, max_chars=64)} · umbral {threshold_s}</div>')
+
+
 def _render_stamp(stamp: Mapping[str, Any] | None, secrets: Sequence[str]) -> str:
     if not stamp:
         return ""
@@ -946,13 +1007,26 @@ def _render_stamp(stamp: Mapping[str, Any] | None, secrets: Sequence[str]) -> st
                    f'({_esc(forced, secrets, max_chars=16)}); no hubo llamadas reales a la API.</div>'
                    if forced else "")
     speed = stamp.get("velocidad")
+    settings = stamp.get("ajustes")
+    settings_html = (f'<div class="peq mono">Ajustes: {_esc(" ".join(f"{k}={v}" for k, v in settings.items()), secrets, max_chars=1500)}</div>'
+                     if isinstance(settings, Mapping) and settings else "")
     return (
         f'<section class="caja {"mal" if modified else "ok"}" id="sello"><h2>Sello de ejecución</h2>{warning}'
         f'<div class="peq mono">Código (git): {_esc(stamp.get("sha"), secrets, max_chars=64)} · '
         f'Árbol: {_esc(stamp.get("arbol"), secrets, max_chars=16)}</div>'
         f'<div class="peq mono">Configuración SHA-256: {_esc(stamp.get("config_sha256"), secrets, max_chars=64)}</div>'
-        f'<div class="peq">Velocidad efectiva: {_esc(speed, secrets, max_chars=16)}</div>{forced_html}</section>'
+        f'<div class="peq">Velocidad efectiva: {_esc(speed, secrets, max_chars=16)}</div>{settings_html}{forced_html}</section>'
     )
+
+
+def _render_model_line(model: Mapping[str, Any] | None, secrets: Sequence[str]) -> str:
+    if not model:
+        return ""
+    threshold = model.get("umbral")
+    threshold_s = f"{float(threshold):.2f}" if isinstance(threshold, (int, float)) else "-"
+    return (f'<div class="mono peq">Modelo local: SHA-256 {_esc(model.get("sha256") or "-", secrets, max_chars=64)}'
+            f' · versión {_esc(model.get("version") or "-", secrets, max_chars=64)}'
+            f' · umbral {threshold_s}</div>')
 
 
 def _render_intervals(summary: Mapping[str, Any] | None) -> str:
@@ -985,6 +1059,7 @@ def render_html(
     incidents = list(data.get("incidents") or ())
 
     stamp_html = _render_stamp(summary.get("sello"), secrets)
+    model_line = _render_model_line(summary.get("modelo"), secrets)
     intervals_html_block = _render_intervals(summary.get("intervalos_panel"))
     mid_esc = _esc(summary["mission_id"], secrets, max_chars=64)
     start_esc = _esc(summary["started_at"], secrets, max_chars=64)
@@ -1058,8 +1133,9 @@ def render_html(
             else '<div class="peq">0 fotos capturadas en esta ronda.</div>'
         )
         api_err = rnd.get("api_error")
-        api_err_html = (f'<div class="peq"><strong>{_esc(api_err, secrets, max_chars=300)}</strong></div>'
-                        if api_err else "")
+        api_err_html = (f'<div class="peq"><strong>{API_UNAVAILABLE_LABEL}: '
+                        f'{_esc(api_err, secrets, max_chars=300)}</strong></div>' if api_err else "")
+        round_model = _round_model_text(rnd, secrets)
         r_cls = "ok" if final_state == "BAHIA_LIMPIA" else ("mal" if final_state else "aviso")
         rounds_html_parts.append(
             f'<section class="caja {r_cls}">'
@@ -1069,6 +1145,7 @@ def render_html(
             f'<div class="peq"><strong>Resultado de ronda:</strong> {r_outcome} · '
             f"<strong>Decisión agregada local:</strong> {local_dec} (categoría: {local_cat}, "
             f"confianza: {local_conf_str}, motivo: {local_reason})</div>"
+            f"{round_model}"
             f"{api_err_html}"
             f'<div class="peq"><strong>Telemetría:</strong> {_esc(telem_line, secrets, max_chars=200)}</div>'
             f"{photos_grid}"
@@ -1163,6 +1240,7 @@ h1{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1
   <div class="mono peq">MISIÓN {mid_esc} · MODO {mode_badge}</div>
   <div class="valor">Resultado: {outcome_esc}</div>
   <div class="peq">Inicio: {start_esc} · Fin: {end_esc}</div>
+  {model_line}
 </header>
 <div class="rejilla">
   <div class="caja"><h2>Rondas</h2><div class="valor">{summary["rounds_completed"]}/{summary["rounds_total"]}</div><div class="peq">Rondas completadas / previstas</div></div>
@@ -1221,6 +1299,11 @@ def write_report(
             encoding="utf-8",
             newline="\n",
         )
+        events = data.get("events")
+        if events:  # historial para tools/linea_tiempo.py (events[].t); junto a resumen.json
+            (target_dir / "eventos.json").write_text(
+                json.dumps({"mission_id": mission_id, "events": list(events)}, ensure_ascii=False, indent=2) + EOL,
+                encoding="utf-8", newline=EOL)
         return ReportWriteResult(
             ok=True,
             reason="OK",
