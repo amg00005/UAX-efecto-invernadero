@@ -59,3 +59,6 @@ app_usuarios*.json
 /bench_stop_*.txt
 sesiones/*/datos*
 comparacion*.md
+
+# Registros locales de verificaciones en la Pi (check_camera_servo, etc.)
+/registros/

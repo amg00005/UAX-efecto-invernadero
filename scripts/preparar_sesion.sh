@@ -276,7 +276,14 @@ if [ -d "$RUN_DIR/ctl" ]; then
         mal "ctl es '$info' (se esperaba 'admin 1770'): rearma con UAX_RUN_GROUP=admin"
     fi
 else
-    mal "No existe $RUN_DIR/ctl (¿supervisor parado?)"
+    mal "No existe $RUN_DIR/ctl (¿supervisor parado?): sin ella el mando y las misiones no arrancan"
+    if preguntar "¿Crearla ahora (sudo install -d -m 1770 -o root -g admin $RUN_DIR/ctl)?"; then
+        if $SUDO install -d -m 0755 "$RUN_DIR" && $SUDO install -d -m 1770 -o root -g admin "$RUN_DIR/ctl"; then
+            ok "Creada $RUN_DIR/ctl (admin 1770)"
+        else
+            mal "No se pudo crear $RUN_DIR/ctl"
+        fi
+    fi
 fi
 
 # (h) ultrasonido
