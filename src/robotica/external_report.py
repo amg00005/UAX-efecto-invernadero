@@ -11,6 +11,11 @@ arquitectura: imagen validada, distancia del ultrasonido frontal, estado de la
 misión, decisión local con su confianza y, si existe, la clase de residuo del
 modelo local (``waste_classes``), estación y hora. El informe es solo informativo: nunca autoriza ni ordena
 movimiento, y la máquina de estados no lo lee.
+
+Si se pasa ``local_reason`` (motivo local de la foto: ``LOW_CONFIDENCE``,
+``UNCERTAIN``, ``IMAGEN_OSCURA``...), el prompt lo incluye y, salvo que sea un
+motivo de clasificación segura (``RELIABLE_LOCAL_REASONS``), avisa de que la
+clase del modelo local NO ES FIABLE para que el modelo externo no la tome por cierta.
 """
 
 from __future__ import annotations
@@ -38,6 +43,24 @@ DEFAULT_MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_FIELD_CHARS = 600
 MAX_LABEL_CHARS = 32
 MAX_PHOTO_NAME_CHARS = 120
+# Motivos locales con clasificación segura; cualquier otro marca la clase como no fiable.
+RELIABLE_LOCAL_REASONS = frozenset({"CLASSIFIED", "WASTE_DETECTED", "ALL_CLEAN"})
+LOCAL_REASON_TEXT = {
+    "CLASSIFIED": "clasificación con confianza suficiente",
+    "WASTE_DETECTED": "residuo detectado con confianza suficiente",
+    "ALL_CLEAN": "todas las fotos limpias con confianza suficiente",
+    "LOW_CONFIDENCE": "incierto: confianza por debajo del umbral",
+    "UNCERTAIN": "incierto: ninguna foto con confianza suficiente",
+    "IMAGEN_OSCURA": "foto demasiado oscura (falta luz)",
+    "DISAGREEMENT": "las fotos de la estación no coinciden",
+    "INSUFFICIENT_PHOTOS": "no hay suficientes fotos válidas",
+    "MODEL_ERROR": "error del modelo local",
+    "TIMEOUT": "tiempo de inferencia agotado",
+    "IMAGE_INVALID": "imagen inválida",
+    "LABELS_INVALID": "etiquetas del modelo inválidas",
+    "MODEL_MISSING": "modelo local ausente",
+    "MODEL_HASH_MISMATCH": "el modelo local no coincide con sus metadatos",
+}
 
 
 @dataclass(frozen=True)
@@ -58,6 +81,7 @@ class ExternalReportRequest:
     # archivo, nunca la ruta completa: van al registro de la API.
     photo_index: int | None = None
     photo_name: str | None = None
+    local_reason: str | None = None  # código del motivo local (sin detalle), si se indicó
 
     def log_record(self) -> dict[str, object]:
         """Datos para registrar la solicitud sin la imagen: solo su huella SHA-256."""
@@ -66,6 +90,7 @@ class ExternalReportRequest:
             "station_id": self.station_id,
             "distance_cm": self.distance_cm,
             "local_category": self.local_category,
+            "local_reason": self.local_reason,
             "distance_observed_at": self.distance_observed_at.isoformat(),
             "image_sha256": self.image_sha256,
             "image_size_bytes": self.image_size_bytes,
@@ -127,8 +152,32 @@ def _valid_confidence(value: object) -> float | None:
     return number if math.isfinite(number) and 0.0 <= number <= 1.0 else None
 
 
+_INVALID_REASON = object()
+
+
+def _clean_reason(value: object) -> str | None | object:
+    """Código del motivo local (``MODEL_ERROR:...`` -> ``MODEL_ERROR``), None o ``_INVALID_REASON``."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return _INVALID_REASON
+    code = _clean_label(value.split(":", 1)[0])
+    return code.upper() if code is not None else _INVALID_REASON
+
+
+def _reason_lines(reason: str | None) -> str:
+    if reason is None:
+        return ""
+    text = LOCAL_REASON_TEXT.get(reason, "motivo no reconocido")
+    line = f"- Motivo de la decisión local: {reason} ({text})\n"
+    if reason not in RELIABLE_LOCAL_REASONS:
+        line += ("- AVISO: la clase local NO ES FIABLE en esta foto (ni su confianza): "
+                 "no la tomes como cierta y juzga solo por la imagen.\n")
+    return line
+
+
 def _prompt(*, station_id: str, distance_cm: float, distance_at: datetime, mission_state: str,
-            local_decision: str, confidence: float, category: str | None) -> str:
+            local_decision: str, confidence: float, category: str | None, reason: str | None = None) -> str:
     niveles = ", ".join(f'"{nivel}"' for nivel in RISK_LEVELS)
     clase = category if category is not None else "no disponible"
     return (
@@ -142,7 +191,8 @@ def _prompt(*, station_id: str, distance_cm: float, distance_at: datetime, missi
         f"- Estado de la misión: {mission_state}\n"
         f"- Decisión del modelo local: {local_decision} (confianza {confidence:.2f})\n"
         f"- Clase de residuo del modelo local: {clase} "
-        f"(posibles: {', '.join(WASTE_CLASSES)})\n\n"
+        f"(posibles: {', '.join(WASTE_CLASSES)})\n"
+        f"{_reason_lines(reason)}\n"
         "El modelo local puede equivocarse: di si la foto confirma o contradice su clase. "
         "Describe solo lo que se ve en la foto y en estos datos; si no se puede saber, dilo. "
         "No des órdenes de movimiento ni de recogida al robot y no identifiques personas.\n"
@@ -214,6 +264,7 @@ def build_report_request(
     max_image_bytes: int = DEFAULT_MAX_IMAGE_BYTES,
     local_category: str | None = None,
     photo_index: int | None = None,
+    local_reason: str | None = None,
 ) -> RequestBuildResult:
     """Prepara la consulta externa o explica por qué no debe enviarse.
 
@@ -223,7 +274,9 @@ def build_report_request(
     ganadora del modelo local (una de ``WASTE_CLASSES``) o None; con decisión
     OK solo puede ser None o ``sin_residuo``. ``photo_index`` (posición de la foto
     en la inspección) y el nombre del archivo solo se anotan para el registro; no
-    van al prompt. Una configuración inválida (hora sin
+    van al prompt. ``local_reason`` (motivo local de esa foto o de la estación) va
+    al prompt y al registro; un motivo que no sea de clasificación segura marca
+    la clase local como no fiable. Una configuración inválida (hora sin
     zona horaria, antigüedad máxima no positiva o tamaño máximo no positivo)
     lanza ValueError.
     """
@@ -254,6 +307,9 @@ def build_report_request(
         return _fail("la clase local no es una de las clases de residuos")
     if local_decision == "OK" and local_category not in (None, CLEAN_CLASS):
         return _fail("una decisión OK no puede venir con una clase de residuo")
+    reason = _clean_reason(local_reason)
+    if reason is _INVALID_REASON:
+        return _fail("el motivo local no es válido")
     state = _clean_label(mission_state)
     if state is None:
         return _fail("falta el estado de la misión")
@@ -269,7 +325,7 @@ def build_report_request(
     request = ExternalReportRequest(
         prompt=_prompt(station_id=station, distance_cm=distance_cm, distance_at=distance.observed_at,
                        mission_state=state, local_decision=local_decision, confidence=confidence,
-                       category=local_category),
+                       category=local_category, reason=reason),
         image_base64=base64.b64encode(data).decode("ascii"),
         media_type="image/jpeg",
         image_sha256=hashlib.sha256(data).hexdigest(),
@@ -281,6 +337,7 @@ def build_report_request(
         local_category=local_category,
         photo_index=photo_index if isinstance(photo_index, int) and not isinstance(photo_index, bool) else None,
         photo_name=photo_basename(image_path),
+        local_reason=reason,
     )
     return RequestBuildResult(ok=True, reason="ok", request=request)
 

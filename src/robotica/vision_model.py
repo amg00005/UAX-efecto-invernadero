@@ -6,15 +6,26 @@ importan de forma perezosa al cargar el modelo, de modo que este módulo se
 puede importar (y probar con dobles) sin ellas.
 
 Preprocesado compartido con ``tools/train_mobilenet.py`` (si cambia, hay que
-reentrenar): RGB, redimensionado directo a 224x224 (bilineal) y normalización
-de MobileNetV2 ``x / 127.5 - 1`` (rango [-1, 1]). Los modelos cuantizados
+reentrenar): RGB, redimensionado directo a 224x224 con Pillow ``BILINEAR`` (que al
+reducir aplica antialias) mediante ``load_rgb_resized`` -la MISMA función en el
+entrenamiento, en la evaluación del .tflite y en la Pi- y normalización de
+MobileNetV2 ``x / 127.5 - 1`` (rango [-1, 1]). Los modelos cuantizados
 (uint8/int8) reciben ese mismo valor real cuantizado con los parámetros de
 entrada del modelo.
+
+Coherencia del modelo: si junto a ``model.tflite`` hay un ``metadata.json`` (el que
+escribe ``tools/train_mobilenet.py``), el SHA-256 del modelo debe coincidir con el
+de alguno de sus ``archivos`` (así ``model_int8.tflite`` renombrado a
+``model.tflite`` es válido) y ``clases`` debe ser idéntica, en el mismo orden, a
+labels.txt. Si no coincide, el modelo no se carga (nunca un OK falso). Si falta
+``metadata.json`` (modelo v1) solo se avisa.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import math
 import threading
 from dataclasses import dataclass
@@ -28,6 +39,7 @@ NORMALIZATION_SCALE = 127.5
 NORMALIZATION_OFFSET = -1.0
 MODEL_FILENAME = "model.tflite"
 LABELS_FILENAME = "labels.txt"
+METADATA_FILENAME = "metadata.json"
 _HASH_CHUNK = 1024 * 1024
 
 
@@ -41,6 +53,10 @@ class ModelDependencyError(ModelUnavailableError):
 
 class ModelLabelsError(ValueError):
     """labels.txt no coincide con las clases del modelo."""
+
+
+class ModelIntegrityError(ModelUnavailableError):
+    """El modelo no es el que describe metadata.json (SHA-256 distinto) o metadata.json está roto."""
 
 
 class ImageClassifier(Protocol):
@@ -83,6 +99,86 @@ def read_labels(path: str | Path) -> list[str]:
     return labels
 
 
+@dataclass(frozen=True)
+class MetadataCheck:
+    """Resultado de comparar el modelo con metadata.json.
+
+    ``status``: ``verificado`` (hash y clases coinciden), ``sin_metadatos`` (no hay
+    metadata.json: modelo v1) o ``sin_huella`` (metadata.json sin SHA-256 que comparar).
+    """
+
+    status: str
+    matched_file: str | None = None
+
+    @property
+    def verified(self) -> bool:
+        return self.status == "verificado"
+
+
+_logger = logging.getLogger(__name__)
+_warned: set[tuple[str, str]] = set()
+_warned_lock = threading.Lock()
+
+
+def _warn_once(key: tuple[str, str], message: str, *args: object) -> None:
+    """Un aviso por modelo y causa: la misión carga el modelo una vez, pero no inundar el log."""
+    with _warned_lock:
+        if key in _warned:
+            return
+        _warned.add(key)
+    _logger.warning(message, *args)
+
+
+def verify_model_metadata(model_path: str | Path, labels: list[str], *, model_sha256: str | None = None,
+                          metadata_path: str | Path | None = None) -> MetadataCheck:
+    """Comprueba el modelo y labels.txt contra metadata.json (si existe).
+
+    Lanza ``ModelIntegrityError`` si metadata.json no se puede leer o el SHA-256 del
+    modelo no es el de ninguno de sus ``archivos``; ``ModelLabelsError`` si
+    ``clases`` no es igual (mismo orden) a ``labels``. Sin metadata.json, o sin
+    huellas en él, solo registra un aviso.
+    """
+    model = Path(model_path)
+    meta_path = Path(metadata_path) if metadata_path is not None else model.parent / METADATA_FILENAME
+    if not meta_path.is_file():
+        _warn_once((str(model.resolve()), "sin_metadatos"),
+                   "sin %s junto a %s: no se puede verificar el modelo (aceptado como v1)",
+                   METADATA_FILENAME, model)
+        return MetadataCheck("sin_metadatos")
+    try:
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as error:
+        raise ModelIntegrityError(f"{METADATA_FILENAME} ilegible: {type(error).__name__}") from error
+    if not isinstance(data, dict):
+        raise ModelIntegrityError(f"{METADATA_FILENAME} no es un objeto JSON")
+    classes = data.get("clases")
+    if classes is not None:
+        if not isinstance(classes, list) or not all(isinstance(c, str) for c in classes):
+            raise ModelIntegrityError(f"{METADATA_FILENAME}: 'clases' debe ser una lista de textos")
+        if [c.strip() for c in classes] != list(labels):
+            raise ModelLabelsError(
+                f"labels.txt {list(labels)} no coincide (contenido u orden) con las clases de "
+                f"{METADATA_FILENAME} {classes}")
+    files = data.get("archivos")
+    if files is None:
+        files = {}
+    if not isinstance(files, dict):
+        raise ModelIntegrityError(f"{METADATA_FILENAME}: 'archivos' debe ser un objeto")
+    known = {name: info["sha256"].strip().lower() for name, info in files.items()
+             if isinstance(info, dict) and isinstance(info.get("sha256"), str) and info["sha256"].strip()}
+    if not known:
+        _warn_once((str(model.resolve()), "sin_huella"),
+                   "%s no trae SHA-256 de ningún modelo: no se puede verificar %s", METADATA_FILENAME, model)
+        return MetadataCheck("sin_huella")
+    actual = (model_sha256 or model_fingerprint(model)).lower()
+    for name, expected in sorted(known.items()):
+        if expected == actual:
+            return MetadataCheck("verificado", name)
+    raise ModelIntegrityError(
+        f"el SHA-256 de {model.name} ({actual[:12]}…) no coincide con ningún modelo de "
+        f"{METADATA_FILENAME} ({', '.join(sorted(known))}): modelo y metadatos de entrenamientos distintos")
+
+
 def quantize_value(real: float, scale: float, zero_point: int, dtype: str) -> int:
     """Cuantiza un valor real al entero del modelo, saturando al rango del tipo."""
     low, high = (0, 255) if dtype == "uint8" else (-128, 127)
@@ -122,16 +218,30 @@ def _import_numpy():
     return numpy
 
 
-def default_image_loader(image_path: str | Path, spec: InputSpec):
-    """Carga y preprocesa la imagen con Pillow + numpy; devuelve un tensor [1,H,W,3]."""
+RESIZE_DESCRIPTION = ("Pillow Image.resize BILINEAR (con antialias al reducir) directo a 224x224, "
+                      "robotica.vision_model.load_rgb_resized")
+
+
+def load_rgb_resized(image_path: str | Path, width: int = INPUT_SIZE, height: int = INPUT_SIZE):
+    """Píxeles RGB float32 [H,W,3] en 0-255, redimensionados como en la Pi.
+
+    Única implementación del redimensionado: la usan la Pi (``default_image_loader``),
+    el entrenamiento, el dataset representativo de INT8 y la evaluación del .tflite.
+    """
     numpy = _import_numpy()
     try:
         from PIL import Image
     except ImportError as error:
         raise ModelDependencyError("falta Pillow: instala el extra 'ia' (ver models/README.md)") from error
     with Image.open(image_path) as image:
-        rgb = image.convert("RGB").resize((spec.width, spec.height), Image.BILINEAR)
-        pixels = numpy.asarray(rgb, dtype=numpy.float32)
+        rgb = image.convert("RGB").resize((int(width), int(height)), Image.BILINEAR)
+        return numpy.asarray(rgb, dtype=numpy.float32)
+
+
+def default_image_loader(image_path: str | Path, spec: InputSpec):
+    """Carga y preprocesa la imagen con Pillow + numpy; devuelve un tensor [1,H,W,3]."""
+    numpy = _import_numpy()
+    pixels = load_rgb_resized(image_path, spec.width, spec.height)
     real = pixels / NORMALIZATION_SCALE + NORMALIZATION_OFFSET
     if spec.dtype == "float32":
         return real[numpy.newaxis, ...].astype(numpy.float32)
@@ -174,6 +284,7 @@ class TfliteImageClassifier:
             raise ModelUnavailableError(f"no existe el modelo {self.model_path}")
         self.labels = read_labels(self.labels_path)
         self.model_sha256 = model_fingerprint(self.model_path)
+        self.metadata_check = verify_model_metadata(self.model_path, self.labels, model_sha256=self.model_sha256)
         self._image_loader = image_loader or default_image_loader
         self._lock = threading.Lock()
         factory = interpreter_factory or _default_interpreter_factory

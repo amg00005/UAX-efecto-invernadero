@@ -95,9 +95,51 @@ class InferenceTests(unittest.TestCase):
         self.assertEqual(self.run_it(Fake(None)).reason, "MODEL_ERROR")
 
     def test_latency_uses_injected_clock(self):
-        ticks = iter([10.0, 10.25])
+        # inicio total, inicio inferencia, fin inferencia, fin total
+        ticks = iter([10.0, 10.1, 10.35, 10.4])
         result = self.run_it(Fake({"ok": 0.9, "incidencia": 0.1}), clock=lambda: next(ticks))
         self.assertAlmostEqual(result.latency_ms, 250.0)
+        self.assertAlmostEqual(result.total_ms, 400.0)
+
+    def test_total_ms_covers_validation_and_brightness(self):
+        now = [0.0]
+
+        def clock():
+            return now[0]
+
+        def slow_validator(path):
+            now[0] += 0.030  # 30 ms validando la foto
+            from robotica.camera_validation import validate_camera_image
+            return validate_camera_image(path)
+
+        def slow_brightness(path, threshold):
+            now[0] += 0.020  # 20 ms midiendo el brillo
+            return None
+
+        class SlowFake(Fake):
+            def classify(self, path):
+                now[0] += 0.100  # 100 ms de inferencia
+                return super().classify(path)
+
+        result = self.run_it(SlowFake({"ok": 0.9, "incidencia": 0.1}), clock=clock,
+                             image_validator=slow_validator, brightness=slow_brightness)
+        self.assertAlmostEqual(result.latency_ms, 100.0)
+        self.assertAlmostEqual(result.total_ms, 150.0)
+        self.assertEqual(result.to_dict()["total_ms"], result.total_ms)
+
+    def test_total_ms_is_recorded_on_early_failures(self):
+        ticks = iter([1.0, 1.005])
+        result = self.run_it(Fake({"ok": 0.9}), clock=lambda: next(ticks),
+                             image_validator=lambda path: type("V", (), {"ok": False})())
+        self.assertEqual(result.reason, "IMAGE_INVALID")
+        self.assertAlmostEqual(result.total_ms, 5.0)
+        self.assertEqual(result.latency_ms, 0.0)
+
+    def test_decision_rule_and_threshold_are_unchanged(self):
+        self.assertEqual(self.run_it(Fake({"ok": 0.7, "incidencia": 0.3})).decision, "OK")
+        self.assertEqual(self.run_it(Fake({"ok": 0.69, "incidencia": 0.31})).reason, "LOW_CONFIDENCE")
+        import inspect
+        self.assertEqual(inspect.signature(li.classify_photo).parameters["min_confidence"].default, 0.7)
 
     def test_invalid_parameters_raise(self):
         with self.assertRaises(ValueError):

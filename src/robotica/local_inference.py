@@ -14,11 +14,12 @@ motivo y el robot debe permanecer detenido. Funciona sin Internet.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Mapping
 
@@ -33,12 +34,16 @@ from robotica.image_brightness import (
 from robotica.waste_classes import CLEAN_CLASS, WASTE_CLASSES
 from robotica.vision_model import (
     LABELS_FILENAME,
+    METADATA_FILENAME,
     MODEL_FILENAME,
     ImageClassifier,
     ModelDependencyError,
+    ModelIntegrityError,
     ModelLabelsError,
     ModelUnavailableError,
     TfliteImageClassifier,
+    read_labels,
+    verify_model_metadata,
 )
 
 DECISION_OK = "OK"
@@ -53,6 +58,7 @@ REASON_LABELS_INVALID = "LABELS_INVALID"
 REASON_MODEL_MISSING = "MODEL_MISSING"
 REASON_WASTE_DETECTED = "WASTE_DETECTED"
 REASON_IMAGE_DARK = REASON_DARK_IMAGE  # "IMAGEN_OSCURA"
+REASON_MODEL_HASH_MISMATCH = "MODEL_HASH_MISMATCH"
 
 LEGACY_LABELS = frozenset({"ok", "incidencia"})
 
@@ -66,6 +72,7 @@ REASON_DESCRIPTIONS = {
     REASON_MODEL_MISSING: "sin decisión: modelo ausente",
     REASON_WASTE_DETECTED: "residuo detectado con confianza suficiente",
     REASON_IMAGE_DARK: "sin decisión: foto demasiado oscura (falta luz)",
+    REASON_MODEL_HASH_MISMATCH: "sin decisión: el SHA-256 del modelo no coincide con metadata.json (o está roto)",
 }
 
 
@@ -80,6 +87,9 @@ class LocalInferenceResult:
     category: str | None = None  # clase ganadora (informativa si la confianza es baja)
     can_report_ok: bool = False  # el modelo tiene clase de "limpio" y por tanto puede dar OK
     brightness: float | None = None  # luminancia media 0-255 de la foto, si se midió
+    # Tiempo total por foto: validación + brillo + preprocesado + inferencia (latency_ms
+    # solo cubre preprocesado + inferencia). None si no se midió.
+    total_ms: float | None = None
 
     @property
     def description(self) -> str:
@@ -98,6 +108,7 @@ class LocalInferenceResult:
             "category": self.category,
             "can_report_ok": self.can_report_ok,
             "brightness": self.brightness,
+            "total_ms": self.total_ms,
         }
 
 
@@ -156,8 +167,20 @@ def run_local_inference(
     tiempo, el hilo de inferencia queda en segundo plano (demonio) y se ignora
     su resultado. Si la foto es más oscura que ``dark_threshold`` (luminancia media
     0-255; 0 desactiva la comprobación) el resultado es INCIDENCIA ``IMAGEN_OSCURA``
-    sin ejecutar el modelo: a oscuras su respuesta no vale.
+    sin ejecutar el modelo: a oscuras su respuesta no vale. ``total_ms`` cubre todo
+    (validación + brillo + preprocesado + inferencia) con el mismo ``clock``.
     """
+    started = clock()
+    result = _run_local_inference(classifier, image_path, min_confidence=min_confidence, timeout_s=timeout_s,
+                                  clock=clock, image_validator=image_validator, dark_threshold=dark_threshold,
+                                  brightness=brightness)
+    return replace(result, total_ms=(clock() - started) * 1000.0)
+
+
+def _run_local_inference(classifier: ImageClassifier, image_path: str | Path, *, min_confidence: float,
+                         timeout_s: float, clock: Callable[[], float], image_validator: Callable[..., object],
+                         dark_threshold: float,
+                         brightness: Callable[..., BrightnessCheck | None]) -> LocalInferenceResult:
     if not (isinstance(min_confidence, (int, float)) and 0 < min_confidence <= 1):
         raise ValueError("min_confidence debe estar en (0, 1]")
     if not (isinstance(timeout_s, (int, float)) and math.isfinite(timeout_s) and timeout_s > 0):
@@ -200,7 +223,6 @@ def run_local_inference(
         return failure_result(REASON_MODEL_ERROR, latency_ms, sha)
     if measured is None:
         return result
-    from dataclasses import replace
     return replace(result, brightness=measured)
 
 
@@ -218,7 +240,7 @@ def _safe_brightness(measure: Callable[..., BrightnessCheck | None], image_path:
 
 # --- Carga con caché desde un directorio de modelo --------------------------
 _cache_lock = threading.Lock()
-_cache: dict[tuple[str, int, int], ImageClassifier] = {}
+_cache: dict[tuple, ImageClassifier] = {}
 
 
 def clear_classifier_cache() -> None:
@@ -231,22 +253,38 @@ def load_classifier(
     *,
     classifier_factory: Callable[[Path, Path], ImageClassifier] | None = None,
 ) -> ImageClassifier:
-    """Carga (y cachea) el clasificador de ``model_dir``/model.tflite + labels.txt."""
+    """Carga (y cachea) el clasificador de ``model_dir``/model.tflite + labels.txt.
+
+    Antes de crear el clasificador comprueba metadata.json (si existe) con
+    ``verify_model_metadata``: hash o clases que no coinciden lanzan
+    ``ModelIntegrityError`` / ``ModelLabelsError`` también con fábricas propias.
+    La caché se invalida si cambia el modelo, labels.txt o metadata.json.
+    """
     directory = Path(model_dir)
     model = directory / MODEL_FILENAME
     labels = directory / LABELS_FILENAME
     if not model.is_file() or not labels.is_file():
         raise ModelUnavailableError(f"faltan {MODEL_FILENAME} o {LABELS_FILENAME} en {directory}")
     stat = model.stat()
-    key = (str(model.resolve()), stat.st_mtime_ns, stat.st_size)
+    key = (str(model.resolve()), stat.st_mtime_ns, stat.st_size,
+           _small_file_digest(labels), _small_file_digest(directory / METADATA_FILENAME))
     with _cache_lock:
         cached = _cache.get(key)
         if cached is None:
+            verify_model_metadata(model, read_labels(labels))
             factory = classifier_factory or (lambda m, l: TfliteImageClassifier(m, l))
             cached = factory(model, labels)
             _cache.clear()  # una sola entrada: evita acumular intérpretes
             _cache[key] = cached
         return cached
+
+
+def _small_file_digest(path: Path) -> str | None:
+    """SHA-256 de un archivo pequeño (labels.txt, metadata.json); None si no existe."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
 
 
 _logged_model_errors: set[str] = set()
@@ -277,6 +315,8 @@ def classify_photo(
         classifier = load_classifier(model_dir, classifier_factory=classifier_factory)
     except ModelLabelsError:
         return failure_result(REASON_LABELS_INVALID)
+    except ModelIntegrityError:
+        return failure_result(REASON_MODEL_HASH_MISMATCH)
     except ModelDependencyError as error:
         return failure_result(_model_error_reason(error))
     except ModelUnavailableError:

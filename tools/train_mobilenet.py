@@ -8,15 +8,21 @@ SE EJECUTA EN EL PORTÁTIL (TensorFlow 2.20/2.21, Keras 3, Python 3.13), no en l
 Dataset: carpetas ``dataset/<clase>/`` con las clases del proyecto (ver
 robotica.waste_classes); se usan las presentes, en orden fijo, y hacen falta al
 menos 2. Fotos propias: ``<clase>_<grupo>_<AAAAMMDDTHHMMSS>_<n>.jpg``. La
-división train/val/test es por GRUPO (objeto o escena), estratificada por clase;
-cada ``realwaste_*`` es su propio grupo porque RealWaste no da IDs de objeto.
-No incluyas personas.
+división train/val/test es por GRUPO, estratificada por clase: con la convención
+de zonas (``--grupo zNN`` / ``zNN-oMM``) cada ZONA va entera, con todas sus clases,
+a un solo conjunto; los nombres antiguos se agrupan por clase como antes; cada
+``realwaste_*`` es su propio grupo porque RealWaste no da IDs de objeto. Si una
+clase queda sin val o sin test, el entrenamiento se detiene (ver
+tools/dataset_split.py). No incluyas personas.
 
 Genera en --salida: model.tflite (float32), model_int8.tflite (con --int8),
 labels.txt y metadata.json (métricas de Keras y de cada .tflite, SHA-256...).
 
-Preprocesado idéntico al de la Pi (robotica.vision_model): RGB, 224x224,
-x / 127.5 - 1. El modelo exportado NO lleva el preprocesado dentro.
+Preprocesado idéntico al de la Pi: se usa la MISMA función de carga
+(``robotica.vision_model.load_rgb_resized``: Pillow BILINEAR con antialias, RGB,
+224x224) para entrenar, para el dataset representativo INT8 y para evaluar cada
+.tflite (con ``default_image_loader``, el cargador de la Pi), y x / 127.5 - 1. El
+modelo exportado NO lleva el preprocesado dentro.
 """
 
 from __future__ import annotations
@@ -31,11 +37,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from robotica.vision_model import (  # noqa: E402  (constantes compartidas con la Pi)
+from robotica.vision_model import (  # noqa: E402  (preprocesado compartido con la Pi)
     INPUT_SIZE,
     NORMALIZATION_DESCRIPTION,
     NORMALIZATION_OFFSET,
     NORMALIZATION_SCALE,
+    RESIZE_DESCRIPTION,
+    InputSpec,
+    default_image_loader,
+    load_rgb_resized,
 )
 from robotica.waste_classes import CLEAN_CLASS, WASTE_CLASSES  # noqa: E402
 import dataset_split as ds  # noqa: E402
@@ -83,12 +93,27 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
+def pi_pixels(path) -> "object":
+    """Píxeles 0-255 [224,224,3] float32 con el cargador de la Pi (acepta str o bytes de tf)."""
+    if isinstance(path, (bytes, bytearray)):
+        path = bytes(path).decode("utf-8")
+    elif hasattr(path, "item"):  # escalar numpy de tf.numpy_function
+        path = path.item()
+        path = path.decode("utf-8") if isinstance(path, bytes) else path
+    return load_rgb_resized(path, INPUT_SIZE, INPUT_SIZE)
+
+
+def pi_normalized(path) -> "object":
+    """Entrada float32 [-1, 1] del modelo, como en la Pi (para el dataset representativo)."""
+    return pi_pixels(path) / NORMALIZATION_SCALE + NORMALIZATION_OFFSET
+
+
 def load_image(path, label):
+    """Carga en tf.data con Pillow (misma función que la Pi), NO con tf.image.resize sin antialias."""
     import tensorflow as tf
-    image = tf.io.decode_image(tf.io.read_file(path), channels=3, expand_animations=False)
-    image.set_shape([None, None, 3])
-    image = tf.image.resize(image, (INPUT_SIZE, INPUT_SIZE), method="bilinear")
-    return tf.cast(image, tf.float32), label
+    image = tf.numpy_function(pi_pixels, [path], tf.float32, stateful=False)
+    image.set_shape([INPUT_SIZE, INPUT_SIZE, 3])
+    return image, label
 
 
 def normalize(image, label):
@@ -177,23 +202,24 @@ def _summarize(truth, predicted, classes) -> tuple[dict, list]:
     return result, matrix
 
 
-def evaluate_tflite(model_path: Path, test_items, classes) -> dict:
-    """Evalúa el .tflite exportado con el intérprete de TF, con el preprocesado de la Pi."""
-    import numpy as np
+def _tf_interpreter(model_path: Path):
     import tensorflow as tf
-    interpreter = tf.lite.Interpreter(model_path=str(model_path))
+    return tf.lite.Interpreter(model_path=str(model_path))
+
+
+def evaluate_tflite(model_path: Path, test_items, classes, interpreter_factory=None) -> dict:
+    """Evalúa el .tflite exportado con el cargador EXACTO de la Pi (``default_image_loader``)."""
+    import numpy as np
+    interpreter = (interpreter_factory or _tf_interpreter)(model_path)
     interpreter.allocate_tensors()
     inp = interpreter.get_input_details()[0]
     out = interpreter.get_output_details()[0]
-    scale, zero = inp["quantization"]
+    scale, zero = inp.get("quantization", (0.0, 0))
+    shape = [int(v) for v in inp["shape"]]
+    spec = InputSpec(shape[1], shape[2], np.dtype(inp["dtype"]).name, float(scale), int(zero))
     truth, predicted = [], []
     for path, label in test_items:
-        image, _ = normalize(*load_image(str(path), label))
-        tensor = image.numpy()
-        if inp["dtype"] != np.float32:
-            info = np.iinfo(inp["dtype"])
-            tensor = np.clip(np.rint(tensor / scale) + zero, info.min, info.max)
-        interpreter.set_tensor(inp["index"], tensor[np.newaxis, ...].astype(inp["dtype"]))
+        interpreter.set_tensor(inp["index"], default_image_loader(path, spec))
         interpreter.invoke()
         truth.append(label)
         predicted.append(int(np.argmax(interpreter.get_tensor(out["index"]))))
@@ -210,8 +236,7 @@ def export_models(model, out_dir: Path, train_items, int8: bool) -> dict:
 
         def representative():
             for path in paths:
-                image, _ = normalize(*load_image(path, 0))
-                yield [tf.expand_dims(image, 0)]
+                yield [tf.expand_dims(tf.constant(pi_normalized(path), dtype=tf.float32), 0)]
 
         quant = tf.lite.TFLiteConverter.from_keras_model(model)
         quant.optimizations = [tf.lite.Optimize.DEFAULT]
@@ -264,7 +289,7 @@ def build_metadata(args, classes, splits, files, keras_metrics, tflite_metrics, 
         "tamano_entrada": [INPUT_SIZE, INPUT_SIZE, 3],
         "normalizacion": NORMALIZATION_DESCRIPTION,
         "orden_color": "RGB",
-        "redimensionado": "bilineal directo a 224x224",
+        "redimensionado": RESIZE_DESCRIPTION,
         "clases": list(classes),
         "puede_dar_ok": CLEAN_CLASS in classes,
         "semilla": args.semilla,
@@ -272,7 +297,8 @@ def build_metadata(args, classes, splits, files, keras_metrics, tflite_metrics, 
         "epocas_afinado": args.epocas_afinado,
         "modo_rapido": args.rapido,
         "particion": {k: {"total": len(v), "por_clase": ds.count_by_class(v, classes)} for k, v in splits.items()},
-        "division": "por grupo (ID de objeto/escena); cada realwaste_* es su propio grupo",
+        "division": "por grupo: zona zNN entera (todas las clases) a un solo conjunto; nombres antiguos "
+                    "por clase y objeto/escena; cada realwaste_* es su propio grupo",
         "pesos_clase": {classes[i]: w for i, w in weights.items()},
         "metricas_test_keras": keras_metrics,
         "metricas_test_tflite": tflite_metrics,
@@ -292,7 +318,10 @@ def main(argv=None) -> int:
     tf.random.set_seed(args.semilla)
 
     classes, files = list_images(args.dataset, QUICK_PER_CLASS if args.rapido else None, args.semilla)
-    splits = ds.split_by_group(files, classes, args.semilla, args.val, args.test)
+    try:
+        splits = ds.split_by_group(files, classes, args.semilla, args.val, args.test)
+    except ValueError as error:
+        raise SystemExit(f"ERROR: {error}") from error
     print("AVISO: RealWaste no da IDs de objeto; sus fotos se separan una a una y las métricas pueden ser "
           "optimistas. Valida siempre con fotos propias de objetos NUEVOS.")
     print({k: len(v) for k, v in splits.items()}, "clases:", classes)

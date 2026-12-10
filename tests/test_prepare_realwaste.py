@@ -106,8 +106,11 @@ class DatasetSplitTests(unittest.TestCase):
 
     def test_single_group_class_stays_in_train(self):
         files = {"sin_residuo": [Path("sin_residuo_a_x_1.jpg")], "metal": [Path("metal_b_x_1.jpg")]}
-        splits = ds.split_by_group(files, ("sin_residuo", "metal"), 1, 0.15, 0.15)
+        splits = ds.split_by_group(files, ("sin_residuo", "metal"), 1, 0.15, 0.15, strict=False)
         self.assertEqual(len(splits["train"]), 2)
+        # por defecto, una clase sin val/test detiene el entrenamiento (antes pasaba en silencio)
+        with self.assertRaises(ValueError):
+            ds.split_by_group(files, ("sin_residuo", "metal"), 1, 0.15, 0.15)
 
     def test_class_weights_and_metrics(self):
         weights = ds.class_weights({"a": 90, "b": 10, "c": 0}, ("a", "b", "c"))

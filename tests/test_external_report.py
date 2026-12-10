@@ -125,6 +125,56 @@ class BuildReportRequestTests(unittest.TestCase):
     def test_low_confidence_incident_may_carry_clean_category(self):
         self.assertTrue(self.build(local_decision="INCIDENCIA", local_category="sin_residuo").ok)
 
+    # --- motivo local por foto (UNCERTAIN, IMAGEN_OSCURA...) ---
+
+    def test_without_reason_the_prompt_is_unchanged(self):
+        prompt = self.build(local_category="plastico").request.prompt
+        self.assertNotIn("Motivo", prompt)
+        self.assertNotIn("NO ES FIABLE", prompt)
+
+    def test_uncertain_reason_flags_the_class_as_not_reliable(self):
+        for reason in ("LOW_CONFIDENCE", "UNCERTAIN"):
+            with self.subTest(motivo=reason):
+                result = self.build(local_category="plastico", local_confidence=0.41, local_reason=reason)
+                self.assertTrue(result.ok, result.reason)
+                prompt = result.request.prompt
+                self.assertIn(reason, prompt)
+                self.assertIn("NO ES FIABLE", prompt)
+                self.assertIn("incierto", prompt)
+                self.assertEqual(result.request.local_reason, reason)
+                self.assertEqual(result.request.log_record()["local_reason"], reason)
+
+    def test_dark_photo_reason_is_not_reliable(self):
+        prompt = self.build(local_confidence=0.0, local_reason="IMAGEN_OSCURA").request.prompt
+        self.assertIn("IMAGEN_OSCURA", prompt)
+        self.assertIn("oscura", prompt)
+        self.assertIn("NO ES FIABLE", prompt)
+
+    def test_confident_reasons_are_not_flagged(self):
+        for reason, decision, category in (("WASTE_DETECTED", "INCIDENCIA", "metal"),
+                                           ("CLASSIFIED", "OK", "sin_residuo"), ("ALL_CLEAN", "OK", None)):
+            with self.subTest(motivo=reason):
+                prompt = self.build(local_decision=decision, local_category=category,
+                                    local_reason=reason).request.prompt
+                self.assertIn(f"Motivo de la decisión local: {reason}", prompt)
+                self.assertNotIn("NO ES FIABLE", prompt)
+
+    def test_reason_with_detail_keeps_only_the_code(self):
+        request = self.build(local_reason="MODEL_ERROR:RuntimeError: algo\nmalo " + "x" * 300).request
+        self.assertEqual(request.local_reason, "MODEL_ERROR")
+        self.assertIn("NO ES FIABLE", request.prompt)
+        self.assertNotIn("algo", request.prompt)
+
+    def test_invalid_reason_blocks_request(self):
+        for value in (3, ["UNCERTAIN"], "", "   ", "MOTIVO\x00RARO", "A" * 60):
+            with self.subTest(motivo=repr(value)):
+                result = self.build(local_reason=value)
+                self.assertFalse(result.ok)
+                self.assertIn("motivo local", result.reason)
+
+    def test_reason_is_case_insensitive(self):
+        self.assertEqual(self.build(local_reason="low_confidence").request.local_reason, "LOW_CONFIDENCE")
+
     def test_log_record_has_hash_but_not_the_image(self):
         request = self.build().request
         record = request.log_record()
