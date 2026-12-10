@@ -47,6 +47,7 @@ from robotica.line_follow import (
 
 GrayReadings = tuple[float | None, float | None, float | None]
 
+LINE_MAX_SPEED = 0.60  # tope del reto en el modo línea
 MAX_RECOVER_LINE_S = 3.0
 MAX_RECOVERIES = 3  # recuperaciones por recorrido: evita un bucle perder/recuperar sin fin
 RECOVERY_CONFIRM_S = 0.2  # seguimiento continuo exigido para dar por recuperada la línea
@@ -68,6 +69,9 @@ class LineDrivePolicy:
                 or not 0.0 < blind_budget_s <= MAX_BLIND_S):
             raise ValueError(f"blind_budget_s debe estar en (0, {MAX_BLIND_S:g}]")
         # La espera ante obstáculo usa siempre ESPERAR: en la pista no se esquiva.
+        # Tope del reto: nunca por encima de LINE_MAX_SPEED, pida lo que pida la configuración.
+        autonomy = replace(autonomy, cruise_speed=min(autonomy.cruise_speed, LINE_MAX_SPEED),
+                           avoid_speed=min(autonomy.avoid_speed, LINE_MAX_SPEED))
         self._obstacle = AutonomyPolicy(replace(autonomy, mode=DriveMode.ESPERAR))
         self._line = line
         self._cruise = autonomy.cruise_speed
