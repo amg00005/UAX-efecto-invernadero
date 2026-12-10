@@ -422,3 +422,41 @@ class ForcedFailureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MissionTimeoutCapTests(unittest.TestCase):
+    """D7: en la misión el tope total de la API es duro (10 s) y list_models también lo respeta."""
+
+    def config(self, timeout_s):
+        return ApiConfig(provider="openai", base_url="https://example.test/v1", model="m", api_key=SECRET,
+                         timeout_s=timeout_s)
+
+    def test_timeout_above_cap_is_clamped_and_logged(self):
+        logged = []
+        capped = external_client.cap_mission_timeout(self.config(30.0), logged.append)
+        self.assertEqual(capped.timeout_s, external_client.MISSION_MAX_TIMEOUT_S)
+        self.assertEqual(external_client.MISSION_MAX_TIMEOUT_S, 10.0)
+        self.assertEqual(len(logged), 1)
+        self.assertIn("UAX_API_TIMEOUT_S", logged[0])
+        self.assertNotIn(SECRET, logged[0])
+
+    def test_timeout_within_cap_is_untouched_and_silent(self):
+        logged = []
+        config = self.config(2.5)
+        self.assertIs(external_client.cap_mission_timeout(config, logged.append), config)
+        self.assertEqual(logged, [])
+
+    def test_list_models_has_a_total_deadline(self):
+        release = threading.Event()
+
+        def hanging_opener(request, timeout):
+            release.wait(5)
+            raise OSError("liberado")
+
+        started = time.monotonic()
+        try:
+            result = external_client.list_models(self.config(0.1), opener=hanging_opener)
+        finally:
+            release.set()
+        self.assertEqual(result, (None, "TIMEOUT"))
+        self.assertLess(time.monotonic() - started, 2.0)

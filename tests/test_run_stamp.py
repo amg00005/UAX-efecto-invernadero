@@ -144,3 +144,22 @@ class BuildStampTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EffectiveSettingsTests(unittest.TestCase):
+    def test_settings_go_into_the_stamp_and_the_log_without_secrets(self):
+        settings = {"kp_deg": 40.0, "kd_deg_s": 2.0, "cruise_speed": 0.3, "stop_cm": 25.0,
+                    "api_key": "SECRETO", "camara": {"tilt_deg": -30.0, "token": "SECRETO"}}
+        stamp = run_stamp.build_stamp(argparse.Namespace(), speed=0.3, git=fake_git(), settings=settings)
+        self.assertEqual(stamp["ajustes"]["kp_deg"], 40.0)
+        self.assertEqual(stamp["ajustes"]["camara"], {"tilt_deg": -30.0})
+        self.assertNotIn("SECRETO", json.dumps(stamp))
+        text = "\n".join(run_stamp.stamp_lines(stamp))
+        self.assertIn("kp_deg=40.0", text)
+        self.assertIn("stop_cm=25.0", text)
+        self.assertNotIn("SECRETO", text)
+
+    def test_stamp_without_settings_keeps_old_shape(self):
+        stamp = run_stamp.build_stamp(argparse.Namespace(), speed=0.3, git=fake_git())
+        self.assertNotIn("ajustes", stamp)
+        self.assertEqual(len(run_stamp.stamp_lines(stamp)), 2)

@@ -226,7 +226,7 @@ class MissionReportTests(unittest.TestCase):
             "mission_id", "started_at", "ended_at", "outcome", "simulated",
             "rounds_completed", "rounds_total", "bays", "photos_total",
             "incidents_total", "api_calls_total", "api_calls_ok",
-            "api_calls_failed", "has_report_html",
+            "api_calls_failed", "has_report_html", "modelo",
         }
         self.assertEqual(set(summary.keys()), expected_keys)
         self.assertEqual(summary["mission_id"], MISSION_ID)

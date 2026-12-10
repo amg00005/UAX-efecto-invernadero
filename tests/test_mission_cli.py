@@ -1193,7 +1193,7 @@ class RunStampWiringTests(unittest.TestCase):
             def stop(self):
                 pass
 
-        with tempfile.TemporaryDirectory() as tmp,                 patch.dict("sys.modules", {"robot_hat": None, "robot_hat.utils": None}),                 patch.object(mission_cli, "_run_stamp", lambda a: real(a, git=git)),                 patch.object(mission_cli, "_log", logged.append),                 patch.object(mission_cli, "MissionRunner", FakeRunner),                 patch.object(mission_cli, "start_stop_sources", return_value=[]),                 patch("robotica.web_panel.build_panel", return_value=FakePanel()):
+        with tempfile.TemporaryDirectory() as tmp,                 patch.dict("sys.modules", {"robot_hat": None, "robot_hat.utils": None}),                 patch.object(mission_cli, "_run_stamp", lambda a, **kw: real(a, git=git, **kw)),                 patch.object(mission_cli, "_log", logged.append),                 patch.object(mission_cli, "MissionRunner", FakeRunner),                 patch.object(mission_cli, "start_stop_sources", return_value=[]),                 patch("robotica.web_panel.build_panel", return_value=FakePanel()):
             code, _ = run_main(["--simulado", "--run-dir", tmp])
         self.assertEqual(code, 0)
         self.assertEqual(stamps[0]["arbol"], "MODIFICADO")
@@ -1204,3 +1204,56 @@ class RunStampWiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ApiTimeoutCapWiringTests(unittest.TestCase):
+    def test_api_hooks_clamp_long_timeout_and_warn(self):
+        from robotica.external_client import ApiConfig
+
+        config = ApiConfig(provider="openai", base_url="https://example.test/v1", model="m",
+                           api_key="clave-secreta-xyz", timeout_s=30.0)
+        args = mission_cli._parser().parse_args(["--simulado", "--api-externa"])
+        logged = []
+        with patch.object(mission_cli, "_load_api_config", return_value=config), \
+                patch.object(mission_cli, "_log", logged.append):
+            hooks = mission_cli._api_hooks(args)
+        self.assertEqual(hooks["api_timeout_s"], 10.0)
+        self.assertTrue(any("UAX_API_TIMEOUT_S" in line for line in logged))
+        self.assertNotIn("clave-secreta-xyz", " ".join(logged))
+
+
+class EffectiveSettingsWiringTests(unittest.TestCase):
+    def test_stamp_carries_resolved_settings_and_no_secrets(self):
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "model.tflite").write_bytes(b"modelo")
+            (tmp / "metadata.json").write_text(json.dumps({"umbral_validado": 0.82, "version": "v7"}), encoding="utf-8")
+            cal = tmp / "cal.json"
+            cal.write_bytes(b"{}")
+            args = mission_cli._parser().parse_args(
+                ["--simulado", "--modo", "linea", "--modelo-dir", str(tmp), "--calibracion-grises", str(cal),
+                 "--linea-kp", "30", "--linea-kd", "3", "--via-libre-s", "1.5"])
+            git = lambda a: (0, "e" * 40 + "\n") if a[0] == "rev-parse" else (0, "")
+            aim = {"pan_deg": 0.0, "tilt_deg": -30.0, "pan_pin": "P0", "tilt_pin": "P2"}
+            with patch.dict(os.environ, {mission_cli.TOKEN_ENV: "token-super-secreto-123456"}):
+                stamp = mission_cli._run_stamp(args, git=git, camera_aim=aim)
+        s = stamp["ajustes"]
+        self.assertEqual((s["kp_deg"], s["kd_deg_s"], s["clear_confirm_s"], s["link_timeout_s"]), (30.0, 3.0, 1.5, 0.5))
+        self.assertEqual((s["min_confidence"], s["min_confidence_origen"]), (0.82, "metadata.json"))
+        self.assertEqual(s["modelo_sha256"], hashlib.sha256(b"modelo").hexdigest())
+        self.assertEqual(s["calibracion_grises_sha256"], hashlib.sha256(b"{}").hexdigest())
+        self.assertEqual(s["camara"]["tilt_deg"], -30.0)
+        for key in ("cruise_speed", "stop_cm", "avoid_cm", "clear_cm"):
+            self.assertIn(key, s)
+        self.assertNotIn("token-super-secreto-123456", json.dumps(stamp))
+
+    def test_via_libre_default_and_range(self):
+        parse = mission_cli._parser().parse_args
+        self.assertEqual(mission_cli._autonomy(parse(["--simulado"])).clear_confirm_s, 2.0)
+        self.assertEqual(mission_cli._autonomy(parse(["--simulado", "--via-libre-s", "0.3"])).clear_confirm_s, 0.3)
+        self.assertEqual(mission_cli._autonomy(parse(["--simulado", "--via-libre-s", "5"])).clear_confirm_s, 5.0)
+        for bad in ("0.2", "5.1", "x"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit), patch("sys.stderr"):
+                parse(["--simulado", "--via-libre-s", bad])
