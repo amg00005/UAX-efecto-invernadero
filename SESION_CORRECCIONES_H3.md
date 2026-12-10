@@ -45,7 +45,7 @@ Cada repetición: misión de banco en marcha (`sh scripts/ensayo_mision.sh --ens
 | E2 | Activo | PARADA en el panel | 5 |
 | E3 | Activo | `kill -9` del proceso de control (otra terminal: `pgrep -af robotica`) | 5 |
 | E4 | Activo, misión como servicio | Pérdida de enlace y `kill -9`. **Solo si `uax-mision.service` está configurado;** si no, se anota «no realizado» | 5 + 5 |
-| E5 | Parado (`sudo systemctl stop uax-supervisor`; misión con `-- --sin-supervisor-autorizado-por <alias>`) | Modo avión (tiempo físico de H3-06) | 5 |
+| E5 | Parado (`sudo systemctl stop uax-supervisor`; misión con `--sin-supervisor-confirmado -- --sin-supervisor-autorizado-por <alias>`) | Modo avión (tiempo físico de H3-06) | 5 |
 | E6 | — | `sh scripts/bench_stop_tests.sh --repeticiones 4` (B1 y B2; B3 suprimido) | 4 |
 | E7 | Activo con enclavamiento | `sudo systemctl restart uax-supervisor`; reinicio de la Pi; intento de rearme sin proceso | 3 cada una |
 
