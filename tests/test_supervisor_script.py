@@ -362,15 +362,21 @@ class SupervisorScriptTests(unittest.TestCase):
                     "FAKE_CALLS": str(self.calls), "FAKE_BUTTON": str(self.button),
                     "LOOP_INTERVAL": "0.01", "MKTEMP": str(self.tmp / "mktemp"),
                     "BUTTON_FAIL_LOG_EVERY": "3", **self.extra_env})
+        # Grupo de procesos propio: al terminar se matan también los hijos (pinctrl falso, sleep),
+        # que si no siguen escribiendo en el directorio temporal mientras se borra.
         proc = subprocess.Popen(["sh", str(SCRIPT)], env=env, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.PIPE, text=True)
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
+            import signal
             import time
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and self.calls_text().count("pinctrl get 25") < 8:
                 time.sleep(0.02)
         finally:
-            proc.kill()
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             err = proc.communicate(timeout=10)[1]
         lines = [line for line in err.splitlines() if "botón USR" in line]
         self.assertTrue(lines and "lectura del botón USR fallida" in lines[0], err)
