@@ -169,13 +169,49 @@ class KeyboardStopSourceTests(unittest.TestCase):
         self.assertEqual(terminal.restored, 1)
         self.assertFalse(source.active)
 
-    def test_end_of_input_ends_without_stopping(self) -> None:
+    def test_end_of_input_after_start_requests_keyboard_lost(self) -> None:
+        # Se cerró la terminal (SSH caído) con la misión en marcha: la tecla ya no
+        # puede parar, así que se para (igual que HAT_BUTTON_LOST).
         terminal = Terminal([None])
         source = self.make(terminal)
-        source.start()
+        self.assertTrue(source.start())
+        self.assertTrue(wait_for(self.arbiter))
         self.assertTrue(wait_for(lambda: terminal.restored == 1))
-        self.assertFalse(self.arbiter())
+        event = self.arbiter.latched
+        self.assertEqual((event.source, event.reason), (StopSource.KEYBOARD, "KEYBOARD_LOST"))
+        self.assertTrue(any("fin de la entrada" in line for line in self.logs))
         source.stop()
+
+    def test_read_exception_after_start_requests_keyboard_lost(self) -> None:
+        class Broken(Terminal):
+            @contextmanager
+            def __call__(self, _stream):
+                self.entered += 1
+
+                def read(timeout: float):
+                    raise OSError("terminal perdida")
+
+                try:
+                    yield read
+                finally:
+                    self.restored += 1
+
+        terminal = Broken([])
+        source = self.make(terminal)
+        self.assertTrue(source.start())
+        self.assertTrue(wait_for(self.arbiter))
+        event = self.arbiter.latched
+        self.assertEqual((event.source, event.reason), (StopSource.KEYBOARD, "KEYBOARD_LOST"))
+        self.assertTrue(any("OSError" in line for line in self.logs))
+        source.stop()
+
+    def test_normal_stop_does_not_request_keyboard_lost(self) -> None:
+        terminal = Terminal([])
+        source = self.make(terminal)
+        self.assertTrue(source.start())
+        source.stop()
+        self.assertEqual(terminal.restored, 1)
+        self.assertFalse(self.arbiter())
 
     def test_invalid_keys_rejected(self) -> None:
         with self.assertRaises(ValueError):

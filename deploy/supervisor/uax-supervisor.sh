@@ -47,6 +47,7 @@
 #   ROOT_UID (0; solo pruebas: uid que se considera "root" para stop.latch)
 #   MKTEMP (mktemp)  READ_TIMEOUT (0.2 s por lectura en ctl)
 #   PROC_DIR (/proc)   (TERM_WAIT ya no se usa: no hay SIGTERM)
+#   BUTTON_FAIL_LOG_EVERY (200: cada cuántas lecturas fallidas seguidas del botón se avisa)
 #
 # Petición de parada: si el control crea ctl/stop.request (motivo corto), el
 # supervisor dispara con PETICION_CONTROL:<motivo> aunque no esté armado.
@@ -83,6 +84,7 @@ MISSION_UNIT=${MISSION_UNIT:-uax-mision.service}
 REARM_QUIET_S=${REARM_QUIET_S:-2}
 REARM_SETTLE=${REARM_SETTLE:-0.2}
 WATCHDOG_EVERY=${WATCHDOG_EVERY:-5}
+BUTTON_FAIL_LOG_EVERY=${BUTTON_FAIL_LOG_EVERY:-200}  # ~10 s con LOOP_INTERVAL=0.05
 ROOT_UID=${ROOT_UID:-0}
 MKTEMP=${MKTEMP:-mktemp}
 READ_TIMEOUT=${READ_TIMEOUT:-0.2}
@@ -376,13 +378,30 @@ check_stop_request() {
     return 0
 }
 
+# Lecturas del botón fallidas seguidas: se anota la primera y luego una cada
+# BUTTON_FAIL_LOG_EVERY vueltas (no una por vuelta). Solo informa: no dispara.
+BUTTON_FAILS=0
+button_read_failed() {
+    BUTTON_FAILS=$((BUTTON_FAILS + 1))
+    if [ "$BUTTON_FAILS" -eq 1 ]; then
+        log "aviso: lectura del botón USR fallida ($1); el botón no para el robot mientras falle"
+    elif [ $((BUTTON_FAILS % BUTTON_FAIL_LOG_EVERY)) -eq 0 ]; then
+        log "aviso: lectura del botón USR fallida $BUTTON_FAILS lecturas seguidas ($1)"
+    fi
+    return 1
+}
+
 button_pressed() {
-    _out=$("$PINCTRL" get "$USR_PIN" 2>/dev/null) || return 1
+    _out=$("$PINCTRL" get "$USR_PIN" 2>/dev/null) || { button_read_failed "pinctrl get $USR_PIN falló"; return 1; }
     case $_out in
         *"| lo"*) _lvl=0 ;;
         *"| hi"*) _lvl=1 ;;
-        *) return 1 ;;
+        *) button_read_failed "salida de pinctrl no reconocida"; return 1 ;;
     esac
+    if [ "$BUTTON_FAILS" -gt 0 ]; then
+        log "lectura del botón USR recuperada tras $BUTTON_FAILS fallo(s)"
+        BUTTON_FAILS=0
+    fi
     [ "$_lvl" = "$USR_ACTIVE_LEVEL" ]
 }
 
@@ -552,6 +571,16 @@ PANEL_MAX_MS=$REPLY_MS
 for _cmd in timeout head stat basename "$MKTEMP"; do
     command -v "$_cmd" >/dev/null 2>&1 || die "falta el comando requerido: $_cmd" 2
 done
+# Sin pinctrl el bucle no lee el botón ni puede resetear la MCU: mejor no arrancar
+# (la misión no ve supervisor listo). Los disparos (--disparar*) no se bloquean:
+# deben poder escribir el latch aunque falte pinctrl.
+case $mode in
+    trip|trip_anomalous) ;;
+    *) command -v "$PINCTRL" >/dev/null 2>&1 || die "falta el comando requerido: $PINCTRL" 2 ;;
+esac
+case $BUTTON_FAIL_LOG_EVERY in
+    ''|*[!0-9]*|0) die "BUTTON_FAIL_LOG_EVERY inválido: $BUTTON_FAIL_LOG_EVERY" 2 ;;
+esac
 
 # Lanzado a mano (p. ej. --rearmar con sudo) no hereda el EnvironmentFile del
 # servicio: se lee solo la línea UAX_RUN_GROUP del fichero de valores (no se

@@ -97,6 +97,13 @@ class MainTests(unittest.TestCase):
         self.assertEqual((controller.started, controller.closed, closed), (1, 1, ["sim"]))
         self.assertIn("http://127.0.0.1:8765/?clave=token-de-prueba-123456", err)
 
+    def test_lan_host_prints_lan_warning_and_default_stays_lan(self) -> None:
+        self.assertEqual("0.0.0.0", parse("--simulado").host)  # el móvil entra por la wifi
+        _, _, _, err = self.run_main(["--simulado", "--host", "0.0.0.0", "--puerto", "8771", "--sin-camara"])
+        self.assertIn("accesible desde la red", err)
+        _, _, _, err = self.run_main(["--simulado", "--host", "127.0.0.1", "--puerto", "8772", "--sin-camara"])
+        self.assertNotIn("accesible desde la red", err)
+
     def test_hardware_factory_used_without_simulado(self) -> None:
         code, controller, closed, _ = self.run_main(
             ["--ultrasonido", "D2:D3", "--host", "127.0.0.1", "--sin-camara", "--puerto", "8766"])

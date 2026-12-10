@@ -13,7 +13,8 @@ sin CLOCK_BOOTTIME (Windows, macOS) se usa time.monotonic como reserva; solo
 sirve para pruebas, porque el supervisor real corre en la Pi.
 
 La escritura es atómica (archivo temporal + os.replace) y `beat()` nunca lanza:
-un fallo de escritura se registra una sola vez y se devuelve False.
+un fallo de escritura se registra una sola vez (hasta la siguiente escritura
+correcta) y se devuelve False.
 """
 
 from __future__ import annotations
@@ -108,7 +109,14 @@ class HeartbeatWriter:
                 self._failure_logged = True
                 LOGGER.error("no se puede escribir el latido %s: %s", self.path, error)
             return False
+        self._recovered()
         return True
+
+    def _recovered(self) -> None:
+        """Tras una escritura correcta, un fallo posterior se vuelve a anotar (una vez)."""
+        if self._failure_logged:
+            self._failure_logged = False
+            LOGGER.info("latido %s recuperado: se vuelve a escribir", self.path)
 
     def arm(self) -> bool:
         """Crea el fichero `armed`: el supervisor empieza a exigir latidos."""
@@ -146,6 +154,7 @@ class HeartbeatWriter:
                 self._failure_logged = True
                 LOGGER.error("no se puede actualizar %s: %s", target, error)
             return False
+        self._recovered()
         return True
 
 

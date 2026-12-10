@@ -299,14 +299,21 @@ else
 fi
 ip=$($HOSTNAME_CMD -I 2>/dev/null | awk '{print $1}' || true)
 if [ -n "$ip" ]; then
-    url="http://$ip:$PUERTO_PANEL/?clave=$token"
     ok "IP: $ip"
-    echo "  URL para el móvil: $url"
-    echo "  AVISO: esa URL lleva el token; no la compartas fuera del equipo."
-    if tiene "${QRENCODE_CMD%% *}"; then
-        $QRENCODE_CMD -t ANSIUTF8 "$url" || true
+    if [ -t 1 ]; then
+        url="http://$ip:$PUERTO_PANEL/?clave=$token"
+        echo "  URL para el móvil: $url"
+        echo "  AVISO: esa URL lleva el token; no la compartas fuera del equipo."
+        if tiene "${QRENCODE_CMD%% *}"; then
+            $QRENCODE_CMD -t ANSIUTF8 "$url" || true
+        else
+            echo "  (instala qrencode para ver un QR: sudo apt install qrencode)"
+        fi
     else
-        echo "  (instala qrencode para ver un QR: sudo apt install qrencode)"
+        # La salida va a un archivo o tubería (registro): no se escribe el token ni el QR.
+        echo "  URL para el móvil: http://$ip:$PUERTO_PANEL/ (sin la clave)"
+        echo "  Nota: la salida no es una terminal; no se muestra ?clave=<token> para que no quede en registros."
+        echo "  Ejecuta el script en la terminal para ver la URL completa y el QR (el token está en $SESION_ENV)."
     fi
 else
     mal "Sin IP (hostname -I vacío): ¿Wi-Fi conectado?"

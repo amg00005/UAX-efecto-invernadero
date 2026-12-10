@@ -54,6 +54,7 @@ class _Work:
     local: Any = None
     verdict: Verdict | None = None
     error: str | None = None
+    floor_doubt: bool = False  # duda de suelo local al empezar: ningún veredicto la levanta
 
 
 class Inspector:
@@ -126,7 +127,7 @@ class Inspector:
             raise RuntimeError("ya hay una inspección en curso")
         self._counter += 1
         path = self._photo_dir / f"busqueda-{self._wall():%Y%m%dT%H%M%S}-{self._counter:03d}.jpg"
-        work = _Work(self._mono(), threading.Event(), pose, aim=self._current_aim(aim))
+        work = _Work(self._mono(), threading.Event(), pose, aim=self._current_aim(aim), floor_doubt=floor_doubt)
         self._work = work
         args = (work, frame, path, distance_cm, floor_doubt)
         if self._inline:
@@ -202,13 +203,15 @@ class Inspector:
         verdict = work.verdict
         note = ""
         if timed_out and work.local is not None:
-            local_only = self._judge(work.local, image_path=work.photo or Path("."), policy=self._policy,
-                                     api_config=None)
+            local_only = self._judge(work.local, image_path=work.photo or Path("."), floor_doubt=work.floor_doubt,
+                                     policy=self._policy, api_config=None)
             verdict = replace(local_only, api_state=API_FAILED, api_detail="TIMEOUT_INSPECCION", source=SOURCE_LOCAL)
             note = "tiempo de inspección agotado: decide el modelo local"
         if verdict is None:
             note = note or f"inspección sin veredicto ({'TIMEOUT' if timed_out else work.error})"
-            verdict = Verdict(mark=True, category=None, keep_moving=True, source=SOURCE_LOCAL, api_state=API_FAILED,
+            # Sin veredicto tampoco se levanta la duda de suelo (igual que judge: keep_moving solo restringe).
+            verdict = Verdict(mark=True, category=None, keep_moving=not work.floor_doubt, source=SOURCE_LOCAL,
+                              api_state=API_FAILED,
                               api_text=None, reason=note, dubious=True, api_detail="SIN_VEREDICTO")
         api_failed = self.api_expected and verdict.api_state == API_FAILED
         if not verdict.mark:

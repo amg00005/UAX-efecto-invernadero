@@ -347,6 +347,53 @@ class SupervisorScriptTests(unittest.TestCase):
         self.assertIn("pinctrl set 5 op dl", self.calls_text().splitlines())
         self.assertIn("BOTON_USR", (self.run_dir / "stop.latch").read_text())
 
+    def test_button_read_failure_is_logged_without_tripping(self):
+        self.button.write_text("basura\n")
+        result = self.run_script("--una-vuelta")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("lectura del botón USR fallida", result.stderr)
+        self.assertFalse((self.run_dir / "stop.latch").exists())
+
+    def test_button_read_failures_are_counted_and_logged_every_n(self):
+        self.button.write_text("basura\n")
+        env = os.environ.copy()
+        env.update({"UAX_RUN_DIR": str(self.run_dir), "PINCTRL": str(self.tmp / "pinctrl"),
+                    "SYSTEMCTL": str(self.tmp / "systemctl"), "UPTIME_FILE": str(self.uptime),
+                    "FAKE_CALLS": str(self.calls), "FAKE_BUTTON": str(self.button),
+                    "LOOP_INTERVAL": "0.01", "MKTEMP": str(self.tmp / "mktemp"),
+                    "BUTTON_FAIL_LOG_EVERY": "3", **self.extra_env})
+        proc = subprocess.Popen(["sh", str(SCRIPT)], env=env, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True)
+        try:
+            import time
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and self.calls_text().count("pinctrl get 25") < 8:
+                time.sleep(0.02)
+        finally:
+            proc.kill()
+            err = proc.communicate(timeout=10)[1]
+        lines = [line for line in err.splitlines() if "botón USR" in line]
+        self.assertTrue(lines and "lectura del botón USR fallida" in lines[0], err)
+        self.assertTrue(any("3 lecturas seguidas" in line for line in lines), err)
+        self.assertLess(len(lines), self.calls_text().count("pinctrl get 25"))  # no una línea por vuelta
+        self.assertFalse((self.run_dir / "stop.latch").exists())  # sin paradas automáticas nuevas
+
+    def test_missing_pinctrl_fails_at_startup_but_manual_trip_still_latches(self):
+        self.extra_env["PINCTRL"] = str(self.tmp / "no-existe-pinctrl")
+        env = os.environ.copy()
+        env.update({"UAX_RUN_DIR": str(self.run_dir), "SYSTEMCTL": str(self.tmp / "systemctl"),
+                    "UPTIME_FILE": str(self.uptime), "FAKE_CALLS": str(self.calls),
+                    "MKTEMP": str(self.tmp / "mktemp"), "TERM_WAIT": "0", **self.extra_env})
+        once = subprocess.run(["sh", str(SCRIPT), "--una-vuelta"], env=env, capture_output=True,
+                              text=True, timeout=30)
+        self.assertEqual(once.returncode, 2)
+        self.assertIn("falta el comando requerido", once.stderr)
+        self.assertIn("no-existe-pinctrl", once.stderr)
+        trip = subprocess.run(["sh", str(SCRIPT), "--disparar", "PRUEBA"], env=env, capture_output=True,
+                              text=True, timeout=30)
+        self.assertIn("PRUEBA", (self.run_dir / "stop.latch").read_text())
+        self.assertNotIn("falta el comando requerido", trip.stderr)
+
     def test_button_polarity_is_configurable(self):
         self.button.write_text("25: ip    pu | hi // GPIO25 = input\n")
         self.extra_env["USR_ACTIVE_LEVEL"] = "1"

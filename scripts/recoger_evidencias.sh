@@ -31,9 +31,12 @@ Opciones:
   --nombre NOMBRE   Prefijo del paquete (por defecto: sesion-26nov).
 
 Seguridad y tamaño:
-  - Nunca se incluye /etc/default/uax-robot. Si un archivo a empaquetar
-    contiene UAX_PANEL_TOKEN= o UAX_API_KEY=, o una URL del panel con la
-    clave real (?clave=...), se EXCLUYE y se avisa.
+  - Nunca se incluye /etc/default/uax-robot, ningún *.env (p. ej.
+    datos/sesion.env) ni app_usuarios.json. Si un archivo a empaquetar
+    contiene UAX_PANEL_TOKEN= o UAX_API_KEY=, una URL del panel con la
+    clave real (?clave=...), el valor literal de esas claves en
+    datos/sesion.env o algo con forma de clave (AIza..., sk-...), se
+    EXCLUYE y se avisa.
   - Se excluyen models/*.tflite y dataset/ por tamaño: las fotos de dataset/
     se pasan aparte.
   - Variables útiles: UAX_PYTHON (intérprete de Python) y BENCH_LOG_DIR
@@ -162,14 +165,44 @@ modo_sistema() {
 # -------------------------------------------------------------- empaquetar
 LISTA=
 
-# anadir_archivo RUTA: la apunta en LISTA salvo .tflite o secretos.
+SECRETOS=
+
+# valor_secreto CLAVE: valor de CLAVE= en datos/sesion.env (sin comillas ni espacios).
+valor_secreto() {
+    [ -f "$REPO/datos/sesion.env" ] || return 0
+    v=
+    while IFS= read -r linea || [ -n "$linea" ]; do
+        case $linea in "$1"=*) v=${linea#*=} ;; esac
+    done < "$REPO/datos/sesion.env"
+    printf '%s' "$v" | tr -d "\"' \r"
+}
+
+# preparar_secretos: archivo con los valores literales de UAX_PANEL_TOKEN y
+# UAX_API_KEY (solo si tienen 8+ caracteres, para no excluir todo por un "k").
+preparar_secretos() {
+    SECRETOS=$(mktemp "${TMPDIR:-/tmp}/evidencias-sec.XXXXXX")
+    for clave in UAX_PANEL_TOKEN UAX_API_KEY; do
+        v=$(valor_secreto "$clave")
+        [ ${#v} -ge 8 ] && printf '%s\n' "$v" >> "$SECRETOS"
+    done
+    return 0
+}
+
+# anadir_archivo RUTA: la apunta en LISTA salvo .tflite, .env o secretos.
 anadir_archivo() {
     [ -f "$1" ] || return 0
     case $1 in
         *.tflite) return 0 ;;
+        *.env|*/app_usuarios.json|app_usuarios.json)
+            printf 'AVISO: se EXCLUYE %s (configuración con claves o usuarios)\n' "$1" >&2
+            return 0 ;;
     esac
-    if grep -qIE 'UAX_(PANEL_TOKEN|API_KEY)=|[?&]clave=[A-Za-z0-9_-]{16,}' "$1" 2>/dev/null; then
-        printf 'AVISO: se EXCLUYE %s (contiene una clave: UAX_PANEL_TOKEN, UAX_API_KEY o ?clave=)\n' "$1" >&2
+    if grep -qIE 'UAX_(PANEL_TOKEN|API_KEY)=|[?&]clave=[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9]{20,}' "$1" 2>/dev/null; then
+        printf 'AVISO: se EXCLUYE %s (contiene una clave: UAX_PANEL_TOKEN, UAX_API_KEY, ?clave=, AIza... o sk-...)\n' "$1" >&2
+        return 0
+    fi
+    if [ -s "$SECRETOS" ] && grep -qIF -f "$SECRETOS" "$1" 2>/dev/null; then
+        printf 'AVISO: se EXCLUYE %s (contiene el valor de UAX_PANEL_TOKEN o UAX_API_KEY)\n' "$1" >&2
         return 0
     fi
     printf '%s\n' "$1" >> "$LISTA"
@@ -184,7 +217,8 @@ modo_empaquetar() {
     mkdir -p "$SALIDA"
     cd "$REPO"
     LISTA=$(mktemp "${TMPDIR:-/tmp}/evidencias.XXXXXX")
-    trap 'rm -f "$LISTA"' EXIT
+    trap 'rm -f "$LISTA" "$SECRETOS"' EXIT
+    preparar_secretos
     for d in "$SALIDA"/*/; do anadir_arbol "${d%/}"; done
     anadir_arbol datos
     for f in mediciones_*.csv calibracion_grises.json; do anadir_archivo "$f"; done

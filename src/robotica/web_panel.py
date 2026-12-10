@@ -141,6 +141,9 @@ class WebPanelServer:
         self._bus = bus
         self._token = token.encode("utf-8")
         self._on_heartbeat = on_heartbeat
+        # None: aún no se sabe; False: el último latido no llegó a panel.hb (el supervisor
+        # disparará PANEL_SIN_LATIDO con la misión armada).
+        self._beat_ok: bool | None = None
         self._clock = clock
         # Aleatorio por arranque: la página detecta así una misión/servidor nuevo.
         self._instance_id = secrets.token_hex(8)
@@ -189,6 +192,8 @@ class WebPanelServer:
         payload = dict(self._bus.latest())
         payload["server_time"] = self._clock().astimezone().isoformat()
         payload["instance_id"] = self._instance_id
+        if self._beat_ok is not None:
+            payload["latido_supervisor_ok"] = self._beat_ok
         return payload
 
     def photo_bytes(self) -> tuple[int, bytes]:
@@ -289,10 +294,22 @@ class WebPanelServer:
         reply = self._bus.heartbeat()
         if self._on_heartbeat is not None:
             try:
-                self._on_heartbeat()
+                result = self._on_heartbeat()
             except Exception:
                 LOGGER.exception("Fallo en on_heartbeat del panel; el servidor sigue activo.")
+                result = False
+            if isinstance(result, bool):  # HeartbeatWriter.beat devuelve True/False
+                self._set_beat_ok(result)
         return reply
+
+    def _set_beat_ok(self, ok: bool) -> None:
+        previous, self._beat_ok = self._beat_ok, ok
+        if previous is ok:
+            return
+        if not ok:
+            LOGGER.warning("Panel web: no se pudo escribir panel.hb; el supervisor no ve el latido del panel.")
+        elif previous is False:
+            LOGGER.info("Panel web: panel.hb vuelve a escribirse.")
 
     def handle_start(self, body: Any) -> BusReply:
         # Un INICIO autenticado demuestra que el mismo panel sigue alcanzando al

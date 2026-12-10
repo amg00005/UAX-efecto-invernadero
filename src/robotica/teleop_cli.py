@@ -276,6 +276,11 @@ def _shutdown_controller(controller: Any) -> None:
 def _announce(server: Any, args: argparse.Namespace, token: str) -> None:
     shown = _lan_ip() if args.host in ("0.0.0.0", "") else args.host
     base = f"http://{shown}:{server.address[1]}/"
+    from robotica.incident_app_cli import lan_warning  # noqa: PLC0415 - mismo aviso que la app
+
+    warning = lan_warning(args.host)  # 0.0.0.0 por defecto: el móvil entra por la wifi
+    if warning:
+        _log(warning)
     if _stderr_is_tty():
         _log(f"MANDO listo: {base}?clave={token}  (Ctrl+C para salir)")
         return

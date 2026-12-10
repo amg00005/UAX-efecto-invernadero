@@ -38,6 +38,21 @@ class HeartbeatTests(unittest.TestCase):
             self.assertFalse(writer.beat())
         self.assertEqual(len(logs.records), 1)
 
+    def test_failure_log_resets_after_successful_write(self):
+        writer = HeartbeatWriter("panel", run_dir=self.root, clock=lambda: 1.0)
+        missing = self.root / "ctl"
+        missing.rename(self.root / "ctl_fuera")
+        with self.assertLogs("robotica.heartbeat", level="ERROR"):
+            self.assertFalse(writer.beat())
+        (self.root / "ctl_fuera").rename(missing)
+        with self.assertLogs("robotica.heartbeat", level="INFO") as logs:
+            self.assertTrue(writer.beat())
+        self.assertTrue(any("recuperado" in r.getMessage() for r in logs.records))
+        missing.rename(self.root / "ctl_fuera")
+        with self.assertLogs("robotica.heartbeat", level="ERROR") as logs:  # un fallo nuevo se vuelve a anotar
+            self.assertFalse(writer.beat())
+        self.assertEqual(len(logs.records), 1)
+
     def test_beat_never_raises_if_clock_fails(self):
         def broken():
             raise RuntimeError("reloj roto")

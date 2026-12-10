@@ -1,6 +1,8 @@
 """Fuentes de parada adicionales (sin Ctrl+C) que alimentan al ``StopArbiter``.
 
 * ``KeyboardStopSource``: ESPACIO, P o S en la terminal (tecla a tecla, sin Enter).
+  Si ya vigilaba y la entrada termina (EOF) o falla, pide la parada
+  ``KEYBOARD_LOST`` (igual que ``HAT_BUTTON_LOST`` con el botón).
 * ``HatButtonStopSource``: botón USR de la Robot HAT V4 (GPIO25), solo lectura.
 
 Son paradas **lógicas** dentro del proceso de la misión: si Python se cuelga,
@@ -173,6 +175,8 @@ class KeyboardStopSource:
                 self._loop(read)
         except Exception as error:  # termios.error, OSError, ImportError...
             self._log(f"teclado de parada desactivado: {type(error).__name__}: {error}")
+            if self._started_ok:
+                self._lost()
         finally:
             self._active = False
             self._ready.set()
@@ -182,6 +186,7 @@ class KeyboardStopSource:
             chunk = read(KEY_POLL_S)
             if chunk is None:
                 self._log("teclado de parada: fin de la entrada")
+                self._lost()
                 return
             # La parada tiene prioridad sobre cualquier tecla de acción del mismo bloque.
             key = next((char for char in chunk if char in self._keys), None)
@@ -192,6 +197,13 @@ class KeyboardStopSource:
                 action = self._actions.get(char)
                 if action is not None:
                     self._run_action(char, action)
+
+    def _lost(self) -> None:
+        """Ya vigilaba y se perdió la terminal: la tecla ya no puede parar, así que se para."""
+        if self._stop_event.is_set():
+            return  # cierre normal con stop(): no es una pérdida
+        self._log("AVISO: el teclado ya NO para el robot (KEYBOARD_LOST); se pide la parada")
+        self._arbiter.request(StopSource.KEYBOARD, "KEYBOARD_LOST")
 
     def _run_action(self, key: str, action: Callable[[], Any]) -> None:
         try:

@@ -198,15 +198,24 @@ def _load_mission_incidents(
     started_dt: datetime | None,
     ended_dt: datetime | None,
     secrets: Sequence[str],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Incidencias de la misión y, si el registro no se pudo leer entero, el motivo (sin rutas)."""
     if incidents_path is None:
-        return []
+        return [], None
     try:
         from robotica.incident_log import IncidentLog
 
-        loaded = IncidentLog(incidents_path).load().incidents
-    except Exception:
-        return []
+        contents = IncidentLog(incidents_path).load()
+        loaded = contents.incidents
+    except Exception as error:
+        # Antes se devolvía [] en silencio y el informe decía «0 incidencias».
+        detail = getattr(error, "strerror", None)
+        motivo = f"{type(error).__name__} ({detail})" if detail else type(error).__name__
+        return [], _scrub_text(f"registro ilegible: {motivo}", secrets, max_chars=160)
+    problem = None
+    skipped = getattr(contents, "skipped_lines", 0)
+    if isinstance(skipped, int) and skipped > 0:
+        problem = f"registro ilegible: {skipped} línea(s) ignorada(s)"
     matched: list[dict[str, Any]] = []
     for inc in loaded:
         inc_photo_name = photo_basename(inc.photo)
@@ -232,7 +241,7 @@ def _load_mission_incidents(
             "status": _scrub_text(inc.status, secrets, max_chars=32),
             "note": _scrub_text(inc.note, secrets, max_chars=200) if inc.note else None,
         })
-    return matched
+    return matched, problem
 
 
 def _parse_iso(value: object) -> datetime | None:
@@ -582,7 +591,7 @@ def collect_mission(
 
     started_dt = _parse_iso(start_iso)
     ended_dt = _parse_iso(end_iso)
-    incidents = _load_mission_incidents(
+    incidents, incidents_problem = _load_mission_incidents(
         Path(incidents_path) if incidents_path else None,
         incident_ids=incident_ids,
         photo_shas=photo_shas,
@@ -649,6 +658,8 @@ def collect_mission(
         summary["sello"] = stamp
     if intervals is not None:
         summary["intervalos_panel"] = intervals
+    if incidents_problem:
+        summary["registro_incidencias"] = incidents_problem
     return {
         "summary": summary,
         "default_station": default_station,
@@ -695,6 +706,8 @@ def build_summary(data: Mapping[str, Any], *, has_report_html: bool = True) -> d
         result["sello"] = stamp
     if isinstance(raw.get("intervalos_panel"), Mapping):
         result["intervalos_panel"] = dict(raw["intervalos_panel"])
+    if raw.get("registro_incidencias"):
+        result["registro_incidencias"] = _scrub_text(raw["registro_incidencias"], secrets, max_chars=160)
     return result
 
 
@@ -1089,6 +1102,15 @@ def render_html(
         )
     else:
         incidents_html = '<div class="peq">Sin incidencias registradas en esta misión.</div>'
+    registro_problema = summary.get("registro_incidencias")
+    if registro_problema:
+        aviso_registro = (f'<div class="peq"><span class="etiqueta aviso-et">AVISO</span> '
+                          f'{_esc(registro_problema, secrets, max_chars=160)}: '
+                          "puede haber incidencias que no salen aquí.</div>")
+        if incidents:
+            incidents_html = aviso_registro + incidents_html
+        else:
+            incidents_html = aviso_registro
 
     return f"""<!DOCTYPE html>
 <html lang="es">
