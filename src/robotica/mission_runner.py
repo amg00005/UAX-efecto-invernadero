@@ -23,8 +23,8 @@ Secuencia:
 
 Tiempos de parada: ``stop_applied_ms`` es el tiempo de SOFTWARE entre el enclavamiento
 de la parada y la confirmación de la orden de velocidad 0; ``link_lost_age_s`` es la
-antigüedad del latido al detectar la pérdida de enlace. Con ``link_timeout_s`` <= 1,5 s
-dan el «<= 2 s» del lado software; no es el tiempo físico de frenado del robot.
+antigüedad del latido al detectar la pérdida de enlace. Con ``link_timeout_s`` <= 1,0 s
+(0,5 s por defecto) dan el «<= 2 s» del lado software; no es el tiempo físico de frenado del robot.
 
 Todo el hardware llega inyectado (``MissionHooks``), así que se prueba sin robot.
 Es control lógico: la parada que no depende de este proceso es el supervisor
@@ -51,6 +51,7 @@ from robotica.mission_patrol import PatrolMixin
 from robotica.mission_report import api_error_kind, api_error_line
 from robotica.mission_state import MissionIntent, MissionIntentOperation, SupervisedMissionState
 from robotica.patrol import PatrolConfig
+from robotica.sensor_timeout import SensorTimeout
 from robotica.stop_arbiter import StopArbiter, StopSource
 from robotica.telemetry import ApiReportState, LocalDecision, build_telemetry
 
@@ -58,6 +59,7 @@ START_TTL = timedelta(seconds=5)
 STOP_ATTEMPTS = 3
 MAX_DISTANCE_AGE = timedelta(milliseconds=500)
 SENSOR_WARN_INTERVAL_S = 5.0  # repetición máxima del aviso de ultrasonido sin lectura
+INSPECTION_PUBLISH_S = 0.5  # periodo de publicación al panel desde el hilo auxiliar de la inspección
 LIGHT_CHECK_JOIN_S = 5.0  # espera máxima a la foto de prueba antes de inspeccionar (cámara libre)
 RAMP_MIN_STATION_S = 10.0  # con modo rampa: tiempo mínimo ante «algo» antes de tomarlo por la bahía
 LIGHT_CHECK_INTERVAL_S = 20.0  # se repite mientras se espera INICIO (la luz puede cambiar)
@@ -84,7 +86,7 @@ FINAL_LABELS = {FINAL_CLEAN: "BAHÍA LIMPIA", FINAL_OPEN: "INCIDENCIA ABIERTA",
 class MissionConfig:
     drive_s: float
     tick_s: float = 0.1
-    link_timeout_s: float = 1.0
+    link_timeout_s: float = 0.5
     require_supervisor: bool = True
     # Modo LINEA: el recorrido termina al llegar a la bahía; drive_s es el máximo.
     require_station: bool = False
@@ -110,8 +112,8 @@ class MissionConfig:
             raise ValueError("drive_s debe estar entre 1 y 60 s")
         if not _finite(self.tick_s) or not 0.02 <= self.tick_s <= 0.2:
             raise ValueError("tick_s debe estar entre 0,02 y 0,2 s")
-        if not _finite(self.link_timeout_s) or not 0.3 <= self.link_timeout_s <= 1.5:
-            raise ValueError("link_timeout_s debe estar entre 0,3 y 1,5 s")
+        if not _finite(self.link_timeout_s) or not 0.3 <= self.link_timeout_s <= 1.0:
+            raise ValueError("link_timeout_s debe estar entre 0,3 y 1,0 s")
         if self.station_by_obstacle_s is not None and (
                 not _finite(self.station_by_obstacle_s) or not 1 <= self.station_by_obstacle_s <= 30):
             raise ValueError("station_by_obstacle_s debe estar entre 1 y 30 s")
@@ -156,7 +158,7 @@ class MissionHooks:
     beat_control: Callable[[], bool] = lambda: True
     set_armed: Callable[[bool], None] = lambda armed: None
     supervisor_ready: Callable[[], tuple[bool, str]] = lambda: (True, "NOT_CHECKED")
-    request_external_stop: Callable[[str], bool] = lambda reason: True
+    request_external_stop: Callable[..., bool] = lambda reason, confirmada=False: True
     # Modo LINEA: devuelve (izquierdo, central, derecho); None en un canal = lectura no válida.
     read_grayscale: Callable[[], tuple] | None = None
     capture_photo: Callable[[], Path | None] | None = None
@@ -576,7 +578,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             latched = self._arbiter.latched
             if latched is not None:
                 # La parada pasa también por la capa externa (el supervisor enclava).
-                self._safe_external_stop(f"{latched.source.value}")
+                self._safe_external_stop(f"{latched.source.value}", confirmada=stopped)
             if stopped:
                 try:
                     self._hooks.set_armed(False)
@@ -735,8 +737,12 @@ class MissionRunner(PatrolMixin, FloorMixin):
             if previous is None or previous.steer_deg != 0.0:
                 self._hooks.steering.center()
             return
+        if self._arbiter():  # parada enclavada: no se escribe nada a los motores
+            return
         if previous is None or previous.steer_deg != command.steer_deg:
             self._hooks.steering.set_steering(command.steer_deg)
+        if self._arbiter():  # la parada pudo llegar durante la orden de dirección
+            return
         self._hooks.drive.drive_forward(command.speed)
 
     def _odometry_call(self, method: str, *args: Any) -> None:
@@ -801,6 +807,9 @@ class MissionRunner(PatrolMixin, FloorMixin):
     def _read_grayscale(self) -> tuple:
         try:
             values = tuple(self._hooks.read_grayscale())
+        except SensorTimeout:
+            self._latch_sensor_timeout("grises")
+            return (None, None, None)
         except Exception as error:
             self._hooks.log(f"lectura de grises fallida: {type(error).__name__}")
             return (None, None, None)
@@ -809,6 +818,9 @@ class MissionRunner(PatrolMixin, FloorMixin):
     def _read_distance_cm(self) -> float | None:
         try:
             observation = self._hooks.read_distance()
+        except SensorTimeout:
+            self._latch_sensor_timeout("ultrasonido")
+            return None
         except Exception as error:
             self._sensor_unavailable(f"fallo {type(error).__name__}: {str(error)[:60]}")
             return None
@@ -823,6 +835,11 @@ class MissionRunner(PatrolMixin, FloorMixin):
             return None
         self._sensor_recovered()
         return float(observation.value)
+
+    def _latch_sensor_timeout(self, sensor: str) -> None:
+        """Lectura colgada: parada enclavada inmediata (no se espera a nada más)."""
+        self._hooks.log(f"{sensor}: la lectura no respondió a tiempo; parada enclavada SENSOR_TIMEOUT")
+        self._arbiter.request(StopSource.MISSION, "SENSOR_TIMEOUT")
 
     def _sensor_unavailable(self, reason: str) -> None:
         """Avisa de «sin lectura válida» al empezar y como mucho cada SENSOR_WARN_INTERVAL_S."""
@@ -926,12 +943,23 @@ class MissionRunner(PatrolMixin, FloorMixin):
             keeper.join(timeout=1.0)
 
     def _keep_watchdog_alive(self, done: threading.Event) -> None:
+        last_publish = time.monotonic()
         while not done.wait(0.2):
             try:
                 self._hooks.notify_watchdog()
                 self._patrol_watch(external_stop=False)  # foto o IA bloqueadas: el enlace se sigue vigilando
             except Exception:
                 pass
+            if time.monotonic() - last_publish >= INSPECTION_PUBLISH_S:
+                last_publish = time.monotonic()
+                self._safe_publish()  # el panel no congela la hora ni el enlace durante la foto/IA
+
+    def _refresh_distance_for_inspection(self) -> None:
+        """Lectura nueva con los motores ya parados; solo lee el sensor (no ordena movimiento)."""
+        previous = self._live.last_valid_observation
+        self._read_distance_cm()
+        if self._live.last_valid_observation is previous:
+            self._hooks.log("INSPECCIÓN: sin lectura nueva válida del ultrasonido; se usa la última válida")
 
     def _inspect_stopped(self) -> None:
         inspection = self._live.inspection
@@ -941,6 +969,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             return
         from robotica.station_inspection import inspect_station
 
+        self._refresh_distance_for_inspection()
         result = inspect_station(
             capture=self._hooks.capture_photo, classify=self._hooks.classify,
             photos=self._hooks.station_photos, wait=self._inspection_wait, clock=self._wall_clock,
@@ -1478,9 +1507,9 @@ class MissionRunner(PatrolMixin, FloorMixin):
         age = self._bus.heartbeat_age()
         return None if age is None else round(age, 2)
 
-    def _safe_external_stop(self, reason: str) -> None:
+    def _safe_external_stop(self, reason: str, confirmada: bool = False) -> None:
         try:
-            if not self._hooks.request_external_stop(reason):
+            if not self._hooks.request_external_stop(reason, confirmada=confirmada):
                 self._hooks.log("no se pudo pedir la parada al supervisor externo")
         except Exception as error:
             self._hooks.log(f"petición de parada externa fallida: {type(error).__name__}")

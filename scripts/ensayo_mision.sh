@@ -8,6 +8,7 @@
 # Ctrl+C detiene la misión; el log no se pierde (tee -i) y el ensayo se anota igualmente.
 # Antes de lanzar exige escribir `s` en la terminal tras una lista de comprobación de seguridad.
 # Variables inyectables (pruebas): MISSION_SH, RESUMEN_PY, PYTHON_BIN, SESION_ENV, HOSTNAME_CMD,
+# DURACION_LINEA_S (60; tope 60 en modo línea), MODELO_DIR (models/actual),
 # ENTRADA_CONFIRMACION (fichero del que se lee la confirmación; por defecto /dev/tty).
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
@@ -18,6 +19,9 @@ SESION_ENV=${SESION_ENV:-$project_dir/datos/sesion.env}
 HOSTNAME_CMD=${HOSTNAME_CMD:-hostname}
 PUERTO_PANEL=${PUERTO_PANEL:-8080}
 ENTRADA_CONFIRMACION=${ENTRADA_CONFIRMACION:-/dev/tty}
+# Modo línea: 60 s = MAX_DURATION_LINE_S (incluye esperas ante el bloque y ralentización en curva).
+DURACION_LINEA_S=${DURACION_LINEA_S:-60}
+MODELO_DIR=${MODELO_DIR:-models/actual}
 
 uso() {
     cat <<'EOF'
@@ -25,7 +29,7 @@ Uso: sh scripts/ensayo_mision.sh --ensayo N [--banco|--suelo|--linea] [--rondas 
                                  [--persona NOMBRE] [--notas TEXTO] [-- args extra para mission.sh]
   --banco   ruedas elevadas, caja a ~75 cm, 8 s, sin estación (por defecto)
   --suelo   salida a 100 cm de la caja con pared detrás, 20 s, estación de 3 s ante la caja
-  --linea   modo línea del reto (H4): sigue la línea con los grises, 45 s, exige llegar a la bahía.
+  --linea   modo línea del reto (H4): sigue la línea con los grises, 60 s (DURACION_LINEA_S), exige llegar a la bahía.
             Necesita calibracion_grises.json y SERVO_ARGS en datos/sesion.env
   --intento N  alias de --ensayo N (intento del reto)
   --api     añade --api-externa (necesita UAX_API_* en datos/sesion.env)
@@ -181,7 +185,7 @@ api_arg=""
 velocidad_arg=""
 [ "$api" -eq 1 ] && api_arg="--api-externa"
 case $tipo in
-    linea) duracion="--duracion-s 45 --exigir-estacion"; sim_caja=0 ;;
+    linea) duracion="--duracion-s $DURACION_LINEA_S --exigir-estacion"; sim_caja=0 ;;
     suelo) duracion="--duracion-s 20 --estacion-por-obstaculo 3"; sim_caja=100
            velocidad_arg="--velocidad ${VELOCIDAD:-0.6}" ;;
     *) duracion="--duracion-s 8"; sim_caja=75 ;;
@@ -203,7 +207,7 @@ fi
             ${rondas:+--rondas "$rondas"} $api_arg "$@" \
             && echo 0 > "$estado" || echo $? > "$estado"
     else
-        sh "$MISSION_SH" --ultrasonido D2:D3 $modo_args $linea_hw $duracion $velocidad_arg --modelo-dir models \
+        sh "$MISSION_SH" --ultrasonido D2:D3 $modo_args $linea_hw $duracion $velocidad_arg --modelo-dir "$MODELO_DIR" \
             --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible \
             --avance-fisico-supervisado ${SERVO_ARGS:-} $servo_ok ${BOTON_ARGS:-} \
             ${rondas:+--rondas "$rondas"} $api_arg "$@" \

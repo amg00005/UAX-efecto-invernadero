@@ -118,6 +118,21 @@ def main(
         }, ensure_ascii=False), file=out)
         return 2
 
+    hat_lock = None
+    if not args.simulado and drive_factory is None:  # hardware real (sin tracción inyectada)
+        from robotica.hat_lock import EXIT_HAT_BUSY, acquire_for_motion_cli
+
+        hat_lock = acquire_for_motion_cli("centrar_ruedas", out)
+        if hat_lock is None:
+            return EXIT_HAT_BUSY
+    try:
+        return _center_run(args, out, drive_factory, steering_factory, arbiter_factory)
+    finally:
+        if hat_lock is not None:
+            hat_lock.release()
+
+
+def _center_run(args, out, drive_factory, steering_factory, arbiter_factory) -> int:
     arbiter = (arbiter_factory or StopArbiter)()
     if args.simulado:
         drive = (drive_factory or _SimDrive)()

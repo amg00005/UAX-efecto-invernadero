@@ -103,7 +103,7 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div id="parada_barra"><div id="latido_fijo" class="mal" role="status">Latido m&oacute;vil: esperando latidos...</div><button id="parada" type="button">PARADA</button></div>
 <script>
 "use strict";
-var HEARTBEAT_MS = 250, POLL_MS = 500, LOST_MS = 1000, TIMEOUT_MS = 800, HIDDEN_NOTE_MS = 5000;
+var HEARTBEAT_MS = 250, POLL_MS = 500, LOST_MS = 1000, ROBOT_LINK_MS = 500, TIMEOUT_MS = 800, HIDDEN_NOTE_MS = 5000;
 var token = new URLSearchParams(location.search).get("clave") || "";
 if (token && window.history && history.replaceState) { history.replaceState(null, "", location.pathname); }
 var lastOk = Date.now(), lastDataTime = "sin datos", lost = false;
@@ -377,7 +377,7 @@ function renderBeatFreq() {
   if (age > maxGap) { maxGap = age; }
   var span = now - beatArrivals[0];
   var hz = beatArrivals.length > 1 && span > 0 ? ((beatArrivals.length - 1) * 1000 / span).toFixed(1) : (age < LOST_MS ? (1000 / HEARTBEAT_MS).toFixed(1) : "0.0");
-  var ok = linkConn === true && maxGap < LOST_MS && typeof srvBeatAge === "number" && srvBeatAge <= 1.0;
+  var ok = linkConn === true && maxGap < ROBOT_LINK_MS && typeof srvBeatAge === "number" && srvBeatAge <= 0.5;
   el.textContent = "Latido m\\u00f3vil: " + hz + " Hz \\u00b7 m\\u00e1x " + maxGap + " ms \\u00b7 servidor " + srvTxt;
   el.className = ok ? "ok" : "mal";
 }

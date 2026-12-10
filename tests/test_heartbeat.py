@@ -98,6 +98,16 @@ class HeartbeatTests(unittest.TestCase):
         with self.assertLogs("robotica.heartbeat", level="ERROR"):
             self.assertFalse(request_external_stop("X", run_dir=self.root / "no_existe"))
 
+    def test_request_external_stop_confirmed_adds_marker(self):
+        self.assertTrue(request_external_stop("LINK_LOST", run_dir=self.root, confirmada=True))
+        self.assertEqual((self.dir / "stop.request").read_text(), "confirmada LINK_LOST\n")
+
+    def test_request_external_stop_defaults_to_unconfirmed(self):
+        self.assertTrue(request_external_stop("LINK_LOST", run_dir=self.root))
+        self.assertEqual((self.dir / "stop.request").read_text(), "LINK_LOST\n")
+        self.assertTrue(request_external_stop("confirmada x", run_dir=self.root))
+        self.assertEqual((self.dir / "stop.request").read_text(), "confirmada_x\n")
+
     def test_boot_clock_is_monotonic_number(self):
         first = boot_clock()
         self.assertGreaterEqual(boot_clock(), first)

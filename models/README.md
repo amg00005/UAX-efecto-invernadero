@@ -7,9 +7,9 @@ suben al repositorio.
 ## Archivos esperados en la Pi
 
 ```
-robot/models/model.tflite   # MobileNetV2 exportado (float32 o INT8)
-robot/models/labels.txt     # una clase por línea, en el orden del entrenamiento (ver Clases)
-robot/models/metadata.json  # opcional: fecha, métricas, normalización, SHA-256
+robot/models/actual/model.tflite   # MobileNetV2 exportado (float32 o INT8)
+robot/models/actual/labels.txt     # una clase por línea, en el orden del entrenamiento (ver Clases)
+robot/models/actual/metadata.json  # opcional: fecha, métricas, normalización, SHA-256
 ```
 
 ## Clases
@@ -48,8 +48,8 @@ valida con fotos propias de objetos nuevos. La división es por grupo (`--grupo`
 
 ```
 scp models_out/model.tflite models_out/labels.txt models_out/metadata.json \
-    <usuario>@<ip-de-la-pi>:robot/models/
-# para INT8: scp models_out/model_int8.tflite <usuario>@<ip-de-la-pi>:robot/models/model.tflite
+    <usuario>@<ip-de-la-pi>:robot/models/actual/
+# para INT8: scp models_out/model_int8.tflite <usuario>@<ip-de-la-pi>:robot/models/actual/model.tflite
 ```
 
 ## Verificar la integridad (SHA-256)
@@ -57,7 +57,7 @@ scp models_out/model.tflite models_out/labels.txt models_out/metadata.json \
 En el portátil y en la Pi, los dos hashes deben coincidir con el de `metadata.json`:
 
 ```
-sha256sum models/model.tflite        # Pi / Linux
+sha256sum models/actual/model.tflite        # Pi / Linux
 certutil -hashfile model.tflite SHA256   # Windows
 ```
 

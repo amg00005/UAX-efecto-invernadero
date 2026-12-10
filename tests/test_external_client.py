@@ -300,6 +300,27 @@ class ClientTests(unittest.TestCase):
         result = send_report(self.request, self.config(timeout_s=0.1))
         self.assertIsNone(result.response_text)
 
+    def test_total_deadline_applies_even_if_the_transport_ignores_the_socket_timeout(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def stuck_opener(http_request, timeout):  # como un DNS lento: ignora el timeout de socket
+            release.wait(2.0)
+            raise OSError("liberado")
+
+        start = time.monotonic()
+        result = send_report(self.request, self.config(timeout_s=0.2), opener=stuck_opener)
+        self.assertLess(time.monotonic() - start, 1.0)
+        self.assertEqual((result.state, result.reason), ("UNAVAILABLE", "TIMEOUT"))
+        self.assertIsNone(result.report)
+
+    def test_fast_transport_errors_keep_their_reason_under_the_deadline(self):
+        def failing_opener(http_request, timeout):
+            raise OSError("sin red")
+
+        result = send_report(self.request, self.config(timeout_s=1.0), opener=failing_opener)
+        self.assertEqual((result.state, result.reason), ("UNAVAILABLE", "NETWORK_ERROR"))
+
     def test_repr_hides_key(self):
         self.assertNotIn(SECRET, repr(self.config()))
 

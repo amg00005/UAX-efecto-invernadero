@@ -68,20 +68,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not 10.0 <= args.progreso_objetivo_cm <= 20.0:
         print(json.dumps({"outcome": "ERROR", "reason": "TARGET_PROGRESS_OUT_OF_RANGE"}))
         return 2
-    clock = lambda: datetime.now(timezone.utc)
-    reader = ReadOnlyHardwareSensorReader(
-        RobotHatV4ReadOnlyBackend(),
-        [SensorBinding(ULTRASONIC_FRONT, ultrasonic_key(*args.ultrasonido), "cm", True)],
-        clock=clock,
-    )
-    limits = SupervisedAdvanceLimits(
-        speed_fraction=0.30, target_progress_cm=args.progreso_objetivo_cm, minimum_obstacle_cm=args.umbral_obstaculo_cm,
-        initial_clearance_margin_cm=5.0, max_duration=timedelta(seconds=4), poll_interval_s=0.1,
-    )
-    result = execute_supervised_advance(
-        reader=reader, backend=RobotHatV4MotionBackend(), limits=limits,
-        now=clock, monotonic=time.monotonic, wait=time.sleep,
-    )
+    from robotica.hat_lock import EXIT_HAT_BUSY, acquire_for_motion_cli
+
+    hat_lock = acquire_for_motion_cli("avance_supervisado")  # antes de abrir robot_hat
+    if hat_lock is None:
+        return EXIT_HAT_BUSY
+    try:
+        clock = lambda: datetime.now(timezone.utc)
+        reader = ReadOnlyHardwareSensorReader(
+            RobotHatV4ReadOnlyBackend(),
+            [SensorBinding(ULTRASONIC_FRONT, ultrasonic_key(*args.ultrasonido), "cm", True)],
+            clock=clock,
+        )
+        limits = SupervisedAdvanceLimits(
+            speed_fraction=0.30, target_progress_cm=args.progreso_objetivo_cm, minimum_obstacle_cm=args.umbral_obstaculo_cm,
+            initial_clearance_margin_cm=5.0, max_duration=timedelta(seconds=4), poll_interval_s=0.1,
+        )
+        result = execute_supervised_advance(
+            reader=reader, backend=RobotHatV4MotionBackend(), limits=limits,
+            now=clock, monotonic=time.monotonic, wait=time.sleep,
+        )
+    finally:
+        hat_lock.release()
     print(json.dumps({
         "tool": "supervised_advance", "target_progress_cm": args.progreso_objetivo_cm,
         "outcome": result.outcome.value, "reason": result.reason,

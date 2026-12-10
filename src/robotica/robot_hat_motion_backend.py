@@ -8,6 +8,7 @@ confirmarse tras cualquier cambio de cableado o mecánica.
 
 from __future__ import annotations
 
+import atexit
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
@@ -112,3 +113,31 @@ class RobotHatV4MotionBackend:
 
 def _valid_fraction(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(float(value)) and 0 < float(value) <= 1
+
+
+def stop_last_resort(backend: Any, steering: Any | None = None) -> bool:
+    """Motores a 0 y dirección centrada (si se llegó a mandar); nunca lanza. True si todo fue bien."""
+    ok = True
+    try:
+        backend.stop()
+    except BaseException:  # noqa: BLE001 - último recurso: no puede propagar
+        ok = False
+    try:
+        if steering is not None and getattr(steering, "last_angle_deg", None) is not None:
+            steering.center()
+    except BaseException:  # noqa: BLE001
+        ok = False
+    return ok
+
+
+def install_last_resort_stop(backend: Any, steering: Any | None = None, *,
+                             register: Callable[[Callable[[], None]], Any] = atexit.register) -> bool:
+    """Registra (una sola vez por backend) la parada de último recurso al salir del proceso."""
+    if getattr(backend, "_last_resort_installed", False):
+        return False
+    register(lambda: stop_last_resort(backend, steering))
+    try:
+        backend._last_resort_installed = True
+    except Exception:  # noqa: BLE001
+        pass
+    return True

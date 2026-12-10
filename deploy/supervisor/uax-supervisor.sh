@@ -5,7 +5,7 @@
 # Vigila los latidos del control y el botón USR de la HAT. Si algo falla,
 # DISPARA: da un PULSO de reset a GPIO5 (MCU de la HAT: bajo RESET_PULSE_MS y
 # luego alto; el MCU rearranca con PWM a 0), pone los pines de dirección de los
-# motores como entrada con pull-down, mata el servicio de control y enclava
+# motores como entrada con pull-down, congela (SIGSTOP), resetea y mata (SIGKILL) el servicio de control y enclava
 # stop.latch. El rearme es siempre manual (--rearmar).
 #
 # PENDIENTE DE VALIDAR EN BANCO. INCIDENTE REAL (30-nov-2026): con el supervisor
@@ -39,17 +39,20 @@
 #
 # Variables (todas opcionales):
 #   UAX_RUN_DIR (/run/uax-robot)  PINCTRL (pinctrl)  SYSTEMCTL (systemctl)
-#   UPTIME_FILE (/proc/uptime)    CONTROL_MAX_AGE (0.5)  PANEL_MAX_AGE (1.0)
+#   UPTIME_FILE (/proc/uptime)    CONTROL_MAX_AGE (0.5)  PANEL_MAX_AGE (0.5)
 #   LOOP_INTERVAL (0.05)          USR_PIN (25)  USR_ACTIVE_LEVEL (0 = bajo al pulsar)
 #   RESET_PIN (5)  RESET_PULSE_MS (10)  RESET_HOLD (debe ser 0 o vacío; otro valor = error al arrancar)
 #   MOTOR_DIR_PINS ("23 24": BCM de D4 y D5)  LED_PIN (26)   MISSION_UNIT (uax-mision.service)
 #   REARM_QUIET_S (2)  REARM_SETTLE (0.2)  UAX_RUN_GROUP (grupo de ctl)
 #   ROOT_UID (0; solo pruebas: uid que se considera "root" para stop.latch)
 #   MKTEMP (mktemp)  READ_TIMEOUT (0.2 s por lectura en ctl)
-#   TERM_WAIT (0.15 s entre SIGTERM y SIGKILL al control)  PROC_DIR (/proc)
+#   PROC_DIR (/proc)   (TERM_WAIT ya no se usa: no hay SIGTERM)
 #
 # Petición de parada: si el control crea ctl/stop.request (motivo corto), el
 # supervisor dispara con PETICION_CONTROL:<motivo> aunque no esté armado.
+# Si la primera línea es "confirmada <motivo>", Python ya paró los motores: el
+# supervisor SOLO enclava (PARADA_CONFIRMADA:<motivo>), sin reset, STOP ni KILL.
+# Orden del disparo: SIGSTOP (unidad + PID de control) -> pulso de reset -> SIGKILL.
 #
 # Decisión de rearme: se libera GPIO5 con "pinctrl set 5 op dh" y la línea se
 # DEJA como salida en alto (igual que el SDK robot-hat tras su reset): así no
@@ -67,7 +70,7 @@ PINCTRL=${PINCTRL:-pinctrl}
 SYSTEMCTL=${SYSTEMCTL:-systemctl}
 UPTIME_FILE=${UPTIME_FILE:-/proc/uptime}
 CONTROL_MAX_AGE=${CONTROL_MAX_AGE:-0.5}
-PANEL_MAX_AGE=${PANEL_MAX_AGE:-1.0}
+PANEL_MAX_AGE=${PANEL_MAX_AGE:-0.5}
 LOOP_INTERVAL=${LOOP_INTERVAL:-0.05}
 USR_PIN=${USR_PIN:-25}
 USR_ACTIVE_LEVEL=${USR_ACTIVE_LEVEL:-0}
@@ -83,7 +86,6 @@ WATCHDOG_EVERY=${WATCHDOG_EVERY:-5}
 ROOT_UID=${ROOT_UID:-0}
 MKTEMP=${MKTEMP:-mktemp}
 READ_TIMEOUT=${READ_TIMEOUT:-0.2}
-TERM_WAIT=${TERM_WAIT:-0.15}
 PROC_DIR=${PROC_DIR:-/proc}
 
 CTL_DIR="$RUN_DIR/ctl"
@@ -92,6 +94,7 @@ CONTROL_HB="$CTL_DIR/control.hb"
 PANEL_HB="$CTL_DIR/panel.hb"
 ARMED="$CTL_DIR/armed"
 STOP_REQ="$CTL_DIR/stop.request"
+CONFIRMED_TAG=confirmada
 SUPERVISOR_HB="$RUN_DIR/supervisor.hb"
 LATCH="$RUN_DIR/stop.latch"
 
@@ -324,30 +327,48 @@ signal_control_pids() {
     done
 }
 
-# trip MOTIVO: orden fijo (a) pulso de reset de GPIO5 + pines de dirección, (b) latch,
-# (c) SIGTERM a la unidad de misión Y a los PID del control (hat.lock/armed: la
-# misión lanzada a mano no es la unidad) y pausa breve para que Python ordene
-# speed(0), (d) SIGKILL a los que sigan vivos, (e) LED, (f) registro.
+# trip MOTIVO: orden fijo (a) SIGSTOP a la unidad de misión Y a los PID del control
+# (hat.lock/armed: la misión lanzada a mano no es la unidad): congelados no pueden
+# reordenar drive_forward a la MCU recién reseteada, (b) pulso de reset de GPIO5 +
+# pines de dirección, (c) latch, (d) SIGKILL a unidad y PID (un proceso parado
+# muere con KILL), (e) LED, (f) registro. Ya no hay SIGTERM ni espera.
 trip() {
     _reason=$(sanitize "$1")
     control_pids
+    "$SYSTEMCTL" kill -s STOP "$MISSION_UNIT" >/dev/null 2>&1 || true
+    signal_control_pids STOP
     hold_reset
     ensure_latch "$_reason"
-    "$SYSTEMCTL" kill -s TERM "$MISSION_UNIT" >/dev/null 2>&1 || true
-    signal_control_pids TERM
-    sleep "$TERM_WAIT"
     "$SYSTEMCTL" kill -s KILL "$MISSION_UNIT" >/dev/null 2>&1 || true
     signal_control_pids KILL
     "$PINCTRL" set "$LED_PIN" op dh >/dev/null 2>&1 || true
     log "PARADA DISPARADA: $_reason (PID control:${CONTROL_PIDS:- ninguno})"
 }
 
+# Parada ya confirmada por Python (motores a 0): solo se enclava. Sin reset ni
+# señales; y se marca el pulso como dado para que reassert_latched no lo haga.
+latch_only() {
+    _reason=$(sanitize "$1")
+    ensure_latch "$_reason"
+    _latched_pulsed=1
+    "$PINCTRL" set "$LED_PIN" op dh >/dev/null 2>&1 || true
+    log "PARADA CONFIRMADA POR EL CONTROL: $_reason (solo enclavada, sin reset ni kill)"
+}
+
 # Petición de parada del control (ctl/stop.request). Devuelve 0 si disparó.
 check_stop_request() {
     safe_read "$STOP_REQ"
     case $? in
-        0) _why=$(printf '%s' "$REPLY_TXT" | tr -c 'A-Za-z0-9_:-' '_' | cut -c1-64)
-           trip "PETICION_CONTROL:$_why" ;;
+        0) case $REPLY_TXT in
+               "$CONFIRMED_TAG "*) _confirmed=1; _raw=${REPLY_TXT#"$CONFIRMED_TAG "} ;;
+               *) _confirmed=0; _raw=$REPLY_TXT ;;
+           esac
+           _why=$(printf '%s' "$_raw" | tr -c 'A-Za-z0-9_:-' '_' | cut -c1-64)
+           if [ "$_confirmed" -eq 1 ]; then
+               latch_only "PARADA_CONFIRMADA:$_why"
+           else
+               trip "PETICION_CONTROL:$_why"
+           fi ;;
         1) return 1 ;;
         *) trip "PETICION_CONTROL_ANOMALA" ;;
     esac

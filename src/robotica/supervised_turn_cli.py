@@ -41,10 +41,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not all(confirmations):
         print(json.dumps({"outcome": "ERROR", "reason": "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED"}))
         return 2
-    result = execute_supervised_turn(
-        backend=RobotHatV4MotionBackend(), direction=args.direccion,
-        limits=SupervisedTurnLimits(args.velocidad_fraccion, timedelta(milliseconds=args.duracion_ms)), wait=time.sleep,
-    )
+    from robotica.hat_lock import EXIT_HAT_BUSY, acquire_for_motion_cli
+
+    hat_lock = acquire_for_motion_cli("giro_supervisado")
+    if hat_lock is None:
+        return EXIT_HAT_BUSY
+    try:
+        result = execute_supervised_turn(
+            backend=RobotHatV4MotionBackend(), direction=args.direccion,
+            limits=SupervisedTurnLimits(args.velocidad_fraccion, timedelta(milliseconds=args.duracion_ms)), wait=time.sleep,
+        )
+    finally:
+        hat_lock.release()
     print(json.dumps({
         "tool": "supervised_turn", "direction": result.direction,
         "speed_fraction": args.velocidad_fraccion, "duration_ms": args.duracion_ms,

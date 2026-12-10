@@ -526,7 +526,7 @@ class MisionE2ETests(unittest.TestCase):
         self.assertLessEqual(elapsed, 2.0)
         self.assertEqual(stopped["stop_source"], "LINK_LOST")
         self.assertIsNotNone(stopped["link_lost_age_s"])
-        self.assertGreaterEqual(stopped["link_lost_age_s"], 0.9)
+        self.assertGreaterEqual(stopped["link_lost_age_s"], 0.45)  # latido caduca a 0,5 s (10-dic)
         self.assertLessEqual(stopped["link_lost_age_s"], 2.0)
         done = self.wait_for(lambda s: s.get("stop_applied_ms") is not None, "stop_applied_ms")
         self.assertEqual(done["mission_phase"], "SAFE_STOPPED")

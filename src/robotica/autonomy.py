@@ -13,7 +13,7 @@ aplica. Dos modos:
   parada, se detiene como en ``ESPERAR``.
 
 Sin marcha atrás. Ante una lectura inválida repetida durante más de
-``max_blind_s`` se detiene. Todos los umbrales son de software y no sustituyen
+``max_blind_s`` se detiene (0 = sin tolerancia: para en el mismo ciclo). Todos los umbrales son de software y no sustituyen
 una distancia de frenado medida.
 """
 
@@ -68,9 +68,13 @@ class AutonomyConfig:
         if not isinstance(self.mode, DriveMode):
             raise ValueError("mode debe ser DriveMode")
         numbers = (self.stop_cm, self.avoid_cm, self.clear_cm, self.cruise_speed, self.avoid_speed,
-                   self.avoid_steer_deg, self.clear_confirm_s, self.max_avoid_s, self.max_blind_s)
+                   self.avoid_steer_deg, self.clear_confirm_s, self.max_avoid_s)
         if not all(_positive(value) for value in numbers):
             raise ValueError("todos los umbrales deben ser números positivos y finitos")
+        if not _positive(self.max_blind_s) and not (
+                isinstance(self.max_blind_s, (int, float)) and not isinstance(self.max_blind_s, bool)
+                and self.max_blind_s == 0):
+            raise ValueError("max_blind_s debe ser 0 (sin tolerancia) o un número positivo y finito")
         if not 10 <= self.stop_cm < self.avoid_cm <= self.clear_cm <= 300:
             raise ValueError("se exige 10 <= stop_cm < avoid_cm <= clear_cm <= 300")
         for speed in (self.cruise_speed, self.avoid_speed):
@@ -154,7 +158,7 @@ class AutonomyPolicy:
             return self._stop_command(memory, "AVOID_GIVE_UP"), memory
         blind_s = now_s - (memory.last_valid_s if memory.last_valid_s is not None else memory.since_s)
         if distance is None:
-            if blind_s > config.max_blind_s or memory.state is MotionState.HOLD:
+            if config.max_blind_s == 0 or blind_s > config.max_blind_s or memory.state is MotionState.HOLD:
                 return self._hold(memory, now_s, "SENSOR_INVALID")
             return self._keep_previous(memory, "SENSOR_GAP_TOLERATED")
         if distance <= config.stop_cm:

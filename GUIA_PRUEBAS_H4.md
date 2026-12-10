@@ -103,7 +103,7 @@ Si la API no se va a usar, no defináis ninguna `UAX_API_*`: el juez decide con 
 
 - [ ] **1.5.a** Desde la raíz del repo en la Pi: `sh scripts/check_sesion.sh`. Escribe `datos/check_sesion.json` y sale con código 2 si hay algún FALLO. Revisa: modelo y etiquetas en `models/actual/` (otra carpeta: `python3 tools/check_sesion.py --salida datos/check_sesion.json --modelo-dir RUTA`), `calibracion_grises.json`, `datos/velocidad_robot.txt`, zonas, disco (≥ 500 MiB); como AVISO, hora NTP, `espeak` y `aplay`.
   - Antes de 2.3 y 2.4, `grises` y `velocidad` pueden salir FALLO: es esperable. Repetid al final del bloque 2.
-  - Ojo: el script busca `models/model.tflite`, no `models/actual`. Si sale FALLO en «modelo» y el modelo está en `models/actual`, es un falso fallo: manda el preflight de 7.0.b.
+  - El script y `ensayo_mision.sh` usan la misma carpeta de modelo: `models/actual` (otra: variable de entorno `MODELO_DIR=ruta`).
   - Resultado: ____
 
 ---
@@ -1116,11 +1116,21 @@ Comandos verificados con `--help` y con el código. Ninguna mueve motores, salvo
 - **Ubicación de la basura sin calibración**: sin `--calibracion-camara` (2.11), la incidencia guarda la posición del robot (`pose_robot`, 60 cm de incertidumbre). Con calibración, el error real se mide en 2.11.i.
 - **Modelo de espacio libre**: solo frena, nunca autoriza, y no está validado en el robot. No se activa sin 7.C.c.
 - **Telemetría del banco**: el veredicto de 7.A.g mide la lógica de tiempos y las órdenes a motores, no la parada física (eso va en vídeo).
+- **El informe final solo se genera si la misión se cierra con normalidad o con Ctrl+C.** Con `kill` o un corte de corriente solo quedan el log y la telemetría.
 - **Nada de esto está probado aún en el robot real** salvo lo que cada prueba anote en esta guía.
 
-## 11. Supervisor y servicios de arranque: validación en banco (opcional, al final)
+## 11. Supervisor y servicios de arranque: validación en banco (obligatoria antes del suelo)
 
-**Decisión (3-dic, revisión de operaciones y de seguridad):** para las pruebas de suelo del H4 los servicios **no** se instalan. Motivos:
+**Decisión (10-dic, sustituye a la del 3-dic):** el supervisor queda **siempre encendido** (instalado con `--habilitar`, arranca con la Pi), porque es lo único que para los motores si Python muere o se cuelga (`kill -9`, cuelgue de la Pi): el MCU mantiene el último PWM. Condición: antes pasar este bloque con las ruedas en el aire. Si pasa, **no** se revierte. Si algo gira solo, se desinstala y se trabaja con el interruptor de la HAT y una persona al lado.
+
+Cambios de código del 10-dic que este bloque valida:
+- `trip`: SIGSTOP al control → pulso de reset → SIGKILL (Python ya no puede reordenar a la MCU recién reseteada).
+- Parada normal ya confirmada por Python (PARADA, enlace perdido, Ctrl+C): `stop.request` llega como `confirmada <motivo>` y el supervisor **solo enclava**, sin reset ni kill (evita repetir el disparador del 30-nov).
+- `panel.hb` caduca a 0,5 s (antes 1,0 s); Python también para a los 0,5 s sin latido.
+
+Comprobación rápida (5 min, ruedas en el aire, mano en el interruptor, vídeo): misión a 0,3 → `kill -9 PID` → la rueda para sola en < 1 s; rearmar; PARADA desde el móvil → para y queda enclavado **sin tirón**. 5 repeticiones de cada. Un solo giro espontáneo = supervisor fuera.
+
+**Decisión anterior (3-dic, histórica):** para las pruebas de suelo del H4 los servicios **no** se instalaban. Motivos:
 - el arreglo del incidente del 30-nov (rueda que giró sola con el supervisor activo) sigue **sin validar en banco**;
 - el supervisor ya termina también el proceso de control lanzado a mano (PID de `ctl/hat.lock` o `ctl/armed`, validado), pero eso tampoco está medido en banco; hasta entonces un proceso vivo podría pelearse con el supervisor por D4/D5 (que quedan en entrada con pull-down tras el pulso de 10 ms);
 - aunque se use `--sin-supervisor-autorizado-por`, si el supervisor está instalado puede dar el pulso de reset a mitad de una prueba;
@@ -1129,7 +1139,7 @@ Comandos verificados con `--help` y con el código. Ninguna mueve motores, salvo
 
 `uax-mision.service` **no se instala nunca** (es plantilla y lleva `--zona-despejada-confirmada --avance-fisico-supervisado` escritos).
 
-Este bloque solo se hace **después** de todas las pruebas H4 y si sobra tiempo. Su único objetivo es saber si el supervisor para el robot de verdad.
+Este bloque se hace **antes** de cualquier prueba en suelo (decisión del 10-dic). Su objetivo es saber si el supervisor para el robot de verdad y dejarlo encendido.
 
 **Condiciones obligatorias:** robot sobre una caja con las ruedas en el aire, mano en el interruptor de la HAT, vídeo grabando, nadie cerca, nada sobre una mesa, velocidad 0.3 como máximo, ningún otro programa del robot en marcha.
 
@@ -1149,16 +1159,38 @@ Este bloque solo se hace **después** de todas las pruebas H4 y si sobra tiempo.
 | a | `kill -9 PID` del Python | ____ | ____ | ____ |
 | b | `kill -STOP PID` (cuelgue) | ____ | ____ | ____ |
 | c | Botón USR | ____ | ____ | ____ |
-| d | `sudo systemctl stop uax-supervisor` | ____ | ____ | ____ |
+| d | `sudo systemctl stop uax-supervisor` | ____ (parada por `supervisor.hb` > 1 s, no por disparo) | ____ | ____ |
 
   En a y b, GPIO23 y 24 deben seguir en `ip pd` después de la parada.
+  En d el supervisor **no dispara**: al recibir SIGTERM su trap sale sin pulso de reset ni kill (`uax-supervisor.sh`, `run_loop`). Quien para el robot es Python: `supervisor.hb` deja de actualizarse, pasa de 1 s (`DEFAULT_MAX_AGE_S`) y el control se enclava con `SUPERVISOR` (misión, búsqueda y mando). Criterio de d: rueda parada en ~1 s más el intervalo de sondeo del supervisor; **no** se espera latch `stop.latch` ni pulso en GPIO5 (GPIO5 `hi`, 23 y 24 sin cambios); el enclavamiento es el de Python.
 - [ ] **11.7** Paradas en falso: 5 minutos de búsqueda en banco con el supervisor activo. Objetivo: **0**. Cuenta: ____
 
 **Criterio:** el supervisor se da por bueno si los cuatro casos paran y nada gira después (incluido tras el pulso de reset, que es el fallo del 30-nov), y si no hay paradas en falso. **Cualquier giro espontáneo** obliga a cortar con el interruptor, desinstalar y no usar el supervisor. Aunque todo salga bien, el supervisor no sustituye al interruptor de la HAT ni cubre obstáculos, precipicios o la pérdida del móvil.
 
-**Revertir (siempre al acabar el bloque, salga bien o mal):**
+**Si pasa:** dejarlo instalado y habilitado; rearmar al empezar cada sesión (`sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`) y lanzar sin `--sin-supervisor-autorizado-por`.
+
+**Revertir (solo si NO pasa):**
 - `sudo sh scripts/install_services.sh --desinstalar --confirmo` (ya para y deshabilita los dos servicios).
 - `sudo rm -f /run/uax-robot/stop.latch` o reiniciar.
 - Comprobar: `systemctl is-enabled uax-supervisor uax-mcu-hold` (`not-found` o `disabled`) y `ls /usr/local/lib/uax-robot` (no existe). `/etc/default/uax-robot` se conserva: es lo esperado.
 
 Ojo: `sudo systemctl start uax-supervisor` arranca también `uax-mcu-hold` (pulso en GPIO5 y latch BOOT).
+
+## 12. Banco del modo línea (L1–L8, ≈10 min, antes de la pista)
+
+**Montaje:** ruedas en el aire, tira de línea bajo los grises, velocidad 0,3, supervisor encendido (§11), panel solo en el móvil y en primer plano, vídeo a 60 fps, mano en el interruptor, nadie al alcance. Antes y después de cada caso: `pinctrl get 5,23,24`. Primero 1 repetición de cada; después 5.
+
+Comportamiento esperado por código (10-dic): ante cualquier fallo el robot para en el acto y queda enclavado. Latido 0,5 s; ultrasonido inválido → parada en el mismo ciclo; lectura de sensor colgada > 0,3 s → `SENSOR_TIMEOUT` enclavado; excepción o salida → motores a 0 y dirección centrada (también por `atexit`).
+
+| Caso | Acción | Pasa si… | Resultado |
+|---|---|---|---|
+| L1 | Ctrl+C en marcha | rueda quieta en ≤ 0,5 s, sigue quieta 30 s, dirección centrada | ____ |
+| L2 | PARADA desde el móvil | para en ≤ 0,5 s y un INICIO posterior se rechaza hasta rearmar | ____ |
+| L3 | Modo avión en el móvil | para en ≤ 1 s desde el fotograma del corte; anotar `link_lost_age_s` | ____ |
+| L4 | Retirar la tira | para en ≤ 1 s con `BLOCKED` y **no** reanuda al volver a ponerla (30 s) | ____ |
+| L5 | Tira cambiada por cartulina negra mate o un hueco (calibración real) | para. Si sigue: fallo ALTO confirmado, prohibido trabajar cerca de bordes | ____ |
+| L6 | Mano a 10 cm / ultrasonido al vacío (> 4 m, INVALID) | para en ≤ 0,5 s | ____ |
+| L7 | `kill -TERM PID` | para en ≤ 0,5 s con la dirección centrada | ____ |
+| L8 | `kill -9 PID` | con supervisor: para sola en < 1 s. Sin supervisor: **sigue girando** → cortar con el interruptor y anotar el tiempo de reacción | ____ |
+
+Cualquier giro espontáneo o tener que usar el interruptor en L1–L7 = NO PASA: no se pasa a la pista.

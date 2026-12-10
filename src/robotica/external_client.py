@@ -30,6 +30,7 @@ import os
 import re
 import socket
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -292,6 +293,33 @@ def _read_limited(response) -> bytes:
     return response.read(MAX_RESPONSE_BYTES + 1)
 
 
+def _fetch_with_deadline(open_url, http_request, timeout_s: float) -> bytes:
+    """Abre y lee la respuesta con un tope TOTAL de ``timeout_s``.
+
+    El timeout de socket es por operación y el DNS lo ignora. La llamada corre en un hilo daemon:
+    si vence, se abandona (no bloquea la misión ni su cierre) y se lanza ``TimeoutError``;
+    cualquier otro error se relanza tal cual.
+    """
+    outcome: dict[str, object] = {}
+
+    def work() -> None:
+        try:
+            with open_url(http_request, timeout_s) as response:
+                outcome["raw"] = _read_limited(response)
+        except BaseException as error:  # noqa: BLE001 - se relanza en el hilo llamador
+            outcome["error"] = error
+
+    worker = threading.Thread(target=work, name="api-externa", daemon=True)
+    worker.start()
+    worker.join(timeout_s)
+    if worker.is_alive():
+        raise TimeoutError("tope total de la llamada a la API superado")
+    error = outcome.get("error")
+    if isinstance(error, BaseException):
+        raise error
+    return outcome["raw"]  # type: ignore[return-value]
+
+
 def send_report(request: ExternalReportRequest, config: ApiConfig, *, opener=None,
                 clock: Callable[[], float] = time.monotonic,
                 accept_any_text: bool = False) -> ApiCallResult:
@@ -313,8 +341,7 @@ def send_report(request: ExternalReportRequest, config: ApiConfig, *, opener=Non
 
     try:
         http_request = _build_http_request(request, config)
-        with open_url(http_request, config.timeout_s) as response:
-            raw = _read_limited(response)
+        raw = _fetch_with_deadline(open_url, http_request, config.timeout_s)
     except urllib.error.HTTPError as error:
         try:
             body = error.read(MAX_ERROR_BODY_BYTES).decode("utf-8", "replace")

@@ -34,6 +34,7 @@ from robotica.autonomy import DEFAULT_SPEED, AutonomyConfig, DriveMode, MAX_SPEE
 from robotica.control_bus import ControlBus
 from robotica.mission_floor_cli import add_floor_options, add_floor_sim_options, build_floor, check_floor
 from robotica.mission_runner import MissionConfig, MissionHooks, MissionRunner
+from robotica.sensor_timeout import SENSOR_FIRST_READ_TIMEOUT_S, SENSOR_READ_TIMEOUT_S, bounded
 from robotica.stop_arbiter import StopArbiter, StopSource
 from robotica.stop_sources import start_stop_sources, stop_all
 from robotica.telemetry import TelemetryRecorder
@@ -578,6 +579,10 @@ def _line_follow_config(args: argparse.Namespace):
 
 
 def _gray_reader(args: argparse.Namespace):
+    return bounded(_raw_gray_reader(args), SENSOR_READ_TIMEOUT_S, first_timeout_s=SENSOR_FIRST_READ_TIMEOUT_S)
+
+
+def _raw_gray_reader(args: argparse.Namespace):
     from robotica.contracts import ObservationQuality
     from robotica.hardware_sensors import ReadOnlyHardwareSensorReader, SensorBinding
     from robotica.robot_hat_backend import RobotHatV4ReadOnlyBackend, adc_key
@@ -658,6 +663,7 @@ def _autonomy(args: argparse.Namespace) -> AutonomyConfig:
         cruise_speed=cruise, avoid_speed=args.velocidad,
         avoid_side="LEFT" if args.lado_esquiva == "izquierda" else "RIGHT",
         avoid_steer_deg=args.angulo_esquiva,
+        max_blind_s=0.0,  # misión: sensor inválido = parada en el mismo ciclo, sin tolerancia a ciegas
     )
 
 
@@ -751,7 +757,7 @@ def _battery_reader(log=_log):
 def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[MissionHooks, Any]:
     if getattr(args, "simulado", False):
         return _build_simulated_hooks(args, notifier)
-    from robotica.heartbeat import HeartbeatWriter, default_run_dir, request_external_stop
+    from robotica.heartbeat import HeartbeatWriter, default_run_dir
     from robotica.supervisor_link import check_supervisor
 
     run_dir = args.run_dir or default_run_dir()
@@ -774,7 +780,7 @@ def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[
     hooks = MissionHooks(
         read_distance=_distance_reader(args), drive=_motion(), steering=_steering(args),
         beat_control=control.beat, set_armed=set_armed, supervisor_ready=supervisor_ready,
-        request_external_stop=lambda reason: request_external_stop(reason, run_dir=run_dir),
+        request_external_stop=external_stop_hook(run_dir),
         capture_photo=_photo_capturer(args.fotos_dir) if args.modelo_dir else None,
         classify=_classifier(args) if args.modelo_dir else None,
         check_light=_light_checker(args) if args.modelo_dir else None,
@@ -863,7 +869,7 @@ def _sim_wall_cm(args: argparse.Namespace, track: Any) -> float:
 
 def _build_simulated_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[MissionHooks, Any]:
     """Mismos hooks que el modo real pero sobre el mundo simulado; no importa robot_hat."""
-    from robotica.heartbeat import HeartbeatWriter, request_external_stop
+    from robotica.heartbeat import HeartbeatWriter
     from robotica.simulation import SimCamera, SimClassifier, SimConfig, SimWorld
 
     run_dir = args.run_dir
@@ -897,7 +903,7 @@ def _build_simulated_hooks(args: argparse.Namespace, notifier: _SystemdNotifier)
     hooks = MissionHooks(
         read_distance=world.read_distance, drive=world, steering=world, read_pose=read_pose,
         beat_control=control.beat, set_armed=set_armed, supervisor_ready=lambda: (True, "SIMULADO"),
-        request_external_stop=lambda reason: request_external_stop(reason, run_dir=run_dir),
+        request_external_stop=external_stop_hook(run_dir),
         capture_photo=camera.capture, classify=classify, check_light=camera.check_light,
         station_photos=args.fotos_estacion, min_confidence=args.confianza_minima, station_id=args.estacion,
         read_grayscale=world.read_grayscale if args.modo == "linea" else None,
@@ -916,7 +922,20 @@ def _mark_simulated(bus: ControlBus) -> None:
     bus.publish(bus.latest())
 
 
+def external_stop_hook(run_dir: Path):
+    """Hook de parada externa: ``confirmada`` indica que Python ya paró los motores."""
+    def hook(reason: str, confirmada: bool = False) -> bool:
+        from robotica.heartbeat import request_external_stop
+
+        return request_external_stop(reason, run_dir=run_dir, confirmada=confirmada)
+    return hook
+
+
 def _distance_reader(args: argparse.Namespace):
+    return bounded(_raw_distance_reader(args), SENSOR_READ_TIMEOUT_S, first_timeout_s=SENSOR_FIRST_READ_TIMEOUT_S)
+
+
+def _raw_distance_reader(args: argparse.Namespace):
     from robotica.hardware_sensors import ReadOnlyHardwareSensorReader, SensorBinding
     from robotica.robot_hat_backend import RobotHatV4ReadOnlyBackend, ultrasonic_key
     from robotica.sensor_ids import ULTRASONIC_FRONT
@@ -932,6 +951,15 @@ def _motion():
     from robotica.robot_hat_motion_backend import RobotHatV4MotionBackend
 
     return RobotHatV4MotionBackend()
+
+
+def _install_last_resort(hooks: MissionHooks) -> None:
+    """Parada de último recurso al salir del proceso (atexit): motores a 0 y dirección centrada."""
+    from robotica.robot_hat_motion_backend import RobotHatV4MotionBackend, install_last_resort_stop
+
+    drive = getattr(hooks, "drive", None)
+    if isinstance(drive, RobotHatV4MotionBackend):
+        install_last_resort_stop(drive, getattr(hooks, "steering", None))
 
 
 def _steering(args: argparse.Namespace):
@@ -1310,6 +1338,7 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
         _mark_simulated(bus)
         _log(f"SIMULACIÓN: no hay robot (se ensaya la lógica; no se mueve nada). Datos en {sim_dir}")
     hooks, panel_beat = _build_hooks(args, notifier)
+    _install_last_resort(hooks)
     sim_world = getattr(hooks, "drive", None) if args.simulado else None
     odometry = _build_odometry(args)
     if odometry is not None:

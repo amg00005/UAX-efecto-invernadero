@@ -168,3 +168,19 @@ def acquire_or_report(mode: str, report: Any, path: Path | str | None = None) ->
     except OSError as error:
         report(f"No se pudo tomar el bloqueo de la HAT ({type(error).__name__}); no se arranca")
     return None
+
+
+def acquire_for_motion_cli(mode: str, out: Any = None) -> HatLock | None:
+    """Para los CLI de banco que mueven motores: como `acquire_or_report`, pero
+    informa con un JSON {"outcome": "ERROR", "reason": "HAT_BUSY"} (stderr por
+    defecto). Devuelve None si hay que salir con EXIT_HAT_BUSY (2).
+    """
+    import json
+    import sys
+
+    stream = out if out is not None else sys.stderr
+
+    def report(text: str) -> None:
+        print(json.dumps({"outcome": "ERROR", "reason": "HAT_BUSY", "detail": text}, ensure_ascii=False), file=stream)
+
+    return acquire_or_report(mode, report)

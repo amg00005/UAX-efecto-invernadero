@@ -149,16 +149,22 @@ class HeartbeatWriter:
         return True
 
 
-def request_external_stop(reason: str, *, run_dir: Path | None = None) -> bool:
+CONFIRMED_TAG = "confirmada"
+
+
+def request_external_stop(reason: str, *, run_dir: Path | None = None, confirmada: bool = False) -> bool:
     """Pide al supervisor que dispare la parada (crea `<raíz>/ctl/stop.request`).
 
-    El motivo se sanea a [A-Za-z0-9_:-]{1,64}. Escritura atómica; nunca lanza:
+    El motivo se sanea a [A-Za-z0-9_:-]{1,64}. Con `confirmada=True` (Python ya
+    paró los motores: `_stop_motion` OK) la línea es "confirmada <motivo>" y el
+    supervisor solo enclava, sin reset ni kill. Con False conserva el disparo
+    completo. Escritura atómica; nunca lanza:
     devuelve False si no se pudo escribir (p. ej. ctl no existe).
     """
     try:
         clean = re.sub(r"[^A-Za-z0-9_:-]", "_", str(reason))[:_MAX_REASON] or "SIN_MOTIVO"
         root = Path(run_dir) if run_dir is not None else default_run_dir()
-        _atomic_write(root / CONTROL_SUBDIR / STOP_REQUEST_FILE, clean + "\n")
+        _atomic_write(root / CONTROL_SUBDIR / STOP_REQUEST_FILE, (f"{CONFIRMED_TAG} " if confirmada else "") + clean + "\n")
     except Exception as error:  # noqa: BLE001 - se invoca durante una parada
         LOGGER.error("no se puede pedir la parada al supervisor: %s", error)
         return False

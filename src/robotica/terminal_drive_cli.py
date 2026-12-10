@@ -137,7 +137,22 @@ def main(
     if args.potencia_rampa is not None and max(args.avance_max_s, args.recorrido_s) > RAMP_MAX_S:
         _say(out, json.dumps({"outcome": "ERROR", "reason": "RAMP_POWER_MAX_3_S"}))
         return 2
-    flag = stop_flag or StopFlag()
+    hat_lock = None
+    if backend_factory is RobotHatV4MotionBackend:  # hardware real (sin backend inyectado)
+        from robotica.hat_lock import EXIT_HAT_BUSY, acquire_for_motion_cli
+
+        hat_lock = acquire_for_motion_cli("terminal_drive", out)
+        if hat_lock is None:
+            return EXIT_HAT_BUSY
+    try:
+        return _drive_session(args, reader_factory, backend_factory, input_func, out, monotonic, wait,
+                              stop_flag or StopFlag())
+    finally:
+        if hat_lock is not None:
+            hat_lock.release()
+
+
+def _drive_session(args, reader_factory, backend_factory, input_func, out, monotonic, wait, flag) -> int:
     backend = backend_factory()
     demo = _Demo(args, reader_factory(args.ultrasonido), backend, flag, out, monotonic, wait)
     try:

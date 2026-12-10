@@ -55,6 +55,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not all(confirmations):
         print(json.dumps({"outcome": "ERROR", "reason": "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED"}))
         return 2
+    from robotica.hat_lock import EXIT_HAT_BUSY, acquire_for_motion_cli
+
+    hat_lock = acquire_for_motion_cli("avance_control")
+    if hat_lock is None:
+        return EXIT_HAT_BUSY
     marker.unlink(missing_ok=True)
     try:
         result = execute_controlled_drive(
@@ -64,6 +69,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     finally:
         marker.unlink(missing_ok=True)
+        hat_lock.release()
     print(json.dumps({
         "tool": "controlled_drive", "session": args.session, "speed_fraction": args.velocidad_fraccion,
         "watchdog_max_s": 5, "outcome": result.outcome.value, "reason": result.reason,

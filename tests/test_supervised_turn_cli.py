@@ -4,7 +4,7 @@ from contextlib import redirect_stdout
 import io
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from robotica.supervised_turn import SupervisedTurnOutcome, SupervisedTurnResult
 from robotica import supervised_turn_cli
@@ -28,7 +28,9 @@ class SupervisedTurnCliTests(unittest.TestCase):
             "--cableado-verificado", "--zona-despejada-confirmada",
             "--interruptor-hat-accesible", "--giro-fisico-supervisado", "--entiendo-limites-d6",
         ]
-        with patch.object(supervised_turn_cli, "execute_supervised_turn", return_value=result) as execute:
+        with patch.object(supervised_turn_cli, "execute_supervised_turn", return_value=result) as execute, \
+                patch("robotica.hat_lock.acquire_or_report", lambda mode, report, path=None: MagicMock()):
+
             with redirect_stdout(output):
                 code = supervised_turn_cli.main(args)
         self.assertEqual(code, 0)

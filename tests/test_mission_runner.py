@@ -409,7 +409,7 @@ class MissionRunnerTests(unittest.TestCase):
         world = World()
         requests = []
         runner = build(world, drive_s=10.0)
-        runner._hooks.request_external_stop = lambda reason: requests.append(reason) or True
+        runner._hooks.request_external_stop = lambda reason, confirmada=False: requests.append(reason) or True
         start_at(world, 0.2)
         world.script.append((1.5, lambda: world.bus.submit_stop("p")))
         world.exit_at = 2.5
@@ -420,7 +420,7 @@ class MissionRunnerTests(unittest.TestCase):
         world = World()
         requests = []
         runner = build(world, drive_s=1.0)
-        runner._hooks.request_external_stop = lambda reason: requests.append(reason) or True
+        runner._hooks.request_external_stop = lambda reason, confirmada=False: requests.append(reason) or True
         start_at(world, 0.2)
         world.exit_at = 2.5
         self.assertEqual(runner.run(), "ROUTE_COMPLETED")
@@ -583,7 +583,7 @@ class MissionRunnerTests(unittest.TestCase):
 
     def test_config_validation(self):
         for kwargs in ({"drive_s": 0.5}, {"drive_s": 120}, {"drive_s": 5, "tick_s": 1.0},
-                       {"drive_s": 5, "link_timeout_s": 3.0}):
+                       {"drive_s": 5, "link_timeout_s": 3.0}, {"drive_s": 5, "link_timeout_s": 1.5}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 MissionConfig(**kwargs)
 
@@ -1062,8 +1062,8 @@ class StopTimingAndHistoryTests(unittest.TestCase):
         world.exit_at = 3.0
         self.assertEqual(runner.run(), "STOPPED:LINK_LOST")
         snap = world.bus.latest()
-        self.assertGreater(snap["link_lost_age_s"], 1.0)
-        self.assertLessEqual(snap["link_lost_age_s"], 1.3)
+        self.assertGreater(snap["link_lost_age_s"], 0.5)
+        self.assertLessEqual(snap["link_lost_age_s"], 0.7)
         self.assertLessEqual(snap["stop_applied_ms"], 2000.0)
 
     def test_stop_fields_exist_without_stop(self):

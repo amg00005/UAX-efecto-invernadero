@@ -124,6 +124,21 @@ def main(
         print(json.dumps({"outcome": "ERROR", "reason": "PHYSICAL_CONFIRMATION_REQUIRED"}), file=out)
         return 2
 
+    hat_lock = None
+    if args.pulso_fisico and motion_backend_factory is RobotHatV4MotionBackend:  # pulso real, sin backend inyectado
+        from robotica.hat_lock import EXIT_HAT_BUSY, acquire_for_motion_cli
+
+        hat_lock = acquire_for_motion_cli("avance_guardado", out)
+        if hat_lock is None:
+            return EXIT_HAT_BUSY
+    try:
+        return _guarded_run(args, out, reader_factory, motion_backend_factory, clock, wait)
+    finally:
+        if hat_lock is not None:
+            hat_lock.release()
+
+
+def _guarded_run(args, out, reader_factory, motion_backend_factory, clock, wait) -> int:
     current_clock = clock or (lambda: datetime.now(timezone.utc))
     reader = _RecordingReader(reader_factory(args.ultrasonido, current_clock))
     physical = bool(args.pulso_fisico)

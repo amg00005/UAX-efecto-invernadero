@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from robotica.controlled_drive import ControlledDriveOutcome, ControlledDriveResult
 from robotica import controlled_drive_cli
@@ -45,7 +45,9 @@ class ControlledDriveCliTests(unittest.TestCase):
             "run", "--session", "unit-run", "--cableado-verificado", "--zona-despejada-confirmada",
             "--interruptor-hat-accesible", "--avance-fisico-supervisado", "--entiendo-limites-d6",
         ]
-        with patch.object(controlled_drive_cli, "execute_controlled_drive", return_value=result) as execute:
+        with patch.object(controlled_drive_cli, "execute_controlled_drive", return_value=result) as execute, \
+                patch("robotica.hat_lock.acquire_or_report", lambda mode, report, path=None: MagicMock()):
+
             with redirect_stdout(output):
                 code = controlled_drive_cli.main(args)
         self.assertEqual(code, 0)

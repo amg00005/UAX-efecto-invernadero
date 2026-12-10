@@ -249,7 +249,8 @@ class ScriptsConFalsosTests(unittest.TestCase):
         log = next((self.repo / "datos" / "ensayos").glob("ensayo_3_*.log"))
         orden = next(l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("ARGS:"))
         for esperado in ("--modo linea", "--calibracion-grises calibracion_grises.json", "--grises A0,A1,A2",
-                         "--servo-falso", "--servo-verificado", "--duracion-s 45", "--exigir-estacion",
+                         "--servo-falso", "--servo-verificado", "--duracion-s 60", "--exigir-estacion",
+                         "--modelo-dir models/actual",
                          "--api-externa", "--linea-kp 0.8", "--ultrasonido D2:D3", "--boton-falso x"):
             self.assertIn(esperado, orden)
         for ausente in ("--modo esperar", "--estacion-por-obstaculo"):
@@ -280,9 +281,43 @@ class ScriptsConFalsosTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         log = next((self.repo / "datos" / "ensayos").glob("ensayo_5_*.log"))
         orden = next(l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("ARGS:"))
-        for esperado in ("--simulado", "--modo linea", "--servo-verificado", "--duracion-s 45"):
+        for esperado in ("--simulado", "--modo linea", "--servo-verificado", "--duracion-s 60"):
             self.assertIn(esperado, orden)
         self.assertNotIn("--ultrasonido", orden)
+
+    def test_ensayo_linea_duracion_y_modelo_se_pueden_sobrescribir(self):
+        (self.repo / "calibracion_grises.json").write_text("{}", encoding="utf-8")
+        res = self.ejecutar("ensayo_mision", "--ensayo", "15", "--linea", "--persona", "Ana",
+                            MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
+                            ENTRADA_CONFIRMACION=self.si, DURACION_LINEA_S="50", MODELO_DIR="models/otro")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        log = next((self.repo / "datos" / "ensayos").glob("ensayo_15_*.log"))
+        orden = next(l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("ARGS:"))
+        self.assertIn("--duracion-s 50", orden)
+        self.assertNotIn("--duracion-s 60", orden)
+        self.assertIn("--modelo-dir models/otro", orden)
+
+    def test_check_sesion_sh_pasa_modelo_dir_por_defecto_y_sobrescrito(self):
+        shutil.copy(ROOT / "scripts" / "check_sesion.sh", self.repo / "scripts")
+        py = escribir_ejecutable(self.fakes / "python3", 'echo "PY: $*"\n')
+        for extra, esperado in (({}, "--modelo-dir models/actual"), ({"MODELO_DIR": "models/x"}, "--modelo-dir models/x")):
+            with self.subTest(extra=extra):
+                entorno = {**os.environ, **extra, "PATH": f"{py.parent}{os.pathsep}{os.environ['PATH']}"}
+                res = subprocess.run([SH, str(self.repo / "scripts" / "check_sesion.sh")], capture_output=True,
+                                     text=True, env=entorno, cwd=self.tmp, timeout=30)
+                self.assertIn(esperado, res.stdout, res.stderr)
+
+    def test_calibrate_grayscale_escribe_en_la_raiz_salvo_salida_explicita(self):
+        shutil.copy(ROOT / "scripts" / "calibrate_grayscale.sh", self.repo / "scripts")
+        py = escribir_ejecutable(self.fakes / "python3", 'echo "PY: $*"\n')
+        entorno = {**os.environ, "PATH": f"{py.parent}{os.pathsep}{os.environ['PATH']}"}
+        script = str(self.repo / "scripts" / "calibrate_grayscale.sh")
+        res = subprocess.run([SH, script, "--con-marca"], capture_output=True, text=True, env=entorno,
+                             cwd=self.tmp, timeout=30)
+        self.assertIn(f"--salida {self.repo}/calibracion_grises.json --con-marca", res.stdout, res.stderr)
+        res = subprocess.run([SH, script, "--salida", "otra.json"], capture_output=True, text=True,
+                             env=entorno, cwd=self.tmp, timeout=30)
+        self.assertTrue(res.stdout.strip().endswith("--salida otra.json"), res.stdout)
 
     def test_ensayo_intento_es_alias_de_ensayo(self):
         res = self.ejecutar("ensayo_mision", "--intento", "7", "--banco", "--persona", "Ana",

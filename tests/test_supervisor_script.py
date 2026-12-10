@@ -17,6 +17,9 @@ POSIX = os.name == "posix" and shutil.which("sh") is not None
 
 FAKE_PINCTRL = """#!/bin/sh
 echo "pinctrl $*" >> "$FAKE_CALLS"
+if [ "$*" = "set 5 op dl" ] && [ -n "${FAKE_WATCH_PID:-}" ]; then
+    echo "state $(awk '{print $3}' "/proc/$FAKE_WATCH_PID/stat" 2>/dev/null)" >> "$FAKE_CALLS"
+fi
 if [ "$1" = get ] && [ "$2" = 25 ]; then
     cat "$FAKE_BUTTON" 2>/dev/null || echo "25: ip    pu | hi // GPIO25 = input"
 fi
@@ -118,21 +121,48 @@ class SupervisorScriptTests(unittest.TestCase):
         self.run_script("--una-vuelta")
         self.assertIn("PANEL_SIN_LATIDO", (self.run_dir / "stop.latch").read_text())
 
+    def test_panel_heartbeat_older_than_half_a_second_trips(self):
+        self.set_now(1000.0)
+        (self.ctl / "armed").write_text("control 999.9\n")
+        (self.ctl / "control.hb").write_text("999.900\n")
+        (self.ctl / "panel.hb").write_text("999.300\n")  # 0,7 s: con 1,0 s no disparaba
+        self.run_script("--una-vuelta")
+        self.assertIn("PANEL_SIN_LATIDO", (self.run_dir / "stop.latch").read_text())
+
+    def test_panel_heartbeat_of_400_ms_does_not_trip(self):
+        self.set_now(1000.0)
+        (self.ctl / "armed").write_text("control 999.9\n")
+        (self.ctl / "control.hb").write_text("999.900\n")
+        (self.ctl / "panel.hb").write_text("999.600\n")
+        self.run_script("--una-vuelta")
+        self.assertFalse((self.run_dir / "stop.latch").exists())
+
     def test_armed_with_garbage_control_trips(self):
         (self.ctl / "armed").write_text("control 999.9\n")
         (self.ctl / "control.hb").write_text("basura\n")
         self.run_script("--una-vuelta")
         self.assertIn("CONTROL_LATIDO_ILEGIBLE", (self.run_dir / "stop.latch").read_text())
 
-    def test_trip_order_gpio_latch_term_then_kill(self):
+    def test_trip_order_stop_then_reset_then_kill(self):
         self.run_script("--disparar", "X")
         calls = self.calls_text().splitlines()
-        term = "systemctl kill -s TERM uax-mision.service"
+        stop = "systemctl kill -s STOP uax-mision.service"
         kill = "systemctl kill -s KILL uax-mision.service"
-        self.assertIn(term, calls)
-        self.assertLess(calls.index("pinctrl set 5 op dl"), calls.index(term))
-        self.assertLess(calls.index("pinctrl set 5 op dh"), calls.index(term))
-        self.assertLess(calls.index(term), calls.index(kill))
+        self.assertIn(stop, calls)
+        self.assertNotIn("systemctl kill -s TERM uax-mision.service", calls)
+        self.assertLess(calls.index(stop), calls.index("pinctrl set 5 op dl"))
+        self.assertLess(calls.index("pinctrl set 5 op dh"), calls.index(kill))
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "requiere /proc")
+    def test_trip_freezes_control_pid_during_reset_then_kills(self):
+        # El pinctrl falso anota el estado del señuelo al bajar GPIO5: debe ser T (parado).
+        decoy = self.spawn_decoy("robotica")
+        (self.ctl / "hat.lock").write_text(f"{decoy.pid} mision")
+        self.extra_env["FAKE_WATCH_PID"] = str(decoy.pid)
+        self.run_script("--disparar", "X")
+        decoy.wait(timeout=10)
+        self.assertIn("state T", self.calls_text().splitlines())
+        self.assertEqual(decoy.returncode, -9)
 
     def test_trip_pulses_reset_and_sets_direction_pins_input_pulldown(self):
         self.run_script("--disparar", "X")
@@ -246,6 +276,48 @@ class SupervisorScriptTests(unittest.TestCase):
         self.assertIn("PETICION_CONTROL:ENCLAVE_x_y", (self.run_dir / "stop.latch").read_text())
         self.assertFalse((self.ctl / "stop.request").exists())
         self.assertIn("pinctrl set 5 op dl", self.calls_text().splitlines())
+
+    def test_confirmed_stop_request_only_latches(self):
+        (self.ctl / "stop.request").write_text("confirmada LINK_LOST\n")
+        result = self.run_script("--una-vuelta")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PARADA_CONFIRMADA:LINK_LOST", (self.run_dir / "stop.latch").read_text())
+        self.assertFalse((self.ctl / "stop.request").exists())
+        calls = self.calls_text()
+        self.assertNotIn("pinctrl set 5 op dl", calls)
+        self.assertNotIn("systemctl kill", calls)
+
+    def test_confirmed_stop_request_in_loop_does_not_pulse_reset_later(self):
+        (self.ctl / "stop.request").write_text("confirmada PARADA\n")
+        self.extra_env["LOOP_INTERVAL"] = "0.01"
+        env = os.environ.copy()
+        env.update({"UAX_RUN_DIR": str(self.run_dir), "PINCTRL": str(self.tmp / "pinctrl"),
+                    "SYSTEMCTL": str(self.tmp / "systemctl"), "UPTIME_FILE": str(self.uptime),
+                    "FAKE_CALLS": str(self.calls), "FAKE_BUTTON": str(self.button),
+                    "MKTEMP": str(self.tmp / "mktemp"), "LOOP_INTERVAL": "0.01"})
+        env.update(self.extra_env)
+        proc = subprocess.Popen(["sh", str(SCRIPT)], env=env, stderr=subprocess.DEVNULL)
+        try:
+            deadline = 50
+            while deadline and "pinctrl set 23 ip pd" not in self.calls_text():
+                subprocess.run(["sleep", "0.1"])
+                deadline -= 1
+            subprocess.run(["sleep", "0.3"])
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+        self.assertNotIn("pinctrl set 5 op dl", self.calls_text())
+        self.assertIn("PARADA_CONFIRMADA", (self.run_dir / "stop.latch").read_text())
+
+    def test_unconfirmed_and_lookalike_requests_still_trip(self):
+        for text in ("LINK_LOST\n", "confirmada\n", "confirmadaX y\n"):
+            with self.subTest(text=text):
+                self.calls.write_text("")
+                (self.run_dir / "stop.latch").unlink(missing_ok=True)
+                (self.ctl / "stop.request").write_text(text)
+                self.run_script("--una-vuelta")
+                self.assertIn("pinctrl set 5 op dl", self.calls_text().splitlines())
+                self.assertIn("PETICION_CONTROL", (self.run_dir / "stop.latch").read_text())
 
     def test_stop_request_symlink_trips_without_following(self):
         victim = self.tmp / "victima"
