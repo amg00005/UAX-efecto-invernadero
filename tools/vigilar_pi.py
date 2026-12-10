@@ -3,11 +3,15 @@ from __future__ import annotations
 
 import argparse
 import csv
+import logging
 import os
 import shutil
 import subprocess
 import time
 from pathlib import Path
+
+
+_LOG = logging.getLogger("vigilar_pi")
 
 
 def command(text: list[str]) -> str | None:
@@ -39,8 +43,18 @@ def sample(path: Path) -> dict[str, object]:
             "ram_available_bytes": _memory_available(), "vcgencmd": "OK" if throttled is not None else "NO_DISPONIBLE"}
 
 
+def _parse_flag(raw: object) -> int | None:
+    if not raw:
+        return None
+    try:
+        return int(str(raw).split("=")[-1], 16)
+    except ValueError:
+        _LOG.warning("valor de vcgencmd no interpretable, se ignora: %r", raw)
+        return None
+
+
 def summarise(rows: list[dict]) -> dict[str, bool | int]:
-    flags = [int(str(row.get("throttled", "0x0")).split("=")[-1], 16) for row in rows if row.get("throttled")]
+    flags = [flag for flag in (_parse_flag(row.get("throttled")) for row in rows) if flag is not None]
     combined = 0
     for flag in flags: combined |= flag
     return {"samples": len(rows), "subtension": bool(combined & 0x50005), "estrangulamiento": bool(combined & 0xA000A)}

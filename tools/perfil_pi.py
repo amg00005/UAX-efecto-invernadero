@@ -25,6 +25,8 @@ def summarise(samples: dict[str, list[float]]) -> dict[str, dict[str, float | st
         if not values:
             continue
         maximum = max(values)
+        # Umbral 500 ms: aproximación propia. En teleop.py el watchdog no es una
+        # constante única (max(WATCHDOG_PERIODS / loop_hz, WATCHDOG_MIN_S)), así que no se importa.
         result[name] = {"p50_ms": round(statistics.median(values), 3), "p95_ms": round(_percentile(values, .95), 3),
                         "p99_ms": round(_percentile(values, .99), 3), "max_ms": round(maximum, 3),
                         "veredicto": "SUPERA_WATCHDOG" if maximum > 500 else "SUPERA_50MS" if maximum > 50 else "OK"}

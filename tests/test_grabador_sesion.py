@@ -14,3 +14,24 @@ class SessionRecorderTests(unittest.TestCase):
             records = read_records(Path(directory))
             self.assertEqual(len(records), 2)
             self.assertNotIn("thumbnail", records[0]["inputs"])
+
+
+class SessionRecorderFailureTests(unittest.TestCase):
+    def test_os_error_disables_recording_without_raising(self):
+        from unittest import mock
+        with TemporaryDirectory() as directory:
+            recorder = SessionRecorder(Path(directory))
+            with mock.patch.object(Path, "mkdir", side_effect=OSError("disco lleno")):
+                with self.assertLogs("robotica.grabador_sesion", level="WARNING"):
+                    recorder.record({"a": 1}, {"b": 2})
+            self.assertTrue(recorder.disabled)
+            recorder.record({"a": 1}, {"b": 2})
+            self.assertEqual(read_records(Path(directory)), [])
+
+    def test_unwritable_path_does_not_raise(self):
+        with TemporaryDirectory() as directory:
+            blocker = Path(directory) / "archivo"
+            blocker.write_text("x", encoding="utf-8")
+            recorder = SessionRecorder(blocker / "sub")
+            recorder.record({"a": 1}, {"b": 2})
+            self.assertTrue(recorder.disabled)
