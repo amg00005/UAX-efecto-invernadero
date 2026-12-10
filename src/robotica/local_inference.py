@@ -285,3 +285,47 @@ def classify_photo(
         return failure_result(_model_error_reason(error))
     return run_local_inference(classifier, image_path, min_confidence=min_confidence, timeout_s=timeout_s,
                                dark_threshold=dark_threshold)
+
+
+# --- Calentamiento ----------------------------------------------------------
+WARMUP_IMAGE_SIZE = 224
+
+
+@dataclass(frozen=True)
+class WarmUpResult:
+    load_ms: float       # cargar el intérprete (una sola vez, no es latencia de inferencia)
+    inference_ms: float  # primera inferencia (la más lenta: reserva de tensores)
+
+
+def _write_synthetic_image(path: Path) -> None:
+    from PIL import Image  # solo existe donde corre el modelo
+    Image.new("RGB", (WARMUP_IMAGE_SIZE, WARMUP_IMAGE_SIZE), (128, 128, 128)).save(path, "JPEG")
+
+
+def warm_up(
+    model_dir: str | Path,
+    *,
+    loader: Callable[[Path], ImageClassifier] = load_classifier,
+    image_writer: Callable[[Path], None] = _write_synthetic_image,
+    clock: Callable[[], float] = time.perf_counter,
+) -> WarmUpResult | None:
+    """Carga el modelo y hace una inferencia sobre una imagen sintética gris.
+
+    Devuelve la latencia de carga aparte de la de la primera inferencia, para que las
+    mediciones posteriores no la incluyan. No toca ninguna decisión OK/INCIDENCIA y
+    nunca lanza: si falla devuelve None (la inferencia real informará del motivo).
+    """
+    import tempfile
+    try:
+        start = clock()
+        classifier = loader(Path(model_dir))
+        loaded = clock()
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / "calentamiento.jpg"
+            image_writer(image)
+            first = clock()
+            classifier.classify(image)
+            done = clock()
+    except Exception:  # noqa: BLE001
+        return None
+    return WarmUpResult((loaded - start) * 1000.0, (done - first) * 1000.0)

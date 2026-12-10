@@ -30,7 +30,7 @@ from robotica.local_inference import (
 )
 from robotica.vision_model import ModelDependencyError, ModelLabelsError, ModelUnavailableError
 
-DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[2] / "models"
+DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[2] / "models" / "actual"
 MAX_REPEATS = 1000
 _NORMAL_REASONS = {REASON_CLASSIFIED, REASON_LOW_CONFIDENCE, REASON_WASTE_DETECTED}
 

@@ -271,6 +271,39 @@ def export_dataset(folder: Path, dest: Path, out: Callable[[str], None]) -> int:
     return 0
 
 
+def _export_command(args, out: Callable[[str], None]) -> int:
+    if args.conjunto != "entrenamiento":
+        out("Error: solo se exporta 'entrenamiento'; validacion no debe contaminar el reentrenamiento.")
+        return 2
+    gaps = missing_for_protocol(read_rows(args.salida / CSV_NAME), args.conjunto)
+    if gaps and not args.forzar:
+        out("Error: protocolo de entrenamiento incompleto; no se exporta (usa --forzar bajo tu responsabilidad):")
+        for gap in gaps:
+            out(f"  - {gap}")
+        return 2
+    if gaps:
+        out("AVISO: --forzar con el protocolo incompleto; el modelo resultante NO cumple el protocolo del H3: "
+            + "; ".join(gaps))
+    return export_dataset(args.salida, args.exportar_dataset, out)
+
+
+def verify_folder(folder: Path, conjunto: str, out: Callable[[str], None]) -> int:
+    """Cada fila tiene su foto y ningun grupo esta a la vez en entrenamiento y validacion."""
+    folder = Path(folder)
+    rows = read_rows(folder / CSV_NAME)
+    problems = [f"foto ausente: {r['archivo']}" for r in rows if not (folder / r["archivo"]).is_file()]
+    if not rows:
+        problems.append(f"sin filas en {folder / CSV_NAME}")
+    other = read_rows(folder.parent / other_set(conjunto) / CSV_NAME)
+    shared = groups_of(rows) & groups_of(other)
+    if shared:
+        problems.append("grupos compartidos con " + other_set(conjunto) + ": " + ", ".join(sorted(shared)))
+    for problem in problems:
+        out(f"  ERROR: {problem}")
+    out(f"verificacion {conjunto}: {'CORRECTA' if not problems else 'CON ERRORES'} ({len(rows)} filas)")
+    return 1 if problems else 0
+
+
 def _alias(text: str) -> str:
     import re
     if not re.fullmatch(ALIAS_PATTERN, text.strip().lower()):
@@ -288,12 +321,15 @@ def main(argv: Sequence[str] | None = None, *, capturer=capture_jpeg, input_fn: 
     p.add_argument("--resumen", action="store_true", help="cuenta lo capturado y lo que falta; no captura")
     p.add_argument("--exportar-dataset", type=Path, metavar="DIR",
                    help="copia las fotos de ENTRENAMIENTO a DIR/<clase>/ para train_mobilenet.py")
+    p.add_argument("--forzar", action="store_true",
+                   help="exporta aunque el protocolo de entrenamiento este incompleto (con aviso)")
+    p.add_argument("--verificar", action="store_true",
+                   help="comprueba que cada fila tiene su foto y que no hay grupos compartidos; no captura")
     args = p.parse_args(argv)
     if args.exportar_dataset:
-        if args.conjunto != "entrenamiento":
-            out("Error: solo se exporta 'entrenamiento'; validacion no debe contaminar el reentrenamiento.")
-            return 2
-        return export_dataset(args.salida, args.exportar_dataset, out)
+        return _export_command(args, out)
+    if args.verificar:
+        return verify_folder(args.salida, args.conjunto, out)
     if args.resumen:
         out(summary_text(args.salida, args.conjunto))
         return 0

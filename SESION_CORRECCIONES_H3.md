@@ -97,7 +97,7 @@ Validación del modelo actual (v1), en la Pi y sin red:
 
 ```sh
 python3 tools/validar_modelo_escenas.py --referencia validacion_real/validacion/referencia_humana.csv \
-    --imagenes validacion_real/validacion --modelo-dir models --salida datos/validacion_modelo/v1
+    --imagenes validacion_real/validacion --modelo-dir models/actual --salida datos/validacion_modelo/v1
 ```
 
 El reentrenamiento (v2) se hace en el portátil después de la sesión, con los comandos de `docs/hitos/H3-correcciones.md` §2. v2 se valida con **las mismas fotos de validación** y se publican v1 y v2, con sus fallos.

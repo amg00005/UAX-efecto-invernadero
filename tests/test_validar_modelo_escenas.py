@@ -1,4 +1,5 @@
 import csv
+import json
 import importlib.util
 import sys
 import tempfile
@@ -7,6 +8,7 @@ from pathlib import Path
 
 from robotica.local_inference import LocalInferenceResult
 
+NL = chr(10)
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = "id,archivo,etiqueta_humana,objeto,iluminacion,distancia_cm,autor_alias,opinion_api\n"
 
@@ -95,7 +97,12 @@ class ValidarModeloTests(unittest.TestCase):
         table = {f"{i}.jpg": result("sin_residuo", .9, latency=float(i)) for i in range(1, 21)}
         t, results, _ = self.run_tool(rows, table)
         lat = t.summarize(results)["latencia_ms"]
-        self.assertEqual((lat["p50"], lat["p95"]), (10.0, 19.0))
+        # se descarta la primera muestra (1.0): quedan 2..20 (n=19)
+        self.assertEqual((lat["p50"], lat["p95"], lat["n"]), (11.0, 20.0, 19))
+
+    def test_latencia_con_una_sola_muestra_es_nd(self):
+        t, results, _ = self.run_tool(["1,a.jpg,OK,,n,30,x,"], {"a.jpg": result("sin_residuo", .9)})
+        self.assertIsNone(t.summarize(results)["latencia_ms"])
 
     def test_fallo_del_modelo_se_conserva_y_no_aborta(self):
         rows = ["1,a.jpg,INCIDENCIA,x,n,30,x,", "2,b.jpg,OK,,n,30,x,"]
@@ -160,6 +167,99 @@ class ValidarModeloTests(unittest.TestCase):
     def test_main_error_de_uso(self):
         code = tool().main(["--referencia", str(self.dir / "no.csv"), "--imagenes", str(self.dir)],
                            classify=FakeModel({}), out=lambda _: None)
+        self.assertEqual(code, 2)
+
+
+class InformeAutosuficienteTests(ValidarModeloTests):
+    def run_main(self, rows, table, extra=(), **kw):
+        ref = self.write(rows)
+        out_dir = self.dir / "salida"
+        lines = []
+        code = tool().main(["--referencia", str(ref), "--imagenes", str(self.dir), "--salida", str(out_dir), *extra],
+                           out=lines.append, **kw)
+        return code, out_dir, ref, NL.join(lines)
+
+    def test_informe_incluye_sha_umbrales_csv_fecha(self):
+        import hashlib
+        code, out_dir, ref, text = self.run_main(
+            ["1,a.jpg,OK,,n,30,x,"], {}, ["--confianza-minima", "0.8", "--umbral-oscuridad", "40"],
+            classify=FakeModel({"a.jpg": result("sin_residuo", .95)}))
+        meta = json.loads((out_dir / "resumen.json").read_text(encoding="utf-8"))["metadatos"]
+        self.assertEqual(meta["modelo_sha256"], "sha")
+        self.assertEqual(meta["confianza_minima"], 0.8)
+        self.assertEqual(meta["umbral_oscuridad"], 40.0)
+        self.assertEqual(meta["csv_sha256"], hashlib.sha256(ref.read_bytes()).hexdigest())
+        self.assertRegex(meta["fecha_utc"], r"^\d{4}-\d\d-\d\dT")
+        report = (out_dir / "informe.md").read_text(encoding="utf-8")
+        for needle in ("sha", meta["csv_sha256"], "0.8", "40", meta["fecha_utc"], "sin la primera"):
+            self.assertIn(needle, report)
+
+    def test_calentamiento_antes_de_medir_y_su_carga_va_aparte(self):
+        events = []
+
+        class Warm:
+            load_ms, inference_ms = 800.0, 300.0
+
+        def warm(model_dir):
+            events.append("warm")
+            return Warm()
+
+        def make(model_dir, **kw):
+            def classify(path):
+                events.append("classify")
+                return result("sin_residuo", .9)
+            return classify
+        code, out_dir, _, _ = self.run_main(["1,a.jpg,OK,,n,30,x,"], {}, warmup=warm, make_classifier=make)
+        self.assertEqual(events, ["warm", "classify"])
+        meta = json.loads((out_dir / "resumen.json").read_text(encoding="utf-8"))["metadatos"]
+        self.assertEqual(meta["calentamiento"], {"carga_ms": 800.0, "primera_inferencia_ms": 300.0})
+
+    def test_calentamiento_no_cambia_la_decision(self):
+        def make(model_dir, **kw):
+            return lambda path: result("sin_residuo", .5, "LOW_CONFIDENCE")
+        code, out_dir, _, _ = self.run_main(["1,a.jpg,OK,,n,30,x,"], {}, warmup=lambda d: None, make_classifier=make)
+        summary = json.loads((out_dir / "resumen.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["matriz"]["fp"], 1)
+
+    def make_run(self, name, table, sha):
+        rows = ["1,a.jpg,OK,,n,30,x,", "2,b.jpg,INCIDENCIA,x,n,30,x,"]
+        ref = self.write(rows)
+        out_dir = self.dir / name
+        res = {k: LocalInferenceResult(v.decision, v.confidence, v.latency_ms, v.reason, v.scores, sha,
+                                       v.category, True) for k, v in table.items()}
+        tool().main(["--referencia", str(ref), "--imagenes", str(self.dir), "--salida", str(out_dir)],
+                    classify=FakeModel(res), out=lambda _: None)
+        return out_dir
+
+    def test_comparar_genera_tabla_v1_v2(self):
+        v1 = self.make_run("v1", {"a.jpg": result("plastico", .9), "b.jpg": result("sin_residuo", .9)}, "1540eb0e" + "0" * 56)
+        v2 = self.make_run("v2", {"a.jpg": result("sin_residuo", .9), "b.jpg": result("plastico", .9)}, "abcd1234" + "0" * 56)
+        lines = []
+        code = tool().main(["--comparar", str(v1), str(v2), "--salida", str(self.dir / "cmp")], out=lines.append)
+        self.assertEqual(code, 0)
+        text = NL.join(lines)
+        self.assertIn("| Modelo | Fotos OK / INC | Falsos OK | Falsas INCIDENCIA en limpio | "
+                      "Precisión / Recall / F1 | p50 / p95 | Estado |", text)
+        self.assertIn("v1 (`1540eb0e…`)", text)
+        self.assertIn("v2 (`abcd1234…`)", text)
+        self.assertIn("| 1 / 1 |", text)
+        self.assertIn("NO CUMPLE", text)  # v1 tiene un falso OK y un falso INCIDENCIA
+        self.assertIn("CUMPLE", text.split("v2 (")[1])
+        self.assertTrue((self.dir / "cmp" / "comparacion.md").is_file())
+
+    def test_comparar_avisa_si_el_csv_de_validacion_difiere(self):
+        v1 = self.make_run("v1", {"a.jpg": result("sin_residuo", .9), "b.jpg": result("plastico", .9)}, "s1")
+        v2 = self.make_run("v2", {"a.jpg": result("sin_residuo", .9), "b.jpg": result("plastico", .9)}, "s2")
+        path = v2 / "resumen.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["metadatos"]["csv_sha256"] = "otro"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        lines = []
+        tool().main(["--comparar", str(v1), str(v2)], out=lines.append)
+        self.assertIn("AVISO", NL.join(lines))
+
+    def test_comparar_con_carpeta_sin_resumen_es_error_de_uso(self):
+        code = tool().main(["--comparar", str(self.dir), str(self.dir)], out=lambda _: None)
         self.assertEqual(code, 2)
 
 
