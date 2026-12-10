@@ -137,6 +137,9 @@ class TeleopLimits:
     max_reverse_speed: float = 0.35
     blind_speed: float = 0.25
     blind_expired_speed: float = 0.15  # tras blind_limit_s sin ninguna lectura válida
+    # Potencia mínima con el joystick movido: por debajo los motores no vencen el rozamiento.
+    # El recorrido del joystick se reparte entre min_moving_speed y el tope (0 = desactivado).
+    min_moving_speed: float = 0.0
     max_steering_deg: float = 30.0
     command_ttl_s: float = 0.4
     driver_lease_s: float = 2.0
@@ -159,6 +162,8 @@ class TeleopLimits:
                 raise ValueError(f"{name} debe ser un número finito > 0")
         if not is_number(self.distance_hold_s) or self.distance_hold_s < 0:
             raise ValueError("distance_hold_s debe ser un número finito >= 0")
+        if not is_number(self.min_moving_speed) or not 0 <= self.min_moving_speed <= self.max_speed:
+            raise ValueError("min_moving_speed debe estar en [0, max_speed]")
         if self.blind_expired_speed > self.blind_speed:
             raise ValueError("blind_expired_speed no puede superar blind_speed")
         if not is_number(self.obstacle_slow_cm) or self.obstacle_slow_cm <= self.obstacle_stop_cm:

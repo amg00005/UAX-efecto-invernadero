@@ -100,7 +100,8 @@ def build_hardware_controller(*, ultrasonido: tuple[str, str], servo_direccion: 
                               sin_supervisor_autorizado_por: str | None, limits: TeleopLimits,
                               cliff: bool, calibracion_grises: Path = DEFAULT_CALIBRATION,
                               grises: tuple[str, str, str] = DEFAULT_GRAY_CHANNELS,
-                              invertir_direccion: bool = False) -> tuple[TeleopController, Callable[[], None]]:
+                              invertir_direccion: bool = False, invertir_pan: bool = False,
+                              invertir_tilt: bool = False) -> tuple[TeleopController, Callable[[], None]]:
     """Controlador real y función ``cerrar``. Lanza RuntimeError si no puede armar o calibrar."""
     from robotica.heartbeat import HeartbeatWriter
     from robotica.robot_hat_motion_backend import RobotHatV4MotionBackend
@@ -113,7 +114,8 @@ def build_hardware_controller(*, ultrasonido: tuple[str, str], servo_direccion: 
                                          invert=invertir_direccion)
     controller = TeleopController(
         motion=RobotHatV4MotionBackend(), steering=steering,
-        camera_servo=_camera_servo(pan_channel, tilt_channel, servo_direccion, limits),
+        camera_servo=_camera_servo(pan_channel, tilt_channel, servo_direccion, limits,
+                                   invert_pan=invertir_pan, invert_tilt=invertir_tilt),
         arbiter=StopArbiter(), read_distance=_distance_reader(ultrasonido), cliff_check=cliff_check,
         supervisor_ready=None if authorized else _supervisor_check(run_dir), beat=control.beat, limits=limits)
     if not control.arm():
@@ -141,13 +143,15 @@ def _supervisor_check(run_dir: Path) -> Callable[[], tuple[bool, str]]:
     return ready
 
 
-def _camera_servo(pan: str | None, tilt: str | None, steering_channel: str, limits: TeleopLimits) -> Any:
+def _camera_servo(pan: str | None, tilt: str | None, steering_channel: str, limits: TeleopLimits,
+                  *, invert_pan: bool = False, invert_tilt: bool = False) -> Any:
     from robotica.camera_servo import NullCameraServo, RobotHatCameraServo
 
     if pan is None or tilt is None:
         return NullCameraServo()
     return RobotHatCameraServo(pan, tilt, steering_channel=steering_channel,
-                               pan_limits=limits.pan_limits_deg, tilt_limits=limits.tilt_limits_deg)
+                               pan_limits=limits.pan_limits_deg, tilt_limits=limits.tilt_limits_deg,
+                               invert_pan=invert_pan, invert_tilt=invert_tilt)
 
 
 def _distance_reader(pins: tuple[str, str]) -> Callable[[], float | None]:

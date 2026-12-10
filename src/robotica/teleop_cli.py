@@ -34,6 +34,7 @@ TOKEN_ENV = "UAX_PANEL_TOKEN"
 MIN_TOKEN_LENGTH = 16
 DEFAULT_PORT = 8090
 DEFAULT_SPEED_MAX = 0.6
+DEFAULT_SPEED_MIN = 0.18  # potencia mínima a la que arrancan los motores con el joystick movido
 REVERSE_SPEED_MAX = 0.35
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _CHANNEL = re.compile(r"P([0-9]|1[01])")
@@ -107,6 +108,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="canal del servo de giro de la cámara (sin valor por defecto: medirlo con check_camera_servo.sh)")
     p.add_argument("--camara-tilt", type=_channel, default=None, metavar="P0|P2",
                    help="canal del servo de inclinación de la cámara (distinto de --camara-pan)")
+    p.add_argument("--velocidad-min", type=_bounded(0.0, 1.0), default=DEFAULT_SPEED_MIN, metavar="0-1",
+                   help="potencia mínima con el joystick movido (por defecto %(default)s; 0 = lineal desde cero)")
+    p.add_argument("--invertir-pan", action="store_true", help="invierte el sentido del giro de la cámara")
+    p.add_argument("--invertir-tilt", action="store_true", help="invierte el sentido de la inclinación de la cámara")
     p.add_argument("--velocidad-max", type=_bounded(0.0, 1.0, open_low=True), default=DEFAULT_SPEED_MAX, metavar="0-1",
                    help="tope de velocidad (0,6 por defecto; por encima de 0,6 se avisa)")
     p.add_argument("--precipicio", action="store_true",
@@ -180,7 +185,8 @@ def _make_limits(args: argparse.Namespace) -> Any:
     from robotica.teleop import TeleopLimits  # noqa: PLC0415
 
     top = float(args.velocidad_max)
-    return TeleopLimits(max_speed=top, max_reverse_speed=min(REVERSE_SPEED_MAX, top))
+    return TeleopLimits(max_speed=top, max_reverse_speed=min(REVERSE_SPEED_MAX, top),
+                        min_moving_speed=min(float(args.velocidad_min), top))
 
 
 def _default_simulated(args: argparse.Namespace, limits: Any) -> tuple[Any, Callable[[], None]]:
@@ -202,7 +208,8 @@ def _default_hardware(args: argparse.Namespace, limits: Any) -> tuple[Any, Calla
         offset_direccion=args.offset_direccion, pan_channel=args.camara_pan, tilt_channel=args.camara_tilt,
         run_dir=args.run_dir or default_run_dir(), sin_supervisor_autorizado_por=args.sin_supervisor_autorizado_por,
         limits=limits, cliff=args.sin_precipicio_autorizado_por is None, calibracion_grises=_resolve(args.calibracion_grises),
-        grises=args.grises, invertir_direccion=args.invertir_direccion)
+        grises=args.grises, invertir_direccion=args.invertir_direccion,
+        invertir_pan=args.invertir_pan, invertir_tilt=args.invertir_tilt)
 
 
 def _make_hub(args: argparse.Namespace) -> Any:

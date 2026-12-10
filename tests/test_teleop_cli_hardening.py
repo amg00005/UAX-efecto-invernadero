@@ -168,3 +168,38 @@ class UrlPrintingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CameraInvertFlagsTests(unittest.TestCase):
+    def build_kwargs(self, *extra: str) -> dict:
+        captured: dict = {}
+
+        def fake_build(**kwargs):
+            captured.update(kwargs)
+            return "controller", lambda: None
+
+        args = parse("--ultrasonido", "D2:D3", "--run-dir", "ruta", "--camara-pan", "P0", "--camara-tilt", "P2", *extra)
+        with patch.object(teleop_hardware, "build_hardware_controller", fake_build):
+            teleop_cli._default_hardware(args, SimpleNamespace())
+        return captured
+
+    def test_camera_axes_not_inverted_by_default(self) -> None:
+        kwargs = self.build_kwargs()
+        self.assertFalse(kwargs["invertir_pan"])
+        self.assertFalse(kwargs["invertir_tilt"])
+
+    def test_invert_flags_reach_the_hardware_builder(self) -> None:
+        kwargs = self.build_kwargs("--invertir-tilt")
+        self.assertTrue(kwargs["invertir_tilt"])
+        self.assertFalse(kwargs["invertir_pan"])
+        self.assertTrue(self.build_kwargs("--invertir-pan")["invertir_pan"])
+
+    def test_camera_servo_receives_inversion(self) -> None:
+        from unittest.mock import MagicMock
+        fake_module = MagicMock()
+        with patch.dict("sys.modules", {"robotica.camera_servo": fake_module}):
+            teleop_hardware._camera_servo("P0", "P2", "P1", SimpleNamespace(pan_limits_deg=(-1, 1), tilt_limits_deg=(-1, 1)),
+                                          invert_tilt=True)
+        kwargs = fake_module.RobotHatCameraServo.call_args.kwargs
+        self.assertTrue(kwargs["invert_tilt"])
+        self.assertFalse(kwargs["invert_pan"])

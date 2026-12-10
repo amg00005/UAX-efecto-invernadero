@@ -271,7 +271,7 @@ class TeleopController:
         if order is None:
             return 0.0
         limits = self._limits
-        base = abs(order.throttle) * order.speed
+        base = self._lift(abs(order.throttle) * order.speed)
         if order.throttle < 0:
             return -min(base * limits.max_speed, limits.max_reverse_speed)
         forward = min(base * limits.max_speed, limits.max_speed)
@@ -286,6 +286,13 @@ class TeleopController:
             span = limits.obstacle_slow_cm - limits.obstacle_stop_cm
             return forward * (distance - limits.obstacle_stop_cm) / span
         return forward
+
+    def _lift(self, fraction: float) -> float:
+        """Reparte el recorrido del joystick entre la potencia mínima útil y el tope."""
+        if fraction <= 0 or self._limits.min_moving_speed <= 0:
+            return fraction
+        floor = self._limits.min_moving_speed / self._limits.max_speed
+        return floor + (1.0 - floor) * min(fraction, 1.0)
 
     def _ramp(self, target: float, dt: float) -> float:
         current = self._speed

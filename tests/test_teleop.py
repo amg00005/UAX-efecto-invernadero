@@ -477,6 +477,48 @@ class CloseAndSnapshotTests(TeleopBase):
         json.dumps(snap, allow_nan=False)
 
 
+class MinMovingSpeedTests(TeleopBase):
+    def lifted(self) -> TeleopController:
+        return self.make(TeleopLimits(max_speed=0.3, max_reverse_speed=0.3, min_moving_speed=0.18,
+                                      accel_per_s=100.0))
+
+    def test_small_push_starts_at_min_moving_speed(self) -> None:
+        self.ctl = self.lifted()
+        self.drive(0.05)
+        self.step(n=3)
+        self.assertGreaterEqual(self.motion.last_drive()[1], 0.18)
+
+    def test_full_push_still_reaches_max(self) -> None:
+        self.ctl = self.lifted()
+        self.drive(1.0)
+        self.step(n=3)
+        self.assertAlmostEqual(self.motion.last_drive()[1], 0.3)
+
+    def test_zero_throttle_still_stops(self) -> None:
+        self.ctl = self.lifted()
+        self.drive(0.0, steering=1.0)
+        self.step(n=3)
+        self.assertIsNone(self.motion.last_drive())
+
+    def test_reverse_is_lifted_too(self) -> None:
+        self.ctl = self.lifted()
+        self.drive(-0.05)
+        self.step(n=3)
+        self.assertEqual(self.motion.last_drive()[0], "back")
+        self.assertGreaterEqual(self.motion.last_drive()[1], 0.18)
+
+    def test_obstacle_still_stops(self) -> None:
+        self.ctl = self.lifted()
+        self.distance = 15.0
+        self.drive(0.5)
+        self.step(n=3)
+        self.assertIsNone(self.motion.last_drive())
+
+    def test_min_above_max_is_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            TeleopLimits(max_speed=0.2, min_moving_speed=0.3)
+
+
 class LimitsTests(unittest.TestCase):
     def test_invalid_limits_are_rejected(self) -> None:
         for kwargs in ({"max_speed": 0.0}, {"max_speed": 1.5}, {"max_speed": float("nan")},
