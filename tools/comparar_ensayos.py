@@ -5,6 +5,13 @@ Lee datos/ensayos.csv (o varios CSV con --archivo repetido) y genera Markdown co
 por grupo (n, éxitos, tiempos, decisiones locales, latencias, motivos de parada, fallos) y una
 tabla por intento. Tolera CSV vacíos, inexistentes o con columnas antiguas (avisa por stderr).
 Solo biblioteca estándar; no modifica ningún CSV.
+
+``--solo reales`` deja fuera las filas que no son ensayos de la misión del reto con el robot:
+- simuladas: ``notas`` con ``[SIMULADO]`` (las marca ``scripts/ensayo_mision.sh --simulado``);
+- patrullas: nombre que empieza por ``pat``, ``notas`` que dicen «patrulla» o log cuya línea
+  JSON de la misión trae la clave ``patrulla`` (``--patrulla N``). El log se busca respecto a la
+  raíz del repo del CSV (``datos/ensayos.csv`` -> ``..``), a la carpeta del CSV y al directorio actual;
+  si no se puede leer, la fila se conserva y se avisa.
 """
 
 from __future__ import annotations
@@ -19,12 +26,15 @@ from typing import Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mediciones  # noqa: E402
+import resumen_ensayos  # noqa: E402
 
 RAIZ_REPO = Path(__file__).resolve().parents[1]
 ARCHIVO_DEFECTO = RAIZ_REPO / "datos" / "ensayos.csv"
 EXITOS = ("ROUTE_COMPLETED", "MISSION_COMPLETE")
 GRUPOS = (("H3 (suelo/banco)", ("suelo", "banco")), ("H4 (línea, reto)", ("linea",)))
 COLUMNAS_MINIMAS = ("ensayo", "tipo", "outcome")
+MARCA_SIMULADO = "[SIMULADO]"
+FILTROS = ("reales",)
 COLUMNAS_TABLA = ("ensayo", "ronda", "tipo", "outcome", "elapsed_s", "stop_reason", "local_decision",
                   "local_latency_ms", "api_state", "api_latency_ms", "notas")
 
@@ -52,6 +62,55 @@ def leer_filas(archivo: Path) -> tuple[list[dict[str, str]], list[str]]:
     if not filas:
         avisos.append(f"{archivo} no tiene filas.")
     return filas, avisos
+
+
+def es_simulada(fila: Mapping[str, str]) -> bool:
+    return MARCA_SIMULADO in fila.get("notas", "")
+
+
+def _ruta_log(fila: Mapping[str, str], csv: Path) -> Path | None:
+    texto = fila.get("log", "").strip()
+    if not texto:
+        return None
+    log = Path(texto)
+    candidatas = [log] if log.is_absolute() else [
+        csv.parent.parent / log, csv.parent / log, RAIZ_REPO / log, Path.cwd() / log]
+    return next((c for c in candidatas if c.is_file()), None)
+
+
+def es_patrulla(fila: Mapping[str, str], csv: Path) -> bool | None:
+    """True/False; None si solo el log podía decirlo y no se pudo leer."""
+    if fila.get("ensayo", "").lower().startswith("pat") or "patrulla" in fila.get("notas", "").lower():
+        return True
+    log = _ruta_log(fila, csv)
+    if log is None:
+        return None
+    try:
+        rondas = resumen_ensayos.leer_rondas(log)
+    except resumen_ensayos.ErrorEnsayo:
+        return None
+    return any("patrulla" in r for r in rondas)
+
+
+def filtrar_reales(filas: Sequence[Mapping[str, str]], csv: Path) -> tuple[list[dict[str, str]], list[str]]:
+    """Quita simuladas y patrullas; devuelve las filas que quedan y los avisos del filtro."""
+    quedan: list[dict[str, str]] = []
+    simuladas = patrullas = sin_log = 0
+    for fila in filas:
+        if es_simulada(fila):
+            simuladas += 1
+            continue
+        patrulla = es_patrulla(fila, csv)
+        if patrulla:
+            patrullas += 1
+            continue
+        if patrulla is None:
+            sin_log += 1
+        quedan.append(dict(fila))
+    avisos = [f"Filtro --solo reales: excluidas {simuladas} simuladas y {patrullas} de patrulla ({csv})."]
+    if sin_log:
+        avisos.append(f"{sin_log} fila(s) sin log legible en {csv}: no se sabe si eran patrulla; se conservan.")
+    return quedan, avisos
 
 
 def _numeros(filas: Sequence[Mapping[str, str]], campo: str) -> list[float]:
@@ -112,13 +171,16 @@ def tabla_intentos(filas: Sequence[Mapping[str, str]]) -> list[str]:
     return lineas + [""]
 
 
-def generar_markdown(filas: Sequence[Mapping[str, str]]) -> tuple[str, list[str]]:
+def generar_markdown(filas: Sequence[Mapping[str, str]], *, solo: str | None = None) -> tuple[str, list[str]]:
     conocidos = {t for _, tipos in GRUPOS for t in tipos}
     avisos = []
     ignoradas = sum(1 for f in filas if f.get("tipo", "") not in conocidos)
     if ignoradas:
         avisos.append(f"{ignoradas} fila(s) con tipo desconocido (no suelo/banco/linea): ignoradas.")
-    salida = ["# Comparación de ensayos: H3 frente a H4", "", "## Resumen por grupo", ""]
+    salida = ["# Comparación de ensayos: H3 frente a H4", ""]
+    if solo == "reales":
+        salida += ["Solo ensayos reales: sin filas `[SIMULADO]` ni patrullas (`--solo reales`).", ""]
+    salida += ["## Resumen por grupo", ""]
     for titulo, tipos in GRUPOS:
         salida += resumen_grupo(titulo, [f for f in filas if f.get("tipo", "") in tipos])
     for titulo, tipos in GRUPOS:
@@ -133,14 +195,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--archivo", action="append", default=None,
                         help="CSV de ensayos (repetible; por defecto datos/ensayos.csv)")
     parser.add_argument("--salida", default=None, help="escribe el Markdown en este archivo")
+    parser.add_argument("--solo", choices=FILTROS, default=None,
+                        help="reales: excluye las filas [SIMULADO] y las de patrulla (--patrulla N)")
     args = parser.parse_args(argv)
     filas: list[dict[str, str]] = []
     for ruta in args.archivo or [str(ARCHIVO_DEFECTO)]:
         nuevas, avisos = leer_filas(Path(ruta))
+        if args.solo == "reales" and nuevas:
+            nuevas, avisos_filtro = filtrar_reales(nuevas, Path(ruta))
+            avisos += avisos_filtro
         filas += nuevas
         for aviso in avisos:
             print(f"AVISO: {aviso}", file=sys.stderr)
-    texto, avisos = generar_markdown(filas)
+    texto, avisos = generar_markdown(filas, solo=args.solo)
     for aviso in avisos:
         print(f"AVISO: {aviso}", file=sys.stderr)
     if args.salida:

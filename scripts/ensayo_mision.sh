@@ -1,8 +1,10 @@
 #!/bin/sh
 # Lanza un ensayo de la misión, guarda todo el texto en datos/ensayos/ y lo anota en datos/ensayos.csv.
-# Uso: sh scripts/ensayo_mision.sh --ensayo N [--banco|--suelo|--linea] [--rondas K] [--api] [--simulado]
-#                                  [--persona NOMBRE] [--notas TEXTO] [-- args extra para mission.sh]
-# --linea lanza el modo línea del reto (H4); --intento N es un alias de --ensayo N.
+# Uso: sh scripts/ensayo_mision.sh (--ensayo N | --intento N | --previo N) [--banco|--suelo|--linea] [--rondas K]
+#                                  [--api] [--simulado] [--persona NOMBRE] [--notas TEXTO] [-- args extra para mission.sh]
+# --linea lanza el modo línea del reto (H4). El nombre del ensayo distingue los intentos del reto de los
+# ensayos previos: --intento 1 -> intento1, --previo 2 -> previo2 (log datos/ensayos/ensayo_intento1_*.log
+# y columna «ensayo» del CSV); --ensayo N usa N tal cual.
 # Con --simulado la misión se lanza con --simulado (ensayo de la guía en el portátil, sin robot).
 # Lee datos/sesion.env (UAX_PANEL_TOKEN, UAX_PYTHON, SERVO_ARGS, BOTON_ARGS, UAX_API_*).
 # Ctrl+C detiene la misión; el log no se pierde (tee -i) y el ensayo se anota igualmente.
@@ -25,13 +27,15 @@ MODELO_DIR=${MODELO_DIR:-models/actual}
 
 uso() {
     cat <<'EOF'
-Uso: sh scripts/ensayo_mision.sh --ensayo N [--banco|--suelo|--linea] [--rondas K] [--api] [--simulado]
-                                 [--persona NOMBRE] [--notas TEXTO] [-- args extra para mission.sh]
+Uso: sh scripts/ensayo_mision.sh (--ensayo N | --intento N | --previo N) [--banco|--suelo|--linea] [--rondas K]
+                                 [--api] [--simulado] [--persona NOMBRE] [--notas TEXTO] [-- args extra para mission.sh]
   --banco   ruedas elevadas, caja a ~75 cm, 8 s, sin estación (por defecto)
   --suelo   salida a 100 cm de la caja con pared detrás, 20 s, estación de 3 s ante la caja
   --linea   modo línea del reto (H4): sigue la línea con los grises, 60 s (DURACION_LINEA_S), exige llegar a la bahía.
             Necesita calibracion_grises.json y SERVO_ARGS en datos/sesion.env
-  --intento N  alias de --ensayo N (intento del reto)
+  --intento N  intento del reto: el ensayo se llama intentoN (log ensayo_intentoN_*.log)
+  --previo N   ensayo previo al reto: se llama previoN (log ensayo_previoN_*.log)
+  --ensayo N   nombre libre (letras, cifras, - y _), sin prefijo
   --api     añade --api-externa (necesita UAX_API_* en datos/sesion.env)
   --simulado  ensaya la guía en el portátil SIN robot: lanza la misión con --simulado (mundo
             simulado; no pasa --ultrasonido, SERVO_ARGS, BOTON_ARGS ni las confirmaciones
@@ -44,10 +48,13 @@ EOF
 ensayo=""; tipo=banco; rondas=""; api=0; simulado=0; sin_supervisor=0; persona=${USER:-}; notas=""
 while [ $# -gt 0 ]; do
     case $1 in
-        --ensayo|--intento|--rondas|--persona|--notas)
+        --ensayo|--intento|--previo|--rondas|--persona|--notas)
             [ $# -ge 2 ] || { echo "Falta el valor tras $1." >&2; exit 2; }
             case $1 in
-                --ensayo|--intento) ensayo=$2 ;; --rondas) rondas=$2 ;;
+                --ensayo) ensayo=$2 ;;
+                --intento) case $2 in intento*) ensayo=$2 ;; *) ensayo="intento$2" ;; esac ;;
+                --previo) case $2 in previo*) ensayo=$2 ;; *) ensayo="previo$2" ;; esac ;;
+                --rondas) rondas=$2 ;;
                 --persona) persona=$2 ;; --notas) notas=$2 ;;
             esac
             shift 2 ;;
@@ -64,7 +71,8 @@ while [ $# -gt 0 ]; do
 done
 
 case $ensayo in
-    ''|*[!A-Za-z0-9_-]*) echo "Error: --ensayo N (o --intento N) es obligatorio (letras, cifras, - y _)." >&2; exit 2 ;;
+    ''|intento|previo|*[!A-Za-z0-9_-]*)
+        echo "Error: --ensayo N, --intento N o --previo N es obligatorio (letras, cifras, - y _)." >&2; exit 2 ;;
 esac
 case $rondas in
     '') ;;

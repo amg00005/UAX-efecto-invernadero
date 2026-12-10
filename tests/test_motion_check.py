@@ -36,15 +36,22 @@ class MotionCheckTests(unittest.TestCase):
         self.assertIsNone(evidence.moving)
         self.assertEqual(evidence.confidence, 0.0)
 
-    def test_320_by_240_completes_under_five_ms_with_margin(self) -> None:
+    def test_320_by_240_stays_within_cpu_budget(self) -> None:
         before, after = patterned_frame(320, 240), patterned_frame(320, 240, 4)
-        # Mejor de 5: el mínimo no depende de que otro proceso cargue la CPU.
+        # Tiempo de CPU del proceso (process_time): no cuenta el tiempo en que otro proceso
+        # tiene la CPU, que era lo que hacía fallar la prueba con la suite completa en marcha.
+        # Mejor de hasta 15 intentos, parando en cuanto uno cumple: una regresión real hace
+        # lentos TODOS los intentos y sigue fallando. Medido el 10-dic: ~9-10 ms en el PC.
+        # El límite no cambia (20 ms).
+        budget_s = 0.02
         best = float("inf")
-        for _ in range(5):
-            started = time.perf_counter()
+        for _ in range(15):
+            started = time.process_time()
             assess_motion(before, after)
-            best = min(best, time.perf_counter() - started)
-        self.assertLess(best, 0.02)
+            best = min(best, time.process_time() - started)
+            if best < budget_s:
+                break
+        self.assertLess(best, budget_s)
 
 
 if __name__ == "__main__":

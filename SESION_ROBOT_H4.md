@@ -1,6 +1,7 @@
 # Sesión con el robot · H4 (guía para la próxima sesión)
 
 > Pruebas nuevas de H4 (mando por móvil, app de incidencias, voz, calibraciones nuevas, simuladores y fases de la búsqueda): [GUIA_PRUEBAS_H4.md](GUIA_PRUEBAS_H4.md). Esta guía sigue siendo la base de patrulla, cámara, odometría y búsqueda.
+> **Reto del 17-dic (modo línea):** calibración en la moqueta, sonda, previos e intentos en GUIA §13; guion del turno en [docs/GUION_RETO_17DIC.md](docs/GUION_RETO_17DIC.md). La calibración de 4.2 debe seguir el procedimiento de GUIA §13.2 (parche negro para LÍNEA, papel en 3–4 capas para MARCA).
 
 Guía paso a paso para quien no estuvo en las sesiones anteriores. Va **después** de [SESION_FINAL_H3.md](SESION_FINAL_H3.md) (guía exprés) y de [SESION_ROBOT_H3.md](SESION_ROBOT_H3.md) (guía larga, para cuando algo falla). Seguid el orden. Un comando por paso.
 
@@ -18,7 +19,7 @@ Guía paso a paso para quien no estuvo en las sesiones anteriores. Va **después
 
 ## Reglas que no cambian
 
-- **Supervisor DESACTIVADO.** Toda misión lleva al final `--sin-supervisor-confirmado -- --sin-supervisor-autorizado-por NOMBRE` (lo que va después del `--` son opciones de la misión). No ejecutéis `install_services.sh` ni `systemctl enable` para las pruebas de suelo (decisión del 3-dic tras revisión de operaciones y seguridad: el arreglo del incidente del 30-nov está sin validar y el supervisor no mata la búsqueda ni el mando lanzados desde terminal). La validación en banco es opcional y aparte: GUIA_PRUEBAS_H4.md §11.
+- **Supervisor ENCENDIDO tras el banco (regla del 10-dic, sustituye a la del 3-dic).** Antes de cualquier prueba en suelo se pasa GUIA_PRUEBAS_H4.md §11 con las ruedas en el aire; si pasa, el supervisor queda instalado y habilitado, se rearma al empezar cada sesión y las misiones se lanzan **sin** `--sin-supervisor-*`: en los comandos de esta guía **quitad** `--sin-supervisor-confirmado` y `--sin-supervisor-autorizado-por NOMBRE`, pero **dejad el `--`** si detrás quedan opciones de la misión (p. ej. `... --persona NOMBRE --notas "..." -- --patrulla 1 --duracion-s 30`). Esos flags solo se usan si §11 falla (algo gira solo): entonces se desinstala y se trabaja sin supervisor, con el interruptor de la HAT y una persona al lado. Detalle y motivo: GUIA_PRUEBAS_H4.md §13.0. (Decisión anterior, 3-dic, histórica: supervisor desactivado en suelo porque el arreglo del incidente del 30-nov estaba sin validar.)
 - Mano en el interruptor de la HAT siempre que haya motores. **Nunca encima de una mesa.** En banco, ruedas en el aire. En moqueta, 200–400 g sobre las ruedas traseras.
 - **Terminal de la misión: no escribir nada.** S, P o espacio paran el robot. Entre rondas solo **R** (robot colocado) y **A** (incidencia revisada).
 - **Panel:** URL completa con `?clave=…`. Sin la clave da 403. Usadlo en el móvil, en primer plano.
@@ -200,9 +201,9 @@ Código: `search_runner.py` (bucle), `search_inspect.py` (foto + modelo + juez e
 
 ### 7.3 Banco, ruedas en el aire (el robot NO toca el suelo)
 
-Requisitos ya hechos en bloques anteriores: dirección medida (1.x), servos de cámara verificados, calibración de grises si queréis precipicio. Supervisor **no** instalado (ver línea 21).
+Requisitos ya hechos en bloques anteriores: dirección medida (1.x), servos de cámara verificados, calibración de grises si queréis precipicio. Supervisor: según «Reglas que no cambian» (encendido si GUIA §11 pasó).
 
-- [ ] Comando (sustituid PX/PY por los pines verificados; añadid siempre `--sin-supervisor-autorizado-por NOMBRE` (supervisor desactivado), porque sin él no arranca):
+- [ ] Comando (sustituid PX/PY por los pines verificados; añadid `--sin-supervisor-autorizado-por NOMBRE` **solo si el supervisor no está instalado** (GUIA §11 no pasó), porque sin supervisor listo no arranca):
   `sh scripts/busqueda.sh --ultrasonido D2:D3 --modelo-dir models/actual --servo-verificado --pan-pin PX --tilt-pin PY --camara-verificada --calibracion-grises calibracion_grises.json --velocidad 0.3 --busqueda-max-s 60 --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado`
 - [ ] Observar: las ruedas giran hacia delante; al acercar la mano al ultrasonido paran y hacen una maniobra (marcha atrás con la dirección contraria y giro); la dirección gira hacia el lado correcto (negativo = izquierda); la cámara barre poco (±8°); acercar una lata a la cámara dispara «Inspeccionando» y la incidencia aparece en la app con foto.
 - [ ] Tapar el ultrasonido con un trapo: el robot **no** debe pararse en seco; debe ir más lento apoyándose en la cámara.

@@ -1,5 +1,7 @@
 """Pruebas de los scripts de sesión con comandos falsos inyectados (solo POSIX)."""
 
+import contextlib
+import io
 import json
 import os
 import random
@@ -246,7 +248,7 @@ class ScriptsConFalsosTests(unittest.TestCase):
                             UAX_API_KEY="k", UAX_API_PROVIDER="openai", UAX_API_MODEL="m", UAX_API_URL="u",
                             ENTRADA_CONFIRMACION=self.si)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        log = next((self.repo / "datos" / "ensayos").glob("ensayo_3_*.log"))
+        log = next((self.repo / "datos" / "ensayos").glob("ensayo_intento3_*.log"))
         orden = next(l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("ARGS:"))
         for esperado in ("--modo linea", "--calibracion-grises calibracion_grises.json", "--grises A0,A1,A2",
                          "--servo-falso", "--servo-verificado", "--duracion-s 60", "--exigir-estacion",
@@ -319,12 +321,79 @@ class ScriptsConFalsosTests(unittest.TestCase):
                              env=entorno, cwd=self.tmp, timeout=30)
         self.assertTrue(res.stdout.strip().endswith("--salida otra.json"), res.stdout)
 
-    def test_ensayo_intento_es_alias_de_ensayo(self):
-        res = self.ejecutar("ensayo_mision", "--intento", "7", "--banco", "--persona", "Ana",
-                            MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
-                            ENTRADA_CONFIRMACION=self.si)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertEqual(len(list((self.repo / "datos" / "ensayos").glob("ensayo_7_*.log"))), 1)
+    def test_ensayo_intento_y_previo_se_distinguen_en_el_nombre(self):
+        # --intento N -> intentoN y --previo N -> previoN: el log y la fila del CSV no se confunden.
+        casos = (("--intento", "7", "intento7"), ("--previo", "2", "previo2"),
+                 ("--intento", "intento3", "intento3"), ("--previo", "previo1", "previo1"),
+                 ("--ensayo", "7", "7"))
+        for opcion, valor, nombre in casos:
+            with self.subTest(opcion=opcion, valor=valor):
+                res = self.ejecutar("ensayo_mision", opcion, valor, "--banco", "--persona", "Ana",
+                                    MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
+                                    ENTRADA_CONFIRMACION=self.si)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual(len(list((self.repo / "datos" / "ensayos").glob(f"ensayo_{nombre}_*.log"))), 1)
+        csv_texto = (self.repo / "datos" / "ensayos.csv").read_text(encoding="utf-8-sig")
+        for nombre in ("intento7", "previo2", "intento3", "previo1"):
+            self.assertIn(f",{nombre},", csv_texto)
+        self.assertNotIn("intentointento", csv_texto)
+        self.assertNotIn("previoprevio", csv_texto)
+
+    def test_ensayo_intento_y_previo_validan_el_valor(self):
+        for opcion in ("--intento", "--previo"):
+            with self.subTest(opcion=opcion):
+                res = self.ejecutar("ensayo_mision", opcion, "1;rm", "--banco", "--persona", "Ana",
+                                    ENTRADA_CONFIRMACION=self.si)
+                self.assertEqual(res.returncode, 2)
+
+    def test_ensayo_linea_args_aceptados_por_el_parser_real_de_la_mision(self):
+        # La orden que arma --linea (real y simulada) la acepta el parser de mission_cli y pasa
+        # su validación de combinaciones (sin lanzar nada: se sustituyen las comprobaciones de ficheros).
+        import sys
+        sys.path.insert(0, str(ROOT / "src"))
+        from unittest import mock
+        from robotica import mission_cli
+
+        (self.repo / "calibracion_grises.json").write_text("{}", encoding="utf-8")
+        (self.repo / "datos" / "sesion.env").write_text(
+            "UAX_PANEL_TOKEN=tok123456789012345678901234567890\n"
+            'BOTON_ARGS="--parada-boton-hat --nivel-activo-boton-hat lo"\n'
+            'SERVO_ARGS="--servo-direccion P1 --invertir-direccion --offset-direccion 0"\n', encoding="utf-8")
+        mision = escribir_ejecutable(
+            self.fakes / "mission.sh",
+            f"for a in \"$@\"; do printf 'ARG:%s\\n' \"$a\"; done\necho '{MISSION_JSON}'\n")
+        for simulado in (False, True):
+            with self.subTest(simulado=simulado):
+                extra = ("--simulado",) if simulado else ()
+                res = self.ejecutar("ensayo_mision", "--linea", "--intento", "1", "--api", *extra,
+                                    "--persona", "Ana", MISSION_SH=mision, HOSTNAME_CMD="echo 10.0.0.9",
+                                    UAX_API_KEY="k", UAX_API_PROVIDER="openai", UAX_API_MODEL="m",
+                                    UAX_API_URL="u", ENTRADA_CONFIRMACION=self.si)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                log = sorted((self.repo / "datos" / "ensayos").glob("ensayo_intento1_*.log"))[-1]
+                argv = [l[4:] for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("ARG:")]
+                errores = io.StringIO()
+                try:
+                    with contextlib.redirect_stderr(errores):
+                        args = mission_cli._parser().parse_args(argv)  # noqa: SLF001
+                except SystemExit:
+                    self.fail(f"mission_cli rechaza la orden de --linea: {errores.getvalue()} {argv}")
+                self.assertEqual(args.modo, "linea")
+                self.assertEqual(args.duracion_s, mission_cli.MAX_DURATION_LINE_S)
+                self.assertTrue(args.exigir_estacion and args.servo_verificado and args.api_externa)
+                self.assertEqual(args.simulado, simulado)
+                if not simulado:
+                    self.assertEqual(str(args.modelo_dir), "models/actual")
+                    self.assertEqual(str(args.calibracion_grises), "calibracion_grises.json")
+                    self.assertEqual(args.grises, "A0,A1,A2")
+                    self.assertTrue(args.parada_boton_hat)
+                with mock.patch.dict(os.environ, {"UAX_PANEL_TOKEN": "tok123456789012345678901234567890"}), \
+                        mock.patch.object(mission_cli, "_check_line_setup", return_value=None), \
+                        mock.patch.object(mission_cli, "_check_model", return_value=None), \
+                        mock.patch.object(mission_cli, "_check_api_config", return_value=None):
+                    self.assertIsNone(mission_cli._validate(args))  # noqa: SLF001
+                for p in log.parent.glob("ensayo_intento1_*.log"):
+                    p.unlink()
 
     # ---- p04
     def falsos_p04(self, infer_ok=True, del_ok=True, ping_siempre=False):

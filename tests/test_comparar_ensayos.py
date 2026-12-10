@@ -31,6 +31,7 @@ class CompararEnsayosTests(unittest.TestCase):
 
     def escribir(self, nombre, lineas):
         ruta = self.tmp / nombre
+        ruta.parent.mkdir(parents=True, exist_ok=True)
         ruta.write_text("\n".join(lineas) + "\n", encoding="utf-8-sig")
         return ruta
 
@@ -101,6 +102,58 @@ class CompararEnsayosTests(unittest.TestCase):
         raro = self.escribir("raro.csv", [CABECERA, fila("1", "otro", "ROUTE_COMPLETED", "1")])
         _, _, errores = self.ejecutar("--archivo", str(raro))
         self.assertIn("tipo desconocido", errores)
+
+    def csv_con_simulados_y_patrullas(self):
+        """Repo falso: datos/ensayos.csv con logs relativos a la raíz, como los anota ensayo_mision.sh."""
+        ensayos = self.tmp / "datos" / "ensayos"
+        ensayos.mkdir(parents=True)
+        (ensayos / "pat.log").write_text(
+            'texto\n{"tool": "mission", "ronda": 1, "outcome": "ROUTE_COMPLETED", "patrulla": {"bays": 3}}\n',
+            encoding="utf-8")
+        (ensayos / "real.log").write_text('{"tool": "mission", "ronda": 1, "outcome": "ROUTE_COMPLETED"}\n',
+                                          encoding="utf-8")
+        return self.escribir("datos/ensayos.csv", [
+            CABECERA,
+            fila("intento1", "linea", "ROUTE_COMPLETED", "30", log="datos/ensayos/real.log"),
+            fila("previo1", "linea", "BLOCKED", "12", log="datos/ensayos/real.log"),
+            fila("5", "linea", "ROUTE_COMPLETED", "9", notas="[SIMULADO] en casa"),
+            fila("seg1-1", "linea", "ROUTE_COMPLETED", "40", log="datos/ensayos/pat.log"),
+            fila("pat1-1", "linea", "ROUTE_COMPLETED", "41"),
+            fila("vig-1", "linea", "ROUTE_COMPLETED", "42", notas="Patrulla 3 bahías"),
+            fila("1", "suelo", "ROUTE_COMPLETED", "10"),
+        ])
+
+    def test_solo_reales_excluye_simulados_y_patrullas(self):
+        ruta = self.csv_con_simulados_y_patrullas()
+        codigo, texto, errores = self.ejecutar("--archivo", str(ruta), "--solo", "reales")
+        self.assertEqual(codigo, 0, errores)
+        self.assertIn("| intento1 | 1 | linea |", texto)
+        self.assertIn("| previo1 | 1 | linea |", texto)
+        self.assertIn("| 1 | 1 | suelo |", texto)
+        for excluida in ("| 5 | 1 | linea |", "| seg1-1 |", "| pat1-1 |", "| vig-1 |"):
+            self.assertNotIn(excluida, texto)
+        self.assertIn("Éxitos (ROUTE_COMPLETED/MISSION_COMPLETE): 1 de 2", texto)
+        self.assertIn("Filtro --solo reales: excluidas 1 simuladas y 3 de patrulla", errores)
+        self.assertIn("Solo ensayos reales", texto)
+
+    def test_sin_filtro_se_conservan_todas_las_filas(self):
+        ruta = self.csv_con_simulados_y_patrullas()
+        codigo, texto, errores = self.ejecutar("--archivo", str(ruta))
+        self.assertEqual(codigo, 0, errores)
+        for incluida in ("[SIMULADO]", "| seg1-1 |", "| pat1-1 |", "| vig-1 |"):
+            self.assertIn(incluida, texto)
+        self.assertNotIn("Filtro", errores)
+
+    def test_solo_reales_con_log_ausente_conserva_la_fila_y_avisa(self):
+        ruta = self.escribir("e.csv", [CABECERA, fila("intento2", "linea", "BLOCKED", "5", log="no/existe.log")])
+        codigo, texto, errores = self.ejecutar("--archivo", str(ruta), "--solo", "reales")
+        self.assertEqual(codigo, 0)
+        self.assertIn("| intento2 |", texto)
+        self.assertIn("1 fila(s) sin log legible", errores)
+
+    def test_solo_admite_reales(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            ce.main(["--solo", "otra"])
 
     def test_celdas_con_barra_vertical_no_rompen_la_tabla(self):
         ruta = self.escribir("p.csv", [CABECERA, fila("1", "linea", "ROUTE_COMPLETED", "1", notas="a|b")])

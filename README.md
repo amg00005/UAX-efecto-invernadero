@@ -78,6 +78,8 @@ En Linux o en la Raspberry:
 sh scripts/test.sh
 ```
 
+La primera pasada es aislada (`python3 -I -S`, solo biblioteca estándar), así que las pruebas que necesitan Pillow o numpy se omiten. Si Pillow se puede importar, una segunda pasada sin `-S` ejecuta esos módulos (`test_image_brightness`, detector de fotos oscuras `IMAGEN_OSCURA`, y `test_paste_augment`). Solo esa pasada: `TEST_SOLO_PILLOW=1 sh scripts/test.sh`.
+
 ## Diagnóstico de la Raspberry
 
 ```sh
@@ -238,7 +240,7 @@ export UAX_PANEL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsaf
 echo "$UAX_PANEL_TOKEN"                    # anotarlo para abrir el panel en el móvil
 export UAX_PYTHON=~/uax-venv/bin/python   # solo si se usa la IA local
 sh scripts/mission.sh --ultrasonido D2:D3 --modo esperar --duracion-s 8 \
-    --modelo-dir models --cableado-verificado --zona-despejada-confirmada \
+    --modelo-dir models/actual --cableado-verificado --zona-despejada-confirmada \
     --interruptor-hat-accesible --avance-fisico-supervisado
 ```
 
@@ -268,10 +270,10 @@ Módulos: `stop_arbiter.py` (parada enclavada con fuente y motivo, rearme nomina
 
 Flujo del reto (pista de 2–2,5 m con curva, bloque en la pista, bahía marcada):
 
-1. Calibrar sobre la pista: `sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --muestras 20 --cableado-verificado --sobrescribir`.
+1. Calibrar sobre la pista: `sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --muestras 20 --cableado-verificado --sobrescribir` (en moqueta con cinta estrecha, LÍNEA sobre un parche negro y MARCA de papel en 3–4 capas: [GUIA §13.2](GUIA_PRUEBAS_H4.md#132-procedimiento-de-calibración-de-grises-en-la-moqueta-aprendido-el-3-dic)).
 2. Comprobar sin motores, moviendo el robot con la mano: `sh scripts/probar_linea.sh --calibracion calibracion_grises.json --cableado-verificado`.
-3. Intento: `sh scripts/ensayo_mision.sh --linea --intento 1 --api --persona NOMBRE` (modo línea con `--servo-verificado`, `--exigir-estacion` y 45 s; comprueba antes la calibración y el servo). Cada intento queda en `datos/ensayos.csv` con tipo `linea`.
-4. Comparar con los ensayos de H3: `python3 tools/comparar_ensayos.py --salida comparacion.md`.
+3. Ensayos previos e intentos: `sh scripts/ensayo_mision.sh --linea --previo N --persona NOMBRE` y `sh scripts/ensayo_mision.sh --linea --intento N --api --persona NOMBRE` (modo línea con `--servo-verificado`, `--exigir-estacion`, `--duracion-s 60` y `--modelo-dir models/actual`; comprueba antes la calibración y el servo). Se guardan como `previoN` / `intentoN` en `datos/ensayos/` y en `datos/ensayos.csv` con tipo `linea`. Guion del turno: [docs/GUION_RETO_17DIC.md](docs/GUION_RETO_17DIC.md).
+4. Comparar con los ensayos de H3: `python3 tools/comparar_ensayos.py --solo reales --salida comparacion.md` (`--solo reales` quita las filas `[SIMULADO]` y las de patrulla).
 
 **Ajuste:** `--linea-kp` (1–100), `--linea-kd` (0–20) y `--linea-velocidad` (0,20–0,30). `python tools/ajustar_linea_sim.py` barre kp/kd/velocidad en simulación sobre pistas con curvas de 40–100 cm: los valores por defecto (kp 22, kd 1,5) llegan al 100 % sin saturar la dirección; kp 34 reduce un 22 % el error lateral pero satura. **Solo simulación: falta validarlo en pista.**
 
@@ -343,7 +345,7 @@ Sigue una línea con los tres sensores de grises (`--grises A0,A1,A2`) y se para
 ```sh
 sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --muestras 20 --cableado-verificado
 sh scripts/mission.sh --ultrasonido D2:D3 --modo linea --servo-verificado --duracion-s 20 \
-    --calibracion-grises calibracion_grises.json --modelo-dir models --cableado-verificado \
+    --calibracion-grises calibracion_grises.json --modelo-dir models/actual --cableado-verificado \
     --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado
 ```
 
