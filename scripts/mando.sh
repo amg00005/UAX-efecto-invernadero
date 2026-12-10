@@ -20,7 +20,7 @@ if [ "$simulado" -eq 0 ]; then
     if [ -f "$SESION_ENV" ]; then
         set -a
         # shellcheck disable=SC1090
-        . "$SESION_ENV"
+        . "$SESION_ENV" || { echo "Error: no se pudo cargar $SESION_ENV (revisa su contenido)." >&2; exit 1; }
         set +a
     else
         echo "AVISO: falta $SESION_ENV (sh scripts/preparar_sesion.sh): sin IA local ni API externa." >&2

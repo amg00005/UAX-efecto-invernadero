@@ -34,6 +34,7 @@ from robotica.teleop_safety import (DistanceTracker, HardwareBusy, HardwareGate,
 
 LOGGER = logging.getLogger(__name__)
 MIN_SPEED = 0.01  # por debajo se considera parado
+LIFT_DEADZONE = 0.05  # empujes menores no activan la potencia mínima (cliente de la API o deslizador a 0)
 MAX_TICK_DT_S = 1.0  # un tick retrasado no da un salto de rampa enorme
 JOIN_TIMEOUT_S = 2.0
 REASON_MAX_CHARS = 120
@@ -289,7 +290,7 @@ class TeleopController:
 
     def _lift(self, fraction: float) -> float:
         """Reparte el recorrido del joystick entre la potencia mínima útil y el tope."""
-        if fraction <= 0 or self._limits.min_moving_speed <= 0:
+        if fraction < LIFT_DEADZONE or self._limits.min_moving_speed <= 0:
             return fraction
         floor = self._limits.min_moving_speed / self._limits.max_speed
         return floor + (1.0 - floor) * min(fraction, 1.0)

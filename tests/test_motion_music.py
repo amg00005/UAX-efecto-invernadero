@@ -63,28 +63,45 @@ class MotionMusicTests(unittest.TestCase):
             proc = FakeProc(cmd)
             self.procs.append(proc)
             return proc
+        self.now = 0.0
         return MotionMusic(path or self.song, popen=popen, which=which, enable_speaker=speaker,
-                           register_exit=self.exits.append)
+                           register_exit=self.exits.append, monotonic=lambda: self.now, start_thread=False)
+
+    def move(self, music: MotionMusic, moving: bool) -> None:
+        music.set_moving(moving)
+        music.step()
 
     def test_starts_when_moving_and_stops_when_stopped(self) -> None:
         music = self.make()
         music.set_moving(True)
+        self.assertEqual(self.procs, [])  # set_moving no lanza nada: lo hace el hilo
+        music.step()
         self.assertEqual(len(self.procs), 1)
         self.assertEqual(self.procs[0].cmd, ["/usr/bin/mpg123", "-q", "--loop", "-1", str(self.song)])
-        music.set_moving(True)  # sigue en marcha: no relanza
+        self.move(music, True)  # sigue en marcha: no relanza
         self.assertEqual(len(self.procs), 1)
-        music.set_moving(False)
+        self.move(music, False)
         self.assertTrue(self.procs[0].terminated)
 
     def test_restarts_wav_after_it_ends_while_moving(self) -> None:
         wav = self.tmp / "tema.wav"
         wav.write_bytes(b"RIFF")
         music = self.make(wav)
-        music.set_moving(True)
+        self.move(music, True)
         self.assertEqual(self.procs[0].cmd[0], "/usr/bin/aplay")
+        self.now = 30.0
         self.procs[0].running = False  # terminó la canción
-        music.set_moving(True)
+        music.step()
         self.assertEqual(len(self.procs), 2)
+
+    def test_player_dying_instantly_disables_music(self) -> None:
+        music = self.make()
+        self.move(music, True)
+        for _ in range(5):
+            self.procs[-1].running = False  # muere al instante (archivo corrupto, altavoz ocupado)
+            music.step()
+        self.assertFalse(music.available)
+        self.assertLessEqual(len(self.procs), 3)
 
     def test_missing_file_or_player_disables_music(self) -> None:
         self.assertFalse(self.make(self.tmp / "no.mp3").available)
@@ -98,8 +115,9 @@ class MotionMusicTests(unittest.TestCase):
         def broken(_cmd, **_kw):
             raise OSError("sin audio")
         music = MotionMusic(self.song, popen=broken, which=lambda n: n, enable_speaker=lambda: None,
-                            register_exit=self.exits.append)
+                            register_exit=self.exits.append, start_thread=False)
         music.set_moving(True)  # no lanza
+        music.step()
         self.assertFalse(music.available)
 
     def test_speaker_failure_is_tolerated(self) -> None:
@@ -109,7 +127,7 @@ class MotionMusicTests(unittest.TestCase):
 
     def test_close_is_registered_and_stops_player(self) -> None:
         music = self.make()
-        music.set_moving(True)
+        self.move(music, True)
         self.assertEqual(self.exits, [music.close])
         music.close()
         self.assertTrue(self.procs[0].terminated)

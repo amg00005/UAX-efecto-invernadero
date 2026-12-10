@@ -523,7 +523,7 @@ function openReport(missionId) {
       var blob = new Blob([b], { type: "text/html;charset=utf-8" });
       var url = URL.createObjectURL(blob);
       if (win && !win.closed) { win.location.replace(url); }
-      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 600000);
       put("msg", "Informe " + missionId + " abierto.");
     });
   }).catch(function () {

@@ -514,6 +514,12 @@ class MinMovingSpeedTests(TeleopBase):
         self.step(n=3)
         self.assertIsNone(self.motion.last_drive())
 
+    def test_tiny_push_below_deadzone_does_not_move(self) -> None:
+        self.ctl = self.lifted()
+        self.drive(0.001)
+        self.step(n=3)
+        self.assertIsNone(self.motion.last_drive())
+
     def test_min_above_max_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             TeleopLimits(max_speed=0.2, min_moving_speed=0.3)
