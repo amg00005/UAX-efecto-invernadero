@@ -29,7 +29,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "token-e2e-de-prueba-0123456789"
 API_KEY = "sk-e2e-clave-secreta-987654"
-HEARTBEAT_S = 0.25
+# El móvil late cada 250 ms. En los ejecutores compartidos de CI (variable CI) el hilo del
+# cliente puede retrasarse más de 0,5 s y provocar un LINK_LOST que no es del robot: allí se
+# late cada 100 ms. El tiempo de corte del enlace (0,5 s) no cambia.
+HEARTBEAT_S = 0.1 if os.environ.get("CI") else 0.25
 CASE_TIMEOUT_S = 45.0  # tope duro por caso: pasado este tiempo se mata el subproceso
 STARTUP_TIMEOUT_S = 20.0
 GRACEFUL = os.name == "posix"  # SIGTERM = parada ordenada con línea final y resumen
