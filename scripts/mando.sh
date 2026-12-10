@@ -5,6 +5,31 @@
 # interruptor de la HAT. Prueba en el PC: sh scripts/mando.sh --simulado --host 127.0.0.1
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
+SESION_ENV=${SESION_ENV:-$project_dir/datos/sesion.env}
+simulado=0
+modelo_dado=0
+for arg in "$@"; do
+    case "$arg" in
+        --simulado) simulado=1 ;;
+        --modelo-dir|--modelo-dir=*) modelo_dado=1 ;;
+    esac
+done
+# Como ensayo_mision.sh: datos/sesion.env aporta UAX_PYTHON (venv con la IA local),
+# UAX_API_* (API externa) y UAX_PANEL_TOKEN. Sin él, el modelo sale null y la API no se ofrece.
+if [ "$simulado" -eq 0 ]; then
+    if [ -f "$SESION_ENV" ]; then
+        set -a
+        # shellcheck disable=SC1090
+        . "$SESION_ENV"
+        set +a
+    else
+        echo "AVISO: falta $SESION_ENV (sh scripts/preparar_sesion.sh): sin IA local ni API externa." >&2
+    fi
+fi
+# Modelo por defecto: el instalado en models/actual (como la misión), salvo --modelo-dir explícito.
+if [ "$simulado" -eq 0 ] && [ "$modelo_dado" -eq 0 ] && [ -f "$project_dir/models/actual/model.tflite" ]; then
+    set -- "$@" --modelo-dir "$project_dir/models/actual"
+fi
 python_bin=${UAX_PYTHON:-python3}
 if ! command -v "$python_bin" >/dev/null 2>&1; then
     printf '%s\n' "Error: no se encontró $python_bin." >&2

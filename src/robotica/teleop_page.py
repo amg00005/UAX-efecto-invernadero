@@ -85,7 +85,7 @@ input[type=range]{width:100%;height:40px;accent-color:#5aa0ff}
 
 <div class="caja">
 <h2>Velocidad</h2>
-<input type="range" id="vel" min="0" max="100" value="50" step="1" aria-label="Velocidad, porcentaje del tope">
+<input type="range" id="vel" min="0" max="100" value="100" step="1" aria-label="Velocidad, porcentaje del tope">
 <div class="peq" id="vel_txt">50 % del tope</div>
 <div class="fila" style="margin-top:6px">
 <button type="button" data-vel="25" aria-label="Velocidad lenta">Lenta</button>
@@ -161,7 +161,7 @@ function apiJson(method, path, body) {
 
 /* ---------- Conducción ---------- */
 var stick = { x: 0, y: 0, on: false }, keys = {}, driveTimer = null, driving = false;
-var velocidad = 0.5, lastReject = "";
+var velocidad = 1.0, lastReject = "";
 
 function sendDrive(a, d) {
   apiJson("POST", "/api/mando", { acelerador: a, direccion: d, velocidad: velocidad, cliente: cliente, seq: ++seq }).then(function (r) {
