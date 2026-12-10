@@ -38,11 +38,23 @@ class RobotHatV4MotionBackend:
         *,
         configuration: RobotHatV4MotionConfiguration | None = None,
         sdk_loader: Callable[[], Any] | None = None,
+        on_motion: Callable[[bool], None] | None = None,
     ) -> None:
         self.configuration = configuration or RobotHatV4MotionConfiguration()
         self._sdk_loader = sdk_loader or (lambda: import_module("robot_hat"))
         self._left_motor: Any | None = None
         self._right_motor: Any | None = None
+        # Aviso opcional (p. ej. música): se llama DESPUÉS de mandar la orden a los motores
+        # y sus fallos nunca afectan al movimiento ni a la parada.
+        self._on_motion = on_motion
+
+    def _notify(self, moving: bool) -> None:
+        if self._on_motion is None:
+            return
+        try:
+            self._on_motion(moving)
+        except Exception:  # noqa: BLE001 - ambientación: nunca toca la seguridad
+            self._on_motion = None
 
     def drive_forward(self, speed_fraction: float) -> None:
         if not _valid_fraction(speed_fraction):
@@ -55,6 +67,7 @@ class RobotHatV4MotionBackend:
         except Exception:
             self.stop()
             raise
+        self._notify(True)
 
     def drive_backward(self, speed_fraction: float) -> None:
         """Marcha atrás: mismas polaridades que ``drive_forward`` con el signo opuesto."""
@@ -68,6 +81,7 @@ class RobotHatV4MotionBackend:
         except Exception:
             self.stop()
             raise
+        self._notify(True)
 
     def drive_turn(self, direction: str, speed_fraction: float) -> None:
         """Solicita un giro diferencial; el llamador debe limitar su pulso."""
@@ -96,6 +110,7 @@ class RobotHatV4MotionBackend:
                 motor.speed(0)
             except Exception as exc:
                 error = error or exc
+        self._notify(False)
         if error is not None:
             raise error
 

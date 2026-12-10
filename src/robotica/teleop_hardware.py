@@ -101,7 +101,8 @@ def build_hardware_controller(*, ultrasonido: tuple[str, str], servo_direccion: 
                               cliff: bool, calibracion_grises: Path = DEFAULT_CALIBRATION,
                               grises: tuple[str, str, str] = DEFAULT_GRAY_CHANNELS,
                               invertir_direccion: bool = False, invertir_pan: bool = False,
-                              invertir_tilt: bool = False) -> tuple[TeleopController, Callable[[], None]]:
+                              invertir_tilt: bool = False,
+                              musica: str | None = None) -> tuple[TeleopController, Callable[[], None]]:
     """Controlador real y función ``cerrar``. Lanza RuntimeError si no puede armar o calibrar."""
     from robotica.heartbeat import HeartbeatWriter
     from robotica.robot_hat_motion_backend import RobotHatV4MotionBackend
@@ -113,7 +114,7 @@ def build_hardware_controller(*, ultrasonido: tuple[str, str], servo_direccion: 
     steering = RobotHatV4SteeringBackend(channel=servo_direccion, offset_deg=offset_direccion,
                                          invert=invertir_direccion)
     controller = TeleopController(
-        motion=RobotHatV4MotionBackend(), steering=steering,
+        motion=RobotHatV4MotionBackend(on_motion=_music_hook(musica)), steering=steering,
         camera_servo=_camera_servo(pan_channel, tilt_channel, servo_direccion, limits,
                                    invert_pan=invertir_pan, invert_tilt=invertir_tilt),
         arbiter=StopArbiter(), read_distance=_distance_reader(ultrasonido), cliff_check=cliff_check,
@@ -124,6 +125,13 @@ def build_hardware_controller(*, ultrasonido: tuple[str, str], servo_direccion: 
             raise RuntimeError("ARM_FAILED")  # sin 'armed' el supervisor no vigilaría la marcha
         LOGGER.warning("no se pudo armar (directorio de latidos)")
     return controller, _closer(controller, control)
+
+
+def _music_hook(path: str | None) -> Callable[[bool], None] | None:
+    from robotica.motion_music import build_motion_music
+
+    music = build_motion_music(path)
+    return music.set_moving if music else None
 
 
 def _closer(controller: TeleopController, control: Any) -> Callable[[], None]:

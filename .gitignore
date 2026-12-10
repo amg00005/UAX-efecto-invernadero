@@ -62,3 +62,6 @@ comparacion*.md
 
 # Registros locales de verificaciones en la Pi (check_camera_servo, etc.)
 /registros/
+
+# Música local para el robot (no se versiona)
+/musica/

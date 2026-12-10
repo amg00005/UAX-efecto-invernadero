@@ -110,6 +110,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="canal del servo de inclinación de la cámara (distinto de --camara-pan)")
     p.add_argument("--velocidad-min", type=_bounded(0.0, 1.0), default=DEFAULT_SPEED_MIN, metavar="0-1",
                    help="potencia mínima con el joystick movido (por defecto %(default)s; 0 = lineal desde cero)")
+    p.add_argument("--musica", default=os.environ.get("UAX_MUSICA") or None, metavar="RUTA",
+                   help="música (.mp3 o .wav) mientras se mueve; por defecto UAX_MUSICA de datos/sesion.env")
     p.add_argument("--invertir-pan", action="store_true", help="invierte el sentido del giro de la cámara")
     p.add_argument("--invertir-tilt", action="store_true", help="invierte el sentido de la inclinación de la cámara")
     p.add_argument("--velocidad-max", type=_bounded(0.0, 1.0, open_low=True), default=DEFAULT_SPEED_MAX, metavar="0-1",
@@ -209,7 +211,7 @@ def _default_hardware(args: argparse.Namespace, limits: Any) -> tuple[Any, Calla
         run_dir=args.run_dir or default_run_dir(), sin_supervisor_autorizado_por=args.sin_supervisor_autorizado_por,
         limits=limits, cliff=args.sin_precipicio_autorizado_por is None, calibracion_grises=_resolve(args.calibracion_grises),
         grises=args.grises, invertir_direccion=args.invertir_direccion,
-        invertir_pan=args.invertir_pan, invertir_tilt=args.invertir_tilt)
+        invertir_pan=args.invertir_pan, invertir_tilt=args.invertir_tilt, musica=args.musica)
 
 
 def _make_hub(args: argparse.Namespace) -> Any:

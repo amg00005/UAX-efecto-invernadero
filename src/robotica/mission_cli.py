@@ -153,6 +153,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="plano de la pista para el mapa de residuos (/mapa); por defecto, la del simulador")
     p.add_argument("--incidencias", type=Path, default=Path("datos/incidencias.jsonl"),
                    help="registro de incidencias (JSON Lines; datos/ no se sube a Git)")
+    p.add_argument("--musica", default=os.environ.get("UAX_MUSICA") or None, metavar="RUTA",
+                   help="música (.mp3 o .wav) mientras se mueve; por defecto UAX_MUSICA de datos/sesion.env")
     p.add_argument("--api-externa", action="store_true",
                    help="tras la inspección envía el informe a la API multimodal externa en segundo plano "
                         "(configuración y clave por variables de entorno; desactivada por defecto)")
@@ -829,7 +831,7 @@ def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[
         _log(f"aviso: no se pudo {'armar' if armed else 'desarmar'} (directorio de latidos)")
 
     hooks = MissionHooks(
-        read_distance=_distance_reader(args), drive=_motion(), steering=_steering(args),
+        read_distance=_distance_reader(args), drive=_motion(args), steering=_steering(args),
         beat_control=control.beat, set_armed=set_armed, supervisor_ready=supervisor_ready,
         request_external_stop=external_stop_hook(run_dir),
         capture_photo=_photo_capturer(args.fotos_dir) if args.modelo_dir else None,
@@ -1000,10 +1002,12 @@ def _raw_distance_reader(args: argparse.Namespace):
     return lambda: reader.read(ULTRASONIC_FRONT)
 
 
-def _motion():
+def _motion(args: argparse.Namespace | None = None):
+    from robotica.motion_music import build_motion_music
     from robotica.robot_hat_motion_backend import RobotHatV4MotionBackend
 
-    return RobotHatV4MotionBackend()
+    music = build_motion_music(getattr(args, "musica", None))
+    return RobotHatV4MotionBackend(on_motion=music.set_moving if music else None)
 
 
 def _install_last_resort(hooks: MissionHooks) -> None:
