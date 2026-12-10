@@ -27,6 +27,9 @@ FULL_FRAME_SCORE = 0.8  # = BLIND_CLOSE_SCORE de explore: la cámara ve el obst�
 UNOBSERVED_STEER_DELTA_DEG = 5.0  # cambio de dirección a partir del cual el avance se considera «nuevo»
 WING_CM = 4.0  # un eco es un punto: se supone el obstáculo al menos así de ancho a cada lado
 
+ARC_REACH_MAX_CM = 45.0  # recorrido máximo que se mira por arco (``arc_free_cm``)
+ARC_STEER_DEG = MAX_STEER_DEG
+
 Pose = tuple[float, float, float]
 
 
@@ -242,6 +245,24 @@ class ObstacleMemory:
             start = here if i == 0 else start
         return best, start
 
+    def arc_reach(self, now: float, pose: Pose, steer_deg: float, max_cm: float = ARC_REACH_MAX_CM) -> float:
+        """cm hacia delante con esta dirección hasta que el guardián dejaría de aceptar el arco (mismo criterio ``_ok``)."""
+        cfg = self._cfg
+        live = [(px, py) for px, py, t in (*self._points, *self._cliffs) if t >= now
+                and math.hypot(px - pose[0], py - pose[1]) <= cfg.max_range_cm]
+        if not live:
+            return max_cm
+        reach, start = 0.0, math.inf
+        for i in range(int(max_cm / cfg.step_cm) + 1):
+            cx, cy, ch = _advance(pose, steer_deg, i * cfg.step_cm)
+            c, s = math.cos(math.radians(ch)), math.sin(math.radians(ch))
+            here = min(_rect_distance((px - cx) * c + (py - cy) * s, -(px - cx) * s + (py - cy) * c) for px, py in live)
+            start = here if i == 0 else start
+            if not (here >= cfg.margin_cm or (start < cfg.margin_cm and here >= start - 0.05)):
+                break
+            reach = i * cfg.step_cm
+        return reach
+
 
 class MotionGuard:
     """Revisa cada orden de movimiento contra la memoria; devuelve la orden segura (o la misma)."""
@@ -251,6 +272,10 @@ class MotionGuard:
         self.vetoes = 0  # total de vetos
         self.consecutive_vetoes = 0  # vetos seguidos sin una orden de movimiento aceptada (lo consulta el runner)
         self.consecutive_stops = 0  # de ellos, los que acabaron en PARADA (sin alternativa: el robot no puede moverse)
+
+    def arc_free_cm(self, now: float, pose: Pose) -> tuple[float, float]:
+        """(izquierda, derecha): recorrido libre de los arcos de dirección máxima, con el criterio del propio guardián."""
+        return (self.memory.arc_reach(now, pose, -ARC_STEER_DEG), self.memory.arc_reach(now, pose, ARC_STEER_DEG))
 
     def reset_vetoes(self) -> None:
         self.consecutive_vetoes = 0

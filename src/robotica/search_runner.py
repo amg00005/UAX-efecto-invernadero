@@ -37,6 +37,7 @@ from robotica.obstacle_fusion import ObstacleView, RangeFilter, fuse
 from robotica.search_homing import (DONE_ARRIVED, FAIL_INTERNAL, FAIL_TIMEOUT, REASON_BATTERY, REASON_BATTERY_NODATA,
                                     REASON_EXTERNAL, REASON_TIME, HomeNavigator, HomeSignals)
 from robotica.search_inspect import InspectOutcome
+from robotica.explore_arcs import ArcFeed
 from robotica.search_memory import MotionGuard, ObstacleMemory
 from robotica.search_nav import NavAssist, NavSignals
 from robotica.search_state import map_pose
@@ -74,6 +75,7 @@ class SearchRunner:
         self._last_aim: tuple[float, float] | None = None
         self._guard_blocked = False
         self._guard = MotionGuard(ObstacleMemory())
+        self._arcs = ArcFeed(self._guard, config.nav.arc_free_enabled, config.nav.arc_free_refresh_s)
         self._nav = NavAssist(config.nav, log=hooks.log) if config.nav.enabled else None
         self._maneuver: tuple[str, str] | None = None
         self._applied_pct = 0.0  # velocidad aplicada en el ciclo anterior (%), para el monitor de progreso
@@ -488,7 +490,7 @@ class SearchRunner:
             now, view, residue, self._pending is not None, None, forced, stuck_hint=signals.stuck_hint,
             guard_blocked=self._guard_blocked, free_side=signals.free_side,
             preferred_heading_deg=signals.preferred_heading_deg, range_degraded=signals.range_degraded,
-            position_cm=(pose[0], pose[1]), heading_deg=pose[2]))
+            position_cm=(pose[0], pose[1]), heading_deg=pose[2], arc_free_cm=self._arcs.get(now, pose)))
         if forced and cmd.state == S_DODGE:
             self._force_dodge = False  # la esquiva pedida ya empezó (solo se AÑADE; nunca desbloquea)
         return cmd

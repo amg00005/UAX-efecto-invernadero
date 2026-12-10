@@ -28,6 +28,7 @@ import random
 from collections import deque
 from dataclasses import dataclass, replace
 
+from robotica.explore_arcs import open_sign
 from robotica.obstacle_fusion import VERDICT_BLOCKED, ObstacleView
 
 S_ADVANCE = "AVANZAR"
@@ -123,6 +124,7 @@ class ExploreConfig:
     anticipate_cm: float = 0.0  # obstáculo de frente (eco) más cerca que esto: se empieza a curvar ANTES de tener que parar (0 = no)
     anticipate_steer_deg: float = 25.0  # dirección de esa curva anticipada (radio de giro ~20 cm: sale girando hacia delante)
     anticipate_hold_s: float = 1.0  # una vez iniciada, se mantiene el lado y la curva este tiempo (el eco sube al girar)
+    arc_three_when_shut: bool = True  # con arc_free_cm y ningún arco cabe hacia delante: maniobra en 3 puntos (atrás primero)
     help_progress_cm: float = 60.0  # alejarse tanto (odometría) del punto donde empezó la serie de recuperaciones = progreso real
 
     def __post_init__(self) -> None:
@@ -163,6 +165,7 @@ class ExploreInputs:
     range_degraded: bool = False  # ultrasonido poco fiable: la visión manda (más lento, barrido amplio)
     position_cm: tuple[float, float] | None = None  # posición estimada (odometría); None = no se puede juzgar el progreso real
     heading_deg: float | None = None  # rumbo (horario, 0 = +x) para la marcha atrás por la huella; None = sin huella
+    arc_free_cm: tuple[float, float] | None = None  # (izq, der) recorrido libre de cada arco según el guardián; None = sin datos
 
 
 @dataclass(frozen=True)
@@ -574,6 +577,9 @@ class Explorer:
             kind = KIND_THREE  # sin hueco delante y pegado o atascado: atrás y adelante; si no, esquiva normal
         flip = kind == KIND_OPPOSITE or (unseen and free is None)
         sign = -self._last_sign if flip else self._pick_sign(view, recent, free)
+        sign, shut = open_sign(sign, inputs.arc_free_cm)  # nunca pedir un giro que el guardián vetaría si el otro lado cabe
+        if shut and self._cfg.arc_three_when_shut and kind is None and view.cliff is None and not inputs.forced_dodge:
+            kind = KIND_THREE  # ningún arco cabe hacia delante: solo atrás (y luego adelante) tiene sentido
         # Nunca marcha atrás a ciegas si la API pide esquivar; el tope MAX_BACK_S se aplica al retroceder.
         self._force_back = (unseen or kind == KIND_THREE) and not inputs.forced_dodge
         self._fwd_ok = (free is not None and abs(free) > SIGN_EPS and kind != KIND_THREE and view.cliff is None

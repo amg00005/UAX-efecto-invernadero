@@ -44,6 +44,8 @@ class NavConfig:
     progress_window_s: float = 2.5  # ventana del monitor de progreso (1,2 s daba falsos atascos: medido en el barrido «defecto»)
     stuck_vote_gap_s: float = 0.0  # 0 = fotogramas consecutivos; > 0 compara con otro de hace >= esto (a poca velocidad dos seguidos casi no cambian)
     degraded_stuck_confirm_s: float = 1.0  # con ultrasonido degradado «no avanza» (solo visual) debe mantenerse este tiempo
+    arc_free_enabled: bool = False  # DESACTIVADO (barrido: 7 contactos en defecto y rueda_bloqueada +15 s parado); el runner pasa al Explorer el recorrido libre de cada arco (guardián): elige lado sin pedir giros vetados
+    arc_free_refresh_s: float = 0.2  # cada cuánto se recalcula (45 cm x 2 arcos x memoria: barato, pero no hace falta cada ciclo)
     free_side_min_points: int = 6  # menos puntos recordados que estos: el histograma no es fiable (sin información)
     degraded_on_cycles: int = 30  # lecturas inválidas seguidas del ultrasonido para declarar «degradado» (~1,5 s)
     degraded_off_cycles: int = 15  # lecturas válidas seguidas para volver a la normalidad (histéresis)

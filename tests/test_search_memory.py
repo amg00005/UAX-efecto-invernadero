@@ -494,3 +494,37 @@ class VoiceQueueTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArcFreeTests(unittest.TestCase):
+    def test_sin_memoria_todo_libre(self) -> None:
+        from robotica.search_memory import ARC_REACH_MAX_CM
+
+        left, right = MotionGuard(ObstacleMemory()).arc_free_cm(0.0, POSE)
+        self.assertEqual((left, right), (ARC_REACH_MAX_CM, ARC_REACH_MAX_CM))
+
+    def test_pared_a_la_derecha_acorta_solo_el_arco_derecho(self) -> None:
+        memory = ObstacleMemory()
+        for y in range(8, 40, 4):
+            memory.add(0.0, 30.0, float(y))
+        left, right = MotionGuard(memory).arc_free_cm(0.0, POSE)
+        self.assertGreater(left, right)
+
+    def test_coincide_con_lo_que_el_guardian_acepta(self) -> None:
+        from robotica.explore_arcs import ARC_VETO_CM
+
+        memory = ObstacleMemory()
+        for y in (-12.0, -8.0, 0.0, 8.0, 12.0):
+            memory.add(0.0, 20.0, y)  # pared frontal pegada
+        guard = MotionGuard(memory)
+        left, right = guard.arc_free_cm(0.0, POSE)
+        self.assertLess(max(left, right), ARC_VETO_CM)
+        out = guard.review(0.0, POSE, command(A_TURN, 0.3, 25.0))
+        self.assertTrue(out.action == A_STOP or out.speed <= 0.3)
+
+    def test_memoria_caducada_no_cuenta(self) -> None:
+        from robotica.search_memory import ARC_REACH_MAX_CM
+
+        memory = ObstacleMemory()
+        memory.add(0.0, 15.0, 0.0, ttl_s=1.0)
+        self.assertEqual(MotionGuard(memory).arc_free_cm(5.0, POSE), (ARC_REACH_MAX_CM, ARC_REACH_MAX_CM))
