@@ -517,6 +517,7 @@ def collect_mission(
     api_calls_total = 0
     api_calls_ok = 0
     api_calls_failed = 0
+    api_calls_pending = 0  # pedidas pero sin respuesta al cerrar (no son fallos)
 
     for rec in raw_rounds:
         rnd = int(rec.get("round", len(rounds_out) + 1))
@@ -548,6 +549,8 @@ def collect_mission(
                 api_calls_total += 1
                 if merged_api["state"] == "AVAILABLE":
                     api_calls_ok += 1
+                elif merged_api["state"] == "PENDING":
+                    api_calls_pending += 1
                 else:
                     api_calls_failed += 1
             ok_vote = bool(vote.get("ok")) if isinstance(vote, Mapping) else False
@@ -580,6 +583,8 @@ def collect_mission(
                 api_calls_total += 1
                 if merged_api["state"] == "AVAILABLE":
                     api_calls_ok += 1
+                elif merged_api["state"] == "PENDING":
+                    api_calls_pending += 1
                 else:
                     api_calls_failed += 1
             photos_out.append({
@@ -691,6 +696,7 @@ def collect_mission(
         "api_calls_total": api_calls_total,
         "api_calls_ok": api_calls_ok,
         "api_calls_failed": api_calls_failed,
+        "api_calls_pending": api_calls_pending,
         "has_report_html": True,
     }
     stamp = _clean_stamp(run_stamp, all_secrets)
@@ -745,6 +751,7 @@ def build_summary(data: Mapping[str, Any], *, has_report_html: bool = True) -> d
         "api_calls_total": int(raw.get("api_calls_total", 0)),
         "api_calls_ok": int(raw.get("api_calls_ok", 0)),
         "api_calls_failed": int(raw.get("api_calls_failed", 0)),
+        "api_calls_pending": int(raw.get("api_calls_pending", 0)),
         "has_report_html": bool(has_report_html),
     }
     stamp = _clean_stamp(raw.get("sello"), secrets)
@@ -1247,7 +1254,7 @@ h1{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1
   <div class="caja"><h2>Rondas</h2><div class="valor">{summary["rounds_completed"]}/{summary["rounds_total"]}</div><div class="peq">Rondas completadas / previstas</div></div>
   <div class="caja"><h2>Fotos inspeccionadas</h2><div class="valor">{summary["photos_total"]}</div><div class="peq">Evidencias locales evaluadas</div></div>
   <div class="caja"><h2>Incidencias</h2><div class="valor">{summary["incidents_total"]}</div><div class="peq">Anotadas en la misión</div></div>
-  <div class="caja"><h2>API externa</h2><div class="valor">{summary["api_calls_ok"]}/{summary["api_calls_total"]}</div><div class="peq">Fallidas: {summary["api_calls_failed"]}</div></div>
+  <div class="caja"><h2>API externa</h2><div class="valor">{summary["api_calls_ok"]}/{summary["api_calls_total"]}</div><div class="peq">Fallidas: {summary["api_calls_failed"]} · Sin respuesta al cerrar: {summary["api_calls_pending"]}</div></div>
 </div>
 {stamp_html}
 {intervals_html_block}
