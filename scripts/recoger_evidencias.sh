@@ -28,15 +28,18 @@ Modos:
 Opciones:
   --salida CARPETA  Dónde guardar (por defecto: evidencias). Si es relativa,
                     se cuenta desde la carpeta del repositorio.
-  --nombre NOMBRE   Prefijo del paquete (por defecto: sesion-26nov).
+  --nombre NOMBRE   Prefijo del paquete (por defecto: sesion-h4-AAAA-MM-DD).
 
 Seguridad y tamaño:
   - Nunca se incluye /etc/default/uax-robot. Si un archivo a empaquetar
-    contiene UAX_PANEL_TOKEN= o UAX_API_KEY=, o una URL del panel con la
-    clave real (?clave=...), se EXCLUYE y se avisa.
-  - Se excluyen models/*.tflite y dataset/ por tamaño: las fotos de dataset/
+    contiene UAX_PANEL_TOKEN=, UAX_API_KEY= o una URL del panel con la clave
+    (?clave=...), se incluye una COPIA con la clave censurada (CENSURADO) y se
+    avisa; el original no se toca.
+  - Se excluyen models/*.tflite, models/*/model.tflite y dataset/ por tamaño: las fotos de dataset/
     se pasan aparte.
-  - Variables útiles: UAX_PYTHON (intérprete de Python) y BENCH_LOG_DIR
+  - Variables útiles: PI_HOST (usuario@host del scp; por
+    defecto admin@IP de hostname -I, impreso junto a admin@raspberrypi.local),
+    UAX_PYTHON (intérprete de Python) y BENCH_LOG_DIR
     (carpeta de los registros de bench_stop_tests.sh).
 AYUDA
 }
@@ -45,7 +48,7 @@ error() { printf 'Error: %s\n' "$*" >&2; exit 2; }
 
 MODO=
 SALIDA=evidencias
-NOMBRE=sesion-26nov
+NOMBRE=sesion-h4-$(date +%Y-%m-%d)
 while [ $# -gt 0 ]; do
     case $1 in
         -h|--help|ayuda) ayuda; exit 0 ;;
@@ -113,7 +116,19 @@ f_estado() {
     head -20 "$tmp"; rm -f "$tmp"
 }
 f_modelos_ls() { ls -la "$REPO/models"; }
-f_modelos_sha() { sha256sum "$REPO"/models/*.tflite; }
+# Hay algún modelo en models/*.tflite o models/*/model.tflite (ls falla si UN patrón no casa).
+hay_modelos() {
+    for f in "$REPO"/models/*.tflite "$REPO"/models/*/model.tflite; do
+        [ -f "$f" ] && return 0
+    done
+    return 1
+}
+f_modelos_sha() {
+    for f in "$REPO"/models/*.tflite "$REPO"/models/*/model.tflite; do
+        [ -f "$f" ] && sha256sum "$f"
+    done
+    return 0
+}
 f_run_ls() { ls -la /run/uax-robot /run/uax-robot/ctl; }
 
 modo_sistema() {
@@ -138,10 +153,10 @@ modo_sistema() {
     run memoria free -h
     if [ -d "$REPO/models" ]; then
         run models-ls f_modelos_ls
-        if ls "$REPO"/models/*.tflite >/dev/null 2>&1; then
+        if hay_modelos; then
             run models-sha256 f_modelos_sha
         else
-            omitir models-sha256 "models/*.tflite"
+            omitir models-sha256 "models/*.tflite ni models/*/model.tflite"
         fi
     else
         omitir models-ls "$REPO/models"
@@ -161,6 +176,7 @@ modo_sistema() {
 
 # -------------------------------------------------------------- empaquetar
 LISTA=
+CENSURADOS=
 
 # anadir_archivo RUTA: la apunta en LISTA salvo .tflite o secretos.
 anadir_archivo() {
@@ -169,7 +185,13 @@ anadir_archivo() {
         *.tflite) return 0 ;;
     esac
     if grep -qIE 'UAX_(PANEL_TOKEN|API_KEY)=|[?&]clave=[A-Za-z0-9_-]{16,}' "$1" 2>/dev/null; then
-        printf 'AVISO: se EXCLUYE %s (contiene una clave: UAX_PANEL_TOKEN, UAX_API_KEY o ?clave=)\n' "$1" >&2
+        # Se empaqueta una copia censurada (misma ruta relativa) en vez de perder el log entero.
+        copia=$CENSURADOS/$1
+        mkdir -p "$(dirname "$copia")"
+        sed -E -e 's/(UAX_(PANEL_TOKEN|API_KEY)=).*/\1CENSURADO/' \
+               -e 's/([?&]clave=)[A-Za-z0-9_-]{16,}/\1CENSURADO/g' "$1" > "$copia"
+        printf 'AVISO: %s contenía una clave (UAX_PANEL_TOKEN, UAX_API_KEY o ?clave=): se incluye censurada (CENSURADO)\n' "$1" >&2
+        printf '%s\n' "$copia" >> "$LISTA"
         return 0
     fi
     printf '%s\n' "$1" >> "$LISTA"
@@ -184,7 +206,8 @@ modo_empaquetar() {
     mkdir -p "$SALIDA"
     cd "$REPO"
     LISTA=$(mktemp "${TMPDIR:-/tmp}/evidencias.XXXXXX")
-    trap 'rm -f "$LISTA"' EXIT
+    CENSURADOS=.censurados.$$
+    trap 'rm -rf "$LISTA" "$CENSURADOS"' EXIT
     for d in "$SALIDA"/*/; do anadir_arbol "${d%/}"; done
     anadir_arbol datos
     for f in mediciones_*.csv calibracion_grises.json; do anadir_archivo "$f"; done
@@ -196,14 +219,20 @@ modo_empaquetar() {
         exit 1
     fi
     PAQUETE=$SALIDA/$NOMBRE-$SELLO.tar.gz
-    tar -czf "$PAQUETE" -T "$LISTA"
+    tar -czf "$PAQUETE" --transform "s|^$CENSURADOS/||" --transform "s|^/||" -T "$LISTA"
     TAM=$(du -h "$PAQUETE" | cut -f1)
     printf 'Archivos incluidos: %s\n' "$(wc -l < "$LISTA" | tr -d ' ')"
     printf 'Paquete: %s\n' "$PAQUETE"
     printf 'Tamaño: %s\n' "$TAM"
     echo 'No incluidos por tamaño: models/*.tflite y dataset/ (las fotos de dataset/ se pasan aparte).'
     echo 'Para traerlo a su portátil, ejecute EN EL PORTÁTIL:'
-    printf '  scp admin@raspberrypi.local:%s .\n' "$PAQUETE"
+    if [ -n "${PI_HOST:-}" ]; then
+        printf '  scp %s:%s .\n' "$PI_HOST" "$PAQUETE"
+    else
+        ip_pi=$(hostname -I 2>/dev/null | cut -d' ' -f1 || true)
+        [ -z "$ip_pi" ] || printf '  scp admin@%s:%s .\n' "$ip_pi" "$PAQUETE"
+        printf '  scp admin@raspberrypi.local:%s .   (alternativa; PI_HOST=usuario@host fija otro destino)\n' "$PAQUETE"
+    fi
 }
 
 case $MODO in

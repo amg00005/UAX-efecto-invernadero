@@ -1,10 +1,11 @@
 #!/bin/sh
 # Chequeo previo a la sesión con el robot. No mueve motores.
-# Uso: sh scripts/preparar_sesion.sh [--persona NOMBRE]
+# Uso: sh scripts/preparar_sesion.sh [--persona NOMBRE] [--sin-red]
+# --sin-red: clase sin Internet; git fetch y la API pasan de FALLO a AVISO.
 # Los pasos que necesitan sudo preguntan antes [s/N].
 # Variables inyectables (pruebas): SUDO, GIT_CMD, TIMEDATECTL_CMD, SYSTEMCTL_CMD, PINCTRL_CMD,
 # VCGENCMD_CMD, HOSTNAME_CMD, QRENCODE_CMD, SENSORS_SH, EXTERNAL_SH, SHA256_CMD, SESION_ENV,
-# SESION_ENV_EXAMPLE, RUN_DIR, SUPERVISOR_SH, VENV_PY, MODEL_FILE, NTP_ESPERA_S, CALIBRACION_JSON, PYTHON_BIN.
+# SESION_ENV_EXAMPLE, RUN_DIR, DATE_CMD, STAT_CMD, SUPERVISOR_LIB_DIR, SUPERVISOR_DEPLOY_DIR, SUPERVISOR_SH, VENV_PY, MODEL_FILE, NTP_ESPERA_S, CALIBRACION_JSON, PYTHON_BIN.
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 
@@ -24,21 +25,28 @@ SESION_ENV_EXAMPLE=${SESION_ENV_EXAMPLE:-$project_dir/sesion.env.example}
 RUN_DIR=${RUN_DIR:-/run/uax-robot}
 SUPERVISOR_SH=${SUPERVISOR_SH:-/usr/local/lib/uax-robot/uax-supervisor.sh}
 VENV_PY=${VENV_PY:-$HOME/uax-venv/bin/python}
-MODEL_FILE=${MODEL_FILE:-$project_dir/models/model.tflite}
+MODEL_FILE=${MODEL_FILE:-$project_dir/models/actual/model.tflite}
 MODEL_SHA=1540eb0eaacf03c9d12eafe3f336b4556c78487c80a26cdd37528454964369d9
 PUERTO_PANEL=${PUERTO_PANEL:-8080}
 NTP_ESPERA_S=${NTP_ESPERA_S:-8}
 CALIBRACION_JSON=${CALIBRACION_JSON:-$project_dir/calibracion_grises.json}
 PYTHON_BIN=${PYTHON_BIN:-python3}
+DATE_CMD=${DATE_CMD:-date}
+STAT_CMD=${STAT_CMD:-stat}
+SUPERVISOR_LIB_DIR=${SUPERVISOR_LIB_DIR:-/usr/local/lib/uax-robot}
+SUPERVISOR_DEPLOY_DIR=${SUPERVISOR_DEPLOY_DIR:-$project_dir/deploy/supervisor}
+ANIO_MINIMO=2026
 
-persona=""
+persona=""; sin_red=0
 while [ $# -gt 0 ]; do
     case $1 in
         --persona)
             [ $# -ge 2 ] || { echo "Falta el NOMBRE tras --persona." >&2; exit 2; }
             persona=$2; shift 2 ;;
+        --sin-red) sin_red=1; shift ;;
         -h|--help)
-            echo "Uso: sh scripts/preparar_sesion.sh [--persona NOMBRE]"
+            echo "Uso: sh scripts/preparar_sesion.sh [--persona NOMBRE] [--sin-red]"
+            echo "--sin-red: sin Internet (clase): git fetch y la API pasan a AVISO."
             echo "Chequeo integral previo a la sesión (sin mover motores)."
             exit 0 ;;
         *) echo "Opción desconocida: $1 (use --help)." >&2; exit 2 ;;
@@ -89,60 +97,53 @@ if [ ! -f "$SESION_ENV" ]; then
 fi
 chmod 600 "$SESION_ENV"
 
-# Hora a mano: la API (TLS) falla con la hora mal.
+# Hora a mano: la Pi no tiene RTC y en clase puede no haber NTP; la API (TLS) y los registros dependen de la hora.
+# Devuelve 0 si la puso, 1 si no.
 poner_hora_a_mano() {
-    echo "     Con la hora mal la API externa (TLS) falla: certificados 'aún no válidos' o 'caducados'."
-    preguntar "¿Poner la hora a mano?" || return 0
-    hoy=$(date +%Y-%m-%d)
+    echo "     Sin RTC ni NTP la hora puede ser falsa (registros mal fechados; la API TLS falla con certificados 'aún no válidos')."
+    preguntar "¿Poner la hora a mano (sudo date -s)?" || return 1
+    hoy=$($DATE_CMD +%Y-%m-%d)
     printf '     Hora actual (HH:MM): '; hora=""; read -r hora || hora=""
     case $hora in
         [0-1][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) ;;
-        *) aviso "Hora no válida ('$hora'): no se cambia nada"; return 0 ;;
+        *) aviso "Hora no válida ('$hora'): no se cambia nada"; return 1 ;;
     esac
     printf '     Fecha de hoy (AAAA-MM-DD, Enter = %s): ' "$hoy"; fecha_man=""; read -r fecha_man || fecha_man=""
     fecha_man=${fecha_man:-$hoy}
     case $fecha_man in
         [0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]) ;;
-        *) aviso "Fecha no válida ('$fecha_man'): no se cambia nada"; return 0 ;;
+        *) aviso "Fecha no válida ('$fecha_man'): no se cambia nada"; return 1 ;;
     esac
-    if $SUDO $TIMEDATECTL_CMD set-ntp false && $SUDO $TIMEDATECTL_CMD set-time "$fecha_man $hora:00"; then
+    # Se desactiva NTP para que no pise la hora puesta (si falla no importa: puede no haber timedatectl).
+    $SUDO $TIMEDATECTL_CMD set-ntp false >/dev/null 2>&1 || true
+    if $SUDO $DATE_CMD -s "$fecha_man $hora:00" >/dev/null; then
         ok "Hora puesta a mano: $fecha_man $hora"
-    else
-        mal "No se pudo poner la hora a mano (sudo timedatectl set-time \"$fecha_man $hora:00\")"
+        return 0
     fi
+    mal "No se pudo poner la hora a mano (sudo date -s \"$fecha_man $hora:00\")"
+    return 1
 }
 
 # (a) reloj
 titulo "a) Fecha y hora"
-printf '  Ahora: %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+printf '  Ahora: %s
+' "$($DATE_CMD '+%Y-%m-%d %H:%M:%S %Z')"
+sync=desconocido
 if tiene "${TIMEDATECTL_CMD%% *}"; then
     sync=$($TIMEDATECTL_CMD show -p NTPSynchronized --value 2>/dev/null || echo desconocido)
-    if [ "$sync" = yes ]; then
-        ok "Reloj sincronizado (NTP)"
-    else
-        mal "Reloj NO sincronizado: los registros saldrían con fecha falsa"
-        echo "     Comando: sudo timedatectl set-ntp true"
-        if preguntar "¿Ejecutar 'sudo timedatectl set-ntp true' ahora?"; then
-            if $SUDO $TIMEDATECTL_CMD set-ntp true; then
-                espera=0; sync=no
-                while [ "$espera" -lt "$NTP_ESPERA_S" ]; do
-                    sync=$($TIMEDATECTL_CMD show -p NTPSynchronized --value 2>/dev/null || echo no)
-                    [ "$sync" = yes ] && break
-                    sleep 1; espera=$((espera + 1))
-                done
-                if [ "$sync" = yes ]; then
-                    ok "Reloj sincronizado (NTP)"
-                else
-                    aviso "Sigue sin sincronizar (¿sin Internet?)"
-                    poner_hora_a_mano
-                fi
-            else
-                aviso "No se pudo activar NTP"
-            fi
-        fi
-    fi
+fi
+if [ "$sync" = yes ]; then
+    ok "Reloj sincronizado (NTP)"
 else
-    aviso "timedatectl no disponible: comprueba la hora a mano"
+    aviso "Reloj NO sincronizado por NTP (NTPSynchronized=$sync): los registros podrían salir con fecha falsa"
+    poner_hora_a_mano || true
+fi
+anio=$($DATE_CMD +%Y 2>/dev/null || echo 0)
+case $anio in
+    ''|*[!0-9]*) anio=0 ;;
+esac
+if [ "$anio" -lt "$ANIO_MINIMO" ]; then
+    mal "El año del sistema ($anio) es anterior a $ANIO_MINIMO: la hora es falsa. Ponla con: sudo date -s 'AAAA-MM-DD HH:MM:SS'"
 fi
 
 # (b) git
@@ -163,7 +164,11 @@ if tiene "${GIT_CMD%% *}" && $GIT_CMD -C "$project_dir" rev-parse --short HEAD >
     if GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-"ssh -o BatchMode=yes -o ConnectTimeout=10"}         $limite $GIT_CMD -C "$project_dir" fetch >/dev/null 2>&1 </dev/null; then
         ok "git fetch correcto"
     else
-        mal "git fetch falla (normalmente la clave SSH no está cargada)"
+        if [ "$sin_red" -eq 1 ]; then
+            aviso "git fetch falla (--sin-red: se esperaba sin Internet)"
+        else
+            mal "git fetch falla (normalmente la clave SSH no está cargada)"
+        fi
         echo "     Solución (guía): eval \"\$(ssh-agent -s)\" && ssh-add ~/.ssh/id_ed25519   y repite."
     fi
 else
@@ -193,9 +198,9 @@ titulo "d) Modelo"
 if [ -f "$MODEL_FILE" ]; then
     suma=$($SHA256_CMD "$MODEL_FILE" | cut -d' ' -f1)
     if [ "$suma" = "$MODEL_SHA" ]; then
-        ok "models/model.tflite con SHA-256 esperado"
+        ok "models/actual/model.tflite con SHA-256 esperado"
     else
-        aviso "models/model.tflite DIFIERE del SHA-256 esperado ($suma)"
+        aviso "models/actual/model.tflite DIFIERE del SHA-256 esperado ($suma)"
     fi
 else
     mal "Falta $MODEL_FILE"
@@ -208,6 +213,21 @@ for unidad in uax-mcu-hold uax-supervisor; do
         ok "$unidad activo"
     else
         mal "$unidad NO activo (sudo systemctl status $unidad)"
+    fi
+done
+
+# (e2) supervisor instalado = supervisor del repo (el supervisor queda siempre encendido con la copia instalada)
+titulo "e2) Supervisor instalado"
+REINSTALAR="sudo sh scripts/install_services.sh"
+for f in "$SUPERVISOR_DEPLOY_DIR"/*.sh; do
+    [ -f "$f" ] || continue
+    nombre=$(basename "$f")
+    if [ ! -f "$SUPERVISOR_LIB_DIR/$nombre" ]; then
+        mal "$nombre no está instalado en $SUPERVISOR_LIB_DIR. Reinstala: $REINSTALAR"
+    elif cmp -s "$f" "$SUPERVISOR_LIB_DIR/$nombre"; then
+        ok "$nombre instalado = el del repo"
+    else
+        mal "$nombre DIFIERE del instalado en $SUPERVISOR_LIB_DIR. Reinstala: $REINSTALAR"
     fi
 done
 
@@ -249,7 +269,7 @@ else
 fi
 if [ -d "$RUN_DIR/ctl" ]; then
     ls -ld "$RUN_DIR/ctl" | sed 's/^/  /'
-    info=$(stat -c '%G %a' "$RUN_DIR/ctl" 2>/dev/null || echo "? ?")
+    info=$($STAT_CMD -c '%G %a' "$RUN_DIR/ctl" 2>/dev/null || echo "? ?")
     if [ "$info" = "admin 1770" ]; then
         ok "ctl con grupo admin y modo 1770"
     else
@@ -340,7 +360,11 @@ if [ -n "$(valor_env UAX_API_KEY)" ]; then
     if (set -a; . "$SESION_ENV"; set +a; sh "$EXTERNAL_SH" --listar-modelos >/dev/null 2>&1); then
         ok "La API responde (listar modelos)"
     else
-        mal "La API NO responde: revisa clave, modelo, internet (nano datos/sesion.env)"
+        if [ "$sin_red" -eq 1 ]; then
+            aviso "La API NO responde (--sin-red: se esperaba sin Internet)"
+        else
+            mal "La API NO responde: revisa clave, modelo, internet (nano datos/sesion.env)"
+        fi
     fi
 else
     aviso "Sin UAX_API_KEY en datos/sesion.env: se omite (pon la clave con: nano datos/sesion.env)"

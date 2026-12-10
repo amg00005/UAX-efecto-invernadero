@@ -53,3 +53,9 @@ config/zonas.json
 
 # Tokens (hashes) de la app de incidencias, incluidas copias
 app_usuarios*.json
+
+# Salidas de la sesión con el robot (se copian a sesiones/AAAA-MM-DD/ a mano si hacen falta; los README sí se versionan)
+/mediciones_*.csv
+/bench_stop_*.txt
+sesiones/*/datos*
+comparacion*.md

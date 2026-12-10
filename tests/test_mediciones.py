@@ -104,8 +104,8 @@ class MedicionesTests(unittest.TestCase):
         self.assertEqual(fila["video"], "'+x.mp4")
 
     def test_objetivo_no_cumplido(self):
-        self.anotar("perdida_enlace", "1500")
-        self.anotar("perdida_enlace", "2500")
+        self.anotar("perdida_enlace", "900")
+        self.anotar("perdida_enlace", "1200")
         self.anotar("distancia_frenado", "5")
         _, out, _ = self.run_cli("resumen", "--archivo", str(self.csv))
         lineas = {l.split(" ")[0]: l for l in out.splitlines()}
@@ -145,7 +145,7 @@ class MedicionesTests(unittest.TestCase):
         self.assertIn("OBJETIVO NO CUMPLIDO", out)
 
     def test_cumple_justo_en_el_limite(self):
-        self.anotar("perdida_enlace", "2000")
+        self.anotar("perdida_enlace", "1000")
         self.anotar("distancia_frenado", "10")
         _, out, _ = self.run_cli("resumen", "--archivo", str(self.csv))
         self.assertNotIn("NO CUMPLIDO", out)
@@ -194,14 +194,14 @@ class MedicionesTests(unittest.TestCase):
         self.assertEqual([f["repeticion"] for f in self.filas()], ["1", "3", "4"])
 
     def test_markdown(self):
-        self.anotar("perdida_enlace", "1800")
-        self.anotar("perdida_enlace", "1900", "Luis")
+        self.anotar("perdida_enlace", "800")
+        self.anotar("perdida_enlace", "900", "Luis")
         code, out, _ = self.run_cli("markdown", "--archivo", str(self.csv))
         self.assertEqual(code, 0)
         self.assertIn("| Ensayo |", out)
         self.assertIn("| perdida_enlace | ms | 2 |", out)
         fila = [l for l in out.splitlines() if l.startswith("| perdida_enlace")][0]
-        self.assertTrue(fila.endswith("| <=2000 ms | cumplido (n<5) |"), fila)
+        self.assertTrue(fila.endswith("| <=1000 ms | cumplido (n<5) |"), fila)
         self.assertRegex(out, r"Medido el \d{4}-\d{2}-\d{2} por Ana, Luis\.")
 
     def test_markdown_rango_de_fechas(self):
@@ -263,6 +263,35 @@ class MedicionesTests(unittest.TestCase):
         self.assertIn("umbral", ens.ayuda)
         self.assertIn("distancia_parada", ens.ayuda)
         self.assertEqual(self.anotar("distancia_frenado", "-3")[0], 0)
+
+
+    def test_perdida_enlace_exige_parar_en_1000_ms_con_latido_de_0_5_s(self):
+        self.anotar("perdida_enlace", "1000")
+        _, out, _ = self.run_cli("resumen", "--archivo", str(self.csv))
+        self.assertNotIn("NO CUMPLIDO", out)
+        self.anotar("perdida_enlace", "1001")
+        _, out, _ = self.run_cli("resumen", "--archivo", str(self.csv))
+        self.assertIn("OBJETIVO NO CUMPLIDO", out)
+
+    def test_banco_linea_l1_a_l8_pasa_no_pasa(self):
+        for n in range(1, 9):
+            self.assertIn(f"l{n}", med.ENSAYOS)
+        self.assertEqual(self.anotar("l3", "pasa")[0], 0)
+        self.assertEqual(self.anotar("l3", "NO PASA")[0], 0)
+        self.assertEqual([f["valor"] for f in self.filas()], ["PASA", "NO PASA"])
+        self.assertEqual(self.filas()[0]["unidad"], "PASA/NO PASA")
+        _, out, _ = self.run_cli("resumen", "--archivo", str(self.csv))
+        self.assertIn("OBJETIVO NO CUMPLIDO", out)
+
+    def test_banco_linea_rechaza_otros_valores(self):
+        code, _, err = self.anotar("l1", "quizas")
+        self.assertNotEqual(code, 0)
+        self.assertIn("PASA", err)
+
+    def test_banco_linea_solo_pasa_cumple(self):
+        self.anotar("l8", "PASA")
+        _, out, _ = self.run_cli("resumen", "--archivo", str(self.csv))
+        self.assertNotIn("NO CUMPLIDO", out)
 
 
 if __name__ == "__main__":

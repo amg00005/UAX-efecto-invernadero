@@ -7,6 +7,8 @@
 # Variables inyectables (pruebas): SUDO, IP_CMD, PING_CMD, INFER_SH, MISION_SH, PYTHON_BIN, DATOS_P04, SESION_ENV.
 # AVISO: no la ejecutes por SSH sobre Wi-Fi si la ruta por defecto es la de tu conexión: perderías la sesión
 # hasta que se restaure (se restaura sola al terminar). Mejor desde la pantalla/teclado de la Raspberry.
+# Si ya no hay ruta por defecto (y no hay ping) se acepta como estado válido ("ya sin Internet"): no se toca la red.
+# Para cortar/restaurar la red a mano desde otra terminal mientras la misión sigue viva: sh scripts/red_internet.sh.
 # Antes de cada caso se comprueba que sigue sin ruta por defecto IPv4/IPv6 y sin ping (NetworkManager puede
 # volver a ponerla); si no se logra, el caso se marca NO_VALIDO. Se añaden antes rutas 10/8, 172.16/12 y 192.168/16 por la pasarela para mantener LAN y campus.
 set -eu
@@ -35,12 +37,16 @@ while [ $# -gt 0 ]; do
             echo "Mantiene la LAN y el campus (rutas 10/8, 172.16/12, 192.168/16 por la pasarela)."
             echo "AVISO: si la sesión SSH se corta, espera 1 minuto: el script restaura la red al terminar;"
             echo "si no vuelve, apaga la Pi con 'sudo poweroff' desde otra terminal o pantalla y reinícala con el interruptor."
+            echo "Si ya no hay ruta por defecto (y no hay ping) se acepta como 'ya sin Internet' y no se toca la red."
+            echo "Para cortar y restaurar la red a mano desde OTRA terminal con la misión viva: sh scripts/red_internet.sh cortar|restaurar|estado"
             echo
             echo "--mision -- ARGS: dentro de la misma ventana sin Internet y con la LAN activa (panel en el móvil) lanza"
             echo "  'sh scripts/ensayo_mision.sh ARGS' en primer plano (pulsa INICIO en el panel); al acabar restaura la ruta."
             echo "  Si no se logra dejar la Pi sin Internet, la misión NO se lanza (NO_VALIDO). Resumen en datos/p04/resumen.md."
             echo "  No se admite --api/--api-externa salvo con --api-fallo-forzado (timeout|error): sin Internet la API no"
             echo "  puede responder; con API real se vería el estado 'red'."
+            echo "Ejemplo RETO DE LÍNEA (H4):"
+            echo "  sh scripts/p04_sin_internet.sh --persona NOMBRE --mision -- --ensayo 1 --linea --persona NOMBRE --notas 'sin Internet'"
             echo "Ejemplos (BANCO, ruedas en el aire; ensayo_mision.sh pide la lista de seguridad y escribir 's'):"
             echo "  Caso limpio:  sh scripts/p04_sin_internet.sh --persona NOMBRE --mision -- --ensayo P04L --banco --rondas 1 --persona NOMBRE --notas 'suelo limpio sin Internet'"
             echo "  Caso residuo: sh scripts/p04_sin_internet.sh --persona NOMBRE --mision -- --ensayo P04R --banco --rondas 1 --persona NOMBRE --notas 'residuo sin Internet'"
@@ -73,14 +79,24 @@ ruta_file="$DATOS_P04/ruta_default.txt"
 fecha=$(date +%Y%m%d-%H%M%S)
 resumen="$DATOS_P04/resumen.md"
 
-$IP_CMD route show default > "$ruta_file" || true
-if [ ! -s "$ruta_file" ]; then
-    echo "Error: no hay ruta por defecto que quitar (¿ya sin red?). Nada que hacer." >&2
-    exit 1
+# Si ya no hay ruta no se pisa ruta_default.txt: puede venir de scripts/red_internet.sh cortar.
+actual_v4=$($IP_CMD route show default 2>/dev/null || true)
+ya_sin_internet=0
+if [ -n "$actual_v4" ]; then
+    printf '%s\n' "$actual_v4" > "$ruta_file"
+else
+    if $PING_CMD -c1 -W2 8.8.8.8 >/dev/null 2>&1; then
+        echo "Error: no hay ruta por defecto pero 8.8.8.8 responde (¿otra interfaz?): no se puede garantizar la prueba sin Internet." >&2
+        exit 1
+    fi
+    ya_sin_internet=1
+    echo "Ya sin Internet (no hay ruta por defecto ni ping): estado válido; no se toca la red."
 fi
+ruta6_file="$DATOS_P04/ruta_default_ipv6.txt"
+gw=""; dev=""
+if [ "$ya_sin_internet" -eq 0 ]; then
 echo "Ruta(s) por defecto guardada(s) en $ruta_file:"
 sed 's/^/  /' "$ruta_file"
-ruta6_file="$DATOS_P04/ruta_default_ipv6.txt"
 $IP_CMD -6 route show default 2>/dev/null | sed 's/ expires [^ ]*//' > "$ruta6_file" || true
 if [ -s "$ruta6_file" ]; then
     echo "Ruta(s) por defecto IPv6 guardada(s) en $ruta6_file:"
@@ -102,8 +118,10 @@ if [ -z "$gw" ] || [ -z "$dev" ]; then
     echo "Error: no se pudo leer pasarela y dispositivo de '$primera'; no se toca nada." >&2
     exit 1
 fi
+fi
 anadidas="$DATOS_P04/rutas_añadidas.txt"
-: > "$anadidas"
+[ "$ya_sin_internet" -eq 1 ] || : > "$anadidas"
+[ -f "$anadidas" ] || : > "$anadidas"
 
 quitada=0
 activo=1
@@ -181,6 +199,7 @@ restaurar() {
     # Solo se borran las rutas que añadió este script.
     while IFS= read -r red; do
         [ -n "$red" ] || continue
+        [ "$ya_sin_internet" -eq 0 ] || continue   # esas rutas son de red_internet.sh, no de este script
         $SUDO $IP_CMD route del "$red" via "$gw" dev "$dev" || echo "AVISO: no se pudo borrar la ruta $red" >&2
     done < "$anadidas"
     if $PING_CMD -c1 -W2 8.8.8.8 >/dev/null 2>&1; then
@@ -194,6 +213,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # Redes privadas por la misma pasarela, ANTES de quitar la ruta por defecto.
+if [ "$ya_sin_internet" -eq 0 ]; then
 for red in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
     if [ -n "$($IP_CMD route show "$red" 2>/dev/null)" ]; then
         echo "  Ruta $red ya existe: se deja como está."
@@ -215,6 +235,7 @@ while IFS= read -r linea; do
     $SUDO $IP_CMD route del $linea || { echo "Error: no se pudo quitar '$linea'." >&2; exit 1; }
 done < "$ruta_file"
 quitar_defecto -6
+fi
 
 if [ -n "${SSH_CONNECTION:-}" ]; then
     cliente=${SSH_CONNECTION%% *}
@@ -250,7 +271,7 @@ if [ "$modo_mision" -eq 1 ]; then
         codigo=1
     fi
     lan_ip=$(printf '%s\n' "$lan" | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n 1)
-    if $PING_CMD -c1 -W2 "$gw" >/dev/null 2>&1; then gw_ok=sí; else gw_ok=no; fi
+    if [ -n "$gw" ] && $PING_CMD -c1 -W2 "$gw" >/dev/null 2>&1; then gw_ok=sí; else gw_ok=no; fi
     if [ -z "$codigo" ]; then
         echo "Lanzando la misión sin Internet (INICIO en el panel del móvil): sh $MISION_SH $*"
         trap ':' INT   # Ctrl+C detiene la misión; aquí se sigue para anotar y restaurar

@@ -155,5 +155,36 @@ class CompararEnsayosTests(unittest.TestCase):
         self.assertIn("distancia_parada (cm): sin datos", texto)
 
 
+    def csv_intentos(self):
+        return self.escribir("i.csv", [
+            CABECERA,
+            fila("1", "linea", "ROUTE_COMPLETED", "30"),
+            fila("2", "linea", "STATION_NOT_REACHED", "45"),
+            fila("3", "linea", "ROUTE_COMPLETED", "31"),
+            fila("H4-banco", "linea", "ROUTE_COMPLETED", "20"),
+        ])
+
+    def test_filtro_ensayos_deja_solo_esos_intentos(self):
+        codigo, texto, errores = self.ejecutar("--archivo", str(self.csv_intentos()), "--ensayos", "1,2")
+        self.assertEqual(codigo, 0, errores)
+        self.assertIn("| 1 | 1 | linea |", texto)
+        self.assertIn("| 2 | 1 | linea |", texto)
+        self.assertNotIn("| 3 | 1 | linea |", texto)
+        self.assertNotIn("H4-banco", texto)
+        self.assertIn("Éxitos (ROUTE_COMPLETED/MISSION_COMPLETE): 1 de 2", texto)
+
+    def test_filtro_prefijo_por_nombre_de_ensayo(self):
+        codigo, texto, _ = self.ejecutar("--archivo", str(self.csv_intentos()), "--prefijo", "H4-")
+        self.assertEqual(codigo, 0)
+        self.assertIn("| H4-banco | 1 | linea |", texto)
+        self.assertNotIn("| 1 | 1 | linea |", texto)
+
+    def test_filtros_combinados_y_ensayos_invalidos(self):
+        _, texto, _ = self.ejecutar("--archivo", str(self.csv_intentos()), "--ensayos", "1", "--prefijo", "H4-")
+        self.assertNotIn("| 1 | 1 | linea |", texto)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.ejecutar("--archivo", str(self.csv_intentos()), "--ensayos", "a,,")
+
+
 if __name__ == "__main__":
     unittest.main()

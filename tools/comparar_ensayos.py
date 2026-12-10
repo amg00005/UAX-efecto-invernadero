@@ -173,12 +173,30 @@ def _leer_mediciones(ruta: str | None) -> list[dict[str, str]] | None:
         return []
 
 
+def _lista_ensayos(texto: str) -> tuple[str, ...]:
+    partes = tuple(p.strip() for p in texto.split(","))
+    if not partes or any(not re.fullmatch(r"[A-Za-z0-9_-]+", p) for p in partes):
+        raise argparse.ArgumentTypeError(f"{texto!r} no es una lista válida (use 1,2)")
+    return partes
+
+
+def filtrar_ensayos(filas: Sequence[dict[str, str]], ensayos: Sequence[str] | None = None,
+                    prefijo: str | None = None) -> list[dict[str, str]]:
+    """Filas cuyo nombre de ensayo está en `ensayos` y/o empieza por `prefijo`."""
+    return [f for f in filas
+            if (ensayos is None or f.get("ensayo", "") in ensayos)
+            and (not prefijo or f.get("ensayo", "").startswith(prefijo))]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compara ensayos H3 (suelo/banco) con intentos H4 (línea).")
     parser.add_argument("--archivo", action="append", default=None,
                         help="CSV de ensayos (repetible; por defecto datos/ensayos.csv)")
     parser.add_argument("--mediciones", default=None,
                         help="CSV de mediciones.py: añade media y mínimo de distancia_parada")
+    parser.add_argument("--ensayos", default=None, type=_lista_ensayos,
+                        help="solo esos intentos (número de ensayo, separados por comas: 1,2)")
+    parser.add_argument("--prefijo", default=None, help="solo ensayos cuyo nombre empieza por TEXTO")
     parser.add_argument("--salida", default=None, help="escribe el Markdown en este archivo")
     args = parser.parse_args(argv)
     filas: list[dict[str, str]] = []
@@ -187,6 +205,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         filas += nuevas
         for aviso in avisos:
             print(f"AVISO: {aviso}", file=sys.stderr)
+    filas = filtrar_ensayos(filas, args.ensayos, args.prefijo)
     filas_med = _leer_mediciones(args.mediciones)
     texto, avisos = generar_markdown(filas, filas_med)
     for aviso in avisos:

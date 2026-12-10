@@ -44,6 +44,7 @@ MAX_BATERIA_V = 30.0
 PREFIJOS_PELIGROSOS = ("=", "+", "-", "@")
 UNIDAD_SINO = "SI/NO"
 UNIDAD_LOHI = "lo/hi"
+UNIDAD_PASA = "PASA/NO PASA"
 RAIZ_REPO = Path(__file__).resolve().parents[1]
 GIT_TIMEOUT_S = 5
 RE_COMMIT = re.compile(r"^[0-9a-fA-F]{4,40}$")
@@ -51,7 +52,7 @@ RE_COMMIT = re.compile(r"^[0-9a-fA-F]{4,40}$")
 
 @dataclass(frozen=True)
 class Ensayo:
-    tipo: str  # "num", "sino" o "lohi"
+    tipo: str  # "num", "sino", "lohi" o "pasa"
     unidades: tuple[str, ...]
     rangos: Mapping[str, tuple[float, float]]
     objetivos: Mapping[str, tuple[str, float | str]]  # unidad -> (operador, valor)
@@ -64,7 +65,8 @@ ENSAYOS: Mapping[str, Ensayo] = {
     "latencia_parada_movil": Ensayo("num", ("ms",), {"ms": (0, 60000)}, {}, 5, "Latencia de la PARADA desde el movil"),
     "latencia_boton_usr": Ensayo("num", ("ms",), {"ms": (0, 60000)}, {}, 5, "Latencia del boton USR de la HAT"),
     "perdida_enlace": Ensayo(
-        "num", ("ms",), {"ms": (0, 600000)}, {"ms": ("<=", 2000)}, 5, "Tiempo hasta parar al perder el panel (objetivo <=2000 ms)"
+        "num", ("ms",), {"ms": (0, 600000)}, {"ms": ("<=", 1000)}, 5,
+        "Ms desde que se CORTA el enlace del panel hasta que los motores paran (objetivo <=1000 ms: el latido caduca a 0,5 s)"
     ),
     "b1_python_muerto": Ensayo(
         "sino", (UNIDAD_SINO,), {}, {}, 5,
@@ -93,6 +95,13 @@ ENSAYOS: Mapping[str, Ensayo] = {
         "num", ("cm", "ms"), {"cm": (0, 1000), "ms": (0, 60000)}, {"ms": ("<=", 500)}, 5,
         "Linea perdida: cm recorridos y ms hasta bloqueo (<=500 ms)",
     ),
+    **{
+        f"l{n}": Ensayo(
+            "pasa", (UNIDAD_PASA,), {}, {UNIDAD_PASA: ("=", "PASA")}, 1,
+            f"Banco de linea L{n}: PASA o NO PASA",
+        )
+        for n in range(1, 9)
+    },
     "polaridad_usr": Ensayo("lohi", (UNIDAD_LOHI,), {}, {}, 5, "Polaridad del boton USR (lo/hi)"),
     "oscuridad": Ensayo(
         "sino", (UNIDAD_SINO,), {}, {UNIDAD_SINO: ("=", "SI")}, 3,
@@ -143,6 +152,11 @@ def validar_valor(ensayo: Ensayo, unidad: str, texto: str) -> str:
         normal = texto.upper().replace("Í", "I")
         if normal not in ("SI", "NO"):
             raise ErrorMedicion(f"Valor {texto!r} no válido: use SI o NO.")
+        return normal
+    if ensayo.tipo == "pasa":
+        normal = " ".join(texto.upper().replace("_", " ").split())
+        if normal not in ("PASA", "NO PASA"):
+            raise ErrorMedicion(f"Valor {texto!r} no válido: use PASA o NO PASA.")
         return normal
     if ensayo.tipo == "lohi":
         if texto.lower() not in ("lo", "hi"):
