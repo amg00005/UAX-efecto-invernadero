@@ -155,6 +155,9 @@ def _parser() -> argparse.ArgumentParser:
                    help="registro de incidencias (JSON Lines; datos/ no se sube a Git)")
     p.add_argument("--musica", default=os.environ.get("UAX_MUSICA") or None, metavar="RUTA",
                    help="música (.mp3 o .wav) mientras se mueve; por defecto UAX_MUSICA de datos/sesion.env")
+    p.add_argument("--voz", choices=("auto", "robot_hat", "espeak", "log", "off"), default="auto",
+                   help="voz de la misión por el altavoz (en marcha, obstáculo, bahía, decisión, fin); "
+                        "auto = altavoz de la HAT si está, si no espeak o log; en simulación, log")
     p.add_argument("--api-externa", action="store_true",
                    help="tras la inspección envía el informe a la API multimodal externa en segundo plano "
                         "(configuración y clave por variables de entorno; desactivada por defecto)")
@@ -200,7 +203,8 @@ def _parser() -> argparse.ArgumentParser:
 LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("linea_velocidad", "--linea-velocidad"), ("recuperar_linea", "--recuperar-linea"),
                        ("recuperar_linea_s", "--recuperar-linea-s"),
-                       ("max_ciego_s", "--max-ciego-s"), ("linea_perdida_max_s", "--linea-perdida-max-s"))
+                       ("max_ciego_s", "--max-ciego-s"), ("linea_perdida_max_s", "--linea-perdida-max-s"),
+                       ("linea_tres_max_s", "--linea-tres-max-s"))
 DEFAULT_RECOVER_LINE_S = 1.5
 MAX_RECOVER_LINE_ARG_S = 3.0
 # Modo línea: hueco tolerado del ultrasonido (lecturas -1 sin eco sueltas). Con 0 cada -1
@@ -238,6 +242,10 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--linea-perdida-max-s", type=_bounded(0.1, 1), default=None, metavar="S",
                    help=f"tiempo máximo con la línea perdida antes del bloqueo (0,1-1; por defecto "
                         f"{DEFAULT_LINE_LOST_MAX_S:g})")
+    g.add_argument("--linea-tres-max-s", type=_bounded(0.5, 10), default=None, metavar="S",
+                   help="tiempo máximo con los TRES sensores en línea (robot levantado, sombra, suelo oscuro) "
+                        "antes de bloquear con ALL_LINE_TIMEOUT (0,5-10; por defecto 2). Súbelo solo si la "
+                        "cinta es tan ancha que los tres la ven a la vez en recta")
 
 
 PATROL_OPTIONS = (("patrulla_volver", "--patrulla-volver"), ("patrulla_esperar_ack", "--patrulla-esperar-ack"),
@@ -609,6 +617,9 @@ def _line_follow_config(args: argparse.Namespace):
                if value is not None}
     lost = getattr(args, "linea_perdida_max_s", None)
     changes["max_lost_s"] = DEFAULT_LINE_LOST_MAX_S if lost is None else lost
+    all_line = getattr(args, "linea_tres_max_s", None)
+    if all_line is not None:
+        changes["max_all_line_s"] = all_line
     return replace(LineFollowConfig(), **changes)
 
 
@@ -1443,6 +1454,34 @@ def main(argv: Sequence[str] | None = None) -> int:
             hat_lock.release()
 
 
+def _mission_voice(args: argparse.Namespace, hooks: MissionHooks) -> Any:
+    """Engancha la voz a los eventos de la misión; si no se puede crear, sigue sin voz."""
+    from robotica.mission_voice import MissionVoice
+    from robotica.voice import build_voice
+
+    if not hasattr(hooks, "on_event"):  # ganchos de prueba sin voz
+        return None
+    mode = getattr(args, "voz", "auto")
+    if args.simulado and mode == "auto":
+        mode = "log"
+    try:
+        voice = build_voice(mode)
+    except Exception as error:  # noqa: BLE001 - sin voz la misión sigue
+        _log(f"aviso: voz desactivada ({type(error).__name__}: {str(error)[:80]})")
+        return None
+    hooks.on_event = MissionVoice(voice)
+    return voice
+
+
+def _close_voice(voice: Any) -> None:
+    if voice is None:
+        return
+    try:
+        voice.close()
+    except Exception as error:  # noqa: BLE001
+        _log(f"aviso: cierre de la voz ({type(error).__name__})")
+
+
 def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     from robotica.web_panel import build_panel
 
@@ -1534,6 +1573,7 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     sources: list = []
     outcome: str | None = None
     report_failed = False
+    voice = _mission_voice(args, hooks)  # antes de run(); se cierra en el finally
     try:
         sources = start_stop_sources(
             arbiter, keyboard=args.parada_teclado,
@@ -1571,6 +1611,7 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
         stop_all(sources)
         panel.stop()
         recorder.close()
+        _close_voice(voice)
         if outcome is not None and callable(getattr(runner, "round_records", None)):
             report_failed = _write_mission_report(
                 runner=runner, args=args, mission_id=mission_id, outcome=outcome,

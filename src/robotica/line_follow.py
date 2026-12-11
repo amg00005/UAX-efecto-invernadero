@@ -73,6 +73,9 @@ _MAX_DERIVATIVE_DT_S = 0.5  # huecos mayores: no se deriva
 GATE_STUCK_REASON = "STATION_GATE_STUCK"
 GATE_BLIND_REASON = "STATION_GATE_BLIND"  # recto «a ciegas»: tres MARK con la compuerta cerrada
 DEFAULT_MAX_MARK_S = 1.5
+ALL_LINE_REASON = "ALL_LINE_TIMEOUT"
+DEFAULT_MAX_ALL_LINE_S = 2.0
+MAX_ALL_LINE_LIMIT_S = 10.0
 MAX_MARK_S_LIMIT = 10.0
 STATION_GAP_S = 0.25  # lecturas inválidas toleradas sin reiniciar la confirmación de la bahía
 
@@ -113,6 +116,9 @@ class LineFollowConfig:
     max_lost_s: float = 0.5
     station_mode: StationMode = StationMode.MARK
     station_confirm_s: float = 0.3
+    # Tope de los tres canales en LÍNEA seguidos (salvo CROSS). Robot levantado, sombra o
+    # moqueta oscura dan 3×LÍNEA: error 0 y recto a ciegas. Pasado el tope, LINE_LOST enclavado.
+    max_all_line_s: float = DEFAULT_MAX_ALL_LINE_S
 
     def __post_init__(self) -> None:
         if not isinstance(self.station_mode, StationMode):
@@ -132,6 +138,8 @@ class LineFollowConfig:
             raise ValueError("max_lost_s debe estar en (0, 1]")
         if not _in_range(self.station_confirm_s, 0.0, 5.0, low_open=True):
             raise ValueError("station_confirm_s debe estar en (0, 5]")
+        if not _in_range(self.max_all_line_s, 0.0, MAX_ALL_LINE_LIMIT_S, low_open=True):
+            raise ValueError(f"max_all_line_s debe estar en (0, {MAX_ALL_LINE_LIMIT_S:g}]")
 
 
 @dataclass(frozen=True)
@@ -184,6 +192,7 @@ class LineFollowPolicy:
         self._last_steer = 0.0
         self._lost_since_s: float | None = None
         self._blind_extra_s = 0.0
+        self._all_line_since_s: float | None = None
         if not keep_station:
             self._station_since_s: float | None = None
             self._station_invalid_s: float | None = None
@@ -266,6 +275,8 @@ class LineFollowPolicy:
             self._update_gate(classes, now_s)
             if self._latched is not None:
                 return self._latched
+        if self._all_line_too_long(classes, now_s):
+            return self._latched  # type: ignore[return-value]
         if self._gate_closed:
             return self._gate_step(classes, values, now_s, dt)
         if self._is_station_candidate(classes, values):
@@ -291,6 +302,18 @@ class LineFollowPolicy:
         positions = tuple(1.0 if k == SURFACE_MARK else c.position(v)
                           for c, v, k in zip(self._cal.channels, values, classes))
         return self._follow(positions, dt, all(k == SURFACE_MARK for k in classes))
+
+    def _all_line_too_long(self, classes: tuple[str, ...], now_s: float) -> bool:
+        """Tres canales en LÍNEA más de ``max_all_line_s`` (no en CROSS): enclava LINE_LOST."""
+        if self._config.station_mode is StationMode.CROSS or not all(k == SURFACE_LINE for k in classes):
+            self._all_line_since_s = None
+            return False
+        if self._all_line_since_s is None:
+            self._all_line_since_s = now_s
+        if now_s - self._all_line_since_s > self._config.max_all_line_s:
+            self._latched = _stop(LineState.LINE_LOST, ALL_LINE_REASON)
+            return True
+        return False
 
     def _uses_mark(self) -> bool:
         return self._config.station_mode is StationMode.MARK

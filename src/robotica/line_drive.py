@@ -42,7 +42,7 @@ from robotica.autonomy import (
     MIN_SPEED, AutonomyConfig, AutonomyPolicy, DriveCommand, DriveMode, MotionState,
 )
 from robotica.line_follow import (
-    DEFAULT_MAX_MARK_S, GATE_BLIND_REASON, GATE_STUCK_REASON, LineFollowPolicy, LineState,
+    ALL_LINE_REASON, DEFAULT_MAX_MARK_S, GATE_BLIND_REASON, GATE_STUCK_REASON, LineFollowPolicy, LineState,
 )
 
 GrayReadings = tuple[float | None, float | None, float | None]
@@ -123,8 +123,9 @@ class LineDrivePolicy:
         if recovering:
             self._line.reset()  # sin enclavar: se decide aquí si se sigue buscando
         line = self._line.step(left, center, right, now_s)
-        if line.reason == GATE_STUCK_REASON:
-            return self._block(GATE_STUCK_REASON, line)  # sin recuperación: no hay línea que buscar
+        if line.reason in (GATE_STUCK_REASON, ALL_LINE_REASON):
+            # Sin recuperación: no hay línea que buscar (marca atascada, o 3×LÍNEA = levantado/sombra).
+            return self._block(line.reason, line)
         if self._recover_s > 0 and self._blind_budget_exhausted(line, recovering, now_s):
             return self._block("LINE_BLIND_BUDGET_EXHAUSTED", line)
         if recovering:

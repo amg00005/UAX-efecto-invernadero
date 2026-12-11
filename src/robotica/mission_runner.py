@@ -210,6 +210,9 @@ class MissionHooks:
     odometry: Any = None
     notify_watchdog: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda message: None
+    # Cada evento del historial (START_ACCEPTED, OBSTACLE_HOLD, STATION_REACHED...): voz de la misión.
+    # Nunca debe bloquear; si lanza, se ignora.
+    on_event: Callable[[str], None] = lambda event: None
 
 
 @dataclass
@@ -1368,6 +1371,10 @@ class MissionRunner(PatrolMixin, FloorMixin):
             entry = {"t": self._wall_clock().isoformat(), "event": text}
             self._events.append(entry)
             self._event_log.append(entry)
+        try:
+            self._hooks.on_event(text)
+        except Exception as error:  # noqa: BLE001 - la voz u otro observador nunca para el control
+            self._hooks.log(f"aviso: on_event falló ({type(error).__name__})")
 
     def events_log(self) -> list[dict[str, str]]:
         """Historial completo de eventos de la misión (acotado), para ``eventos.json``."""

@@ -395,6 +395,18 @@ class LeaveStationDriveTests(unittest.TestCase):
         self.assertEqual(commands[-1].reason, "STATION_GATE_STUCK")
         self.assertNotIn("LINE_RECOVERING", [c.reason for c in commands])
 
+    def test_all_line_lifted_robot_blocks_without_recovery(self):
+        autonomy = AutonomyConfig(mode=DriveMode.LINEA, stop_cm=20, avoid_cm=40, clear_cm=60, clear_confirm_s=0.3)
+        line = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK, max_all_line_s=1.0))
+        policy = LineDrivePolicy(autonomy, line, recover_line_s=2.0)
+        t = started(policy)
+        run(policy, [(150, readings(0.0, 0.3, 1.0))] * 3, start=t)  # recuerda un lado
+        commands = run(policy, [(150, readings(1, 1, 1))] * 40, start=t + 0.2)  # levantado: 3×LÍNEA
+        self.assertEqual(commands[-1].reason, "ALL_LINE_TIMEOUT")
+        self.assertEqual(commands[-1].state, MotionState.BLOCKED)
+        self.assertEqual(commands[-1].speed, 0.0)
+        self.assertNotIn("LINE_RECOVERING", [c.reason for c in commands])
+
     def test_gate_mark_time_counts_in_blind_budget(self):
         autonomy = AutonomyConfig(mode=DriveMode.LINEA, stop_cm=20, avoid_cm=40, clear_cm=60, clear_confirm_s=0.3)
         line = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK))

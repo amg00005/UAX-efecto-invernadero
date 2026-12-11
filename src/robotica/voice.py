@@ -57,10 +57,20 @@ PHRASES: dict[str, str] = {
     "EN_SALIDA": "He llegado a la salida",
     "SALIDA_NO_ENCONTRADA": "No encuentro la salida. Me detengo, venid a por mí",
     "AYUDA_NECESARIA": "No consigo salir. Necesito ayuda",
+    # Misión de línea (H4): ver mission_voice.py.
+    "MISION_EN_MARCHA": "En marcha. Sigo la línea",
+    "OBSTACULO_PARO": "Obstáculo delante. Me paro",
+    "BAHIA": "Llego a la bahía. Inspecciono",
+    "ZONA_LIMPIA": "Zona limpia",
+    "INCIDENCIA": "Residuo detectado. Abro incidencia",
+    "FIN_MISION": "Misión terminada",
+    "LINEA_PERDIDA": "He perdido la línea. Me paro",
+    "NO_ARRANCO": "No puedo arrancar",
 }
 EVENTS = tuple(PHRASES)
 HIGH_PRIORITY = frozenset({"PARADA", "PRECIPICIO", "OBSTACULO", "BATERIA_CRITICA",
-                           "SALIDA_NO_ENCONTRADA", "BATERIA_SIN_VUELTA", "AYUDA_NECESARIA"})
+                           "SALIDA_NO_ENCONTRADA", "BATERIA_SIN_VUELTA", "AYUDA_NECESARIA",
+                           "OBSTACULO_PARO", "LINEA_PERDIDA"})
 
 CATEGORY_LABELS: dict[str, str] = {
     "sin_residuo": "sin residuo",

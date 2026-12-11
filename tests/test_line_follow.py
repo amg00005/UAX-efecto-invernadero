@@ -214,6 +214,47 @@ class StationTests(unittest.TestCase):
             self.assertEqual(p.step(*readings(1, 1, 1), i * 0.1).state, LineState.FOLLOWING)
 
 
+class AllLineBoundTests(unittest.TestCase):
+    """Robot levantado, sombra o moqueta oscura: los tres canales en LÍNEA no pueden ir a ciegas sin fin."""
+
+    def test_all_line_latches_after_max_all_line_s_in_mark_mode(self):
+        p = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK, max_all_line_s=1.0))
+        for i in range(10):
+            self.assertEqual(p.step(*readings(1, 1, 1), i * 0.1).state, LineState.FOLLOWING)
+        cmd = p.step(*readings(1, 1, 1), 1.1)
+        self.assertEqual(cmd.state, LineState.LINE_LOST)
+        self.assertEqual(cmd.reason, "ALL_LINE_TIMEOUT")
+        self.assertEqual(cmd.speed_factor, 0.0)
+        self.assertEqual(p.step(*readings(0, 1, 0), 1.2).state, LineState.LINE_LOST)  # enclavado
+
+    def test_all_line_counter_resets_when_line_is_normal_again(self):
+        p = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK, max_all_line_s=1.0))
+        t = 0.0
+        for _ in range(3):
+            for _ in range(8):
+                self.assertEqual(p.step(*readings(1, 1, 1), t).state, LineState.FOLLOWING)
+                t += 0.1
+            self.assertEqual(p.step(*readings(0, 1, 0), t).state, LineState.FOLLOWING)
+            t += 0.1
+
+    def test_off_mode_is_also_bounded(self):
+        p = policy(max_all_line_s=0.5)
+        p.step(*readings(1, 1, 1), 0.0)
+        self.assertEqual(p.step(*readings(1, 1, 1), 0.6).reason, "ALL_LINE_TIMEOUT")
+
+    def test_cross_mode_is_not_affected(self):
+        p = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.CROSS,
+                                                                   station_confirm_s=0.2, max_all_line_s=0.1))
+        p.step(*readings(1, 1, 1), 0.0)
+        self.assertEqual(p.step(*readings(1, 1, 1), 0.25).state, LineState.STATION)
+
+    def test_max_all_line_s_is_validated(self):
+        for bad in (0, -1, 11, float("nan"), True):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    LineFollowConfig(max_all_line_s=bad)
+
+
 # --- simulación cinemática --------------------------------------------------------
 
 WHEELBASE_M = 0.095
