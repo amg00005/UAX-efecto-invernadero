@@ -192,8 +192,10 @@ class LineFollowPolicy:
         self._last_steer = 0.0
         self._lost_since_s: float | None = None
         self._blind_extra_s = 0.0
-        self._all_line_since_s: float | None = None
         if not keep_station:
+            # Una lectura inválida suelta (keep_station) no reinicia el tope de 3×LÍNEA: si no,
+            # lecturas inválidas intercaladas con el robot levantado lo dejarían sin efecto.
+            self._all_line_since_s: float | None = None
             self._station_since_s: float | None = None
             self._station_invalid_s: float | None = None
         self._gate_clear_since_s = None  # una lectura inválida rompe la continuidad

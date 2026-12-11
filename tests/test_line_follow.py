@@ -237,6 +237,14 @@ class AllLineBoundTests(unittest.TestCase):
             self.assertEqual(p.step(*readings(0, 1, 0), t).state, LineState.FOLLOWING)
             t += 0.1
 
+    def test_invalid_readings_interleaved_do_not_reset_the_bound(self):
+        p = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK, max_all_line_s=1.0))
+        reasons = []
+        for i in range(20):
+            gray = (None, None, None) if i % 4 == 3 else readings(1, 1, 1)
+            reasons.append(p.step(*gray, i * 0.1).reason)
+        self.assertIn("ALL_LINE_TIMEOUT", reasons)
+
     def test_off_mode_is_also_bounded(self):
         p = policy(max_all_line_s=0.5)
         p.step(*readings(1, 1, 1), 0.0)

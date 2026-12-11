@@ -32,7 +32,9 @@ Hay que rellenar estos valores:
 - [ ] **Si recargas el panel** sigue funcionando en la misma pestaña (el token queda en la pestaña). En otra pestaña, abrir de nuevo la URL.
 - [ ] **Terminal en `tmux`** (`tmux new -s reto`): si se corta el SSH, la misión no muere. Volver con `tmux attach -t reto`.
 - [ ] **Wifi:** `ip -4 addr` y abrir la URL con esa IP. Plan B probado antes del 17: hotspot del móvil del supervisor (`nmcli`), con el portátil en la misma red.
-- [ ] **Batería:** `preparar_sesion.sh` la lee. Por debajo de 7,0 V la misión **rechaza el INICIO** (voz: «Batería baja. No arranco»). `--permitir-bateria-baja` lo salta, solo con la mano en el interruptor.
+- [ ] **Batería:** `preparar_sesion.sh` la lee. Por debajo de 7,0 V (3 lecturas seguidas, unos 5 s tras lanzar) la misión **rechaza el INICIO** (voz: «Batería baja. No arranco»). Esperad 5 s tras lanzar antes de pulsar INICIO. Si la HAT no da lectura, no se comprueba: medid con multímetro. `--permitir-bateria-baja` lo salta, solo con la mano en el interruptor.
+- [ ] **Nadie camina delante del robot a menos de 1,5 m** (ni quien graba): una persona que avanza al mismo ritmo deja la distancia constante y salta el detector de atasco.
+- [ ] **Pista en el suelo** (no en mesa) y sin bandas oscuras de más de 5 cm de ancho cruzando la línea (las tres a la vez en «línea» más de 2 s = bloqueo).
 - [ ] **Audio:** `command -v espeak-ng` (voz). La voz dice el motivo si no arranca (supervisor, latido, batería, incidencia).
 
 **Trampas previstas y qué hace el robot (sin tocar nada):**
@@ -41,8 +43,8 @@ Hay que rellenar estos valores:
 |---|---|
 | Mano o bloque delante (≤ 25 cm) | Para («Obstáculo delante. Me paro»). Sigue tras 2 s de vía libre («Camino libre. Sigo») |
 | Mano ya puesta antes de INICIO | No arranca hasta tener 2 s de vía libre |
-| Levantar el robot, sombra o suelo oscuro (los 3 grises ven «línea») | A los 2 s, parada `ALL_LINE_TIMEOUT` («No veo el suelo. Me paro»). Con `--precipicio-grises parar` también para por caída, si la calibración deja margen |
-| Ruedas bloqueadas, empujando algo o levantado ante una pared (< 150 cm) | Parada `STALL_DETECTED` a los ~3,5 s («Estoy atascado. Me paro»). `--atasco-s 0` lo desactiva |
+| Levantar el robot, sombra o suelo oscuro (los 3 grises ven «línea») | A los 2 s (las lecturas inválidas sueltas no reinician la cuenta), parada `ALL_LINE_TIMEOUT` («No veo el suelo. Me paro»). Si al levantarlo los grises NO dan «línea», ver la fila del atasco. Con `--precipicio-grises parar` también para por caída, si la calibración deja margen. **POR MEDIR en banco**: qué leen los grises levantado |
+| Ruedas bloqueadas, empujando algo o levantado ante una pared (< 150 cm) | Parada `STALL_DETECTED` a los ~3,5 s con eco (los -1 sueltos de hasta 0,6 s no reinician la cuenta) («Estoy atascado. Me paro»). Con el fondo a más de 150 cm o sin eco **no lo detecta**. `--atasco-s 0` lo desactiva |
 | Quitar la wifi o cerrar el panel | Parada `LINK_LOST` en 0,5 s («Parada. Se perdió el enlace con el móvil») |
 | INICIO dos veces, o PARADA y luego INICIO | Rechazado; hay que rearmar y relanzar |
 | Curva cerrada, hueco o empujón | Bloqueo por línea perdida («He perdido la línea. Me paro») |

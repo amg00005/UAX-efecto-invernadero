@@ -108,8 +108,28 @@ class StallRobustnessTests(unittest.TestCase):
         clock.now = 3.0
         self.assertFalse(d.update(driving=True, distance_cm=100.0))  # aún en gracia + ventana
 
+    def test_isolated_missing_echo_does_not_reset_the_window(self):
+        clock = FakeClock()
+        d = StallDetector(window_s=1.0, min_change_cm=3.0, max_range_cm=150.0, max_gap_s=0.6, monotonic=clock)
+        hits = []
+        for i in range(30):  # un -1 (None) cada 0,4 s, como en modo línea
+            clock.now = i * 0.1
+            hits.append(d.update(driving=True, distance_cm=None if i % 4 == 3 else 100.0))
+        self.assertTrue(any(hits))
+
+    def test_long_gap_without_echo_resets(self):
+        clock = FakeClock()
+        d = StallDetector(window_s=1.0, min_change_cm=3.0, max_range_cm=150.0, max_gap_s=0.6, monotonic=clock)
+        d.update(driving=True, distance_cm=100.0)
+        for i in range(1, 9):
+            clock.now = i * 0.1
+            d.update(driving=True, distance_cm=None)
+        clock.now = 1.0
+        self.assertFalse(d.update(driving=True, distance_cm=100.0))  # nueva referencia
+
     def test_bad_median_or_grace_rejected(self):
-        for kwargs in ({"median_n": 0}, {"median_n": 2}, {"grace_s": -1.0}, {"grace_s": float("nan")}):
+        for kwargs in ({"median_n": 0}, {"median_n": 2}, {"grace_s": -1.0}, {"grace_s": float("nan")},
+                       {"max_gap_s": -0.1}, {"max_gap_s": float("inf")}):
             with self.subTest(kwargs=kwargs):
                 with self.assertRaises(ValueError):
                     StallDetector(window_s=1.0, min_change_cm=3.0, max_range_cm=150.0, **kwargs)

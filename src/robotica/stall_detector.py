@@ -31,6 +31,7 @@ class StallDetector:
         max_range_cm: float,
         median_n: int = 1,
         grace_s: float = 0.0,
+        max_gap_s: float = 0.0,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         for name, value in (
@@ -44,6 +45,10 @@ class StallDetector:
             raise ValueError("median_n debe ser un entero impar >= 1")
         if not isinstance(grace_s, (int, float)) or not math.isfinite(grace_s) or grace_s < 0:
             raise ValueError("grace_s debe ser un número >= 0")
+        if not isinstance(max_gap_s, (int, float)) or not math.isfinite(max_gap_s) or max_gap_s < 0:
+            raise ValueError("max_gap_s debe ser un número >= 0")
+        self._max_gap_s = float(max_gap_s)
+        self._last_valid_at: float | None = None
         self._recent: deque[float] = deque(maxlen=median_n)
         self._grace_s = float(grace_s)
         self._driving_since: float | None = None
@@ -72,10 +77,16 @@ class StallDetector:
         if now - self._driving_since < self._grace_s:
             self.reset()
             return False
-        if distance_cm is None or not math.isfinite(distance_cm) or distance_cm > self._max_range_cm:
-            # Sin lectura fiable no hay evidencia de atasco ni de avance.
+        if distance_cm is None or not math.isfinite(distance_cm):
+            # Sin eco: un hueco corto (<= max_gap_s) no borra la ventana; uno largo, sí.
+            if self._last_valid_at is None or now - self._last_valid_at > self._max_gap_s:
+                self.reset()
+            return False
+        if distance_cm > self._max_range_cm:
+            # Fuera de alcance fiable: no hay evidencia de atasco ni de avance.
             self.reset()
             return False
+        self._last_valid_at = now
         self._recent.append(float(distance_cm))
         distance_cm = statistics.median(self._recent)
         if self._reference_cm is None or abs(distance_cm - self._reference_cm) >= self._min_change_cm:

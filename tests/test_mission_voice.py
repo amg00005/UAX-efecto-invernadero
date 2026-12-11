@@ -36,6 +36,8 @@ class VoiceEventMappingTests(unittest.TestCase):
             "STOPPED:MISSION_COMPLETE": "FIN_MISION",
             "STOPPED:PANEL_STOP": "PARADA",
             "BLOCKED:LINE_LOST": "LINEA_PERDIDA",
+            "BLOCKED:LINE_NOT_SEEN_TIMEOUT": "LINEA_PERDIDA",
+            "BLOCKED:LINE_RECOVERY_EXHAUSTED": "LINEA_PERDIDA",
             "BLOCKED:CLIFF": "PARADA",
             "START_REJECTED:abc:SUPERVISOR_NOT_READY": "NO_ARRANCO_SUPERVISOR",
         }

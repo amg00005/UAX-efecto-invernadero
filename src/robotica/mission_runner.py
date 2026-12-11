@@ -66,6 +66,7 @@ MAX_DISTANCE_AGE_WITH_BLIND_S = 0.3
 MAX_OBSTACLE_HOLD_LIMIT_S = 600.0
 STALL_MEDIAN_N = 3
 STALL_GRACE_S = 1.0
+STALL_MAX_GAP_S = 0.6  # un -1 suelto del ultrasonido (tolerado 0,5 s en línea) no borra la ventana
 # Esperas de la política ante el obstáculo (AutonomyPolicy en ESPERAR): pausan drive_s.
 OBSTACLE_HOLD_REASONS = frozenset({"OBSTACLE_STOP_DISTANCE", "WAITING_OBSTACLE_REMOVAL", "CONFIRMING_PATH_CLEAR"})
 SENSOR_WARN_INTERVAL_S = 5.0  # repetición máxima del aviso de ultrasonido sin lectura
@@ -704,7 +705,8 @@ class MissionRunner(PatrolMixin, FloorMixin):
         return StallDetector(window_s=self._config.stall_window_s,
                              min_change_cm=self._config.stall_min_change_cm,
                              max_range_cm=self._config.stall_max_range_cm,
-                             median_n=STALL_MEDIAN_N, grace_s=STALL_GRACE_S, monotonic=self._monotonic)
+                             median_n=STALL_MEDIAN_N, grace_s=STALL_GRACE_S, max_gap_s=STALL_MAX_GAP_S,
+                             monotonic=self._monotonic)
 
     def _check_stall(self, command: DriveCommand, distance: float | None) -> None:
         """Mandando avanzar sin que cambie la distancia: ruedas bloqueadas, empujando algo o levantado."""

@@ -317,8 +317,10 @@ fi
 # (i2) batería de los motores y disco (peores casos del día del reto)
 titulo "i2) Batería y espacio en disco"
 bat_py=${BATTERY_PY:-$VENV_PY}
-if [ -x "$bat_py" ] && volt=$("$bat_py" -c 'from robot_hat import get_battery_voltage as g; print(round(float(g()), 2))' 2>/dev/null); then
-    case $(awk -v v="$volt" 'BEGIN { if (v < 7.0) print "baja"; else if (v < 7.6) print "justa"; else print "bien" }') in
+bat_timeout=""
+tiene timeout && bat_timeout="timeout 5"  # un I2C colgado no debe bloquear la preparación
+if [ -x "$bat_py" ] && volt=$($bat_timeout "$bat_py" -c 'from robot_hat import get_battery_voltage as g; print(round(float(g()), 2))' 2>/dev/null); then
+    case $(LC_ALL=C awk -v v="$volt" 'BEGIN { if (v < 7.0) print "baja"; else if (v < 7.6) print "justa"; else print "bien" }') in
         baja) mal "Batería ${volt} V (< 7,0 V): la misión rechazará el INICIO (BATTERY_LOW). Cárgala o cámbiala" ;;
         justa) aviso "Batería ${volt} V (< 7,6 V): cárgala antes del intento" ;;
         *) ok "Batería ${volt} V" ;;
@@ -326,7 +328,7 @@ if [ -x "$bat_py" ] && volt=$("$bat_py" -c 'from robot_hat import get_battery_vo
 else
     aviso "No se pudo leer la batería (robot_hat con $bat_py)"
 fi
-libre_kb=$(${DF_CMD:-df} -Pk "$project_dir" 2>/dev/null | awk 'NR==2 {print $4}')
+libre_kb=$(${DF_CMD:-df} -Pk "$project_dir" 2>/dev/null | LC_ALL=C awk 'NR==2 {print $4}')
 case $libre_kb in
     ''|*[!0-9]*) aviso "No se pudo leer el espacio libre (df)" ;;
     *) if [ "$libre_kb" -lt 512000 ]; then
