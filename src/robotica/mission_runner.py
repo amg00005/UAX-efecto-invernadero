@@ -64,6 +64,8 @@ MAX_DISTANCE_AGE = timedelta(milliseconds=500)
 # así el tiempo total sin distancia nueva queda en 0,3 s + max_blind_s (≈0,8 s), no 0,5 + 0,5.
 MAX_DISTANCE_AGE_WITH_BLIND_S = 0.3
 MAX_OBSTACLE_HOLD_LIMIT_S = 600.0
+STALL_MEDIAN_N = 3
+STALL_GRACE_S = 1.0
 # Esperas de la política ante el obstáculo (AutonomyPolicy en ESPERAR): pausan drive_s.
 OBSTACLE_HOLD_REASONS = frozenset({"OBSTACLE_STOP_DISTANCE", "WAITING_OBSTACLE_REMOVAL", "CONFIRMING_PATH_CLEAR"})
 SENSOR_WARN_INTERVAL_S = 5.0  # repetición máxima del aviso de ultrasonido sin lectura
@@ -120,8 +122,20 @@ class MissionConfig:
     # Con require_station: la espera ante el obstáculo NO consume drive_s (se pausa) y
     # tiene su propio tope acumulado por tramo; al agotarlo, parada OBSTACLE_HOLD_TIMEOUT.
     max_obstacle_hold_s: float = 120.0
+    # Atasco (stall_detector): mandando avanzar, la distancia del ultrasonido (mediana de 3,
+    # por debajo de stall_max_range_cm) no cambia stall_min_change_cm en stall_window_s
+    # (tras 1 s de gracia al arrancar) => parada STALL_DETECTED. 0 = desactivado.
+    stall_window_s: float = 0.0
+    stall_min_change_cm: float = 3.0
+    stall_max_range_cm: float = 150.0
 
     def __post_init__(self) -> None:
+        if not _finite(self.stall_window_s) or not 0 <= self.stall_window_s <= 30:
+            raise ValueError("stall_window_s debe estar entre 0 (desactivado) y 30 s")
+        if not _finite(self.stall_min_change_cm) or not 0 < self.stall_min_change_cm <= 50:
+            raise ValueError("stall_min_change_cm debe estar en (0, 50]")
+        if not _finite(self.stall_max_range_cm) or not 10 <= self.stall_max_range_cm <= 400:
+            raise ValueError("stall_max_range_cm debe estar entre 10 y 400")
         if not _finite(self.drive_s) or not 1 <= self.drive_s <= 60:
             raise ValueError("drive_s debe estar entre 1 y 60 s")
         if not _finite(self.tick_s) or not 0.02 <= self.tick_s <= 0.2:
@@ -597,6 +611,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             self._hooks.set_armed(True)  # lanza si no puede armar: se para sin moverse
             self._live.drive_started = self._monotonic()
             self._live.obstacle_hold_s, self._live.obstacle_hold_at = 0.0, None
+            self._stall = self._new_stall_detector()
             self._floor_leg_begin()
             outcome = self._drive_loop(policy)
         except Exception as error:  # cualquier fallo acaba en parada
@@ -669,6 +684,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             if command.speed > 0 and self._arbiter():
                 continue
             self._apply(command)
+            self._check_stall(command, distance)
             self._odometry_call("update", command.speed, command.steer_deg, True)
             self._offer_ramp(policy)
             if command.state is MotionState.STATION:
@@ -679,6 +695,26 @@ class MissionRunner(PatrolMixin, FloorMixin):
                 return "ROUTE_COMPLETED"
             self._publish()
             self._wait(self._config.tick_s)
+
+    def _new_stall_detector(self) -> Any:
+        if self._config.stall_window_s <= 0:
+            return None
+        from robotica.stall_detector import StallDetector
+
+        return StallDetector(window_s=self._config.stall_window_s,
+                             min_change_cm=self._config.stall_min_change_cm,
+                             max_range_cm=self._config.stall_max_range_cm,
+                             median_n=STALL_MEDIAN_N, grace_s=STALL_GRACE_S, monotonic=self._monotonic)
+
+    def _check_stall(self, command: DriveCommand, distance: float | None) -> None:
+        """Mandando avanzar sin que cambie la distancia: ruedas bloqueadas, empujando algo o levantado."""
+        detector = getattr(self, "_stall", None)
+        if detector is None:
+            return
+        if detector.update(driving=command.speed > 0, distance_cm=distance):
+            detector.reset()
+            self._event("STALL_DETECTED")
+            self._arbiter.request(StopSource.MISSION, "STALL_DETECTED")
 
     def _drive_budget_used(self) -> float:
         """Tiempo del tramo que cuenta para drive_s; con require_station no cuenta la espera ante el obstáculo."""

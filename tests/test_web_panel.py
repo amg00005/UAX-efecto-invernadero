@@ -440,6 +440,13 @@ class PageContentTests(unittest.TestCase):
         self.assertNotIn("document.write", PAGE_HTML)
         self.assertIn("textContent", PAGE_HTML)
 
+    def test_token_survives_reload_in_session_storage_only(self):
+        # Recargar el panel (tirar hacia abajo) no debe dejarlo sin token: sessionStorage
+        # (se borra al cerrar la pestaña); nunca localStorage (persistiría en el móvil).
+        self.assertIn('sessionStorage.setItem("uax_clave"', PAGE_HTML)
+        self.assertIn('sessionStorage.getItem("uax_clave")', PAGE_HTML)
+        self.assertNotIn("localStorage", PAGE_HTML)
+
     def test_page_has_hidden_patrol_block_built_with_text_nodes(self) -> None:
         self.assertIn('id="c_patrulla" hidden', PAGE_HTML)
         self.assertIn("function renderPatrol", PAGE_HTML)

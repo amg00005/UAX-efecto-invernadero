@@ -63,5 +63,57 @@ class StallDetectorTests(unittest.TestCase):
             StallDetector(window_s=2.0, min_change_cm=float("inf"), max_range_cm=150.0)
 
 
+
+class StallRobustnessTests(unittest.TestCase):
+    def test_noise_of_one_cm_does_not_hide_a_stall_with_median(self):
+        clock = FakeClock()
+        d = StallDetector(window_s=2.0, min_change_cm=3.0, max_range_cm=150.0, median_n=3, monotonic=clock)
+        noisy = [100.0, 102.0, 99.0, 101.5, 98.5, 100.5, 102.5, 99.0, 101.0, 100.0, 99.5, 101.0]
+        hits = []
+        for i, value in enumerate(noisy * 2):
+            clock.now = i * 0.1
+            hits.append(d.update(driving=True, distance_cm=value))
+        self.assertTrue(any(hits))
+
+    def test_single_spike_does_not_reset_the_window_with_median(self):
+        clock = FakeClock()
+        d = StallDetector(window_s=1.0, min_change_cm=3.0, max_range_cm=150.0, median_n=3, monotonic=clock)
+        values = [100.0] * 6 + [140.0] + [100.0] * 8
+        hits = []
+        for i, value in enumerate(values):
+            clock.now = i * 0.1
+            hits.append(d.update(driving=True, distance_cm=value))
+        self.assertTrue(hits[-1])
+
+    def test_grace_after_start_driving(self):
+        clock = FakeClock()
+        d = StallDetector(window_s=1.0, min_change_cm=3.0, max_range_cm=150.0, grace_s=1.0, monotonic=clock)
+        hits = []
+        for i in range(25):  # 2,4 s quieto mandando avanzar
+            clock.now = i * 0.1
+            hits.append(d.update(driving=True, distance_cm=100.0))
+        self.assertFalse(any(hits[:20]))  # gracia 1 s + ventana 1 s
+        self.assertTrue(hits[-1])
+
+    def test_stop_driving_restarts_grace(self):
+        clock = FakeClock()
+        d = StallDetector(window_s=1.0, min_change_cm=3.0, max_range_cm=150.0, grace_s=1.0, monotonic=clock)
+        for i in range(15):
+            clock.now = i * 0.1
+            d.update(driving=True, distance_cm=100.0)
+        clock.now = 1.6
+        self.assertFalse(d.update(driving=False, distance_cm=100.0))
+        clock.now = 1.7
+        self.assertFalse(d.update(driving=True, distance_cm=100.0))
+        clock.now = 3.0
+        self.assertFalse(d.update(driving=True, distance_cm=100.0))  # aún en gracia + ventana
+
+    def test_bad_median_or_grace_rejected(self):
+        for kwargs in ({"median_n": 0}, {"median_n": 2}, {"grace_s": -1.0}, {"grace_s": float("nan")}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    StallDetector(window_s=1.0, min_change_cm=3.0, max_range_cm=150.0, **kwargs)
+
+
 if __name__ == "__main__":
     unittest.main()

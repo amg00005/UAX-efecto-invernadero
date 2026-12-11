@@ -26,7 +26,11 @@ def parse_line(line: str) -> tuple[str, str] | None:
 
 
 def link_loss_seconds(lines: list[str]) -> float | None:
-    """Segundos desde el último latido hasta la parada por LINK_LOST, o None."""
+    """Segundos desde el último latido hasta la parada por LINK_LOST, o None.
+
+    Con varias rondas en el mismo log hay una línea JSON por ronda: vale la primera
+    que acabó por LINK_LOST (las demás se saltan).
+    """
     for line in lines:
         if not line.startswith("{"):
             continue
@@ -36,13 +40,13 @@ def link_loss_seconds(lines: list[str]) -> float | None:
             continue
         final = data.get("final", {})
         if final.get("stop_source") != "LINK_LOST":
-            return None
+            continue
         reason = final.get("stop_reason") or ""
         _, _, number = reason.partition(":")
         try:
             return float(number)
         except ValueError:
-            return None
+            continue
     return None
 
 
@@ -84,8 +88,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{name}: {seconds:.3f} s  {mark}")
     s = summarize(list(times.values()))
     print(
-        f"Total {s['count']} · cumplen ≤{LIMIT_S:g} s: {s['within_limit']} · "
-        f"media {s['mean_s']} s · máximo {s['max_s']} s"
+        f"Total {s['count']} - cumplen <= {LIMIT_S:g} s: {s['within_limit']} - "
+        f"media {s['mean_s']} s - maximo {s['max_s']} s"
     )
     print("Mide hasta que el software decide parar; el frenado de las ruedas se mide en el vídeo.")
     return 0 if s["count"] and s["within_limit"] == s["count"] else 1

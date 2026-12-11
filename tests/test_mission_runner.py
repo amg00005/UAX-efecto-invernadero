@@ -924,6 +924,39 @@ def _events(snap):
     return [item["event"] for item in snap["events"]]
 
 
+class StallTests(unittest.TestCase):
+    """Ruedas bloqueadas / robot levantado: se manda avanzar y la distancia no cambia."""
+
+    def test_constant_distance_while_driving_stops_with_stall(self):
+        world = World(lambda t: 80.0)
+        runner = build(world, drive_s=10.0, stall_window_s=1.0)
+        start_at(world, 0.2)
+        world.exit_at = 6.0
+        self.assertEqual(runner.run(), "STOPPED:MISSION")
+        self.assertIn("STALL_DETECTED", _events(world.bus.latest()))
+
+    def test_approaching_wall_is_not_a_stall(self):
+        world = World(lambda t: 140.0 - 10.0 * t)
+        runner = build(world, drive_s=3.0, stall_window_s=1.0)
+        start_at(world, 0.2)
+        world.exit_at = 6.0
+        self.assertEqual(runner.run(), "ROUTE_COMPLETED")
+        self.assertNotIn("STALL_DETECTED", _events(world.bus.latest()))
+
+    def test_stall_off_by_default(self):
+        world = World(lambda t: 80.0)
+        runner = build(world, drive_s=3.0)
+        start_at(world, 0.2)
+        world.exit_at = 6.0
+        self.assertEqual(runner.run(), "ROUTE_COMPLETED")
+
+    def test_stall_window_validated(self):
+        for bad in (-1.0, 31.0, float("nan")):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    MissionConfig(drive_s=5.0, stall_window_s=bad)
+
+
 class FinalStateAndAckTests(unittest.TestCase):
     def test_ok_decision_gives_clean_bay_and_robot_stays_stopped(self):
         world = World()

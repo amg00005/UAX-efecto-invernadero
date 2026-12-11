@@ -70,5 +70,27 @@ class TimesInFolderTests(unittest.TestCase):
             self.assertEqual(times_in_folder(folder), {"corte.log": 1.2})
 
 
+
+class MultiRoundTests(unittest.TestCase):
+    def test_later_round_with_link_lost_is_found(self):
+        lines = [
+            '{"final": {"stop_source": null, "stop_reason": null}}',
+            '[12:00:01.000] ROUND_READY:2',
+            '{"final": {"stop_source": "LINK_LOST", "stop_reason": "PANEL_HEARTBEAT_AGE:0.61"}}',
+        ]
+        self.assertEqual(link_loss_seconds(lines), 0.61)
+
+    def test_main_prints_ascii_safe_summary(self):
+        import io
+        from contextlib import redirect_stdout
+        from robotica.link_loss_timing import main
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.log").write_text(
+                '{"final": {"stop_source": "LINK_LOST", "stop_reason": "PANEL_HEARTBEAT_AGE:0.6"}}\n', encoding="utf-8")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(main([tmp]), 0)
+        out.getvalue().encode("cp1252")  # no debe lanzar en la consola de Windows
+
 if __name__ == "__main__":
     unittest.main()

@@ -19,7 +19,7 @@ Comandos comprobados contra el código el 10-dic (`scripts/ensayo_mision.sh`, `m
 ## Antes del turno (fuera de los 20 min, ≈30 min)
 
 - [ ] Pi encendida en la red del aula; `git log --oneline -1` (commit congelado, anotar) y `date` correcta.
-- [ ] `sh scripts/preparar_sesion.sh --persona NOMBRE`: todo ✔ salvo, como mucho, la API. `sh scripts/check_sesion.sh`: sin FALLO.
+- [ ] `sh scripts/preparar_sesion.sh --sin-red --persona NOMBRE` (sin `--sin-red`, la falta de Internet da fallo y sale con código 1): todo ✔ salvo, como mucho, la API. `sh scripts/check_sesion.sh`: sin FALLO.
 - [ ] Supervisor encendido y rearmado (regla vigente del 10-dic, [GUIA §11](../GUIA_PRUEBAS_H4.md#11-supervisor-y-servicios-de-arranque-validación-en-banco-obligatoria-antes-del-suelo)): `sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`. Si §11 **no** pasó, ver «Sin supervisor» al final.
 - [ ] Batería medida (anotar V). Requisito operativo propuesto: superior a 7,6 V, **POR MEDIR/confirmar**.
 - [ ] Pista montada como en [GUIA §13](../GUIA_PRUEBAS_H4.md#13-modo-línea-en-suelo-sonda-previos-e-intentos): marca de bahía de papel higiénico doblado (3–4 capas) centrada en la línea, fondo del ultrasonido a menos de 3 m y a más de ~80 cm de la bahía.

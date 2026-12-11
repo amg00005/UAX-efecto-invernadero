@@ -26,6 +26,30 @@ Hay que rellenar estos valores:
 - [ ] **3 previos** (§13.2). Medir 10 veces `distancia_parada`. Congelar los `<ajustes>`.
 - [ ] **2 casos sin Internet** (§13.3) y un caso con la API caída forzada.
 
+## Peores casos: comprobar antes de cada intento
+- [ ] **Móvil:** bloqueo de pantalla en «nunca», sin ahorro de batería, No molestar, enchufado, el panel en primer plano. Si la pantalla se apaga o cambias de app, el navegador frena el latido y el robot para (LINK_LOST).
+- [ ] **Un solo dispositivo con el panel abierto.** Una pestaña olvidada en el portátil mantiene vivo el latido: la prueba de quitar la wifi del móvil no pararía. Si hace falta, token nuevo: borrar `UAX_PANEL_TOKEN` de `datos/sesion.env` y volver a lanzar `preparar_sesion.sh`.
+- [ ] **Si recargas el panel** sigue funcionando en la misma pestaña (el token queda en la pestaña). En otra pestaña, abrir de nuevo la URL.
+- [ ] **Terminal en `tmux`** (`tmux new -s reto`): si se corta el SSH, la misión no muere. Volver con `tmux attach -t reto`.
+- [ ] **Wifi:** `ip -4 addr` y abrir la URL con esa IP. Plan B probado antes del 17: hotspot del móvil del supervisor (`nmcli`), con el portátil en la misma red.
+- [ ] **Batería:** `preparar_sesion.sh` la lee. Por debajo de 7,0 V la misión **rechaza el INICIO** (voz: «Batería baja. No arranco»). `--permitir-bateria-baja` lo salta, solo con la mano en el interruptor.
+- [ ] **Audio:** `command -v espeak-ng` (voz). La voz dice el motivo si no arranca (supervisor, latido, batería, incidencia).
+
+**Trampas previstas y qué hace el robot (sin tocar nada):**
+
+| Trampa | Respuesta |
+|---|---|
+| Mano o bloque delante (≤ 25 cm) | Para («Obstáculo delante. Me paro»). Sigue tras 2 s de vía libre («Camino libre. Sigo») |
+| Mano ya puesta antes de INICIO | No arranca hasta tener 2 s de vía libre |
+| Levantar el robot, sombra o suelo oscuro (los 3 grises ven «línea») | A los 2 s, parada `ALL_LINE_TIMEOUT` («No veo el suelo. Me paro»). Con `--precipicio-grises parar` también para por caída, si la calibración deja margen |
+| Ruedas bloqueadas, empujando algo o levantado ante una pared (< 150 cm) | Parada `STALL_DETECTED` a los ~3,5 s («Estoy atascado. Me paro»). `--atasco-s 0` lo desactiva |
+| Quitar la wifi o cerrar el panel | Parada `LINK_LOST` en 0,5 s («Parada. Se perdió el enlace con el móvil») |
+| INICIO dos veces, o PARADA y luego INICIO | Rechazado; hay que rearmar y relanzar |
+| Curva cerrada, hueco o empujón | Bloqueo por línea perdida («He perdido la línea. Me paro») |
+| Papel blanco en otro sitio | Lo toma por la bahía: inspecciona ahí (seguro, pero falla la misión) |
+| Rampa de subida | La ve como obstáculo y espera (`--max-espera-obstaculo-s 30` acorta la espera) |
+| Objeto bajo que el ultrasonido no ve, o mano en ángulo sin eco | **No lo detecta:** PARADA o interruptor |
+
 ## Cada intento (1 y 2)
 1. Robot en la salida y bloque a más de 60 cm. La pista tiene que estar despejada y nadie al alcance de las ruedas.
 2. Empezar a grabar el vídeo y anotar la hora UTC.
@@ -54,4 +78,7 @@ Hay que rellenar estos valores:
 | Pierde la línea en la curva | bajar `--linea-velocidad` (0,20) o subir `--linea-kp`, según lo probado en los previos |
 | No hay Internet | La decisión local sigue funcionando. La API se reintenta 10 min mientras la misión siga viva (`red_internet.sh estado`) |
 | El supervisor falla en §11 | Desinstalar (GUIA §11 «Revertir») y trabajar con `--sin-supervisor-autorizado-por NOMBRE` y la mano en el interruptor |
+| La voz dice «No arranco. Rearmad el supervisor» | Rearmar (comando de arriba) y volver a pulsar INICIO |
+| La cinta es tan ancha que los 3 grises la ven en recta y salta `ALL_LINE_TIMEOUT` | `--linea-tres-max-s 4`, comprobado en la sonda (§13.3) |
+| Salta `STALL_DETECTED` sin estar atascado | `--atasco-s 4`, o `--atasco-s 0` para desactivarlo |
 | El panel no carga en el móvil | El móvil tiene que estar en la misma red que la Pi. Usar la URL que imprime `ensayo_mision.sh` (no compartirla fuera del equipo) |

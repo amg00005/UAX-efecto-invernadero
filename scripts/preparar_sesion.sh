@@ -4,7 +4,7 @@
 # --sin-red: clase sin Internet; git fetch y la API pasan de FALLO a AVISO.
 # Los pasos que necesitan sudo preguntan antes [s/N].
 # Variables inyectables (pruebas): SUDO, GIT_CMD, TIMEDATECTL_CMD, SYSTEMCTL_CMD, PINCTRL_CMD,
-# VCGENCMD_CMD, HOSTNAME_CMD, QRENCODE_CMD, SENSORS_SH, EXTERNAL_SH, SHA256_CMD, SESION_ENV,
+# VCGENCMD_CMD, HOSTNAME_CMD, QRENCODE_CMD, SENSORS_SH, EXTERNAL_SH, SHA256_CMD, SESION_ENV, BATTERY_PY, DF_CMD,
 # SESION_ENV_EXAMPLE, RUN_DIR, DATE_CMD, STAT_CMD, SUPERVISOR_LIB_DIR, SUPERVISOR_DEPLOY_DIR, SUPERVISOR_SH, VENV_PY, MODEL_FILE, NTP_ESPERA_S, CALIBRACION_JSON, PYTHON_BIN.
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
@@ -313,6 +313,28 @@ if tiene "${VCGENCMD_CMD%% *}"; then
 else
     aviso "vcgencmd no disponible"
 fi
+
+# (i2) batería de los motores y disco (peores casos del día del reto)
+titulo "i2) Batería y espacio en disco"
+bat_py=${BATTERY_PY:-$VENV_PY}
+if [ -x "$bat_py" ] && volt=$("$bat_py" -c 'from robot_hat import get_battery_voltage as g; print(round(float(g()), 2))' 2>/dev/null); then
+    case $(awk -v v="$volt" 'BEGIN { if (v < 7.0) print "baja"; else if (v < 7.6) print "justa"; else print "bien" }') in
+        baja) mal "Batería ${volt} V (< 7,0 V): la misión rechazará el INICIO (BATTERY_LOW). Cárgala o cámbiala" ;;
+        justa) aviso "Batería ${volt} V (< 7,6 V): cárgala antes del intento" ;;
+        *) ok "Batería ${volt} V" ;;
+    esac
+else
+    aviso "No se pudo leer la batería (robot_hat con $bat_py)"
+fi
+libre_kb=$(${DF_CMD:-df} -Pk "$project_dir" 2>/dev/null | awk 'NR==2 {print $4}')
+case $libre_kb in
+    ''|*[!0-9]*) aviso "No se pudo leer el espacio libre (df)" ;;
+    *) if [ "$libre_kb" -lt 512000 ]; then
+           mal "Disco casi lleno: $((libre_kb / 1024)) MiB libres (< 500 MiB); borra capturas/ o datos/ antiguos"
+       else
+           ok "Disco: $((libre_kb / 1024)) MiB libres"
+       fi ;;
+esac
 
 # (j) panel
 titulo "j) Panel web"

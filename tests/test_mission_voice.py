@@ -56,6 +56,7 @@ class VoiceEventMappingTests(unittest.TestCase):
             "SAFE_STOPPED:STOPPED:LINK_LOST": "PARADA_ENLACE",
             "BLOCKED:ALL_LINE_TIMEOUT": "SIN_SUELO",
             "BLOCKED:STALL_DETECTED": "ATASCADO_PARO",
+            "STALL_DETECTED": "ATASCADO_PARO",
             "HOLD:SENSOR_INVALID": "SENSOR_DISTANCIA",
         }
         for event, expected in cases.items():

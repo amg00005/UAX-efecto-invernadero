@@ -1,8 +1,9 @@
 """Página única del panel web de H3: HTML, CSS y JS embebidos, sin dependencias.
 
 Los datos del robot se escriben siempre con ``textContent`` (nunca con HTML
-interpretado) para evitar XSS. El token llega por ``?clave=...``, se guarda solo
-en memoria y se envía en la cabecera ``X-Panel-Token``.
+interpretado) para evitar XSS. El token llega por ``?clave=...``, se guarda en
+memoria y en ``sessionStorage`` de la pestaña (para sobrevivir a una recarga) y se envía
+en la cabecera ``X-Panel-Token``.
 """
 
 PAGE_HTML = """<!DOCTYPE html>
@@ -105,6 +106,12 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 "use strict";
 var HEARTBEAT_MS = 250, POLL_MS = 500, LOST_MS = 1000, ROBOT_LINK_MS = 500, TIMEOUT_MS = 800, HIDDEN_NOTE_MS = 5000;
 var token = new URLSearchParams(location.search).get("clave") || "";
+// Recargar la página no debe dejar el panel sin token: se guarda en sessionStorage
+// (solo esta pestaña; se borra al cerrarla). Nunca en almacenamiento persistente.
+try {
+  if (token) { sessionStorage.setItem("uax_clave", token); }
+  else { token = sessionStorage.getItem("uax_clave") || ""; }
+} catch (e) { /* almacenamiento bloqueado: el token sigue solo en memoria */ }
 if (token && window.history && history.replaceState) { history.replaceState(null, "", location.pathname); }
 var lastOk = Date.now(), lastDataTime = "sin datos", lost = false;
 var beatOkAt = 0, stateOkAt = 0, instanceId = null, noteTimer = null;
