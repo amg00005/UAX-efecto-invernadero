@@ -1157,6 +1157,31 @@ class BatteryTests(unittest.TestCase):
         self.assertEqual((snap["battery_v"], snap["battery_low"]), (6.6, True))
         self.assertIn("BATTERY_LOW:6.6", _events(snap))
 
+    def _confirmed_low(self, **config):
+        world = World()
+        runner = build(world, drive_s=1.0, battery_low_v=7.0, **config)
+        runner._hooks.read_battery = lambda: 6.6
+        for _ in range(3):
+            runner._battery_at = None
+            runner._sample_battery()
+        self.assertTrue(runner.snapshot()["battery_low"])
+        return world, runner
+
+    def test_confirmed_low_battery_rejects_start(self):
+        world, runner = self._confirmed_low()
+        start_at(world, 0.2)
+        world.exit_at = 2.0
+        runner.run()
+        self.assertNotIn(("forward", 0.30), world.events)
+        self.assertTrue(any("START_REJECTED:inicio-1:BATTERY_LOW" in e for e in _events(world.bus.latest())))
+
+    def test_low_battery_start_allowed_when_operator_overrides(self):
+        world, runner = self._confirmed_low(reject_start_on_low_battery=False)
+        start_at(world, 0.2)
+        world.exit_at = 3.0
+        self.assertEqual(runner.run(), "ROUTE_COMPLETED")
+        self.assertIn(("forward", 0.30), world.events)
+
     def _sampler(self, readings):
         runner = build(World(), drive_s=1.0, battery_low_v=7.0)
         it = iter(readings)

@@ -32,17 +32,35 @@ class VoiceEventMappingTests(unittest.TestCase):
             "LOCAL_DECISION:INCIDENCIA": "INCIDENCIA",
             "SAFE_STOPPED:MISSION_COMPLETE": "FIN_MISION",
             "SAFE_STOPPED:PANEL_STOP": "PARADA",
-            "SAFE_STOPPED:LINK_LOST": "PARADA",
+            "SAFE_STOPPED:LINK_LOST": "PARADA_ENLACE",
             "STOPPED:MISSION_COMPLETE": "FIN_MISION",
             "STOPPED:PANEL_STOP": "PARADA",
             "BLOCKED:LINE_LOST": "LINEA_PERDIDA",
             "BLOCKED:CLIFF": "PARADA",
-            "START_REJECTED:abc:SUPERVISOR_NOT_READY": "NO_ARRANCO",
+            "START_REJECTED:abc:SUPERVISOR_NOT_READY": "NO_ARRANCO_SUPERVISOR",
         }
         for event, expected in cases.items():
             with self.subTest(event=event):
                 self.assertEqual(voice_event_for(event), expected)
                 self.assertIn(expected, EVENTS)
+                self.assertTrue(render_phrase(expected, {}))
+
+    def test_specific_reasons_get_specific_phrases(self) -> None:
+        cases = {
+            "START_REJECTED:abc:SUPERVISOR_NOT_READY:BOOT": "NO_ARRANCO_SUPERVISOR",
+            "START_REJECTED:abc:LINK_NOT_ALIVE": "NO_ARRANCO_ENLACE",
+            "START_REJECTED:abc:BATTERY_LOW": "NO_ARRANCO_BATERIA",
+            "START_REJECTED:abc:INCIDENT_NOT_ACKNOWLEDGED": "NO_ARRANCO_INCIDENCIA",
+            "START_REJECTED:abc:STALE_START": "NO_ARRANCO",
+            "STOPPED:LINK_LOST": "PARADA_ENLACE",
+            "SAFE_STOPPED:STOPPED:LINK_LOST": "PARADA_ENLACE",
+            "BLOCKED:ALL_LINE_TIMEOUT": "SIN_SUELO",
+            "BLOCKED:STALL_DETECTED": "ATASCADO_PARO",
+            "HOLD:SENSOR_INVALID": "SENSOR_DISTANCIA",
+        }
+        for event, expected in cases.items():
+            with self.subTest(event=event):
+                self.assertEqual(voice_event_for(event), expected)
                 self.assertTrue(render_phrase(expected, {}))
 
     def test_unrelated_events_are_silent(self) -> None:

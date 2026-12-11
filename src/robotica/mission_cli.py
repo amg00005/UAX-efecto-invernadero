@@ -176,7 +176,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--informes-dir", type=Path, default=Path("datos/misiones"),
                    help="carpeta donde se guardan y sirven <mission_id>/informe.html y resumen.json")
     p.add_argument("--bateria-baja-v", type=_bounded(3, 12), default=7.0, metavar="VOLTIOS",
-                   help="por debajo de esta tensión el panel avisa de batería baja (solo avisa; no para)")
+                   help="por debajo de esta tensión el panel avisa de batería baja (en marcha solo avisa) y, "
+                        "confirmada con 3 lecturas, se rechaza el INICIO (BATTERY_LOW)")
+    p.add_argument("--permitir-bateria-baja", action="store_true",
+                   help="acepta el INICIO aunque la batería esté baja (riesgo: reinicio de la Pi con la HAT "
+                        "manteniendo el último PWM; mano en el interruptor)")
     p.add_argument("--run-dir", type=Path, help="directorio de latidos (por defecto UAX_RUN_DIR o /run/uax-robot)")
     p.add_argument("--sin-supervisor-autorizado-por", metavar="NOMBRE",
                    help="no exige el supervisor externo (la parada dependerá solo de este proceso y del "
@@ -1543,7 +1547,9 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
                              station_by_obstacle_s=args.estacion_por_obstaculo, rounds=args.rondas,
                              api_retry_s=args.api_reintento_s,
                              api_retry_window_s=args.api_reintentos_min * 60.0,
-                             battery_low_v=args.bateria_baja_v, ramp=_ramp_config(args), floor=floor.config,
+                             battery_low_v=args.bateria_baja_v,
+                             reject_start_on_low_battery=not getattr(args, "permitir_bateria_baja", False),
+                             ramp=_ramp_config(args), floor=floor.config,
                              max_obstacle_hold_s=_max_obstacle_hold_s(args)),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,

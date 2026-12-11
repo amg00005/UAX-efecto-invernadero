@@ -107,8 +107,10 @@ class MissionConfig:
     # Reintento del informe de la API: cada api_retry_s durante api_retry_window_s (0 = sin reintentos).
     api_retry_s: float = 15.0
     api_retry_window_s: float = 0.0
-    # Umbral de aviso de batería baja (solo avisa; no para).
+    # Umbral de batería baja: avisa en marcha (no para) y, confirmada (3 lecturas), rechaza el INICIO:
+    # arrancar casi sin batería arriesga un reinicio de la Pi con la HAT manteniendo el último PWM.
     battery_low_v: float = 7.0
+    reject_start_on_low_battery: bool = True
     # Modo rampa (ramp.RampConfig) o None; con él, la política por defecto es un RampAssist.
     ramp: Any = None
     # Patrulla de varias bahías (patrol.PatrolConfig) o None; drive_s pasa a ser el límite por tramo.
@@ -555,6 +557,8 @@ class MissionRunner(PatrolMixin, FloorMixin):
             ready, reason = self._safe_supervisor()
             if not ready:
                 return self._reject(intent_id, f"SUPERVISOR_NOT_READY:{reason}")
+        if self._config.reject_start_on_low_battery and self._battery_is_low():
+            return self._reject(intent_id, "BATTERY_LOW")
         intent = MissionIntent(intent_id, MissionIntentOperation.START, self._wall_clock(), START_TTL)
         result = self._state.submit(intent)
         if not result.accepted:
@@ -563,6 +567,10 @@ class MissionRunner(PatrolMixin, FloorMixin):
         self._set_awaiting_confirmation(False)  # la confirmación se consume al empezar la ronda
         self._event(f"START_ACCEPTED:{intent_id}")
         return True
+
+    def _battery_is_low(self) -> bool:
+        with self._battery_lock:
+            return self._battery_low
 
     def _start_needs_confirmation(self) -> bool:
         with self._confirm_lock:
