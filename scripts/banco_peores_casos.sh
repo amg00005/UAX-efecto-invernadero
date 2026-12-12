@@ -14,7 +14,11 @@
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 cd "$project_dir"
-PY=${PYTHON_BIN:-python3}
+# Mismo Python que la misión (UAX_PYTHON de datos/sesion.env) si no se indica otro.
+if [ -z "${PYTHON_BIN:-}" ] && [ -z "${UAX_PYTHON:-}" ] && [ -f datos/sesion.env ]; then
+    UAX_PYTHON=$(sed -n 's/^UAX_PYTHON=//p' datos/sesion.env | tail -n 1 | tr -d '"'"'"'"')
+fi
+PY=${PYTHON_BIN:-${UAX_PYTHON:-python3}}
 BANCO_DIR=${BANCO_DIR:-datos/banco}
 solo=""
 while [ $# -gt 0 ]; do

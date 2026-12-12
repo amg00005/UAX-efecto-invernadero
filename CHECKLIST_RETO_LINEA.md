@@ -57,7 +57,7 @@ Hay que rellenar estos valores:
 El modelo v1 da INCIDENCIA con el suelo limpio. Con la referencia, OK/INCIDENCIA sale de comparar la foto con la bahía limpia; el modelo solo pone la clase orientativa.
 - [ ] Bahía **limpia**, robot parado sobre la marca, misma luz que en el intento, nadie en el encuadre.
 - [ ] `sh scripts/referencia_suelo.sh --pan-pin PX --tilt-pin PY --camara-verificada` (mismo `--tilt-suelo` que en la misión si lo cambiasteis). Entre foto y foto mover el robot 1-2 cm o girarlo un poco. Debe acabar en «Referencia guardada».
-- [ ] Comprobar: poner un residuo en la bahía, `sh scripts/infer_image.sh --capturar --referencia-suelo datos/referencia_suelo` → INCIDENCIA; quitarlo → OK. Si la luz cambia mucho (sol, persianas), repetir la referencia.
+- [ ] Comprobar: poner un residuo en la bahía y `sh scripts/referencia_suelo.sh --probar --pan-pin PX --tilt-pin PY --camara-verificada` → INCIDENCIA; quitarlo y repetir → OK. Si la luz cambia mucho (sol, persianas), repetir la referencia.
 - [ ] En cada intento añadir `--referencia-suelo datos/referencia_suelo` a los `<ajustes>`.
 - No detecta un objeto liso del mismo color que el suelo. Más luz de la de la referencia (+20 %) puede dar INCIDENCIA (lado seguro).
 

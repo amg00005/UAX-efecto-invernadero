@@ -43,6 +43,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="no mueve la cámara (si en la misión tampoco se usa --camara-suelo)")
     p.add_argument("--solo-crear", type=Path, default=None, metavar="CARPETA_FOTOS",
                    help="no captura: crea la referencia con fotos ya hechas (p. ej. desde el portátil)")
+    p.add_argument("--probar", action="store_true",
+                   help="no crea nada: hace UNA foto (cámara orientada igual) y la puntúa contra la referencia de --salida")
     return p
 
 
@@ -59,6 +61,8 @@ def run(args: argparse.Namespace, *, ask: Callable[[str], str] = input,
         capture: Callable[[Path, int, int], None] | None = None,
         aim: Callable[[argparse.Namespace, Callable[[str], None]], None] = _aim,
         out: Callable[[str], None] = print) -> int:
+    if args.probar:
+        return _probe(args, capture=capture, aim=aim, out=out)
     if args.solo_crear is not None:
         photos = image_paths(args.solo_crear)
     else:
@@ -98,6 +102,37 @@ def run(args: argparse.Namespace, *, ask: Callable[[str], str] = input,
     out(describe(reference))
     out(f"Referencia guardada en {target}")
     out(f"Úsala en la misión con: -- --referencia-suelo {args.salida}")
+    return 0
+
+
+def _probe(args: argparse.Namespace, *, capture, aim, out: Callable[[str], None]) -> int:
+    import tempfile  # noqa: PLC0415
+
+    from robotica.floor_reference import load_reference, score_image  # noqa: PLC0415
+
+    try:
+        reference = load_reference(args.salida)
+    except FloorReferenceError as error:
+        out(f"Error: {error}")
+        return 2
+    if not args.sin_orientar:
+        if not (args.pan_pin and args.tilt_pin and args.camara_verificada):
+            out("Error: para orientar la cámara hacen falta --pan-pin, --tilt-pin y --camara-verificada "
+                "(o --sin-orientar).")
+            return 2
+        aim(args, out)
+    if capture is None:
+        from robotica.dataset_capture import capture_jpeg as capture  # noqa: PLC0415
+    with tempfile.TemporaryDirectory(prefix="uax-suelo-prueba-") as tmp:
+        photo = Path(tmp) / "prueba.jpg"
+        try:
+            capture(photo, *MISSION_PHOTO_RESOLUTION)
+            result = score_image(reference, photo)
+        except Exception as error:  # noqa: BLE001 - se informa y se sale con error
+            out(f"Error: no se pudo hacer o puntuar la foto ({type(error).__name__}).")
+            return 2
+    verdict = "LIMPIO (como la referencia) → OK" if result.clean else "DISTINTO DEL SUELO → INCIDENCIA"
+    out(f"Prueba: {result.score:.2f} / umbral {result.threshold:.2f} → {verdict} (parches fuera: {result.patches_over})")
     return 0
 
 

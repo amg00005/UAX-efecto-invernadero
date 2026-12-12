@@ -261,6 +261,21 @@ class CaptureTest(unittest.TestCase):
             self.assertTrue((Path(tmp) / "referencia.json").is_file())
             self.assertIn("--referencia-suelo", lines[-1])
 
+    def test_probe_scores_one_photo_against_the_saved_reference(self) -> None:
+        from robotica import floor_reference as fr
+        from robotica import floor_reference_capture as cap
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fr.save_reference(fr.build_reference([carpet(i) for i in range(10)]), tmp)
+            for photo, expected in ((carpet(90), "LIMPIO"),
+                                    (with_object(carpet(91), (130, 90, 200, 150), (200, 40, 40)), "INCIDENCIA")):
+                lines: list[str] = []
+                args = self._args(tmp, "--probar", "--sin-orientar")
+                code = cap.run(args, capture=lambda target, w, h, im=photo: im.save(target), out=lines.append)
+                self.assertEqual(code, 0, lines)
+                self.assertIn(expected, lines[-1])
+            self.assertEqual(cap.run(self._args(tmp + "/no", "--probar", "--sin-orientar"), out=lambda _m: None), 2)
+
     def test_refuses_to_aim_without_verified_camera_pins(self) -> None:
         from robotica import floor_reference_capture as cap
 
