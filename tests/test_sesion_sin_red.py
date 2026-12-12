@@ -133,6 +133,20 @@ class PrepararSesionTests(BaseSesion):
         self.assertNotIn("Falta", res.stdout)  # el modelo se busca en models/actual
         self.assertIn("git fetch", res.stdout)
 
+    def test_bateria_ilegible_es_aviso_y_baja_es_fallo(self):
+        # Una lectura vacía o con texto no es «batería baja» (bloquearía «Todo listo» sin motivo).
+        vacia = ejecutable(self.fakes / "bat_vacia", "exit 0\n")
+        res = self.ejecutar("preparar_sesion", "--sin-red", entrada="n\n", **self.entorno(BATTERY_PY=vacia))
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("No se pudo leer la batería", res.stdout)
+        baja = ejecutable(self.fakes / "bat_baja", "echo 6.8\n")
+        res = self.ejecutar("preparar_sesion", "--sin-red", entrada="n\n", **self.entorno(BATTERY_PY=baja))
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("Batería 6.8 V (< 7,0 V)", res.stdout)
+        bien = ejecutable(self.fakes / "bat_bien", "echo 8.1\n")
+        res = self.ejecutar("preparar_sesion", "--sin-red", entrada="n\n", **self.entorno(BATTERY_PY=bien))
+        self.assertIn("Batería 8.1 V", res.stdout)
+
     def test_sin_red_git_fetch_y_api_son_aviso_pero_sin_flag_son_fallo(self):
         (self.repo / "datos" / "sesion.env").write_text(
             f'UAX_PANEL_TOKEN=tok\nUAX_PYTHON={self.fakes / "py"}\nUAX_API_KEY=k\n', encoding="utf-8")

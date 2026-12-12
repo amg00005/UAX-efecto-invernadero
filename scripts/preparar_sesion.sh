@@ -319,7 +319,11 @@ titulo "i2) Batería y espacio en disco"
 bat_py=${BATTERY_PY:-$VENV_PY}
 bat_timeout=""
 tiene timeout && bat_timeout="timeout 5"  # un I2C colgado no debe bloquear la preparación
-if [ -x "$bat_py" ] && volt=$($bat_timeout "$bat_py" -c 'from robot_hat import get_battery_voltage as g; print(round(float(g()), 2))' 2>/dev/null); then
+volt=""
+[ -x "$bat_py" ] && volt=$($bat_timeout "$bat_py" -c 'from robot_hat import get_battery_voltage as g; print(round(float(g()), 2))' 2>/dev/null | tail -n 1) || volt=""
+# Solo un número cuenta como lectura: vacío o texto no es «batería baja», es «no se pudo leer».
+case $volt in ''|*[!0-9.]*|*.*.*|.) volt="" ;; esac
+if [ -n "$volt" ]; then
     case $(LC_ALL=C awk -v v="$volt" 'BEGIN { if (v < 7.0) print "baja"; else if (v < 7.6) print "justa"; else print "bien" }') in
         baja) mal "Batería ${volt} V (< 7,0 V): la misión rechazará el INICIO (BATTERY_LOW). Cárgala o cámbiala" ;;
         justa) aviso "Batería ${volt} V (< 7,6 V): cárgala antes del intento" ;;
