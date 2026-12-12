@@ -25,6 +25,7 @@ Hay que rellenar estos valores:
 - [ ] **Banco L1-L8** (§12) con las ruedas en el aire. Cualquier NO PASA = no se va a la pista.
 - [ ] **3 previos** (§13.2). Medir 10 veces `distancia_parada`. Congelar los `<ajustes>`.
 - [ ] **2 casos sin Internet** (§13.3) y un caso con la API caída forzada.
+- [ ] **Banco de peores casos** (12-dic): `sh scripts/banco_peores_casos.sh` con alguien en el interruptor. Mide batería frente a multímetro, grises con el robot levantado, ruedas bloqueadas con pared a 50/100/140 cm y velocidad real (`tools/medir_velocidad.py`). Sin esto la revisión de seguridad no da la pista por buena.
 
 ## Peores casos: comprobar antes de cada intento
 - [ ] **Móvil:** bloqueo de pantalla en «nunca», sin ahorro de batería, No molestar, enchufado, el panel en primer plano. Si la pantalla se apaga o cambias de app, el navegador frena el latido y el robot para (LINK_LOST).
@@ -51,6 +52,14 @@ Hay que rellenar estos valores:
 | Papel blanco en otro sitio | Lo toma por la bahía: inspecciona ahí (seguro, pero falla la misión) |
 | Rampa de subida | La ve como obstáculo y espera (`--max-espera-obstaculo-s 30` acorta la espera) |
 | Objeto bajo que el ultrasonido no ve, o mano en ángulo sin eco | **No lo detecta:** PARADA o interruptor |
+
+## Referencia de suelo limpio (justo antes de los intentos, 2 min)
+El modelo v1 da INCIDENCIA con el suelo limpio. Con la referencia, OK/INCIDENCIA sale de comparar la foto con la bahía limpia; el modelo solo pone la clase orientativa.
+- [ ] Bahía **limpia**, robot parado sobre la marca, misma luz que en el intento, nadie en el encuadre.
+- [ ] `sh scripts/referencia_suelo.sh --pan-pin PX --tilt-pin PY --camara-verificada` (mismo `--tilt-suelo` que en la misión si lo cambiasteis). Entre foto y foto mover el robot 1-2 cm o girarlo un poco. Debe acabar en «Referencia guardada».
+- [ ] Comprobar: poner un residuo en la bahía, `sh scripts/infer_image.sh --capturar --referencia-suelo datos/referencia_suelo` → INCIDENCIA; quitarlo → OK. Si la luz cambia mucho (sol, persianas), repetir la referencia.
+- [ ] En cada intento añadir `--referencia-suelo datos/referencia_suelo` a los `<ajustes>`.
+- No detecta un objeto liso del mismo color que el suelo. Más luz de la de la referencia (+20 %) puede dar INCIDENCIA (lado seguro).
 
 ## Cada intento (1 y 2)
 1. Robot en la salida y bloque a más de 60 cm. La pista tiene que estar despejada y nadie al alcance de las ruedas.
