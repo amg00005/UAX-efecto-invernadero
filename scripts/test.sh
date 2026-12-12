@@ -15,7 +15,7 @@ project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 # sistema (detector de fotos oscuras IMAGEN_OSCURA y aumento de datos). Sigue con
 # -I (sin PYTHONPATH ni paquetes del usuario) pero sin -S.
 # MODULOS_CON_PILLOW: inyectable (pruebas). TEST_SOLO_PILLOW=1 ejecuta solo la pasada 2.
-MODULOS_CON_PILLOW=${MODULOS_CON_PILLOW:-"test_image_brightness test_paste_augment"}
+MODULOS_CON_PILLOW=${MODULOS_CON_PILLOW:-"test_image_brightness test_paste_augment test_floor_reference"}
 
 codigo=0
 if [ "${TEST_SOLO_PILLOW:-0}" != 1 ]; then

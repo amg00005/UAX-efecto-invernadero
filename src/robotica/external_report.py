@@ -44,11 +44,15 @@ MAX_FIELD_CHARS = 600
 MAX_LABEL_CHARS = 32
 MAX_PHOTO_NAME_CHARS = 120
 # Motivos locales con clasificación segura; cualquier otro marca la clase como no fiable.
-RELIABLE_LOCAL_REASONS = frozenset({"CLASSIFIED", "WASTE_DETECTED", "ALL_CLEAN"})
+# SUELO_COMO_REFERENCIA: OK porque la foto coincide con la referencia de bahía limpia (fiable).
+# DISTINTO_DEL_SUELO no está: la decisión es fiable pero la CLASE es orientativa del modelo.
+RELIABLE_LOCAL_REASONS = frozenset({"CLASSIFIED", "WASTE_DETECTED", "ALL_CLEAN", "SUELO_COMO_REFERENCIA"})
 LOCAL_REASON_TEXT = {
     "CLASSIFIED": "clasificación con confianza suficiente",
     "WASTE_DETECTED": "residuo detectado con confianza suficiente",
     "ALL_CLEAN": "todas las fotos limpias con confianza suficiente",
+    "SUELO_COMO_REFERENCIA": "el suelo se ve como en la referencia de bahía limpia",
+    "DISTINTO_DEL_SUELO": "hay algo distinto del suelo de referencia; la clase es orientativa",
     "LOW_CONFIDENCE": "incierto: confianza por debajo del umbral",
     "UNCERTAIN": "incierto: ninguna foto con confianza suficiente",
     "IMAGEN_OSCURA": "foto demasiado oscura (falta luz)",

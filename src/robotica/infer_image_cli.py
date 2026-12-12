@@ -32,7 +32,8 @@ from robotica.vision_model import ModelDependencyError, ModelLabelsError, ModelU
 
 DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[2] / "models" / "actual"
 MAX_REPEATS = 1000
-_NORMAL_REASONS = {REASON_CLASSIFIED, REASON_LOW_CONFIDENCE, REASON_WASTE_DETECTED}
+_NORMAL_REASONS = {REASON_CLASSIFIED, REASON_LOW_CONFIDENCE, REASON_WASTE_DETECTED,
+                   "SUELO_COMO_REFERENCIA", "DISTINTO_DEL_SUELO"}
 
 
 def percentile(values: Sequence[float], fraction: float) -> float:
@@ -56,17 +57,33 @@ def read_soc_temperature() -> float | None:
 
 
 def measure_image(classifier, image: Path, *, repeats: int, warmup: int, min_confidence: float,
-                  timeout_s: float) -> dict:
-    """Calentamiento + ``repeats`` ejecuciones medidas; resume latencias y decisión."""
+                  timeout_s: float, floor_reference=None) -> dict:
+    """Calentamiento + ``repeats`` ejecuciones medidas; resume latencias y decisión.
+
+    Con ``floor_reference`` (``floor_reference.FloorReference``) la decisión OK/INCIDENCIA sale de
+    comparar la foto con la bahía limpia, como en la misión con ``--referencia-suelo``."""
     for _ in range(warmup):
         run_local_inference(classifier, image, min_confidence=min_confidence, timeout_s=timeout_s)
     results: list[LocalInferenceResult] = [
         run_local_inference(classifier, image, min_confidence=min_confidence, timeout_s=timeout_s)
         for _ in range(repeats)
     ]
+    floor_detail = None
+    if floor_reference is not None:
+        from robotica.floor_reference import score_image
+        from robotica.local_inference import apply_floor_reference
+
+        try:
+            floor = score_image(floor_reference, image)
+        except Exception as error:  # foto ilegible: queda la decisión del modelo
+            floor_detail = {"error": type(error).__name__}
+        else:
+            floor_detail = floor.to_dict()
+            results = [apply_floor_reference(r, floor, min_confidence=min_confidence) for r in results]
     latencies = [r.latency_ms for r in results]
     first = results[0]
     return {
+        "referencia_suelo": floor_detail,
         "imagen": str(image),
         "decision": first.decision,
         "confianza": first.confidence,
@@ -105,6 +122,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--confianza-minima", type=float, default=0.7)
     parser.add_argument("--timeout", type=float, default=5.0)
     parser.add_argument("--json", action="store_true", help="salida JSON")
+    parser.add_argument("--referencia-suelo", type=Path, default=None, metavar="DIR",
+                        help="referencia de bahía limpia (scripts/referencia_suelo.sh): decide OK/INCIDENCIA "
+                             "como la misión con --referencia-suelo")
     return parser
 
 
@@ -121,6 +141,10 @@ def _emit(payload: dict, as_json: bool, out: Callable[[str], None]) -> None:
             f"{item['descripcion']})")
         out(f"  latencia ms: mediana {lat['mediana']:.1f}, p95 {lat['p95']:.1f}, min {lat['min']:.1f}, "
             f"max {lat['max']:.1f} ({item['repeticiones']} repeticiones)")
+        floor = item.get("referencia_suelo")
+        if floor and "puntuacion" in floor:
+            out(f"  referencia de suelo: {floor['puntuacion']:.2f} / umbral {floor['umbral']:.2f} → "
+                + ("como la bahía limpia" if floor["limpio"] else "distinto del suelo"))
     out("La IA no ordena movimiento: ante INCIDENCIA o fallo el robot permanece detenido.")
 
 
@@ -155,6 +179,16 @@ def main(
     except Exception:
         return _fail_load(REASON_MODEL_ERROR, args, out)
 
+    floor_reference = None
+    if args.referencia_suelo is not None:
+        from robotica.floor_reference import FloorReferenceError, load_reference
+
+        try:
+            floor_reference = load_reference(args.referencia_suelo)
+        except FloorReferenceError as error:
+            out(f"ERROR: {error}")
+            return 2
+
     with tempfile.TemporaryDirectory(prefix="robot-infer-") as tmp:
         images = list(args.imagenes)
         if args.capturar:
@@ -167,7 +201,8 @@ def main(
             images.append(shot)
         results = [
             measure_image(classifier, image, repeats=args.repeticiones, warmup=args.calentamiento,
-                          min_confidence=args.confianza_minima, timeout_s=args.timeout)
+                          min_confidence=args.confianza_minima, timeout_s=args.timeout,
+                          floor_reference=floor_reference)
             for image in images
         ]
     failed = any(item.pop("_fallo") for item in results)

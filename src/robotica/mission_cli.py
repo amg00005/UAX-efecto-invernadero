@@ -126,6 +126,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--panel-host", default="0.0.0.0")
     p.add_argument("--panel-puerto", type=int, default=8080)
     p.add_argument("--modelo-dir", type=Path, help="carpeta con model.tflite y labels.txt")
+    p.add_argument("--referencia-suelo", type=Path, default=None, metavar="DIR",
+                   help="carpeta con referencia.json de la bahía LIMPIA (scripts/referencia_suelo.sh): "
+                        "OK/INCIDENCIA según si la foto se parece al suelo de referencia; el modelo "
+                        "solo pone la clase orientativa")
     p.add_argument("--fotos-dir", type=Path, default=Path("capturas/mision"))
     p.add_argument("--confianza-minima", type=_bounded(0.5, 0.99), default=None, metavar="0.5-0.99",
                    help="confianza mínima de la IA local; sin ella se usa umbral_validado de "
@@ -450,6 +454,16 @@ MAX_DURATION_LINE_S = 60.0
 
 
 def _validate(args: argparse.Namespace) -> str | None:
+    if getattr(args, "referencia_suelo", None):
+        if not args.modelo_dir:
+            return "FLOOR_REFERENCE_NEEDS_MODEL_DIR"
+        from robotica.floor_reference import FloorReferenceError, load_reference
+
+        try:
+            load_reference(args.referencia_suelo)
+        except FloorReferenceError as error:
+            print(f"Referencia de suelo no válida: {error}", file=sys.stderr)
+            return "FLOOR_REFERENCE_INVALID"
     if not args.simulado and not all((args.cableado_verificado, args.zona_despejada_confirmada,
                                       args.interruptor_hat_accesible, args.avance_fisico_supervisado)):
         return "SUPERVISED_PHYSICAL_CONFIRMATION_REQUIRED"
@@ -1204,8 +1218,27 @@ def _station_extras(args: argparse.Namespace, pose=None) -> dict:
 def _classifier(args: argparse.Namespace):
     from robotica.local_inference import classify_photo
 
-    return lambda photo: classify_photo(args.modelo_dir, photo, min_confidence=_min_confidence(args),
-                                        dark_threshold=args.umbral_oscuridad)
+    def model(photo):
+        return classify_photo(args.modelo_dir, photo, min_confidence=_min_confidence(args),
+                              dark_threshold=args.umbral_oscuridad)
+
+    if not getattr(args, "referencia_suelo", None):
+        return model
+    from robotica.floor_reference import load_reference, score_image
+    from robotica.local_inference import apply_floor_reference
+
+    reference = load_reference(args.referencia_suelo)  # ya validada en _validate
+
+    def with_floor(photo):
+        result = model(photo)
+        try:
+            floor = score_image(reference, photo)
+        except Exception as error:  # foto ilegible: se queda la decisión del modelo (lado seguro)
+            print(f"AVISO: referencia de suelo no aplicada a {photo}: {type(error).__name__}", file=sys.stderr)
+            return result
+        return apply_floor_reference(result, floor, min_confidence=_min_confidence(args))
+
+    return with_floor
 
 
 LIGHT_CHECK_RESOLUTION = (640, 480)  # foto de prueba pequeña: solo se mide el brillo

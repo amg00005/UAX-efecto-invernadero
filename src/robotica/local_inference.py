@@ -59,6 +59,10 @@ REASON_MODEL_MISSING = "MODEL_MISSING"
 REASON_WASTE_DETECTED = "WASTE_DETECTED"
 REASON_IMAGE_DARK = REASON_DARK_IMAGE  # "IMAGEN_OSCURA"
 REASON_MODEL_HASH_MISMATCH = "MODEL_HASH_MISMATCH"
+# Referencia de suelo limpio (floor_reference): decide OK/INCIDENCIA comparando con la bahía limpia.
+REASON_FLOOR_MATCH = "SUELO_COMO_REFERENCIA"
+REASON_FLOOR_DIFFERENT = "DISTINTO_DEL_SUELO"
+FLOOR_FALLBACK_CLASS = "otros_residuos"
 
 LEGACY_LABELS = frozenset({"ok", "incidencia"})
 
@@ -71,6 +75,8 @@ REASON_DESCRIPTIONS = {
     REASON_LABELS_INVALID: "sin decisión: etiquetas del modelo inválidas",
     REASON_MODEL_MISSING: "sin decisión: modelo ausente",
     REASON_WASTE_DETECTED: "residuo detectado con confianza suficiente",
+    REASON_FLOOR_MATCH: "el suelo se ve como en la referencia de bahía limpia",
+    REASON_FLOOR_DIFFERENT: "hay algo distinto del suelo de referencia (clase orientativa del modelo)",
     REASON_IMAGE_DARK: "sin decisión: foto demasiado oscura (falta luz)",
     REASON_MODEL_HASH_MISMATCH: "sin decisión: el SHA-256 del modelo no coincide con metadata.json (o está roto)",
 }
@@ -90,6 +96,7 @@ class LocalInferenceResult:
     # Tiempo total por foto: validación + brillo + preprocesado + inferencia (latency_ms
     # solo cubre preprocesado + inferencia). None si no se midió.
     total_ms: float | None = None
+    floor_reference: Mapping[str, object] | None = None  # puntuación contra la bahía limpia, si se usó
 
     @property
     def description(self) -> str:
@@ -109,6 +116,7 @@ class LocalInferenceResult:
             "can_report_ok": self.can_report_ok,
             "brightness": self.brightness,
             "total_ms": self.total_ms,
+            "floor_reference": dict(self.floor_reference) if self.floor_reference is not None else None,
         }
 
 
@@ -146,6 +154,39 @@ def _decide(scores: Mapping[str, float], min_confidence: float, latency_ms: floa
     if legacy:
         return build(DECISION_INCIDENCIA, REASON_CLASSIFIED)
     return build(DECISION_INCIDENCIA, REASON_WASTE_DETECTED)
+
+
+# Fallos de la FOTO (no del modelo): con ellos la referencia de suelo tampoco puede decidir.
+_IMAGE_FAILURES = frozenset({REASON_IMAGE_INVALID, REASON_IMAGE_DARK, REASON_TIMEOUT})
+
+
+def apply_floor_reference(result: LocalInferenceResult, floor: object, *,
+                          min_confidence: float) -> LocalInferenceResult:
+    """Combina la salida del modelo con la referencia de suelo limpio (``FloorScore``).
+
+    - Foto inválida, oscura o inferencia agotada: se mantiene el resultado (INCIDENCIA).
+    - Suelo como la referencia: OK (``SUELO_COMO_REFERENCIA``), clase ``sin_residuo``.
+    - Suelo distinto: INCIDENCIA (``DISTINTO_DEL_SUELO``) con la clase de residuo más probable
+      del modelo como orientación (o ``otros_residuos`` si el modelo no da ninguna).
+    La confianza se fija al menos en ``min_confidence`` para que el voto de la estación la
+    cuente: quien decide aquí es la referencia, no la confianza del modelo.
+    """
+    if result.reason.split(":", 1)[0] in _IMAGE_FAILURES:
+        return result
+    detail = floor.to_dict() if hasattr(floor, "to_dict") else None
+    score = float(getattr(floor, "score"))
+    threshold = float(getattr(floor, "threshold"))
+    floor_conf = max(float(min_confidence), min(0.99, 1.0 - 0.3 * score / threshold)) \
+        if threshold > 0 else float(min_confidence)
+    if getattr(floor, "clean"):
+        return replace(result, decision=DECISION_OK, reason=REASON_FLOOR_MATCH, category=CLEAN_CLASS,
+                       confidence=round(floor_conf, 3), can_report_ok=True, floor_reference=detail)
+    wastes = {k: v for k, v in result.scores.items() if k in WASTE_CLASSES and k != CLEAN_CLASS}
+    category = max(wastes, key=lambda k: wastes[k]) if wastes else FLOOR_FALLBACK_CLASS
+    confidence = max(float(min_confidence), min(0.99, 0.7 + 0.05 * score / threshold)) \
+        if threshold > 0 else float(min_confidence)
+    return replace(result, decision=DECISION_INCIDENCIA, reason=REASON_FLOOR_DIFFERENT, category=category,
+                   confidence=round(confidence, 3), can_report_ok=True, floor_reference=detail)
 
 
 def run_local_inference(

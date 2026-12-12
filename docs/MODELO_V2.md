@@ -10,6 +10,31 @@ aceptación v1 frente a v2 (`tools/comparar_modelos.py`). La comprobación de `m
 al cargar el modelo (SHA y orden de clases) es compatible con `instalar_modelo.sh`, que copia
 `model.tflite`, `labels.txt` y `metadata.json` juntos.
 
+## 0. Hasta tener el v2: referencia de suelo limpio (12-dic)
+
+Mientras no haya v2, la decisión OK/INCIDENCIA del reto sale de la **referencia de suelo**
+(`src/robotica/floor_reference.py`). No hay que entrenar nada: antes del intento,
+`sh scripts/referencia_suelo.sh --pan-pin P0 --tilt-pin P2 --camara-verificada` hace unas 20 fotos de la
+bahía limpia. Luego, en la misión, se añade `--referencia-suelo datos/referencia_suelo`. El modelo v1
+solo pone la clase orientativa de la incidencia.
+
+Lo comprobamos el 12-dic con recortes de la moqueta del aula sacados del vídeo del H3 (30-nov):
+
+| Caso | Resultado |
+|---|---|
+| Suelo limpio | 8 de 8 OK. La peor puntuación fue 1,47, con umbral 3,0 |
+| Botella de plástico transparente, robot, cinta | 9 de 9 INCIDENCIA. La mejor puntuación fue 4,28 |
+| Luz ±10 % | Sigue OK |
+| Luz +20 % | Puede dar INCIDENCIA, que es el lado seguro |
+
+No detecta un objeto liso del mismo color que el suelo.
+
+**Paso a paso del v2 cuando la Pi funcione** (detalle en las secciones siguientes):
+1. Fotos con la Pi, con la misma inclinación de cámara que en la misión: `capture_dataset.sh` por zonas (§1).
+2. Entrenar en el portátil (§2): `sh scripts/reentrenar_modelo.sh` (flujo de `models/README.md`).
+3. Instalar lado a lado (§3) y comparar v1 frente a v2 con las mismas fotos de `validacion_real` (§4–§5).
+4. Solo si pasa §5, cambiar `--modelo-dir`. La referencia de suelo se puede seguir usando con el v2.
+
 ## 1. Datos: zonas, no fotos sueltas
 
 Unas **10 zonas** de suelo distintas (`z01`…`z10`). Clases: `sin_residuo`, `metal`,
