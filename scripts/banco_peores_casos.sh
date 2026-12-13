@@ -19,6 +19,7 @@ if [ -z "${PYTHON_BIN:-}" ] && [ -z "${UAX_PYTHON:-}" ] && [ -f datos/sesion.env
     UAX_PYTHON=$(sed -n 's/^UAX_PYTHON=//p' datos/sesion.env | tail -n 1 | tr -d '"'"'"'"')
 fi
 PY=${PYTHON_BIN:-${UAX_PYTHON:-python3}}
+case "$PY" in '~/'*) PY="$HOME/${PY#??}" ;; esac
 BANCO_DIR=${BANCO_DIR:-datos/banco}
 solo=""
 while [ $# -gt 0 ]; do
@@ -110,17 +111,26 @@ if toca atasco; then
 fi
 
 if toca velocidad; then
+    rondas() {
+        for ruta in datos/telemetria/mision_*_r[0-9]*.jsonl; do
+            [ -f "$ruta" ] || continue
+            printf '%s\n' "$ruta" | grep -E '_r[0-9]+\.jsonl$' || :
+        done
+    }
+    antes=$(rondas)
     echo "== 4. Velocidad real =="
     echo "Robot en una RECTA de la pista, de frente a la caja o una pared a 120-150 cm. En OTRA terminal:"
     echo "  sh scripts/ensayo_mision.sh --ensayo banco-velocidad --linea --persona TU_NOMBRE"
     echo "Pulsa INICIO, deja que llegue y se pare ante la caja, y pulsa PARADA."
     pregunta "Cuando haya terminado, pulsa Enter..." >/dev/null
-    ultimo=$(ls -t datos/telemetria/mision_*.jsonl 2>/dev/null | head -1 || true)
-    if [ -n "$ultimo" ]; then
+    ultimo=$(rondas | while IFS= read -r ruta; do
+        if ! printf '%s\n' "$antes" | grep -Fxq "$ruta"; then printf '%s\n' "$ruta"; fi
+    done)
+    if [ -n "$ultimo" ] && [ -f "$ultimo" ]; then
         echo "Telemetría: $ultimo"
-        resultado=$("$PY" tools/medir_velocidad.py "$ultimo" || true)
+        resultado=$("$PY" tools/medir_velocidad.py "$ultimo" || echo "INCOMPLETO: revisa la telemetría y el entorno Python")
     else
-        resultado="INCOMPLETO: no hay telemetría en datos/telemetria/"
+        resultado="INCOMPLETO: se esperaba exactamente una ronda nueva en datos/telemetria/"
     fi
     printf '%s\n' "$resultado"
     { echo "## 4. Velocidad real"; echo "- Telemetría: ${ultimo:-ninguna}"; echo '```'; printf '%s\n' "$resultado"; echo '```'; echo; } >> "$informe"

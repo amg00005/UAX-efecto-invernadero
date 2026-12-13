@@ -168,7 +168,7 @@ def apply_floor_reference(result: LocalInferenceResult, floor: object, *,
 
     - Sin inferencia válida (foto inválida u oscura, tiempo agotado, modelo roto o ausente,
       SHA distinto, etiquetas inválidas): se mantiene el resultado (INCIDENCIA).
-    - Suelo como la referencia: OK (``SUELO_COMO_REFERENCIA``), clase ``sin_residuo``.
+    - Suelo similar: OK salvo si el modelo señala un residuo con confianza alta.
     - Suelo distinto: INCIDENCIA (``DISTINTO_DEL_SUELO``) con la clase de residuo más probable
       del modelo como orientación (o ``otros_residuos`` si el modelo no da ninguna).
     La confianza se fija al menos en ``min_confidence`` para que el voto de la estación la
@@ -176,9 +176,17 @@ def apply_floor_reference(result: LocalInferenceResult, floor: object, *,
     """
     if result.reason.split(":", 1)[0] not in _FLOOR_REFERENCE_REASONS:
         return result
+    from robotica.floor_reference import MAX_THRESHOLD, MIN_THRESHOLD, WASTE_VETO_CONFIDENCE
+
     detail = floor.to_dict() if hasattr(floor, "to_dict") else None
     score = float(getattr(floor, "score"))
     threshold = float(getattr(floor, "threshold"))
+    if not MIN_THRESHOLD <= threshold <= MAX_THRESHOLD or not math.isfinite(score) or score < 0:
+        return replace(result, decision=DECISION_INCIDENCIA, reason="FLOOR_REFERENCE_INVALID",
+                       confidence=0.0, category=None)
+    if (getattr(floor, "clean") and result.decision == DECISION_INCIDENCIA
+            and result.category != CLEAN_CLASS and result.confidence >= WASTE_VETO_CONFIDENCE):
+        return replace(result, floor_reference=detail)
     floor_conf = max(float(min_confidence), min(0.99, 1.0 - 0.3 * score / threshold)) \
         if threshold > 0 else float(min_confidence)
     if getattr(floor, "clean"):

@@ -120,10 +120,18 @@ function $(id) { return document.getElementById(id); }
 function put(id, text) { $(id).textContent = (text === undefined || text === null || text === "") ? "-" : String(text); }
 function mark(id, cls) { $(id).className = "caja " + cls; }
 
+var tabId = randomId();
+try {
+  var nav = window.performance && performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
+  if (nav && nav.type === "reload") { tabId = sessionStorage.getItem("uax_tab") || tabId; }
+  sessionStorage.setItem("uax_tab", tabId);
+} catch (e) { /* Sin almacenamiento se conserva el identificador solo hasta recargar. */ }
+
 function call(method, path, body) {
   var ctl = new AbortController();
   var timer = setTimeout(function () { ctl.abort(); }, TIMEOUT_MS);
   var opts = { method: method, headers: { "X-Panel-Token": token }, signal: ctl.signal, cache: "no-store" };
+  opts.headers["X-Panel-Client"] = tabId;
   if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
   return fetch(path, opts).then(function (r) {
     clearTimeout(timer);
@@ -689,7 +697,17 @@ function poll() {
 }
 
 function beat() {
-  call("POST", "/api/latido", {}).then(function (r) { if (r.status === 200) { lastOk = Date.now(); if (r.data && r.data.accepted === true) { beatOkAt = lastOk; beatArrivals.push(lastOk); renderBeatFreq(); } } }, function () {});
+  if (document.hidden) { return; }
+  call("POST", "/api/latido", {}).then(function (r) {
+    if (r.status !== 200 || !r.data) { return; }
+    if (r.data.reason === "OTHER_CONTROLLER") {
+      beatOkAt = 0;
+      put("msg", "Otra pestaña tiene el mando. PARADA sigue disponible aquí.");
+      updateStart();
+    } else if (r.data.accepted === true) {
+      lastOk = beatOkAt = Date.now(); beatArrivals.push(lastOk); renderBeatFreq();
+    }
+  }, function () {});
 }
 
 $("parada").addEventListener("click", function () {

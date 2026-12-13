@@ -1,7 +1,7 @@
 """Verifica una carpeta de modelo antes de instalarla (solo biblioteca estándar, corre en la Pi).
 
 Comprueba que existen ``model.tflite``, ``labels.txt`` y ``metadata.json``; que el SHA-256 de
-``model.tflite`` coincide con ``metadata.json`` (``archivos["model.tflite"]["sha256"]``); y que
+``model.tflite`` coincide con la huella declarada para model.tflite o model_int8.tflite; y que
 ``labels.txt`` tiene >= 2 clases del proyecto, sin repetidas ni desconocidas, e incluye
 ``sin_residuo`` (sin ella el modelo no podría dar nunca OK). Imprime el SHA-256 en la
 última línea de la salida estándar. Código 0 = válido, 1 = inválido (motivo en stderr).
@@ -62,10 +62,13 @@ def verify_model_dir(folder: Path) -> tuple[str, dict]:
         raise ModelFolderError(f"metadata.json no declara archivos.{MODEL}.sha256 ({error!r})") from error
     actual = sha256_file(folder / MODEL)
     if actual != expected:
-        raise ModelFolderError(f"el SHA-256 de {MODEL} ({actual}) NO coincide con metadata.json ({expected})")
+        int8 = metadata["archivos"].get("model_int8.tflite")
+        if not isinstance(int8, dict) or actual != int8.get("sha256"):
+            raise ModelFolderError(f"el SHA-256 de {MODEL} ({actual}) NO coincide con metadata.json ({expected})")
+        print("Variante verificada: model_int8.tflite instalada como model.tflite", file=sys.stderr)
     labels = check_labels(folder / LABELS)
     declared = metadata.get("clases")
-    if declared is not None and list(declared) != labels:
+    if declared is not None and declared != labels:
         raise ModelFolderError("las clases de labels.txt no coinciden con metadata.json (clases)")
     return actual, metadata
 

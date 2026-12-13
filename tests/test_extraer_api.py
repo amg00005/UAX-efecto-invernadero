@@ -58,6 +58,22 @@ class ExtraerApiTests(unittest.TestCase):
                          "812.3", "14.5", "AVAILABLE", "obs 1", "BAJO", "nada"):
             self.assertIn(esperado, texto)
 
+    def test_evidencia_exige_dos_fotos_distintas_y_respuestas_reales(self):
+        rows = [entrada("m1", 1), entrada("m1", 2),
+                entrada("m1", 3, image_sha256="cc"*32, state="API_NO_DISPONIBLE"),
+                entrada("m1", 4, image_sha256="dd"*32, reason="FALLO_FORZADO_ENSAYO"),
+                entrada("m1", 6, image_sha256="ff"*32, distance_cm=None)]
+        self.escribir(rows)
+        args = ("--registro", str(self.reg), "--salida", str(self.tmp / "x.md"), "--mision", "m1",
+                "--evidencia-h4")
+        self.assertEqual(self.ejecutar(*args)[0], 2)
+        self.escribir(rows + [entrada("m1", 5, image_sha256="ef"*32)])
+        text = self.generar("--mision", "m1", "--evidencia-h4")
+        self.assertIn("ef"*32, text)
+        self.assertIn("obs 2", text)
+        self.assertNotIn("obs 1", text)
+        self.assertNotIn("obs 4", text)
+
     def test_filtra_por_mision_y_toma_las_n_ultimas(self):
         self.escribir([entrada("m1", 1), entrada("m2", 2), entrada("m1", 3), entrada("m1", 4)])
         texto = self.generar("--mision", "m1", "--n", "2")

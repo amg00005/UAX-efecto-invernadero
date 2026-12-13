@@ -75,6 +75,14 @@ class ScriptsConFalsosTests(unittest.TestCase):
             input=entrada, capture_output=True, text=True, env=entorno, cwd=self.tmp, timeout=60)
 
     # ---- ensayo_mision
+    def test_fallo_api_local_no_necesita_claves(self):
+        res = self.ejecutar("ensayo_mision", "--ensayo", "4", "--api", "--persona", "Ana",
+                            "--", "--api-fallo-forzado", "timeout",
+                            MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
+                            UAX_API_KEY="", ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("--api-externa --api-fallo-forzado timeout", res.stdout)
+
     def mision_falsa(self, codigo=0):
         return escribir_ejecutable(
             self.fakes / "mission.sh", f"echo \"ARGS: $*\"\necho '{MISSION_JSON}'\nexit {codigo}\n")
@@ -168,6 +176,11 @@ class ScriptsConFalsosTests(unittest.TestCase):
     def test_ensayo_rechaza_sin_supervisor_salvo_confirmado(self):
         marca = self.tmp / "lanzada"
         mision = escribir_ejecutable(self.fakes / "m.sh", f'touch "{marca}"\n')
+        for flag in ("--sin-s=Pepe", "--sin-supervisor-autorizado-por=Pepe"):
+            res = self.ejecutar("ensayo_mision", "--ensayo", "9", "--persona", "Ana", "--", flag,
+                                MISSION_SH=mision, ENTRADA_CONFIRMACION=self.si)
+            self.assertEqual(res.returncode, 2)
+            self.assertFalse(marca.exists())
         res = self.ejecutar("ensayo_mision", "--ensayo", "9", "--persona", "Ana", "--",
                             "--sin-supervisor-autorizado-por", "Pepe",
                             MISSION_SH=mision, ENTRADA_CONFIRMACION=self.si)
@@ -242,6 +255,12 @@ class ScriptsConFalsosTests(unittest.TestCase):
     # ---- modo línea (H4)
     def test_ensayo_linea_arma_la_orden_del_reto(self):
         (self.repo / "calibracion_grises.json").write_text("{}", encoding="utf-8")
+        env = self.repo / "datos" / "sesion.env"
+        res = self.ejecutar("ensayo_mision", "--ensayo", "3", "--linea", "--persona", "Ana",
+                            MISSION_SH=self.mision_falsa(), ENTRADA_CONFIRMACION=self.si)
+        self.assertIn("falta --servo-verificado", res.stderr)
+        env.write_text(env.read_text(encoding="utf-8").replace("--servo-falso", "--servo-falso --servo-verificado"),
+                       encoding="utf-8")
         res = self.ejecutar("ensayo_mision", "--intento", "3", "--linea", "--api", "--persona", "Ana",
                             "--", "--linea-kp", "0.8",
                             MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
@@ -290,6 +309,7 @@ class ScriptsConFalsosTests(unittest.TestCase):
     def test_ensayo_linea_duracion_y_modelo_se_pueden_sobrescribir(self):
         (self.repo / "calibracion_grises.json").write_text("{}", encoding="utf-8")
         res = self.ejecutar("ensayo_mision", "--ensayo", "15", "--linea", "--persona", "Ana",
+                            "--", "--servo-verificado",
                             MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
                             ENTRADA_CONFIRMACION=self.si, DURACION_LINEA_S="50", MODELO_DIR="models/otro")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -358,7 +378,7 @@ class ScriptsConFalsosTests(unittest.TestCase):
         (self.repo / "datos" / "sesion.env").write_text(
             "UAX_PANEL_TOKEN=tok123456789012345678901234567890\n"
             'BOTON_ARGS="--parada-boton-hat --nivel-activo-boton-hat lo"\n'
-            'SERVO_ARGS="--servo-direccion P1 --invertir-direccion --offset-direccion 0"\n', encoding="utf-8")
+            'SERVO_ARGS="--servo-direccion P1 --invertir-direccion --offset-direccion 0 --servo-verificado"\n', encoding="utf-8")
         mision = escribir_ejecutable(
             self.fakes / "mission.sh",
             f"for a in \"$@\"; do printf 'ARG:%s\\n' \"$a\"; done\necho '{MISSION_JSON}'\n")

@@ -1,0 +1,180 @@
+INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+[11:56:46.725] AVISO: sin supervisor externo (autorizado por Lorenzo): la parada depende solo de este proceso y del interruptor de la HAT
+[11:56:46.729] fuentes de parada adicionales: ['KeyboardStopSource', 'HatButtonStopSource']
+[11:56:46.729] panel en http://<IP-de-la-Pi>:8080/?clave=<UAX_PANEL_TOKEN> · ESPACIO, P o S paran el robot · A reconoce una incidencia abierta · R confirma «robot colocado en la salida» antes de cada ronda nueva · Ctrl+C para salir
+[11:56:54.673] START_REJECTED:i6z0eq1v4cdex2cb3ehflsbkg:LINK_NOT_ALIVE
+[11:57:09.506] START_ACCEPTED:iozegfbh2fuygxcxn79lmyppe
+[11:57:28.089] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[11:57:28.520] ultrasonido OK
+[11:57:28.682] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[11:57:28.788] ultrasonido OK
+[11:57:29.269] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[11:57:29.375] ultrasonido OK
+[11:57:29.584] STATION_REACHED
+[11:57:34.576] LOCAL_DECISION:OK
+[11:57:34.576] FINAL_STATE:BAHIA_LIMPIA
+[11:57:34.579] SAFE_STOPPED:MISSION_COMPLETE
+{"tool": "mission", "ronda": 1, "rondas": 3, "outcome": "ROUTE_COMPLETED", "final": {"recorded_at": "2026-11-30T11:57:36.446811+00:00", "mission_phase": "SAFE_STOPPED", "mission_reason": "STOP_REQUESTED", "link_connected": true, "panel_heartbeat_age_s": 0.19, "motion_state": "HOLD", "speed": 0.0, "steer_deg": 0.0, "motion_reason": "MOTORS_STOPPED", "elapsed_s": 20.07, "ronda": 1, "waiting_round_confirmation": false, "rondas": 3, "station_hold_s": null, "stop_latched": false, "stop_source": null, "stop_reason": null, "local_decision": "OK", "local_category": "sin_residuo", "local_confidence": 0.996, "local_latency_ms": 147.469, "local_reason": "ALL_CLEAN", "local_decision_at": "2026-11-30T11:57:34.576403+00:00", "local_photos": 3, "incident_logged": null, "api_state": "AVAILABLE", "api_report": {"observacion": "La fotografía muestra una superficie texturizada de color verdoso. Se observa una pequeña partícula o residuo alargado de tono marrón/oscuro sobre el suelo, lo que contradice parcialmente la clasificación del modelo local de 'sin_residuo'.", "riesgo": "bajo", "recomendacion": "Inspeccionar visualmente la zona en BAHIA-1 para verificar y retirar el pequeño residuo observado.", "reason": "OK", "latency_ms": 1869.483, "reported_at": "2026-11-30T11:57:36.446533+00:00"}, "last_event": "SAFE_STOPPED:MISSION_COMPLETE", "final_state": "BAHIA_LIMPIA", "waiting_incident_ack": false, "incident_ack_at": null, "api_attempts": 1, "api_next_retry_s": null, "stop_requested_at": null, "stop_applied_ms": null, "link_lost_age_s": null, "events": [{"t": "2026-11-30T11:56:54.673981+00:00", "event": "START_REJECTED:i6z0eq1v4cdex2cb3ehflsbkg:LINK_NOT_ALIVE"}, {"t": "2026-11-30T11:57:09.506880+00:00", "event": "START_ACCEPTED:iozegfbh2fuygxcxn79lmyppe"}, {"t": "2026-11-30T11:57:11.580250+00:00", "event": "MOVING"}, {"t": "2026-11-30T11:57:29.584580+00:00", "event": "STATION_REACHED"}, {"t": "2026-11-30T11:57:29.584587+00:00", "event": "INSPECTING"}, {"t": "2026-11-30T11:57:34.576395+00:00", "event": "LOCAL_DECISION:OK"}, {"t": "2026-11-30T11:57:34.576426+00:00", "event": "FINAL_STATE:BAHIA_LIMPIA"}, {"t": "2026-11-30T11:57:34.576449+00:00", "event": "API:PENDING"}, {"t": "2026-11-30T11:57:34.579307+00:00", "event": "STOPPED:MISSION_COMPLETE"}, {"t": "2026-11-30T11:57:36.446556+00:00", "event": "API:AVAILABLE"}], "phase_label": "BAHÍA LIMPIA", "battery_v": 7.41, "battery_low": false, "sensor_warning": null, "telemetry_ok": true, "distance_cm": null, "distance_state": "STALE", "distance_observed_at": "2026-11-30T11:57:29.482256+00:00"}}
+[11:57:36.447] ROUND_READY:2
+[11:57:54.689] BATTERY_LOW:6.83
+[11:57:58.717] ROUND_CONFIRMED:2
+[11:58:05.514] START_ACCEPTED:io1aqky5qyfmcx9p5l2slxy32
+[11:58:23.086] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[11:58:25.617] STATION_REACHED
+[11:58:30.345] LOCAL_DECISION:INCIDENCIA
+[11:58:30.345] FINAL_STATE:INCIDENCIA_ABIERTA
+[11:58:30.348] SAFE_STOPPED:MISSION_COMPLETE
+{"tool": "mission", "ronda": 2, "rondas": 3, "outcome": "ROUTE_COMPLETED", "final": {"recorded_at": "2026-11-30T11:58:31.920262+00:00", "mission_phase": "SAFE_STOPPED", "mission_reason": "STOP_REQUESTED", "link_connected": true, "panel_heartbeat_age_s": 0.01, "motion_state": "HOLD", "speed": 0.0, "steer_deg": 0.0, "motion_reason": "MOTORS_STOPPED", "elapsed_s": 20.1, "ronda": 2, "waiting_round_confirmation": false, "rondas": 3, "station_hold_s": null, "stop_latched": false, "stop_source": null, "stop_reason": null, "local_decision": "INCIDENCIA", "local_category": null, "local_confidence": 0.443, "local_latency_ms": 92.078, "local_reason": "UNCERTAIN", "local_decision_at": "2026-11-30T11:58:30.345574+00:00", "local_photos": 3, "incident_logged": true, "api_state": "AVAILABLE", "api_report": {"observacion": "Se observa una botella de plástico transparente y una caja de cartón sobre el suelo texturizado verde, lo que confirma la presencia de residuos y matiza la clase del modelo local como plástico y cartón.", "riesgo": "bajo", "recomendacion": "Revisar la zona en la estación BAHIA-1 para retirar la botella de plástico y la caja de cartón.", "reason": "OK", "latency_ms": 1573.889, "reported_at": "2026-11-30T11:58:31.920003+00:00"}, "last_event": "SAFE_STOPPED:MISSION_COMPLETE", "final_state": "INCIDENCIA_ABIERTA", "waiting_incident_ack": true, "incident_ack_at": null, "api_attempts": 1, "api_next_retry_s": null, "stop_requested_at": null, "stop_applied_ms": null, "link_lost_age_s": null, "events": [{"t": "2026-11-30T11:57:36.446556+00:00", "event": "API:AVAILABLE"}, {"t": "2026-11-30T11:57:54.689175+00:00", "event": "BATTERY_LOW:6.83"}, {"t": "2026-11-30T11:58:05.514063+00:00", "event": "START_ACCEPTED:io1aqky5qyfmcx9p5l2slxy32"}, {"t": "2026-11-30T11:58:07.604291+00:00", "event": "MOVING"}, {"t": "2026-11-30T11:58:23.572936+00:00", "event": "HOLD:SENSOR_INVALID"}, {"t": "2026-11-30T11:58:25.617388+00:00", "event": "STATION_REACHED"}, {"t": "2026-11-30T11:58:25.617396+00:00", "event": "INSPECTING"}, {"t": "2026-11-30T11:58:30.345565+00:00", "event": "LOCAL_DECISION:INCIDENCIA"}, {"t": "2026-11-30T11:58:30.345600+00:00", "event": "FINAL_STATE:INCIDENCIA_ABIERTA"}, {"t": "2026-11-30T11:58:30.345628+00:00", "event": "API:PENDING"}, {"t": "2026-11-30T11:58:30.348685+00:00", "event": "STOPPED:MISSION_COMPLETE"}, {"t": "2026-11-30T11:58:31.920023+00:00", "event": "API:AVAILABLE"}], "phase_label": "INCIDENCIA ABIERTA", "battery_v": 7.38, "battery_low": false, "sensor_warning": "ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado", "telemetry_ok": true, "distance_cm": null, "distance_state": "INVALID", "distance_observed_at": "2026-11-30T11:58:25.515081+00:00"}}
+[11:58:42.042] R ignorada: primero «Incidencia revisada» (panel o tecla A), después colocad el robot y pulsad R
+[11:59:27.753] INCIDENT_ACK
+[11:59:27.853] ROUND_READY:3
+[11:59:36.308] ROUND_CONFIRMED:3
+[11:59:42.586] BATTERY_LOW:6.82
+----------------------------------------
+----------------------------------------
+Exception occurred during processing of request from ('<IP-LAN>', 63795)
+Exception occurred during processing of request from ('<IP-LAN>', 63797)
+----------------------------------------
+Exception occurred during processing of request from ('<IP-LAN>', 63796)
+Traceback (most recent call last):
+Traceback (most recent call last):
+  File "/usr/lib/python3.13/socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+Traceback (most recent call last):
+  File "/usr/lib/python3.13/socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "/usr/lib/python3.13/socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/http/server.py", line 438, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.13/socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/http/server.py", line 404, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+                           ~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "/usr/lib/python3.13/socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "/usr/lib/python3.13/socket.py", line 719, in readinto
+    return self._sock.recv_into(b)
+           ~~~~~~~~~~~~~~~~~~~~^^^
+  File "/usr/lib/python3.13/socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "/usr/lib/python3.13/http/server.py", line 438, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.13/http/server.py", line 404, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+                           ~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "/usr/lib/python3.13/http/server.py", line 438, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.13/http/server.py", line 404, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+                           ~~~~~~~~~~~~~~~~~~~^^^^^^^
+ConnectionResetError: [Errno 104] Connection reset by peer
+  File "/usr/lib/python3.13/socket.py", line 719, in readinto
+    return self._sock.recv_into(b)
+           ~~~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [Errno 104] Connection reset by peer
+  File "/usr/lib/python3.13/socket.py", line 719, in readinto
+    return self._sock.recv_into(b)
+           ~~~~~~~~~~~~~~~~~~~~^^^
+----------------------------------------
+----------------------------------------
+ConnectionResetError: [Errno 104] Connection reset by peer
+----------------------------------------
+[12:00:25.482] START_ACCEPTED:iv5yoqdx0a72rtqd5ll3g0jse
+[12:00:25.489] ultrasonido OK
+[12:00:45.511] STATION_REACHED
+[12:00:50.245] LOCAL_DECISION:INCIDENCIA
+[12:00:50.245] FINAL_STATE:INCIDENCIA_ABIERTA
+[12:00:50.248] START_DISCARDED:isq75tr865on5e3z5fq18wzzq
+[12:00:50.248] SAFE_STOPPED:MISSION_COMPLETE
+[12:01:08.298] BATTERY_LOW:6.82
+[12:01:29.252] INCIDENT_ACK
+----------------------------------------
+----------------------------------------
+----------------------------------------
+Exception occurred during processing of request from ('<IP-LAN>', 63835)
+Exception occurred during processing of request from ('<IP-LAN>', 63834)
+Exception occurred during processing of request from ('<IP-LAN>', 63833)
+Traceback (most recent call last):
+Traceback (most recent call last):
+  File "/usr/lib/python3.13/socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+Traceback (most recent call last):
+  File "/usr/lib/python3.13/socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "/usr/lib/python3.13/http/server.py", line 438, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.13/http/server.py", line 438, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.13/socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/http/server.py", line 404, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+                           ~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "/usr/lib/python3.13/socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/http/server.py", line 404, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+                           ~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "/usr/lib/python3.13/socket.py", line 719, in readinto
+    return self._sock.recv_into(b)
+           ~~~~~~~~~~~~~~~~~~~~^^^
+  File "/usr/lib/python3.13/socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+ConnectionResetError: [Errno 104] Connection reset by peer
+  File "/usr/lib/python3.13/socket.py", line 719, in readinto
+    return self._sock.recv_into(b)
+           ~~~~~~~~~~~~~~~~~~~~^^^
+  File "/usr/lib/python3.13/http/server.py", line 438, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+----------------------------------------
+  File "/usr/lib/python3.13/http/server.py", line 404, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+                           ~~~~~~~~~~~~~~~~~~~^^^^^^^
+ConnectionResetError: [Errno 104] Connection reset by peer
+  File "/usr/lib/python3.13/socket.py", line 719, in readinto
+    return self._sock.recv_into(b)
+           ~~~~~~~~~~~~~~~~~~~~^^^
+----------------------------------------
+ConnectionResetError: [Errno 104] Connection reset by peer
+----------------------------------------
+{"tool": "mission", "ronda": 3, "rondas": 3, "outcome": "ROUTE_COMPLETED", "final": {"recorded_at": "2026-11-30T12:02:21.685938+00:00", "mission_phase": "SAFE_STOPPED", "mission_reason": "STOP_REQUESTED", "link_connected": true, "panel_heartbeat_age_s": 0.18, "motion_state": "HOLD", "speed": 0.0, "steer_deg": 0.0, "motion_reason": "MOTORS_STOPPED", "elapsed_s": 20.02, "ronda": 3, "waiting_round_confirmation": false, "rondas": 3, "station_hold_s": null, "stop_latched": false, "stop_source": null, "stop_reason": null, "local_decision": "INCIDENCIA", "local_category": "carton_papel", "local_confidence": 0.874, "local_latency_ms": 104.253, "local_reason": "WASTE_DETECTED", "local_decision_at": "2026-11-30T12:00:50.245339+00:00", "local_photos": 3, "incident_logged": true, "api_state": "AVAILABLE", "api_report": {"observacion": "Se observa una caja de cartón blanca sobre el suelo en la estación BAHIA-1, a una distancia aproximada de 50.9 cm. La foto confirma la clasificación del modelo local como carton_papel.", "riesgo": "bajo", "recomendacion": "Revisar la zona y retirar la caja de cartón para despejar la bahía de inspección.", "reason": "OK", "latency_ms": 1637.974, "reported_at": "2026-11-30T12:00:51.883831+00:00"}, "last_event": "INCIDENT_ACK", "final_state": "INCIDENCIA_REVISADA", "waiting_incident_ack": false, "incident_ack_at": "2026-11-30T12:01:29.252559+00:00", "api_attempts": 1, "api_next_retry_s": null, "stop_requested_at": null, "stop_applied_ms": null, "link_lost_age_s": null, "events": [{"t": "2026-11-30T11:59:42.586816+00:00", "event": "BATTERY_LOW:6.82"}, {"t": "2026-11-30T12:00:25.482187+00:00", "event": "START_ACCEPTED:iv5yoqdx0a72rtqd5ll3g0jse"}, {"t": "2026-11-30T12:00:27.572085+00:00", "event": "MOVING"}, {"t": "2026-11-30T12:00:45.512041+00:00", "event": "STATION_REACHED"}, {"t": "2026-11-30T12:00:45.512051+00:00", "event": "INSPECTING"}, {"t": "2026-11-30T12:00:50.245330+00:00", "event": "LOCAL_DECISION:INCIDENCIA"}, {"t": "2026-11-30T12:00:50.245365+00:00", "event": "FINAL_STATE:INCIDENCIA_ABIERTA"}, {"t": "2026-11-30T12:00:50.245391+00:00", "event": "API:PENDING"}, {"t": "2026-11-30T12:00:50.248230+00:00", "event": "STOPPED:MISSION_COMPLETE"}, {"t": "2026-11-30T12:00:51.883848+00:00", "event": "API:AVAILABLE"}, {"t": "2026-11-30T12:01:08.298150+00:00", "event": "BATTERY_LOW:6.82"}, {"t": "2026-11-30T12:01:29.252624+00:00", "event": "INCIDENT_ACK"}], "phase_label": "INCIDENCIA REVISADA", "battery_v": 7.4, "battery_low": false, "sensor_warning": null, "telemetry_ok": true, "distance_cm": null, "distance_state": "STALE", "distance_observed_at": "2026-11-30T12:00:45.409200+00:00"}}

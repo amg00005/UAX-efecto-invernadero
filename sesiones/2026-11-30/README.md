@@ -1,6 +1,6 @@
 # Sesión con el robot · 30 nov 2026 (H3)
 
-> **Pendiente:** las carpetas `registros/` y `fotos/` todavía no están copiadas desde `datos/sesion-30nov/`. La copia está bloqueada por el sistema de permisos a la espera de decisión del responsable. Los enlaces de abajo apuntan a esas rutas. Los registros de la tarde no están empaquetados (re-ejecutar `recoger_evidencias.sh`). Quitar esta nota cuando se copien.
+> **Cotejo del 13 dic.** Se recuperaron los 22 archivos enlazados de la mañana desde `datos/sesion-30nov/datos/`. El [manifiesto](registros/integridad.csv) conserva las huellas SHA-256 de los originales y de las copias consultables. En estas últimas se ocultaron las IP locales y cada tramo de bytes nulos se representa como `[NUL x cantidad]`. El log vacío se conserva vacío. No se han reconstruido resultados. Quedan fuera las fotos y los registros de la tarde.
 
 - **Quién:** Lorenzo (`lorenzofdo`) como operador en todos los ensayos (columna `persona` del CSV). Compañeros presentes: según el responsable; no consta en los datos.
 - **Dónde:** banco (ensayo 0) y suelo (ensayos 1 y 2), según la columna `tipo` del CSV. El lugar exacto no consta. La API describe el suelo como moqueta o superficie texturizada.
@@ -83,7 +83,7 @@ Los 11 SHA-256 de imagen registrados (6 en `incidencias.jsonl` y 5 en `informes_
 **Anomalías asociadas (no verificadas como causa):**
 - El log `122820` **no tiene resumen final** de la misión, que sí tienen los demás ensayos.
 - El log `122913` (siguiente, 12:29 Madrid) está **vacío**.
-- En el CSV, la línea 6 (donde iría la fila de 122820) son **340 bytes NUL**. Por eso esta prueba no está en `ensayos.csv`.
+- En el CSV, el recuento directo de la línea 6 da **225 bytes NUL** (antes se anotaron 340). Falta la fila de 122820. El log de ese ensayo contiene además 1623 bytes NUL.
 - Estos tres datos pueden indicar un corte abrupto del proceso o del sistema. El paquete no tiene `journalctl` ni `uptime`, así que es una hipótesis.
 
 **Hipótesis del responsable** (sin datos en el paquete): el supervisor mantiene el MCU de la HAT en reset (GPIO5 a nivel bajo) y los pines de dirección quedan configurados como salida. El PWM queda flotando. Tras reiniciar, `pinctrl` mostró GPIO5 `lo` y GPIO23/24 `none` (observado en la terminal, ver sección anterior). La salida no está en el paquete.
@@ -122,8 +122,8 @@ Se aplicarán en [`SESION_ROBOT_H3.md`](../../SESION_ROBOT_H3.md) cuando se auto
 ## Anomalías de datos y exclusiones
 
 - **Excluidos** por fecha: `datos/mision_banco_1.log`, `datos/parada_*.log`, `datos/verificacion_servo.json`, `bench_stop_20261124-*.txt`, `mediciones_2026-11-24.csv`, `capturas/mision/mision-20261124*.jpg` y `home/admin/.../20261124-190006-sistema/`. Son del 24 nov.
-- **Incidencias:** de las 7 líneas de `incidencias.jsonl`, 6 son del 30 nov. Solo esas se copian a `registros/`.
-- **CSV:** la línea 6 son 340 bytes NUL (ver incidente). La fila de 122820 no existe; no se ha corregido el CSV. En `tabla_ensayos.md` esa línea aparece como fila de guiones, y su resumen cuenta 19 rondas (son 18 reales) y 17 ensayos con log no vacío.
+- **Incidencias:** el archivo mixto `incidencias.jsonl` no se incluye en esta selección.
+- **CSV:** falta la fila de 122820 (ver incidente). En `tabla_ensayos.md` esa línea aparece como fila de guiones, y su resumen cuenta 19 rondas (son 18 reales) y 17 ensayos con log no vacío.
 - **Fotos:** 21 del 30 nov, 3 por ronda con decisión local. El responsable ha autorizado publicarlas aunque aparezcan personas.
 
 ## Tarde (16:30–17:40)
@@ -194,7 +194,7 @@ Al restaurar la red, «ping sigue fallando» durante unos segundos.
 ## Pendiente / lecciones
 
 - Registros de la tarde no empaquetados: re-ejecutar `recoger_evidencias.sh`.
-- Copia de registros y fotos al repo bloqueada por el sistema de permisos, a la espera de decisión del responsable.
+- Los registros enlazados de la mañana están disponibles. Las fotos quedan fuera de esta copia.
 - Revertir el cambio local de MAX_SPEED (ver «Tarde») antes del próximo `git pull`.
 - Falsos positivos de la IA (cartón; suelo limpio con baja confianza): reentrenar con fotos reales.
 - Ultrasonido: lecturas `INVALID` intermitentes con paredes.

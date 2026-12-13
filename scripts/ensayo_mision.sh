@@ -99,8 +99,12 @@ if [ "$anio" -lt "$ANIO_MINIMO" ]; then
     exit 1
 fi
 [ -n "$persona" ] || { echo "Error: indica --persona NOMBRE." >&2; exit 2; }
+fallo_local=0
 for extra in "$@"; do
-    if [ "$extra" = --sin-supervisor-autorizado-por ] && [ "$sin_supervisor" -ne 1 ]; then
+    case "$extra" in --api-fallo-forzado|--api-fallo-forzado=*) fallo_local=1 ;; esac
+    # argparse también acepta prefijos inequívocos y --opcion=valor.
+    case "${extra%%=*}" in --sin-s*) ;; *) continue ;; esac
+    if [ "$sin_supervisor" -ne 1 ]; then
         echo "Error: --sin-supervisor-autorizado-por está rechazado en los args extra." >&2
         echo "Si de verdad hay autorización expresa, añade también --sin-supervisor-confirmado." >&2
         exit 2
@@ -136,11 +140,19 @@ if [ "$tipo" = linea ] && [ "$simulado" -ne 1 ]; then
         echo "Error: SERVO_ARGS vacío en $SESION_ENV: el modo línea necesita la dirección verificada en banco (--servo-direccion...)." >&2
         exit 1
     fi
+    verificado=0
+    for arg in $SERVO_ARGS "$@"; do
+        if [ "$arg" = --servo-verificado ]; then verificado=1; fi
+    done
+    if [ "$verificado" -ne 1 ]; then
+        echo "Error: falta --servo-verificado. Verifica la dirección en banco antes de declararlo en SERVO_ARGS." >&2
+        exit 1
+    fi
 fi
 if [ "$simulado" -ne 1 ] && [ -z "${BOTON_ARGS:-}" ]; then
     echo "AVISO: BOTÓN USR DESACTIVADO (BOTON_ARGS vacío en datos/sesion.env): sin parada por botón." >&2
 fi
-if [ "$api" -eq 1 ]; then
+if [ "$api" -eq 1 ] && [ "$fallo_local" -eq 0 ]; then
     faltan=""
     for var in UAX_API_PROVIDER UAX_API_MODEL UAX_API_KEY; do
         eval "valor=\${$var:-}"
@@ -243,7 +255,7 @@ fi
     else
         sh "$MISSION_SH" --ultrasonido D2:D3 $modo_args $linea_hw $duracion $velocidad_arg --modelo-dir "$MODELO_DIR" \
             --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible \
-            --avance-fisico-supervisado ${SERVO_ARGS:-} $servo_ok ${BOTON_ARGS:-} \
+            --avance-fisico-supervisado ${SERVO_ARGS:-} ${BOTON_ARGS:-} \
             ${rondas:+--rondas "$rondas"} $api_arg "$@" \
             && echo 0 > "$estado" || echo $? > "$estado"
     fi

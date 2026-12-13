@@ -93,11 +93,13 @@ def fit(segment: list[tuple[float, float]]) -> dict:
 
 
 def analyse(paths: list[Path], **limits: float) -> dict:
-    samples = read_samples(paths, **limits)
-    fits = [fit(s) for s in segments(samples) if len(s) >= MIN_SAMPLES and s[-1][0] - s[0][0] >= MIN_SPAN_S]
+    # Dos rondas son independientes aunque el reloj coincida o el hueco sea corto.
+    runs = [read_samples([path], **limits) for path in dict.fromkeys(paths)]
+    fits = [fit(s) for samples in runs for s in segments(samples)
+            if len(s) >= MIN_SAMPLES and s[-1][0] - s[0][0] >= MIN_SPAN_S]
     valid = [f for f in fits if f["r2"] >= MIN_R2 and f["velocidad_cm_s"] > 0]
     speed = round(statistics.median(f["velocidad_cm_s"] for f in valid), 2) if valid else None
-    return {"muestras": len(samples), "tramos": fits, "tramos_validos": len(valid), "velocidad_cm_s": speed,
+    return {"muestras": sum(map(len, runs)), "tramos": fits, "tramos_validos": len(valid), "velocidad_cm_s": speed,
             "odometria_supuesta_cm_s": ODOMETRY_ASSUMED_CM_S,
             "veredicto": "MEDIDA" if speed is not None else "INCOMPLETO"}
 

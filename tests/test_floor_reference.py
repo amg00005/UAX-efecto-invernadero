@@ -59,6 +59,11 @@ class FloorReferenceTest(unittest.TestCase):
         self.assertGreaterEqual(ref.threshold, max(ref.loo_scores) * ref.margin - 1e-6)
         self.assertGreaterEqual(ref.threshold, self.fr.MIN_THRESHOLD)
 
+    def test_outlier_requires_new_capture_instead_of_a_permissive_threshold(self):
+        contaminated = self.ref_images + [carpet(51, light=0.25)]
+        with self.assertRaises(self.fr.FloorReferenceError):
+            self.fr.build_reference(contaminated)
+
     def test_clean_floor_not_in_the_reference_is_clean(self) -> None:
         for seed in (100, 101, 102):
             with self.subTest(seed=seed):
@@ -108,6 +113,9 @@ class FloorReferenceTest(unittest.TestCase):
                 "otra rejilla": {**good, "rejilla": [4, 3]},
                 "pocas fotos": {**good, "fotos": 3},
                 "umbral bajo": {**good, "umbral": 0.5},
+                "umbral alto": {**good, "umbral": 4.001},
+                "estructura": [],
+                "margen": {**good, "margen": "NaN"},
                 "desviación cero": {**good, "desviacion": [[0.0] * 5] * 48},
                 "media incompleta": {**good, "media": good["media"][:10]},
             }
@@ -144,6 +152,25 @@ class _Floor:
 
 
 class ApplyFloorReferenceTest(unittest.TestCase):
+    def test_confident_waste_survives_clean_floor(self):
+        for confidence in (0.90, 0.99):
+            for reason in ("WASTE_DETECTED", "CLASSIFIED", "LOW_CONFIDENCE"):
+                with self.subTest(confidence=confidence, reason=reason):
+                    model = _result(reason=reason, confidence=confidence,
+                                    scores={"organico": confidence, "sin_residuo": 1-confidence})
+                    out = apply_floor_reference(model, _Floor(0.1), min_confidence=0.95)
+                    self.assertEqual((out.decision, out.category, out.confidence),
+                                     (DECISION_INCIDENCIA, "organico", confidence))
+                    self.assertTrue(out.floor_reference["limpio"])
+
+    def test_clean_class_not_vetoed_and_bad_floor_cannot_clear_incident(self):
+        clean = _result(reason="LOW_CONFIDENCE", category=CLEAN_CLASS, confidence=0.92)
+        self.assertEqual(apply_floor_reference(clean, _Floor(0.1), min_confidence=0.95).decision,
+                         DECISION_OK)
+        for invalid in (_Floor(0.1, 100), _Floor(-1), _Floor(float("nan"))):
+            self.assertEqual(apply_floor_reference(_result(), invalid, min_confidence=0.7).decision,
+                             DECISION_INCIDENCIA)
+
     def test_clean_floor_gives_ok_even_if_the_model_said_waste(self) -> None:
         out = apply_floor_reference(_result(), _Floor(0.8), min_confidence=0.7)
         self.assertEqual((out.decision, out.reason, out.category), (DECISION_OK, REASON_FLOOR_MATCH, CLEAN_CLASS))

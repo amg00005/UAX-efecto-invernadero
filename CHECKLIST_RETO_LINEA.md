@@ -20,7 +20,9 @@ Hay que rellenar estos valores:
 - [ ] **Hora:** `date`. Si está mal: `sudo timedatectl set-ntp false && sudo date -s 'AAAA-MM-DD HH:MM:SS'`.
 - [ ] **Código:** `git log --oneline -1` (el congelado) y `git status --short` vacío.
 - [ ] **Preparación:** `sh scripts/preparar_sesion.sh --sin-red --persona NOMBRE`. Tiene que salir «Todo listo».
-- [ ] **Supervisor actualizado** (desde el 13-dic el latido del panel le da 1,2 s, para que la misión pare y desarme antes y se pueda REANUDAR): si `preparar_sesion.sh` dice «supervisor desactualizado», `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar`.
+- [ ] **Supervisor actualizado** (desde el 13-dic el latido del panel le da 1,0 s, para que la misión pare y desarme antes y se pueda REANUDAR): si `preparar_sesion.sh` dice «supervisor desactualizado», `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar`.
+- [ ] **`--servo-verificado` en `SERVO_ARGS`** de `datos/sesion.env` (desde el 13-dic `ensayo_mision.sh --linea` ya no lo pone solo: sin él la misión real NO arranca). Añádelo solo tras repetir `check_steering.sh` con el cableado del 10-dic.
+- [ ] **Un solo móvil con el mando.** Otra pestaña puede PARAR, pero no INICIO/REANUDAR ni mantener vivo el enlace mientras la del mando late. Si el móvil del mando muere, a los 2 s el robot ya está en pausa y otro móvil (o la misma pestaña recargada) toma el mando con REANUDAR.
 - [ ] **Supervisor encendido y rearmado:** `sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`.
 - [ ] **Calibraciones** (§13.1): cámara (`check_camera_servo.sh --canal P0/P2`), dirección (`check_steering.sh`), grises con marca (`calibrate_grayscale.sh ... --con-marca`), sonda (`probar_linea.sh`).
 - [ ] **Banco L1-L8** (§12) con las ruedas en el aire. Cualquier NO PASA = no se va a la pista.

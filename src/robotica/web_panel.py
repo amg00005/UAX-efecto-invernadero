@@ -36,6 +36,8 @@ from robotica.control_bus import BusReply, ControlBus
 from robotica.web_map_page import MAP_HTML
 from robotica.web_panel_page import PAGE_HTML
 
+# Silencio de la pestaña con el mando tras el que otra puede tomarlo (> límite de enlace 0,5 s).
+CONTROLLER_RELEASE_S = 2.0
 LOGGER = logging.getLogger(__name__)
 MAX_BODY_BYTES = 1024
 MAX_DRAIN_BYTES = 65536
@@ -135,12 +137,17 @@ class WebPanelServer:
         waste_map: Any = None,
         missions_dir: Path | Callable[[], Path | None] | None = None,
         intervals_path: Path | Callable[[], Path | None] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         if not isinstance(token, str) or not token.strip():
             raise ValueError("El token del panel no puede estar vacío.")
         self._bus = bus
         self._token = token.encode("utf-8")
         self._on_heartbeat = on_heartbeat
+        self._client_lock = threading.Lock()
+        self._controller: str | None = None
+        self._controller_seen = 0.0
+        self._monotonic = monotonic
         # None: aún no se sabe; False: el último latido no llegó a panel.hb (el supervisor
         # disparará PANEL_SIN_LATIDO con la misión armada).
         self._beat_ok: bool | None = None
@@ -290,7 +297,29 @@ class WebPanelServer:
             LOGGER.warning("Panel web: no se pudo leer el informe de la misión.")
             return 404, b""
 
-    def handle_heartbeat(self) -> BusReply:
+    def _other_controller(self, client: str) -> bool:
+        """True si otra pestaña tiene el mando y sigue latiendo. Llamar con ``_client_lock``.
+
+        El mando caduca si su pestaña calla ``CONTROLLER_RELEASE_S``: para entonces la misión ya
+        se ha pausado por enlace perdido, y otra pestaña (el mismo móvil tras recargar o cerrar,
+        u otro móvil) puede latir y pulsar REANUDAR. Sin caducidad el robot quedaría sin mando.
+        """
+        now = self._monotonic()
+        if client == self._controller:
+            self._controller_seen = now
+            return False
+        if self._controller is not None and now - self._controller_seen > CONTROLLER_RELEASE_S:
+            LOGGER.info("Panel web: la pestaña con el mando dejó de latir; mando libre.")
+            self._controller = None
+        return self._controller is not None
+
+    def handle_heartbeat(self, client: str = "") -> BusReply:
+        with self._client_lock:
+            if self._other_controller(client):
+                return BusReply(False, "OTHER_CONTROLLER")
+            return self._record_heartbeat()
+
+    def _record_heartbeat(self) -> BusReply:
         reply = self._bus.heartbeat()
         if self._on_heartbeat is not None:
             try:
@@ -311,15 +340,23 @@ class WebPanelServer:
         elif previous is False:
             LOGGER.info("Panel web: panel.hb vuelve a escribirse.")
 
-    def handle_start(self, body: Any) -> BusReply:
+    def handle_start(self, body: Any, client: str = "") -> BusReply:
         # Un INICIO autenticado demuestra que el mismo panel sigue alcanzando al
         # robot. Registrar ese latido antes de encolar la intención evita que el
         # bucle de misión consuma INICIO entre el clic y el primer latido periódico
         # del navegador. Si la pestaña deja de latir después, el límite normal de
         # enlace sigue aplicando la parada.
-        self.handle_heartbeat()
         intent_id = body.get("id") if isinstance(body, dict) else None
-        return self._bus.submit_start(intent_id)
+        # Un espectador puede parar, pero no mantener vivo el mando de otra pestaña.
+        # El mando caduca si su pestaña deja de latir (ver _other_controller). No sustituye al token.
+        with self._client_lock:
+            if self._other_controller(client):
+                return BusReply(False, "OTHER_CONTROLLER")
+            self._record_heartbeat()
+            reply = self._bus.submit_start(intent_id)
+            if reply.accepted:
+                self._controller, self._controller_seen = client, self._monotonic()
+            return reply
 
     def handle_intervals(self, body: Any) -> tuple[int, BusReply]:
         """Guarda un lote de intervalos medidos en el navegador; solo informa, nunca mueve el robot."""
@@ -726,7 +763,7 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                 # conexión persistente, se tomaría como el inicio de la siguiente petición.
                 if not self._consume_small_body():
                     return
-                reply = panel.handle_heartbeat()
+                reply = panel.handle_heartbeat(self._panel_client())
                 self._reply(200, reply.accepted, reply.reason)
             elif path == "/api/revisada":
                 if not self._consume_small_body():
@@ -789,12 +826,17 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
             except (UnicodeDecodeError, ValueError):
                 return None, 400, "JSON_INVALIDO"
 
+        def _panel_client(self) -> str:
+            # Compatibilidad con clientes sin JS que no envían identificador de pestaña.
+            tag = self.headers.get("X-Panel-Client", "")
+            return "tab:" + tag if re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", tag) else "ip:" + self.client_address[0]
+
         def _post_start(self) -> None:
             body, status, reason = self._read_json()
             if status:
                 self._reply(status, False, reason)
                 return
-            reply = panel.handle_start(body)
+            reply = panel.handle_start(body, self._panel_client())
             self._reply(200 if reply.accepted else 400, reply.accepted, reply.reason)
 
         def _post_stop(self, token_valid: bool) -> None:

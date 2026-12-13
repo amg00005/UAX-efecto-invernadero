@@ -5,7 +5,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from robotica import floor_reference as floor
 from robotica.local_inference import LocalInferenceResult
 
 NL = chr(10)
@@ -178,6 +180,80 @@ class InformeAutosuficienteTests(ValidarModeloTests):
         code = tool().main(["--referencia", str(ref), "--imagenes", str(self.dir), "--salida", str(out_dir), *extra],
                            out=lines.append, **kw)
         return code, out_dir, ref, NL.join(lines)
+
+    def suelo(self):
+        grid = ((6.0,) * len(floor.FEATURES),) * (floor.GRID[0] * floor.GRID[1])
+        return floor.save_reference(floor.FloorReference(grid, grid, floor.MIN_THRESHOLD, 10), self.dir)
+
+    def test_combinacion_registra_falsos_ok_y_reutiliza_inferencia(self):
+        import hashlib
+        path = self.suelo()
+        (self.dir / "metadata.json").write_text('{"umbral_validado": 0.8}', encoding="utf-8")
+        model = FakeModel({"a.jpg": result("metal", .4, "LOW_CONFIDENCE"), "b.jpg": result("sin_residuo", .9)})
+        with patch.object(floor, "score_image", side_effect=[floor.FloorScore(1, 3, (0, 0), 0),
+                                                             floor.FloorScore(8, 3, (0, 1), 2)]):
+            code, out_dir, _, report = self.run_main(
+                ["1,a.jpg,INCIDENCIA,lata,n,30,x,", "2,b.jpg,INCIDENCIA,caja,n,30,x,"], {},
+                ["--modelo-dir", str(self.dir), "--referencia-suelo", str(self.dir)], classify=model)
+        self.assertEqual(code, 0)
+        self.assertEqual(model.calls, ["a.jpg", "b.jpg"])
+        summary = json.loads((out_dir / "resumen.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["metadatos"]["confianza_minima"], .8)
+        self.assertEqual(summary["metadatos"]["referencia_suelo"],
+                         {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "umbral": 3, "fotos": 10})
+        self.assertEqual(summary["falsos_ok"], 1)
+        self.assertEqual(summary["falsos_ok_introducidos"], 1)
+        self.assertEqual(summary["falsos_ok_corregidos"], 1)
+        self.assertIn("Falsos OK introducidos", report)
+        with (out_dir / "por_imagen.csv").open(encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(r["decision_modelo"], r["decision"]) for r in rows],
+                         [("INCIDENCIA", "OK"), ("OK", "INCIDENCIA")])
+
+    def test_fallo_de_puntuacion_conserva_modelo_y_no_se_cuenta_como_exito(self):
+        model = FakeModel({"a.jpg": result("sin_residuo", .9), "b.jpg": result("metal", .9)})
+        with patch.object(floor, "score_image", side_effect=OSError("bad")):
+            code, out_dir, _, report = self.run_main(
+                ["1,a.jpg,OK,,n,30,x,", "2,b.jpg,INCIDENCIA,lata,n,30,x,"], {},
+                ["--referencia-suelo", str(self.suelo())], classify=model)
+        self.assertEqual(code, 0)
+        s = json.loads((out_dir / "resumen.json").read_text(encoding="utf-8"))
+        self.assertEqual(s["exactitud"], 1)
+        self.assertEqual(s["fallos_tecnicos"], 2)
+        self.assertIn("OSError", report)
+        self.assertFalse(tool()._cumple(s))
+
+    def test_referencia_rota_aborta_antes_del_modelo(self):
+        model = FakeModel({})
+        code, out_dir, _, _ = self.run_main(["1,a.jpg,OK,,n,30,x,"], {},
+                                            ["--referencia-suelo", str(self.dir)], classify=model)
+        self.assertEqual(code, 2)
+        self.assertEqual(model.calls, [])
+        self.assertFalse(out_dir.exists())
+
+    def test_suelo_real_sobre_imagen_sintetica_respeta_veto_del_modelo(self):
+        try:
+            import numpy
+            from PIL import Image
+        except ImportError:
+            self.skipTest("necesita numpy y Pillow")
+        clean = Image.new("RGB", floor.SIZE, (110, 110, 110))
+        clean.save(self.dir / "a.jpg")
+        clean.save(self.dir / "b.jpg")
+        ref = self.write(["1,a.jpg,OK,,n,30,x,", "2,b.jpg,INCIDENCIA,lata,n,30,x,"], images=False)
+        t = tool()
+        model = FakeModel({"a.jpg": result("metal", .4, "LOW_CONFIDENCE"), "b.jpg": result("metal", .96)})
+        results = t.evaluate(t.read_reference(ref), self.dir, model,
+                             reference=floor.build_reference([clean] * floor.MIN_IMAGES))
+        self.assertEqual([r.decision for r in results], ["OK", "INCIDENCIA"])
+        self.assertTrue(all(not r.technical_failure and r.floor_score == 0 for r in results))
+
+    def test_no_cumple_si_no_hay_ambas_clases_o_faltan_imagenes(self):
+        model = FakeModel({"a.jpg": result("metal", .9), "b.jpg": result("sin_residuo", .9)})
+        rows = ["1,a.jpg,INCIDENCIA,x,n,30,x,"]
+        for extra in ([], ["2,b.jpg,OK,,n,30,x,", "3,falta.jpg,OK,,n,30,x,"]):
+            _, out_dir, _, _ = self.run_main(rows + extra, {}, classify=model)
+            self.assertFalse(tool()._cumple(json.loads((out_dir / "resumen.json").read_text(encoding="utf-8"))))
 
     def test_informe_incluye_sha_umbrales_csv_fecha(self):
         import hashlib

@@ -32,6 +32,13 @@ def _rows(start_cm: float, speed: float, seconds: float, *, dt: float = 0.2, pha
 
 
 class MedirVelocidadTest(unittest.TestCase):
+    def test_short_independent_runs_cannot_form_one_measurement(self):
+        t0 = datetime(2026, 12, 15, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            paths = [self._write(a, _rows(100, 8, 0.8, t0=t0)),
+                     self._write(b, _rows(92, 8, 0.8, t0=t0 + timedelta(seconds=1)))]
+            self.assertEqual(medir_velocidad.analyse(paths)["veredicto"], "INCOMPLETO")
+
     def _write(self, tmp: str, rows) -> Path:
         path = Path(tmp) / "mision_x_r1.jsonl"
         path.write_text("\n".join(json.dumps(r) for r in rows) + "\n{\"resumen\": {}}\n", encoding="utf-8")
@@ -70,6 +77,26 @@ class MedirVelocidadTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("sh"), "necesita sh")
 class BancoScriptTest(unittest.TestCase):
+    def test_tilde_and_old_round_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir()
+            (root / "datos/telemetria").mkdir(parents=True)
+            script = root / "scripts/banco_peores_casos.sh"
+            shutil.copy(ROOT / "scripts" / script.name, script)
+            (root / "datos/sesion.env").write_text("UAX_PYTHON=~/python\n")
+            wrapper = root / "python"  # envoltorio, no symlink: Windows no deja crearlos sin privilegios
+            wrapper.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$@"\n', encoding="utf-8")
+            wrapper.chmod(0o755)
+            (root / "datos/telemetria/mision_vieja_r1.jsonl").touch()
+            env = dict(os.environ, HOME=tmp, PYTHON_BIN="", UAX_PYTHON="")
+            for mode in ("velocidad", "bateria"):
+                proc = subprocess.run(["sh", str(script), "--solo", mode], env=env, input="\n",
+                                      capture_output=True, text=True, timeout=15)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("INCOMPLETO", proc.stdout)
+                self.assertNotIn("vieja", proc.stdout)
+
     def test_syntax(self) -> None:
         subprocess.run(["sh", "-n", str(ROOT / "scripts" / "banco_peores_casos.sh")], check=True)
 

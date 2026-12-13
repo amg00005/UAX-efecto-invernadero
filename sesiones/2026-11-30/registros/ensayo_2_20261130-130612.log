@@ -1,0 +1,63 @@
+INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+[12:06:12.855] AVISO: sin supervisor externo (autorizado por Lorenzo): la parada depende solo de este proceso y del interruptor de la HAT
+[12:06:12.859] fuentes de parada adicionales: ['KeyboardStopSource', 'HatButtonStopSource']
+[12:06:12.859] panel en http://<IP-de-la-Pi>:8080/?clave=<UAX_PANEL_TOKEN> · ESPACIO, P o S paran el robot · A reconoce una incidencia abierta · R confirma «robot colocado en la salida» antes de cada ronda nueva · Ctrl+C para salir
+[12:06:19.501] START_REJECTED:ia4o7fbl1hqx9klo6nuhp1exd:LINK_NOT_ALIVE
+[12:06:27.819] START_ACCEPTED:itfklbkm35bo5lt8dho4qfo85
+[12:06:29.595] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:29.702] ultrasonido OK
+[12:06:29.970] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:30.077] ultrasonido OK
+[12:06:32.303] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:32.411] ultrasonido OK
+[12:06:32.680] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:32.792] ultrasonido OK
+[12:06:32.955] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:33.551] ultrasonido OK
+[12:06:33.713] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:34.958] ultrasonido OK
+[12:06:35.119] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:35.231] ultrasonido OK
+[12:06:35.393] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:36.798] ultrasonido OK
+[12:06:36.960] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:41.978] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:43.222] ultrasonido OK
+[12:06:43.384] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:45.114] ultrasonido OK
+[12:06:45.276] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:45.549] ultrasonido OK
+[12:06:45.711] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:46.308] ultrasonido OK
+[12:06:46.470] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:48.362] ultrasonido OK
+[12:06:48.523] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:52.197] ultrasonido OK
+[12:06:52.359] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:52.794] ultrasonido OK
+[12:06:52.955] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:53.390] ultrasonido OK
+[12:06:53.663] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:54.098] ultrasonido OK
+[12:06:54.260] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:54.533] ultrasonido OK
+[12:06:54.695] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:54.806] ultrasonido OK
+[12:06:54.967] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:55.403] ultrasonido OK
+[12:06:55.565] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:56.000] ultrasonido OK
+[12:06:56.162] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:56.435] ultrasonido OK
+[12:06:56.597] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:56.708] ultrasonido OK
+[12:06:56.870] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:56.981] ultrasonido OK
+[12:06:57.255] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:57.690] ultrasonido OK
+[12:06:57.852] ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado
+[12:06:57.954] STATION_REACHED
+[12:07:02.641] LOCAL_DECISION:INCIDENCIA
+[12:07:02.641] FINAL_STATE:INCIDENCIA_ABIERTA
+[12:07:02.643] SAFE_STOPPED:STOPPED:PANEL
+{"tool": "mission", "ronda": 1, "rondas": 3, "outcome": "STOPPED:PANEL", "final": {"recorded_at": "2026-11-30T12:07:04.028017+00:00", "mission_phase": "SAFE_STOPPED", "mission_reason": "STOP_REQUESTED", "link_connected": true, "panel_heartbeat_age_s": 0.25, "motion_state": "HOLD", "speed": 0.0, "steer_deg": 0.0, "motion_reason": "MOTORS_STOPPED", "elapsed_s": 30.13, "ronda": 1, "waiting_round_confirmation": false, "rondas": 3, "station_hold_s": null, "stop_latched": true, "stop_source": "PANEL", "stop_reason": "PANEL_STOP", "local_decision": "INCIDENCIA", "local_category": null, "local_confidence": 0.549, "local_latency_ms": 113.154, "local_reason": "UNCERTAIN", "local_decision_at": "2026-11-30T12:07:02.641407+00:00", "local_photos": 3, "incident_logged": true, "api_state": "AVAILABLE", "api_report": {"observacion": "Se observa una botella de plástico transparente tumbada sobre una superficie de suelo con moqueta de tonos verdosos y grisáceos. Esto confirma la incidencia detectada por el modelo local, identificándose específicamente como residuo de plástico.", "riesgo": "bajo", "recomendacion": "Revisar la zona de la estación BAHIA-1 y retirar el residuo de plástico para restablecer las condiciones normales del suelo.", "reason": "OK", "latency_ms": 1386.102, "reported_at": "2026-11-30T12:07:04.027994+00:00"}, "last_event": "SAFE_STOPPED:STOPPED:PANEL", "final_state": "INCIDENCIA_ABIERTA", "waiting_incident_ack": true, "incident_ack_at": null, "api_attempts": 1, "api_next_retry_s": null, "stop_requested_at": "2026-11-30T12:07:01.004299+00:00", "stop_applied_ms": null, "link_lost_age_s": null, "events": [{"t": "2026-11-30T12:06:19.502035+00:00", "event": "START_REJECTED:ia4o7fbl1hqx9klo6nuhp1exd:LINK_NOT_ALIVE"}, {"t": "2026-11-30T12:06:27.819496+00:00", "event": "START_ACCEPTED:itfklbkm35bo5lt8dho4qfo85"}, {"t": "2026-11-30T12:06:32.105354+00:00", "event": "MOVING"}, {"t": "2026-11-30T12:06:33.441043+00:00", "event": "HOLD:SENSOR_INVALID"}, {"t": "2026-11-30T12:06:57.954685+00:00", "event": "STATION_REACHED"}, {"t": "2026-11-30T12:06:57.954692+00:00", "event": "INSPECTING"}, {"t": "2026-11-30T12:07:02.641401+00:00", "event": "LOCAL_DECISION:INCIDENCIA"}, {"t": "2026-11-30T12:07:02.641427+00:00", "event": "FINAL_STATE:INCIDENCIA_ABIERTA"}, {"t": "2026-11-30T12:07:02.641455+00:00", "event": "API:PENDING"}, {"t": "2026-11-30T12:07:02.643946+00:00", "event": "STOPPED:PANEL"}, {"t": "2026-11-30T12:07:04.028011+00:00", "event": "API:AVAILABLE"}], "phase_label": "INCIDENCIA ABIERTA", "battery_v": 7.32, "battery_low": false, "sensor_warning": "ULTRASONIDO SIN LECTURA VÁLIDA (calidad INVALID): ¿cableado D2:D3? ¿nada delante a menos de 4 m? El robot espera parado", "telemetry_ok": true, "distance_cm": null, "distance_state": "INVALID", "distance_observed_at": "2026-11-30T12:06:57.852236+00:00"}}

@@ -931,6 +931,12 @@ class LinkResumeTests(unittest.TestCase):
         world.script.append((off_at, lambda: setattr(world, "heartbeat", False)))
         world.script.append((on_at, lambda: setattr(world, "heartbeat", True)))
 
+    def test_new_leg_does_not_report_previous_stop_latency(self):
+        runner = build(World(), drive_s=3.0, link_resume_max=3)
+        runner._live.stop_applied_ms = 31.0
+        runner._reset_after_link_resume()
+        self.assertIsNone(runner._live.stop_applied_ms)
+
     def _external(self, runner):
         calls = []
         runner._hooks.request_external_stop = lambda reason, confirmada=False: calls.append(reason) or True

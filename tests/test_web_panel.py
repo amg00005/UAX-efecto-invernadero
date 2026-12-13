@@ -35,9 +35,11 @@ class WebPanelTests(unittest.TestCase):
         if self.beat_error is not None:
             raise self.beat_error
 
-    def request(self, method, path, *, body=None, token=TOKEN, ctype="application/json", raw=None):
+    def request(self, method, path, *, body=None, token=TOKEN, ctype="application/json", raw=None, client=None):
         data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
         req = urllib.request.Request(self.base + path, data=data, method=method)
+        if client:
+            req.add_header("X-Panel-Client", client)
         if token is not None:
             req.add_header("X-Panel-Token", token)
         if data is not None and ctype:
@@ -54,6 +56,36 @@ class WebPanelTests(unittest.TestCase):
         status, body = self.request("GET", "/?clave=abc", token=None)
         self.assertEqual(status, 200)
         self.assertIn("PARADA", body.decode())
+
+    def test_spectator_cannot_mask_link_loss_or_start_but_can_stop(self):
+        self.request("POST", "/api/inicio", body={"id": "primero"}, client="movil")
+        for client in ("otro", None):
+            for path in ("/api/latido", "/api/inicio"):
+                _, data = self.request("POST", path, body={"id": "segundo"}, client=client)
+                self.assertFalse(json.loads(data)["accepted"])
+        self.assertEqual(self.beats, 1)
+        self.assertEqual(len(self.bus.take_start_requests()), 1)
+        self.request("POST", "/api/latido", body={}, client="movil")
+        self.assertEqual(self.beats, 2)
+        self.request("POST", "/api/parada", body={}, client="otro")
+        self.assertEqual(self.arbiter.latched.source, StopSource.PANEL)
+
+    def test_control_is_released_when_its_tab_goes_silent(self):
+        from robotica import web_panel
+
+        now = [100.0]
+        self.server._monotonic = lambda: now[0]
+        self.request("POST", "/api/inicio", body={"id": "primero"}, client="movil")
+        now[0] += web_panel.CONTROLLER_RELEASE_S - 0.5
+        _, data = self.request("POST", "/api/latido", body={}, client="nuevo")
+        self.assertEqual(json.loads(data)["reason"], "OTHER_CONTROLLER")
+        now[0] += 1.0  # el móvil con el mando lleva > CONTROLLER_RELEASE_S sin latir
+        _, data = self.request("POST", "/api/latido", body={}, client="nuevo")
+        self.assertTrue(json.loads(data)["accepted"])
+        _, data = self.request("POST", "/api/inicio", body={"id": "reanudar-x"}, client="nuevo")
+        self.assertTrue(json.loads(data)["accepted"])
+        _, data = self.request("POST", "/api/latido", body={}, client="movil")  # el viejo vuelve tarde
+        self.assertEqual(json.loads(data)["reason"], "OTHER_CONTROLLER")
 
     def test_state_has_server_time_and_snapshot(self) -> None:
         self.bus.publish({"mission_phase": "RUNNING", "distance_cm": 42.0})

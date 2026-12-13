@@ -83,6 +83,7 @@ class LinkResumeMixin:
         live.hold_was_obstacle = False
         live.command = None
         live.link_lost_age_s = None
+        live.stop_applied_ms = None
 
     def _wait_link_resume(self) -> bool:
         paused_at = self._monotonic()

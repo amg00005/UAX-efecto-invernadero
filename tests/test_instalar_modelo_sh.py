@@ -26,6 +26,22 @@ def make_model(folder: Path, payload=b"modelo-v2", labels=LABELS, with_threshold
 
 
 class VerificarModeloTests(unittest.TestCase):
+    def test_int8_renombrado_solo_con_huella_explicita(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import verificar_modelo as vm
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            sha = make_model(folder, corrupt=True)
+            path = folder / "metadata.json"
+            meta = json.loads(path.read_text())
+            meta["archivos"]["otro.bin"] = {"sha256": sha}
+            path.write_text(json.dumps(meta))
+            with self.assertRaises(vm.ModelFolderError):
+                vm.verify_model_dir(folder)
+            meta["archivos"]["model_int8.tflite"] = {"sha256": sha}
+            path.write_text(json.dumps(meta))
+            self.assertEqual(vm.verify_model_dir(folder)[0], sha)
+
     def test_modulo_valida_sha_y_etiquetas(self):
         sys.path.insert(0, str(ROOT / "tools"))
         import verificar_modelo as vm

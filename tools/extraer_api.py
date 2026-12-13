@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -61,10 +62,32 @@ def leer_registro(ruta: Path) -> tuple[list[dict[str, Any]], list[str]]:
     return entradas, avisos
 
 
-def seleccionar(entradas: Sequence[dict[str, Any]], mision: str | None, n: int) -> list[dict[str, Any]]:
+def seleccionar(entradas: Sequence[dict[str, Any]], mision: str | None, n: int, *,
+                evidencia_h4: bool = False) -> list[dict[str, Any]]:
     if n < 1:
         raise ErrorExtraccion("--n debe ser al menos 1.")
     elegidas = [e for e in entradas if mision is None or e.get("mission_id") == mision]
+    if evidencia_h4:
+        if not mision:
+            raise ErrorExtraccion("--evidencia-h4 requiere --mision ID para no mezclar sesiones.")
+        fotos = {}
+        for e in reversed(elegidas):
+            sha = str(e.get("image_sha256", "")).lower()
+            report = e.get("report")
+            distance = e.get("distance_cm")
+            if (e.get("state") == "AVAILABLE" and e.get("reason") == "OK"
+                    and type(distance) in (float, int) and math.isfinite(distance) and distance > 0
+                    and all(isinstance(e.get(k), str) and e[k].strip()
+                            for k in ("sent_at", "model", "prompt", "distance_observed_at"))
+                    and type(e.get("latency_ms")) in (float, int)
+                    and math.isfinite(e["latency_ms"]) and e["latency_ms"] >= 0
+                    and re.fullmatch("[0-9a-f]{64}", sha) and isinstance(report, dict)
+                    and all(isinstance(report.get(k), str) and report[k].strip()
+                            for k in ("observacion", "riesgo", "recomendacion"))):
+                fotos.setdefault(sha, e)
+        if len(fotos) < n:
+            raise ErrorExtraccion(f"Solo hay {len(fotos)} respuestas completas con fotos distintas de {n}.")
+        elegidas = list(reversed(fotos.values()))
     if not elegidas:
         raise ErrorExtraccion("No hay llamadas a la API" + (f" de la misión {mision!r}." if mision else "."))
     return elegidas[-n:]
@@ -81,7 +104,10 @@ def formatear_entrada(posicion: int, entrada: Mapping[str, Any]) -> list[str]:
     campos = (
         ("logged_at", entrada.get("logged_at")), ("sent_at", entrada.get("sent_at")),
         ("modelo", entrada.get("model")), ("proveedor", entrada.get("provider")),
+        ("foto", entrada.get("photo_name")), ("SHA-256", entrada.get("image_sha256")),
+        ("ronda", entrada.get("round")), ("intento API", entrada.get("attempt")),
         ("latencia (ms)", entrada.get("latency_ms")), ("distancia del prompt (cm)", entrada.get("distance_cm")),
+        ("instante de la medida", entrada.get("distance_observed_at")), ("texto enviado", entrada.get("prompt")),
         ("estado", estado), ("observacion", informe.get("observacion")),
         ("riesgo", informe.get("riesgo")), ("recomendacion", informe.get("recomendacion")),
     )
@@ -100,6 +126,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Extrae llamadas de informes_api.jsonl a Markdown.")
     parser.add_argument("--registro", required=True, help="p. ej. datos/informes_api.jsonl")
     parser.add_argument("--mision", default=None, help="filtra por mission_id")
+    parser.add_argument("--evidencia-h4", action="store_true", help="solo respuestas completas de fotos distintas")
     parser.add_argument("--n", type=int, default=N_DEFECTO, help=f"últimas N llamadas (por defecto {N_DEFECTO})")
     parser.add_argument("--salida", required=True, help="archivo .md de salida")
     args = parser.parse_args(argv)
@@ -107,7 +134,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         entradas, avisos = leer_registro(Path(args.registro))
         for aviso in avisos:
             print(f"AVISO: {aviso}", file=sys.stderr)
-        texto = generar_markdown(seleccionar(entradas, args.mision, args.n))
+        texto = generar_markdown(seleccionar(entradas, args.mision, args.n, evidencia_h4=args.evidencia_h4))
         Path(args.salida).write_text(texto, encoding="utf-8", newline="\n")
     except ErrorExtraccion as exc:
         print(f"Error: {exc}", file=sys.stderr)

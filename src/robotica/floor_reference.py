@@ -32,6 +32,10 @@ MIN_STD = (6.0, 4.0, 4.0, 3.0, 2.0)
 MIN_IMAGES = 8
 DEFAULT_MARGIN = 1.5
 MIN_THRESHOLD = 3.0
+# Límite provisional por debajo del menor positivo observado (4,28; docs/MODELO_V2.md).
+# Si la dispersión pide más, repetir la captura en lugar de ocultar el problema.
+MAX_THRESHOLD = 4.0
+WASTE_VETO_CONFIDENCE = 0.90
 TOP_K = 2  # la puntuación de la foto es el k-ésimo peor parche (un parche suelto no basta)
 REFERENCE_FILE = "referencia.json"
 
@@ -49,7 +53,7 @@ class FloorScore:
 
     @property
     def clean(self) -> bool:
-        return self.score <= self.threshold
+        return MIN_THRESHOLD <= self.threshold <= MAX_THRESHOLD and 0 <= self.score <= self.threshold
 
     def to_dict(self) -> dict[str, Any]:
         return {"puntuacion": round(self.score, 3), "umbral": round(self.threshold, 3),
@@ -147,6 +151,10 @@ def build_reference(images: Sequence[Any], *, margin: float = DEFAULT_MARGIN) ->
         mean, std = _stats(rest)
         loo.append(_score(stack[i], mean, std, math.inf).score)
     threshold = max(MIN_THRESHOLD, max(loo) * float(margin))
+    if not math.isfinite(threshold) or threshold > MAX_THRESHOLD:
+        raise FloorReferenceError(
+            f"umbral {threshold:.2f} superior a {MAX_THRESHOLD}: revisa luz, posición y objetos "
+            "y repite las fotos de la bahía limpia")
     mean, std = _stats(stack)
     return FloorReference(tuple(tuple(float(v) for v in row) for row in mean),
                           tuple(tuple(float(v) for v in row) for row in std),
@@ -179,26 +187,30 @@ def load_reference(path: str | Path) -> FloorReference:
     except (OSError, ValueError) as error:
         raise FloorReferenceError(f"no se puede leer la referencia de suelo {source}: {error}") from error
     try:
-        if data.get("formato") != FORMAT_VERSION or list(data.get("tamano")) != list(SIZE) \
+        if not isinstance(data, dict) or data.get("formato") != FORMAT_VERSION or list(data.get("tamano")) != list(SIZE) \
                 or list(data.get("rejilla")) != list(GRID) or list(data.get("rasgos")) != list(FEATURES):
             raise FloorReferenceError("referencia de suelo de otro formato: vuelve a capturarla")
         patches = GRID[0] * GRID[1]
         mean = tuple(tuple(float(v) for v in row) for row in data["media"])
         std = tuple(tuple(float(v) for v in row) for row in data["desviacion"])
         threshold = float(data["umbral"])
-        n_images = int(data["fotos"])
-    except (KeyError, TypeError, ValueError) as error:
+        n_images = data["fotos"]
+        margin = float(data.get("margen", DEFAULT_MARGIN))
+        loo = tuple(float(v) for v in data.get("puntuaciones_dejando_una_fuera", ()))
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
         raise FloorReferenceError(f"referencia de suelo rota: {error}") from error
     if len(mean) != patches or len(std) != patches or any(len(r) != len(FEATURES) for r in mean + std):
         raise FloorReferenceError("referencia de suelo rota: tamaño de la rejilla incorrecto")
     values = [v for row in mean + std for v in row] + [threshold]
     if not all(math.isfinite(v) for v in values) or any(v <= 0 for row in std for v in row):
         raise FloorReferenceError("referencia de suelo rota: valores no válidos")
-    if n_images < MIN_IMAGES or threshold < MIN_THRESHOLD:
-        raise FloorReferenceError("referencia de suelo con pocas fotos o umbral demasiado bajo")
-    return FloorReference(mean, std, threshold, n_images,
-                          tuple(float(v) for v in data.get("puntuaciones_dejando_una_fuera", ())),
-                          float(data.get("margen", DEFAULT_MARGIN)))
+    if type(n_images) is not int or n_images < MIN_IMAGES or not MIN_THRESHOLD <= threshold <= MAX_THRESHOLD:
+        raise FloorReferenceError(f"se necesitan {MIN_IMAGES} fotos o más y umbral entre "
+                                  f"{MIN_THRESHOLD} y {MAX_THRESHOLD}. Repite la captura")
+    if not math.isfinite(margin) or margin < 1 or (loo and len(loo) != n_images) or any(
+            not math.isfinite(v) or v < 0 for v in loo):
+        raise FloorReferenceError("margen o puntuaciones de referencia no válidos")
+    return FloorReference(mean, std, threshold, n_images, loo, margin)
 
 
 def image_paths(directory: str | Path) -> list[Path]:

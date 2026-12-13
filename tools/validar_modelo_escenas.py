@@ -4,7 +4,8 @@ Lee un CSV (id,archivo,etiqueta_humana,objeto,iluminacion,distancia_cm,autor_ali
 y, opcional, opinion_api) y una carpeta de imágenes, y pasa cada imagen por la MISMA
 ruta de decisión que la misión: ``station_inspection.inspect_station`` con
 ``local_inference.classify_photo`` (umbral de confianza y de oscuridad incluidos).
-Con ``photos=1``: una foto por escena, sin pausas.
+Con ``photos=1``: una foto por escena, sin pausas. Con ``--referencia-suelo``
+compara la decisión del modelo solo y la combinada sobre la misma inferencia.
 
 Salida (``--salida``): ``informe.md``, ``por_imagen.csv`` y ``resumen.json``.
 INCIDENCIA es la clase positiva. Los FALLOS (decisiones erróneas y fallos técnicos)
@@ -28,7 +29,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from robotica.local_inference import warm_up as default_warm_up  # noqa: E402
+from robotica import floor_reference as floor  # noqa: E402
+from robotica.local_inference import apply_floor_reference, warm_up as default_warm_up  # noqa: E402
+from robotica.mission_model import DEFAULT_MIN_CONFIDENCE, resolve_min_confidence  # noqa: E402
 from robotica.station_inspection import DECISION_INCIDENCIA, DECISION_OK, inspect_station  # noqa: E402
 
 REQUIRED_COLUMNS = ("id", "archivo", "etiqueta_humana", "objeto", "iluminacion", "distancia_cm", "autor_alias")
@@ -37,7 +40,6 @@ TECHNICAL_FAILURES = frozenset({"MODEL_ERROR", "IMAGEN_OSCURA", "INSUFFICIENT_PH
                                 "INSPECTION_ERROR", "INVALID_CONFIG", "TIMEOUT", "IMAGE_INVALID"})
 DEFAULT_MODEL_DIR = ROOT / "models" / "actual"
 DEFAULT_OUTPUT_DIR = ROOT / "datos" / "validacion_modelo"
-DEFAULT_MIN_CONFIDENCE = 0.7
 DEFAULT_DARK_THRESHOLD = 35.0
 DEFAULT_TIMEOUT_S = 5.0
 # Criterio de aceptacion del H3 (compartido con tools/elegir_umbral.py)
@@ -66,6 +68,10 @@ class ImageResult:
     clase: str = ""
     reason: str = ""
     latency_ms: float = 0.0
+    model_decision: str = ""
+    floor_score: float | None = None
+    floor_error: str = ""
+    vote_reason: str = ""
 
     @property
     def acierto(self) -> bool:
@@ -73,7 +79,7 @@ class ImageResult:
 
     @property
     def technical_failure(self) -> bool:
-        return self.evaluated and self.reason.split(":", 1)[0] in TECHNICAL_FAILURES
+        return self.evaluated and (bool(self.floor_error) or self.reason.split(":", 1)[0] in TECHNICAL_FAILURES)
 
 
 def read_reference(path: Path) -> list[Reference]:
@@ -115,7 +121,8 @@ def default_classifier(model_dir: Path, *, min_confidence: float, dark_threshold
 
 
 def evaluate(refs: Sequence[Reference], images_dir: Path, classify: Callable[[Path], object], *,
-             min_confidence: float = DEFAULT_MIN_CONFIDENCE) -> list[ImageResult]:
+             min_confidence: float = DEFAULT_MIN_CONFIDENCE,
+             reference: floor.FloorReference | None = None) -> list[ImageResult]:
     """Decisión local de cada imagen con ``inspect_station``; las imágenes ausentes no se evalúan."""
     results: list[ImageResult] = []
     for ref in refs:
@@ -123,13 +130,36 @@ def evaluate(refs: Sequence[Reference], images_dir: Path, classify: Callable[[Pa
         if not photo.is_file():
             results.append(ImageResult(ref, False, reason="FILE_MISSING"))
             continue
-        inspection = inspect_station(capture=lambda photo=photo: photo, classify=classify, photos=1,
-                                     pause_s=0.0, wait=lambda _s: None, min_confidence=min_confidence,
-                                     station_id=ref.id)
+        raw = None
+        score = None
+        floor_error = ""
+
+        def combined(path):
+            nonlocal raw, score, floor_error
+            raw = classify(path)
+            if reference is None:
+                return raw
+            try:
+                score = floor.score_image(reference, path)
+            except Exception as error:  # Igual que la misión, con fallo explícito en el informe.
+                floor_error = type(error).__name__
+                return raw
+            return apply_floor_reference(raw, score, min_confidence=min_confidence)
+
+        def inspect(classifier):
+            return inspect_station(capture=lambda: photo, classify=classifier, photos=1,
+                                   pause_s=0.0, wait=lambda _s: None, min_confidence=min_confidence,
+                                   station_id=ref.id)
+
+        inspection = inspect(combined)
+        # Repetir solo el voto de estación evita invocar dos veces el modelo.
+        model = inspect(lambda _: raw) if score is not None else inspection
         vote = inspection.votes[0] if inspection.votes else None
         results.append(ImageResult(ref, True, inspection.decision, float(inspection.confidence),
                                    (vote.category if vote and vote.category else inspection.category) or "",
-                                   inspection.reason, float(inspection.latency_ms)))
+                                   inspection.reason, float(inspection.latency_ms), model.decision,
+                                   score.score if score is not None else None, floor_error,
+                                   vote.reason if vote else ""))
     return results
 
 
@@ -174,6 +204,14 @@ def summarize(results: Sequence[ImageResult], meta: dict | None = None) -> dict:
     }
     if meta is not None:
         summary["metadatos"] = meta
+    if meta and meta.get("referencia_suelo"):
+        dirty = [r for r in done if r.ref.etiqueta_humana == pos]
+        summary.update(
+            falsos_ok_modelo=sum(r.model_decision == neg for r in dirty),
+            falsos_ok_introducidos=sum(r.model_decision == pos and r.decision == neg for r in dirty),
+            falsos_ok_corregidos=sum(r.model_decision == neg and r.decision == pos for r in dirty),
+            fallos_referencia_suelo=sum(bool(r.floor_error) for r in done),
+        )
     return summary
 
 
@@ -199,8 +237,11 @@ def _meta_lines(meta: dict | None) -> list[str]:
     if not meta:
         return []
     warm = meta.get("calentamiento")
+    ref = meta.get("referencia_suelo")
     return ["| Dato | Valor |", "| --- | --- |",
             f"| SHA-256 del modelo | `{meta.get('modelo_sha256') or 'n/d'}` |",
+            ("| Referencia de suelo | "
+             + (f"`{ref['sha256']}`, umbral {ref['umbral']}, {ref['fotos']} fotos |" if ref else "desactivada |")),
             f"| Umbral de confianza | {meta['confianza_minima']} |",
             f"| Umbral de oscuridad | {meta['umbral_oscuridad']} |",
             f"| SHA-256 del CSV de validación | `{meta['csv_sha256']}` |",
@@ -220,6 +261,7 @@ def markdown_report(summary: dict, results: Sequence[ImageResult]) -> str:
         "# Validación del modelo local con escenas propias", "",
         f"Imágenes: {summary['imagenes']} (evaluadas {summary['evaluadas']}, no evaluadas {summary['no_evaluadas']}). "
         "Verdad = referencia humana; INCIDENCIA es la clase positiva.", "",
+        "Una foto por escena. La latencia corresponde a inferencia, sin el cálculo de suelo ni votación de varias fotos.", "",
         *_meta_lines(summary.get("metadatos")),
         "| Real \\ Decisión local | OK | INCIDENCIA |", "| --- | --- | --- |",
         f"| OK (humano) | {m['tn']} | {m['fp']} |", f"| INCIDENCIA (humano) | {m['fn']} | {m['tp']} |", "",
@@ -233,12 +275,21 @@ def markdown_report(summary: dict, results: Sequence[ImageResult]) -> str:
         f"({_pct(summary['tasa_falso_incidencia_suelo_limpio'])}) |",
         f"| Fallos técnicos (modelo, oscuridad, ...) | {summary['fallos_tecnicos']} |",
         "| Latencia p50 / p95 (sin la primera muestra) | " + (f"{lat['p50']:.1f} / {lat['p95']:.1f} ms (n={lat['n']}) |" if lat else "n/d |"), "",
-        "## FALLOS (se conservan, no se ocultan)", ""]
+    ]
+    if "falsos_ok_modelo" in summary:
+        lines += ["## Efecto de la referencia de suelo", "",
+                  "La matriz anterior corresponde a la decisión combinada.",
+                  f"- Falsos OK del modelo solo = {summary['falsos_ok_modelo']}",
+                  f"- Falsos OK introducidos = {summary['falsos_ok_introducidos']}",
+                  f"- Falsos OK corregidos = {summary['falsos_ok_corregidos']}",
+                  f"- Fallos de puntuación con decisión del modelo conservada = {summary['fallos_referencia_suelo']}", ""]
+    lines += ["## FALLOS (se conservan, no se ocultan)", ""]
     failures = [r for r in results if r.evaluated and (not r.acierto or r.technical_failure)]
     if failures:
         lines += ["| id | archivo | humano | decisión | clase | confianza | motivo |", "| --- | --- | --- | --- | --- | --- | --- |"]
         lines += [f"| {r.ref.id} | `{r.ref.archivo}` | {r.ref.etiqueta_humana} | {r.decision} | {r.clase or '-'} | "
-                  f"{r.confidence:.3f} | {r.reason} |" for r in failures]
+                  f"{r.confidence:.3f} | {r.reason}" + (f" (suelo {r.floor_error})" if r.floor_error else "")
+                  + " |" for r in failures]
     else:
         lines.append("Ninguno en este conjunto.")
     missing = [r for r in results if not r.evaluated]
@@ -261,14 +312,16 @@ def write_outputs(out_dir: Path, summary: dict, results: Sequence[ImageResult], 
         writer = csv.writer(handle)
         writer.writerow(["id", "archivo", "etiqueta_humana", "objeto", "iluminacion", "distancia_cm", "autor_alias",
                          "decision", "confianza", "clase", "motivo", "latencia_ms", "acierto", "fallo_tecnico",
-                         "opinion_api", "discrepancia_api"])
+                         "opinion_api", "discrepancia_api", "decision_modelo", "puntuacion_suelo",
+                         "error_suelo", "motivo_voto"])
         for r in results:
             api = r.ref.opinion_api
             writer.writerow([r.ref.id, r.ref.archivo, r.ref.etiqueta_humana, r.ref.objeto, r.ref.iluminacion,
                              r.ref.distancia_cm, r.ref.autor_alias, r.decision or "NO_EVALUADA",
                              f"{r.confidence:.4f}", r.clase, r.reason, f"{r.latency_ms:.1f}",
                              "SI" if r.acierto else "NO", "SI" if r.technical_failure else "NO", api,
-                             ("SI" if api != r.decision else "NO") if api and r.evaluated else ""])
+                             ("SI" if api != r.decision else "NO") if api and r.evaluated else "",
+                             r.model_decision, r.floor_score, r.floor_error, r.vote_reason])
     json_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     md_path.write_text(report, encoding="utf-8")
     return [md_path, csv_path, json_path]
@@ -281,7 +334,8 @@ def _model_label(summary: dict, name: str) -> str:
 
 def _cumple(summary: dict) -> bool:
     recall, rate = summary["recall"], summary["tasa_falso_incidencia_suelo_limpio"]
-    return (summary["falsos_ok"] == 0 and rate <= MAX_FALSE_INCIDENT_RATE
+    return (summary["suelo_limpio_total"] > 0 and not summary["no_evaluadas"] and not summary["fallos_tecnicos"]
+            and summary["falsos_ok"] == 0 and rate <= MAX_FALSE_INCIDENT_RATE
             and recall is not None and recall >= MIN_RECALL)
 
 
@@ -300,7 +354,9 @@ def compare_text(summary_v1: dict, summary_v2: dict) -> str:
              "Precisión / Recall / F1 | p50 / p95 | Estado |", "| --- | --- | --- | --- | --- | --- | --- |",
              _comparison_row("v1", summary_v1), _comparison_row("v2", summary_v2), "",
              f"Criterio: falsos OK = 0, falsas INCIDENCIA en limpio <= {MAX_FALSE_INCIDENT_RATE:.0%}, "
-             f"recall INCIDENCIA >= {MIN_RECALL:.0%}. Se publican los fallos de ambos (`informe.md`)."]
+             f"recall INCIDENCIA >= {MIN_RECALL:.0%}. Se requieren ambas clases, sin ausencias ni fallos técnicos."]
+    if (summary_v1.get("metadatos") or {}).get("referencia_suelo") != (summary_v2.get("metadatos") or {}).get("referencia_suelo"):
+        lines.append("AVISO: cambia la referencia de suelo. Las diferencias no se pueden atribuir solo al modelo.")
     hashes = {(s.get("metadatos") or {}).get("csv_sha256") for s in (summary_v1, summary_v2)}
     if len(hashes) != 1 or None in hashes:
         lines.append("AVISO: los dos informes NO usan el mismo CSV de validación (o falta su hash): "
@@ -325,10 +381,11 @@ def _compare_command(dirs: Sequence[Path], salida: Path | None, out: Callable[[s
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Valida la decisión local contra una referencia humana (sin red).")
     p.add_argument("--referencia", type=Path, help="CSV de referencia humana")
+    p.add_argument("--referencia-suelo", type=Path, help="referencia.json o su carpeta, como en la misión")
     p.add_argument("--imagenes", type=Path, help="carpeta con las imágenes del CSV")
     p.add_argument("--modelo-dir", type=Path, default=DEFAULT_MODEL_DIR)
     p.add_argument("--salida", type=Path, default=None, help=f"por defecto {DEFAULT_OUTPUT_DIR}")
-    p.add_argument("--confianza-minima", type=float, default=DEFAULT_MIN_CONFIDENCE)
+    p.add_argument("--confianza-minima", type=float, help="por defecto, umbral_validado del modelo o 0.7")
     p.add_argument("--umbral-oscuridad", type=float, default=DEFAULT_DARK_THRESHOLD)
     p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S)
     p.add_argument("--comparar", nargs=2, type=Path, metavar=("DIR_V1", "DIR_V2"),
@@ -356,12 +413,20 @@ def main(argv: Sequence[str] | None = None, *, classify: Callable[[Path], object
     if not args.referencia or not args.imagenes:
         out("Error: --referencia y --imagenes son obligatorios (salvo con --comparar)")
         return 2
+    args.confianza_minima, origin = resolve_min_confidence(args.confianza_minima, args.modelo_dir)
     if not 0 < args.confianza_minima <= 1 or args.timeout <= 0 or args.umbral_oscuridad < 0:
         out("Error: confianza en (0, 1], timeout > 0 y umbral de oscuridad >= 0")
         return 2
+    reference = floor_meta = None
     try:
         refs = read_reference(args.referencia)
-    except (OSError, ValueError, csv.Error) as error:
+        source = args.referencia_suelo
+        if source:
+            if source.is_dir():
+                source = source / floor.REFERENCE_FILE
+            reference = floor.load_reference(source)
+            floor_meta = {"sha256": sha256_file(source), "umbral": reference.threshold, "fotos": reference.n_images}
+    except (OSError, ValueError, csv.Error, floor.FloorReferenceError) as error:
         out(f"Error: {error}")
         return 2
     if not args.imagenes.is_dir():
@@ -373,8 +438,10 @@ def main(argv: Sequence[str] | None = None, *, classify: Callable[[Path], object
         classify = make_classifier(args.modelo_dir, min_confidence=args.confianza_minima,
                                    dark_threshold=args.umbral_oscuridad, timeout_s=args.timeout)
     recorder = _ShaRecorder(classify)
-    results = evaluate(refs, args.imagenes, recorder, min_confidence=args.confianza_minima)
-    summary = summarize(results, build_meta(args, recorder.sha, sha256_file(args.referencia), warm))
+    results = evaluate(refs, args.imagenes, recorder, min_confidence=args.confianza_minima, reference=reference)
+    meta = build_meta(args, recorder.sha, sha256_file(args.referencia), warm)
+    meta.update(referencia_suelo=floor_meta, origen_confianza=origin, timeout_s=args.timeout)
+    summary = summarize(results, meta)
     report = markdown_report(summary, results)
     paths = write_outputs(args.salida or DEFAULT_OUTPUT_DIR, summary, results, report)
     out(report)

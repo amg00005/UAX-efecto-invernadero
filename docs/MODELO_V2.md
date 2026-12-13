@@ -12,13 +12,27 @@ al cargar el modelo (SHA y orden de clases) es compatible con `instalar_modelo.s
 
 ## 0. Hasta tener el v2: referencia de suelo limpio (12-dic)
 
-Mientras no haya v2, la decisión OK/INCIDENCIA del reto sale de la **referencia de suelo**
-(`src/robotica/floor_reference.py`). No hay que entrenar nada: antes del intento,
+La **referencia de suelo** es opcional y se combina con el modelo. Antes del intento,
 `sh scripts/referencia_suelo.sh --pan-pin P0 --tilt-pin P2 --camara-verificada` hace unas 20 fotos de la
-bahía limpia. Luego, en la misión, se añade `--referencia-suelo datos/referencia_suelo`. El modelo v1
-solo pone la clase orientativa de la incidencia.
+bahía limpia. En la misión se añade `--referencia-suelo datos/referencia_suelo`. El umbral admitido
+es 3–4. Si el cálculo supera 4 se descarta la captura y se revisan luz, encuadre y objetos.
+Un residuo con confianza ≥0,90 conserva INCIDENCIA aunque el suelo coincida. Se conservan
+los errores del modelo. Ambos límites son provisionales. El 4 queda por debajo de 4,28
+en los recortes de abajo. Ninguno está validado con el montaje del reto.
 
-Lo comprobamos el 12-dic con recortes de la moqueta del aula sacados del vídeo del H3 (30-nov):
+Validar con imágenes distintas de las de referencia, etiquetadas antes de consultar la IA.
+Desde la raíz y con el Python del modelo, ajustar las rutas a la sesión.
+
+```sh
+python3 tools/validar_modelo_escenas.py --referencia datos/verdad.csv --imagenes datos/validacion_real --modelo-dir models/actual --referencia-suelo datos/referencia_suelo --salida datos/validacion_combinada
+```
+
+Revisar el informe aunque el proceso termine con código 0. Comparar falsos OK del modelo,
+introducidos y corregidos, falsas incidencias y fallos técnicos. La evaluación es por imagen.
+Repetir en misión para comprobar el voto conjunto. Si falla la puntuación de suelo, la misión
+actual conserva la salida del modelo y el evaluador marca el fallo técnico.
+
+El 12-dic se probó solo la referencia con recortes de moqueta del vídeo H3 del 30-nov.
 
 | Caso | Resultado |
 |---|---|
