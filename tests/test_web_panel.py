@@ -502,7 +502,11 @@ class PageContentTests(unittest.TestCase):
     def test_page_intervals(self) -> None:
         constants = {k: int(v) for k, v in re.findall(r"(\w+_MS) = (\d+)", PAGE_HTML)}
         self.assertLessEqual(constants["HEARTBEAT_MS"], 250)
-        self.assertLessEqual(constants["POLL_MS"], 500)
+        # Con 300 ms una respuesta perdida o retrasada no hace pasar de 1 s (H3: 1229 ms con 500 ms).
+        self.assertLessEqual(constants["POLL_MS"], 300)
+        self.assertLessEqual(constants["UPDATE_LIMIT_MS"], 1000)
+        self.assertIn("if (pollsInFlight >= MAX_POLLS_IN_FLIGHT) { return; }", PAGE_HTML)
+        self.assertIn("SUPERA 1 s", PAGE_HTML)
         self.assertLessEqual(constants["LOST_MS"], 1000)
         self.assertIn("setInterval(beat, HEARTBEAT_MS)", PAGE_HTML)
         self.assertIn("setInterval(poll, POLL_MS)", PAGE_HTML)

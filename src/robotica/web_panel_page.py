@@ -30,6 +30,7 @@ h1{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12
 #cab{position:relative;overflow:hidden;margin:10px 0;padding:22px 20px 20px;border-radius:22px;text-align:left;color:#14141a;background:radial-gradient(120% 90% at 85% 0%,#d6d3ff 0,rgba(214,211,255,0) 60%),linear-gradient(160deg,#aeb9ff 0%,#cdbdf2 100%);box-shadow:0 8px 24px rgba(20,20,30,.10)}
 #cab::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.10;background-image:repeating-radial-gradient(circle at 0 0,#000 0,#000 1px,transparent 1px,transparent 3px)}
 #cab.f_ok{background:radial-gradient(120% 90% at 85% 0%,#d9f5c9 0,rgba(217,245,201,0) 60%),linear-gradient(160deg,#8fdcae 0%,#bfe8a8 100%)}
+.peq.f_mal{color:#b3261e;font-weight:600}
 #cab.f_mal{background:radial-gradient(120% 90% at 85% 0%,#ffd0c2 0,rgba(255,208,194,0) 60%),linear-gradient(160deg,#ff8f7e 0%,#ffb8a3 100%)}
 #cab.f_aviso{background:radial-gradient(120% 90% at 85% 0%,#ffe9b0 0,rgba(255,233,176,0) 60%),linear-gradient(160deg,#ffb35c 0%,#ffd48a 100%)}
 .et{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;position:relative}
@@ -104,7 +105,11 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div id="parada_barra"><div id="latido_fijo" class="mal" role="status">Latido m&oacute;vil: esperando latidos...</div><button id="parada" type="button">PARADA</button></div>
 <script>
 "use strict";
-var HEARTBEAT_MS = 250, POLL_MS = 500, LOST_MS = 1000, ROBOT_LINK_MS = 500, TIMEOUT_MS = 800, HIDDEN_NOTE_MS = 5000;
+// Sondeo cada 300 ms (antes 500): si una respuesta de la wifi se retrasa o se pierde, la siguiente
+// sigue llegando antes de 1 s (en H3 un tramo llegó a 1229 ms con 500 ms). Como mucho 2 sondeos
+// a la vez para no amontonar peticiones si la red va lenta.
+var HEARTBEAT_MS = 250, POLL_MS = 300, LOST_MS = 1000, ROBOT_LINK_MS = 500, TIMEOUT_MS = 800, HIDDEN_NOTE_MS = 5000;
+var MAX_POLLS_IN_FLIGHT = 2, pollsInFlight = 0, UPDATE_LIMIT_MS = 1000;
 var token = new URLSearchParams(location.search).get("clave") || "";
 // Recargar la página no debe dejar el panel sin token: se guarda en sessionStorage
 // (solo esta pestaña; se borra al cerrarla). Nunca en almacenamiento persistente.
@@ -679,13 +684,17 @@ function flushIntervals() {
   var batch = n ? { n: n, media_ms: r1(sum / n), p50_ms: r1(pct(sorted, 0.5)), p95_ms: r1(pct(sorted, 0.95)), max_ms: r1(sorted[n - 1]), perdidas: Math.min(lostNow, MAX_IVALS), nominal_ms: POLL_MS }
                   : { n: 0, media_ms: 0, p50_ms: 0, p95_ms: 0, max_ms: 0, perdidas: Math.min(lostNow, MAX_IVALS), nominal_ms: POLL_MS };
   ivals = []; lostPolls = 0;
-  put("intervalo_med", "Intervalo recibido (5 s): media " + batch.media_ms + " ms · p95 " + batch.p95_ms + " ms · máx " + batch.max_ms + " ms · pérdidas " + batch.perdidas);
+  put("intervalo_med", (batch.max_ms > UPDATE_LIMIT_MS ? "SUPERA 1 s · " : "") + "Intervalo recibido (5 s): media " + batch.media_ms + " ms · p95 " + batch.p95_ms + " ms · máx " + batch.max_ms + " ms · pérdidas " + batch.perdidas);
+  $("intervalo_med").className = "peq" + (batch.max_ms > UPDATE_LIMIT_MS ? " f_mal" : "");
   call("POST", "/api/panel-intervalos", batch).then(function () {}, function () {});
 }
 
 function poll() {
   if (document.hidden) { lastRecvAt = null; return; }
+  if (pollsInFlight >= MAX_POLLS_IN_FLIGHT) { return; }
+  pollsInFlight++;
   call("GET", "/api/estado").then(function (r) {
+    pollsInFlight--;
     if (r.status !== 200) { lostPolls++; }
     if (r.status === 200) {
       recordInterval();
@@ -693,7 +702,7 @@ function poll() {
       onInstance(r.data.instance_id);
       lastOk = stateOkAt = Date.now(); arrivals.push(lastOk); lastDataTime = r.data.server_time || new Date().toISOString(); render(r.data); maybePhoto(r.data); updateStart(); }
     else { put("msg", "Acceso denegado (token) o error " + r.status); }
-  }, function () { lostPolls++; });
+  }, function () { pollsInFlight--; lostPolls++; });
 }
 
 function beat() {
