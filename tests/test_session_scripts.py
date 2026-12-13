@@ -87,6 +87,45 @@ class ScriptsConFalsosTests(unittest.TestCase):
         return escribir_ejecutable(
             self.fakes / "mission.sh", f"echo \"ARGS: $*\"\necho '{MISSION_JSON}'\nexit {codigo}\n")
 
+    def test_puerto_coincide_en_url_y_argv_real_o_simulado(self):
+        casos = [
+            ("", (), (), "8080"),
+            ("8081", ("--simulado",), (), "8081"),
+            ("8081", (), ("--panel-puerto", "8082"), "8082"),
+            ("8081", ("--simulado",), ("--panel-puerto=08083",), "8083"),
+        ]
+        mision = escribir_ejecutable(
+            self.fakes / "puertos.sh",
+            f"printf 'ARG:%s\\n' \"$@\"\necho '{MISSION_JSON}'\n",
+        )
+        for puerto_env, modo, extra, esperado in casos:
+            with self.subTest(puerto_env=puerto_env, extra=extra):
+                res = self.ejecutar("ensayo_mision", "--ensayo", "puerto", "--persona", "Ana",
+                                    *modo, "--", *extra, "--extra=con espacios",
+                                    PUERTO_PANEL=puerto_env, MISSION_SH=mision,
+                                    HOSTNAME_CMD="echo 10.0.0.9", ENTRADA_CONFIRMACION=self.si)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn(f"http://10.0.0.9:{esperado}/?clave=tok123", res.stdout)
+                argv = [l[4:] for l in res.stdout.splitlines() if l.startswith("ARG:")]
+                self.assertEqual(argv.count("--panel-puerto"), 1)
+                self.assertEqual(argv[argv.index("--panel-puerto") + 1], esperado)
+                self.assertIn("--extra=con espacios", argv)
+
+    def test_puerto_invalido_o_ambiguo_aborta_antes_de_publicar_url(self):
+        for puerto_env, extra in [
+            ("0", ()), ("65536", ()), ("número", ()), ("8080", ("--panel-puerto",)),
+            ("8080", ("--panel-puerto=",)), ("8080", ("--panel-pu=8081",)),
+            ("8080", ("--panel-puerto=8081", "--panel-puerto", "8082")),
+        ]:
+            with self.subTest(puerto_env=puerto_env, extra=extra):
+                res = self.ejecutar("ensayo_mision", "--ensayo", "invalido", "--persona", "Ana",
+                                    "--", *extra, PUERTO_PANEL=puerto_env, MISSION_SH=self.mision_falsa(),
+                                    HOSTNAME_CMD="echo 10.0.0.9", ENTRADA_CONFIRMACION=self.si)
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertIn("puerto", res.stderr.lower())
+                self.assertNotIn("Panel (", res.stdout)
+                self.assertNotIn("ARGS:", res.stdout)
+
     def test_ensayo_crea_log_y_fila(self):
         res = self.ejecutar("ensayo_mision", "--ensayo", "5", "--suelo", "--rondas", "2", "--api",
                             "--persona", "Ana", "--notas", "nota", "--", "--extra",
@@ -235,7 +274,7 @@ class ScriptsConFalsosTests(unittest.TestCase):
         self.assertEqual(res.returncode, 4)
         self.assertIn("La misión no dejó resumen: revisa el log", res.stderr)
         self.assertIn("(últimas 15 líneas:)", res.stderr)
-        for esperado in ("SSH en una terminal normal", "pkill -f mission_cli", "pasos 3.2-3.4", "preparar_sesion.sh"):
+        for esperado in ("SSH en una terminal normal", "Cierra la misión anterior", "pasos 3.2-3.4", "preparar_sesion.sh"):
             self.assertIn(esperado, res.stderr)
         self.assertIn("SIN_RESUMEN", (self.repo / "datos" / "ensayos.csv").read_text(encoding="utf-8-sig"))
 

@@ -13,7 +13,7 @@
 # Ctrl+C detiene la misión; el log no se pierde (tee -i) y el ensayo se anota igualmente.
 # Antes de lanzar exige escribir `s` en la terminal tras una lista de comprobación de seguridad.
 # Variables inyectables (pruebas): DATE_CMD, MISSION_SH, RESUMEN_PY, PYTHON_BIN, SESION_ENV, HOSTNAME_CMD,
-# DURACION_LINEA_S (60; tope 60 en modo línea), MODELO_DIR (models/actual),
+# DURACION_LINEA_S (60; tope 60 en modo línea), MODELO_DIR (models/actual), PUERTO_PANEL (8080),
 # ENTRADA_CONFIRMACION (fichero del que se lee la confirmación; por defecto /dev/tty).
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
@@ -49,6 +49,7 @@ Uso: sh scripts/ensayo_mision.sh (--ensayo N | --intento N | --previo N) [--banc
             físicas de hardware). Mantiene la lista de comprobación y la confirmación «s»;
             las notas del ensayo se marcan con [SIMULADO]
   --sin-supervisor-confirmado  imprescindible para pasar --sin-supervisor-autorizado-por en los args extra
+  -- --panel-puerto N  puerto para la misión, el enlace y el QR; prevalece sobre PUERTO_PANEL
 EOF
 }
 
@@ -120,6 +121,42 @@ set -a
 # shellcheck disable=SC1090
 . "$SESION_ENV"
 set +a
+# Reconstruye los argumentos ajenos al puerto sin perder espacios ni expandir comodines.
+# El puerto se pasa una sola vez a la misión y se usa también en la URL y el QR.
+puerto_pendiente=0
+puerto_explicito=0
+for arg in "$@"; do
+    shift
+    if [ "$puerto_pendiente" -eq 1 ]; then
+        PUERTO_PANEL=$arg
+        puerto_pendiente=0
+        continue
+    fi
+    case "${arg%%=*}" in
+        --panel-puerto)
+            if [ "$puerto_explicito" -eq 1 ]; then
+                echo "Error: indica --panel-puerto una sola vez." >&2; exit 2
+            fi
+            puerto_explicito=1
+            case "$arg" in
+                *=*) PUERTO_PANEL=${arg#*=} ;;
+                *) puerto_pendiente=1 ;;
+            esac ;;
+        --panel-p|--panel-pu|--panel-pue|--panel-puer|--panel-puert)
+            echo "Error: usa el nombre completo --panel-puerto." >&2; exit 2 ;;
+        *) set -- "$@" "$arg" ;;
+    esac
+done
+if [ "$puerto_pendiente" -eq 1 ]; then
+    echo "Error: falta el número tras --panel-puerto." >&2; exit 2
+fi
+case "$PUERTO_PANEL" in
+    ''|*[!0-9]*) echo "Error: el puerto del panel debe ser un entero de 1 a 65535." >&2; exit 2 ;;
+esac
+PUERTO_PANEL=$(printf '%s\n' "$PUERTO_PANEL" | sed 's/^0*//')
+if [ -z "$PUERTO_PANEL" ] || [ "${#PUERTO_PANEL}" -gt 5 ] || [ "$PUERTO_PANEL" -gt 65535 ]; then
+    echo "Error: el puerto del panel debe ser un entero de 1 a 65535." >&2; exit 2
+fi
 if [ -z "${UAX_PANEL_TOKEN:-}" ]; then
     echo "Error: UAX_PANEL_TOKEN vacío en $SESION_ENV. Ejecuta: sh scripts/preparar_sesion.sh" >&2
     exit 1
@@ -210,8 +247,8 @@ fi
 ip=$($HOSTNAME_CMD -I 2>/dev/null | awk '{print $1}' || true)
 if [ -n "$ip" ]; then
     echo "Panel (no compartir fuera del equipo): http://$ip:$PUERTO_PANEL/?clave=$UAX_PANEL_TOKEN"
-    # QR para el móvil (solo en terminal: así el token no queda en registros). La URL no cambia
-    # entre ensayos (el token vive en datos/sesion.env): sirve el mismo marcador o pestaña.
+    # QR para el móvil (solo en terminal: así el token no queda en registros).
+    # El enlace se puede conservar mientras coincidan IP, puerto y token.
     if [ -t 1 ] && command -v "${QRENCODE_CMD:-qrencode}" >/dev/null 2>&1; then
         "${QRENCODE_CMD:-qrencode}" -t ANSIUTF8 "http://$ip:$PUERTO_PANEL/?clave=$UAX_PANEL_TOKEN" || true
     fi
@@ -250,13 +287,13 @@ fi
     if [ "$simulado" -eq 1 ]; then
         # Sin hardware: ni ultrasonido, ni servo, ni botón, ni confirmaciones físicas.
         sh "$MISSION_SH" --simulado $modo_args $servo_ok $duracion $velocidad_arg --sim-caja-cm "$sim_caja" \
-            ${rondas:+--rondas "$rondas"} $api_arg "$@" \
+            ${rondas:+--rondas "$rondas"} $api_arg "$@" --panel-puerto "$PUERTO_PANEL" \
             && echo 0 > "$estado" || echo $? > "$estado"
     else
         sh "$MISSION_SH" --ultrasonido D2:D3 $modo_args $linea_hw $duracion $velocidad_arg --modelo-dir "$MODELO_DIR" \
             --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible \
             --avance-fisico-supervisado ${SERVO_ARGS:-} ${BOTON_ARGS:-} \
-            ${rondas:+--rondas "$rondas"} $api_arg "$@" \
+            ${rondas:+--rondas "$rondas"} $api_arg "$@" --panel-puerto "$PUERTO_PANEL" \
             && echo 0 > "$estado" || echo $? > "$estado"
     fi
 } 2>&1 | tee -i "$log"
@@ -285,7 +322,7 @@ diagnosticar_log() {
         echo "EXPLICACIÓN: con varias rondas la misión necesita leer R del teclado. Ejecuta el ensayo por SSH en una terminal normal, no con pipe ni redirección de entrada." >&2
     fi
     if grep -q 'Address already in use\|PANEL_PORT_IN_USE' "$log" 2>/dev/null; then
-        echo "EXPLICACIÓN: el puerto del panel ($PUERTO_PANEL) está ocupado por otra misión. Ejecuta: pkill -f mission_cli (o espera unos segundos) y repite." >&2
+        echo "EXPLICACIÓN: el puerto del panel ($PUERTO_PANEL) está ocupado. Cierra la misión anterior desde su terminal y repite." >&2
     fi
     if grep -q 'LOCAL_MODEL_NOT_LOADABLE' "$log" 2>/dev/null; then
         echo "EXPLICACIÓN: no se pudo cargar el modelo local. Repite los pasos 3.2-3.4 de la guía (venv y modelo) y comprueba UAX_PYTHON en datos/sesion.env." >&2

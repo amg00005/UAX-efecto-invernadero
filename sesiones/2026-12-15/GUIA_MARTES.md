@@ -75,7 +75,10 @@ Ajustes de cámara comunes (los mismos que la referencia): `CAM="--camara-suelo 
 - Previo 1 (pista y bahía): `sh scripts/ensayo_mision.sh --linea --previo 1 --persona NOMBRE -- $CAM`
 - Previo 2 (obstáculo y reanudación): igual con `--previo 2`.
 - Previo 3 (completa con panel y API): `sh scripts/ensayo_mision.sh --linea --api --previo 3 --persona NOMBRE -- $CAM`
+  Ensayar el corte solo de Internet desde otra terminal con `sh scripts/red_internet.sh cortar` y la LAN verificada. Cuando aparezca la decisión local, usar `sh scripts/red_internet.sh restaurar`, mantener la misión abierta y cotejar el informe HTTPS de la misma foto. Si la restauración falla, el respaldo se conserva para repetirla. Completar ese ciclo antes de lanzar otro ensayo offline.
 Velocidad: la de línea por defecto (0,30); no tocarla. Nunca por encima del 60 %.
+
+Si hay marcas señuelo antes de la bahía, valorar `--bahia-min-marcha-s S` con los datos del previo. Cuenta tiempo con órdenes de avance, sin las esperas, y vuelve a contar al reanudar un tramo tras perder el enlace. Una marca confirmada antes de ese tiempo bloquea con `EARLY_STATION_MARK`. Pasado el umbral, una marca idéntica sigue siendo indistinguible para los grises.
 
 ## 9. Panel (durante los previos)
 Usar solo la pestaña del móvil de mando para medir la frecuencia. La prueba de pérdida de enlace con un segundo panel se registra aparte. Observar o grabar «Intervalo recibido» durante la marcha. Al acabar:

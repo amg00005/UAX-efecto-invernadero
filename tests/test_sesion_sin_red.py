@@ -250,20 +250,33 @@ class EnsayoMisionTests(BaseSesion):
 
 
 class P04YRedInternetTests(BaseSesion):
-    def falsos(self, con_ruta=True):
+    def falsos(self, con_ruta=True, con_ipv6=False):
         estado = self.tmp / "ruta_cortada"
         estado.touch(exist_ok=True)
         if con_ruta:
             estado.unlink()
+        activa6 = self.tmp / "ipv6_activa"
+        if con_ipv6:
+            activa6.touch()
+        mkdir_rutas = self.tmp / "rutas_lan"
+        mkdir_rutas.mkdir(exist_ok=True)
         ip = ejecutable(self.fakes / "ip", f"""
 echo "$*" >> "{self.tmp}/ip.log"
 cortada="{estado}"
+activa6="{activa6}"
+rutas="{mkdir_rutas}"
+v4="default via 192.168.1.1 dev wlan0 metric 600"
+v6="default via fe80::1 dev wlan0 proto ra metric 600 pref medium"
 case "$*" in
-  "route show default") [ -e "$cortada" ] || echo "default via 192.168.1.1 dev wlan0 metric 600" ;;
-  "-6 route show default") ;;
+  "route show default") [ -e "$cortada" ] || echo "$v4" ;;
+  "-6 route show default") [ "${{FALLA_LEER_IPV6:-0}}" != 1 ] || exit 1; [ ! -e "$activa6" ] || echo "$v6" ;;
   "route del default"*) touch "$cortada" ;;
-  "route add default"*) rm -f "$cortada" ;;
-  "route show "*) ;;
+  "route add default"*) [ "${{FALLA_RESTAURAR_IPV4:-0}}" != 1 ] || exit 1; rm -f "$cortada" ;;
+  "-6 route del default"*) rm -f "$activa6" ;;
+  "-6 route add default"*) touch "$activa6" ;;
+  "route add "*) printf '%s\n' "${{*#route add }}" > "$rutas/$(printf '%s' "$3" | tr / _)";;
+  "route del "*) [ "${{FALLA_BORRAR_LAN:-}}" != "$3" ] || exit 1; rm -f "$rutas/$(printf '%s' "$3" | tr / _)";;
+  "route show "*) f="$rutas/$(printf '%s' "$3" | tr / _)"; [ ! -f "$f" ] || cat "$f";;
   "-4 addr") echo "    inet 192.168.1.50/24 scope global wlan0" ;;
 esac
 """)
@@ -322,6 +335,60 @@ esac
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.ejecutar("red_internet", "restaurar", **env)
         self.assertIn("CON Internet", self.ejecutar("red_internet", "estado", **env).stdout)
+
+    def test_red_internet_corta_y_restaura_ipv6_sin_ipv4(self):
+        env = self.falsos(con_ruta=False, con_ipv6=True)
+        estado = self.ejecutar("red_internet", "estado", **env)
+        self.assertIn("ruta por defecto IPv6", estado.stdout)
+        self.assertEqual(self.ejecutar("red_internet", "cortar", **env).returncode, 0)
+        self.assertIn("-6 route del default via fe80::1", self.ip_log())
+        self.assertIn("SIN Internet", self.ejecutar("red_internet", "estado", **env).stdout)
+        self.assertEqual(self.ejecutar("red_internet", "cortar", **env).returncode, 0)
+        self.assertEqual(self.ejecutar("red_internet", "restaurar", **env).returncode, 0)
+        self.assertIn("ruta por defecto IPv6", self.ejecutar("red_internet", "estado", **env).stdout)
+        self.assertNotIn("route add 192.168.0.0/16", self.ip_log())
+
+    def test_red_internet_si_falla_restaurar_conserva_respaldo_y_rutas_lan(self):
+        env = self.falsos(con_ipv6=True)
+        self.assertEqual(self.ejecutar("red_internet", "cortar", **env).returncode, 0)
+        ruta = Path(env["DATOS_P04"]) / "ruta_default.txt"
+        copia = ruta.read_bytes()
+        intento = self.ejecutar("red_internet", "restaurar", FALLA_RESTAURAR_IPV4=1, **env)
+        self.assertNotEqual(intento.returncode, 0)
+        self.assertEqual(ruta.read_bytes(), copia)
+        self.assertNotIn("route del 192.168.0.0/16", self.ip_log())
+        self.assertEqual(self.ejecutar("red_internet", "restaurar", **env).returncode, 0)
+        self.assertIn("CON Internet", self.ejecutar("red_internet", "estado", **env).stdout)
+        self.assertEqual(self.ip_log().count("-6 route add default"), 1)
+
+    def test_red_internet_si_falla_limpieza_lan_se_puede_reintentar(self):
+        env = self.falsos()
+        self.assertEqual(self.ejecutar("red_internet", "cortar", **env).returncode, 0)
+        intento = self.ejecutar("red_internet", "restaurar", FALLA_BORRAR_LAN="172.16.0.0/12", **env)
+        self.assertNotEqual(intento.returncode, 0)
+        self.assertIn("172.16.0.0/12", (Path(env["DATOS_P04"]) / "rutas_añadidas.txt").read_text(
+            encoding="utf-8"))
+        self.assertEqual(self.ejecutar("red_internet", "restaurar", **env).returncode, 0)
+        self.assertEqual(self.ip_log().count("route add default"), 1)
+
+    def test_red_internet_no_toca_rutas_si_no_puede_leer_ipv6(self):
+        env = self.falsos()
+        intento = self.ejecutar("red_internet", "cortar", FALLA_LEER_IPV6=1, **env)
+        self.assertNotEqual(intento.returncode, 0)
+        self.assertNotIn("route del", self.ip_log())
+        self.assertNotIn("route add", self.ip_log())
+
+    def test_red_internet_preserva_respaldo_si_reaparece_una_ruta(self):
+        env = self.falsos(con_ipv6=True)
+        self.assertEqual(self.ejecutar("red_internet", "cortar", **env).returncode, 0)
+        ruta = Path(env["DATOS_P04"]) / "ruta_default.txt"
+        copia = ruta.read_bytes()
+        (self.tmp / "ipv6_activa").touch()  # red regenerada entre el corte y un segundo comando
+        intento = self.ejecutar("red_internet", "cortar", **env)
+        self.assertNotEqual(intento.returncode, 0)
+        self.assertEqual(ruta.read_bytes(), copia)
+        self.assertEqual(self.ejecutar("red_internet", "restaurar", **env).returncode, 0)
+        self.assertNotIn("-6 route add default", self.ip_log())
 
     def test_red_internet_restaurar_sin_corte_previo_es_inocuo(self):
         res = self.ejecutar("red_internet", "restaurar", **self.falsos(con_ruta=True))

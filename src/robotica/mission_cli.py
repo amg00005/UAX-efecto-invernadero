@@ -213,7 +213,8 @@ LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("recuperar_linea_s", "--recuperar-linea-s"),
                        ("max_ciego_s", "--max-ciego-s"), ("linea_perdida_max_s", "--linea-perdida-max-s"),
                        ("linea_tres_max_s", "--linea-tres-max-s"), ("atasco_s", "--atasco-s"),
-                       ("reanudar_tras_enlace", "--reanudar-tras-enlace"))
+                       ("reanudar_tras_enlace", "--reanudar-tras-enlace"),
+                       ("bahia_min_marcha_s", "--bahia-min-marcha-s"))
 DEFAULT_RECOVER_LINE_S = 1.5
 DEFAULT_LINE_STALL_S = 2.5
 DEFAULT_LINE_LINK_RESUMES = 3
@@ -239,6 +240,9 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                    help="ganancia derivativa de la dirección (0-20; por defecto la de LineFollowConfig)")
     g.add_argument("--linea-velocidad", type=_bounded(MIN_SPEED, DEFAULT_SPEED), default=None, metavar="FRACCION",
                    help=f"velocidad de crucero en la línea ({MIN_SPEED:g}-{DEFAULT_SPEED:g}); sustituye a --velocidad")
+    g.add_argument("--bahia-min-marcha-s", type=_bounded(0, MAX_DURATION_LINE_S), default=None, metavar="S",
+                   help="bloquea al confirmar una marca demasiado pronto (s de marcha mandada, sin espera ante el "
+                        "bloque; 0 desactiva). Elegir en los previos. Se reinicia si se reanuda el tramo")
     g.add_argument("--recuperar-linea", action="store_true",
                    help="al perder la línea, avanzar despacio girando hacia el último lado en que se vio (solo con "
                         "ultrasonido válido y libre) antes de bloquear; nunca marcha atrás; desactivada por defecto; "
@@ -337,7 +341,7 @@ def _check_patrol(args: argparse.Namespace) -> str | None:
 
 def _check_line_tuning(args: argparse.Namespace) -> str | None:
     used = [flag for attribute, flag in LINE_TUNING_OPTIONS
-            if getattr(args, attribute) is not None and getattr(args, attribute) is not False]
+            if getattr(args, attribute, None) is not None and getattr(args, attribute) is not False]
     if used and args.modo != "linea":
         print(f"{', '.join(used)} solo se admiten con --modo linea", file=sys.stderr, flush=True)
         return "LINE_TUNING_REQUIRES_LINE_MODE"
@@ -347,6 +351,11 @@ def _check_line_tuning(args: argparse.Namespace) -> str | None:
     if args.recuperar_linea and args.duracion_s > MAX_DURATION_S:
         print(f"--recuperar-linea no admite --duracion-s > {MAX_DURATION_S:g}", file=sys.stderr, flush=True)
         return f"RECOVER_LINE_MAX_DURATION_{MAX_DURATION_S:g}_S"
+    minimum = getattr(args, "bahia_min_marcha_s", None) or 0.0
+    if minimum and (args.duracion_s <= minimum or getattr(args, "patrulla", None) is not None):
+        print("--bahia-min-marcha-s debe ser menor que --duracion-s y se usa en línea sin patrulla",
+              file=sys.stderr, flush=True)
+        return "STATION_MIN_DRIVE_INVALID"
     return None
 
 
@@ -634,7 +643,9 @@ def _line_policy_factory(args: argparse.Namespace):
     autonomy = _autonomy(args)
     config = _line_follow_config(args)
     recover_s = (args.recuperar_linea_s or DEFAULT_RECOVER_LINE_S) if args.recuperar_linea else 0.0
-    return lambda: LineDrivePolicy(autonomy, LineFollowPolicy(calibration, config), recover_s)
+    minimum = getattr(args, "bahia_min_marcha_s", None) or 0.0
+    return lambda: LineDrivePolicy(autonomy, LineFollowPolicy(calibration, config), recover_s,
+                                   min_station_drive_s=minimum)
 
 
 def _line_follow_config(args: argparse.Namespace):
@@ -1367,6 +1378,7 @@ def _effective_settings(args: argparse.Namespace, autonomy: AutonomyConfig, came
     if args.modo == "linea":
         line = _line_follow_config(args)
         settings.update(kp_deg=line.kp_deg, kd_deg_s=line.kd_deg_s,
+                        bahia_min_marcha_s=getattr(args, "bahia_min_marcha_s", None) or 0.0,
                         calibracion_grises_sha256=file_sha256(args.calibracion_grises),
                         reanudar_tras_enlace=int(_line_option(args, "reanudar_tras_enlace",
                                                               DEFAULT_LINE_LINK_RESUMES, 0)))

@@ -72,6 +72,7 @@ _WEIGHTS = (-1.0, 0.0, 1.0)
 _MAX_DERIVATIVE_DT_S = 0.5  # huecos mayores: no se deriva
 GATE_STUCK_REASON = "STATION_GATE_STUCK"
 GATE_BLIND_REASON = "STATION_GATE_BLIND"  # recto «a ciegas»: tres MARK con la compuerta cerrada
+EARLY_STATION_REASON = "EARLY_STATION_MARK"
 DEFAULT_MAX_MARK_S = 1.5
 ALL_LINE_REASON = "ALL_LINE_TIMEOUT"
 DEFAULT_MAX_ALL_LINE_S = 2.0
@@ -198,6 +199,7 @@ class LineFollowPolicy:
             self._all_line_since_s: float | None = None
             self._station_since_s: float | None = None
             self._station_invalid_s: float | None = None
+            self._station_started_early = False
         self._gate_clear_since_s = None  # una lectura inválida rompe la continuidad
         self._gate_mark_since_s = None
 
@@ -256,7 +258,8 @@ class LineFollowPolicy:
     def state(self) -> LineState | None:
         return self._latched.state if self._latched else None
 
-    def step(self, left: object, center: object, right: object, now_s: float) -> LineCommand:
+    def step(self, left: object, center: object, right: object, now_s: float, *,
+             station_allowed: bool = True) -> LineCommand:
         if not _is_number(now_s) or (self._last_time_s is not None and now_s < self._last_time_s):
             self._soft_reset()
             return _stop(LineState.SENSOR_INVALID, "TIME_INVALID")
@@ -282,7 +285,7 @@ class LineFollowPolicy:
         if self._gate_closed:
             return self._gate_step(classes, values, now_s, dt)
         if self._is_station_candidate(classes, values):
-            return self._confirm_station(now_s)
+            return self._confirm_station(now_s, station_allowed)
         self._station_since_s = self._station_invalid_s = None
         if SURFACE_LINE not in classes:
             # Ningún canal ve la LÍNEA: la marca (o una mancha clara) nunca cuenta como línea.
@@ -342,7 +345,7 @@ class LineFollowPolicy:
         channel, value, surface = others[0]
         return surface == SURFACE_LINE or channel.beyond_floor_toward_line(value)
 
-    def _confirm_station(self, now_s: float) -> LineCommand:
+    def _confirm_station(self, now_s: float, station_allowed: bool = True) -> LineCommand:
         """Confirmación de la bahía: recto y despacio; STATION tras ``station_confirm_s``.
 
         Una lectura inválida suelta (robot parado ese ciclo) no reinicia la confirmación;
@@ -355,8 +358,10 @@ class LineFollowPolicy:
         invalid_since, self._station_invalid_s = self._station_invalid_s, None
         if self._station_since_s is None or (invalid_since is not None and now_s - invalid_since > STATION_GAP_S):
             self._station_since_s = now_s
+            self._station_started_early = not station_allowed
         if now_s - self._station_since_s >= config.station_confirm_s:
-            self._latched = _stop(LineState.STATION, f"STATION_REACHED_{config.station_mode.value}")
+            self._latched = (_stop(LineState.LINE_LOST, EARLY_STATION_REASON) if self._station_started_early
+                             else _stop(LineState.STATION, f"STATION_REACHED_{config.station_mode.value}"))
             return self._latched
         self._prev_error = None
         if config.station_mode is StationMode.CROSS:

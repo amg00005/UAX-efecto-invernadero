@@ -1516,6 +1516,33 @@ class ApiRetryTests(unittest.TestCase):
         self.assertEqual(logged, ["TIMEOUT", "OK"])
         self.assertEqual(snap["api_report"]["riesgo"], "BAJO")
 
+    def test_http_429_retries_same_photo_and_distance_with_motors_stopped(self):
+        world, requests, motion_at_send = World(), [], []
+        photo = SimpleNamespace(photo_name="bahia.jpg", distance_cm=39.0)
+        results = [
+            SimpleNamespace(state="UNAVAILABLE", reason="HTTP_429", latency_ms=10.0, report=None),
+            self._ok(),
+        ]
+
+        def send(request):
+            requests.append(request)
+            motion_at_send.append((tuple(world.events), tuple(world.armed_calls)))
+            return results.pop(0)
+
+        runner = self._runner(world, send)
+        runner._hooks.prepare_report = lambda path, **kw: SimpleNamespace(ok=True, request=photo, reason=None)
+        runner.run()
+        MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "AVAILABLE")
+        self.assertEqual(len(requests), 2)
+        self.assertTrue(all(request is photo for request in requests))
+        self.assertEqual(motion_at_send[0], motion_at_send[1])
+        motor_events, armed = motion_at_send[0]
+        self.assertIn(("stop",), motor_events)
+        self.assertEqual(armed, (True, False))
+        self.assertEqual((photo.photo_name, photo.distance_cm), ("bahia.jpg", 39.0))
+        self.assertEqual(runner.snapshot()["local_decision"], "OK")
+        self.assertEqual(world.armed_calls, [True, False])
+
     def test_retrying_state_is_visible_while_waiting(self):
         world, states = World(), []
         runner = self._runner(world, lambda request: self._timeout(), api_retry_s=0.4, slow=False)
@@ -1538,7 +1565,7 @@ class ApiRetryTests(unittest.TestCase):
         self.assertIn("API:RETRYING:1", _events(runner.snapshot()))
 
     def test_http_4xx_and_invalid_response_are_not_retried(self):
-        for reason in ("HTTP_401", "INVALID_RESPONSE", "HTTP_404"):
+        for reason in ("HTTP_401", "HTTP_403", "INVALID_RESPONSE", "HTTP_404"):
             with self.subTest(reason=reason):
                 world, calls = World(), []
                 result = SimpleNamespace(state="UNAVAILABLE", reason=reason, latency_ms=10.0, report=None)
@@ -1569,15 +1596,20 @@ class ApiRetryTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(runner.snapshot()["api_report"]["reason"], "TIMEOUT")
 
-    def test_window_exhausted_ends_unavailable_keeping_local_decision(self):
+    def test_persistent_http_429_ends_unavailable_keeping_local_decision(self):
         world, calls = World(), []
-        runner = self._runner(world, lambda request: calls.append(1) or self._timeout(),
+        rate_limited = SimpleNamespace(state="UNAVAILABLE", reason="HTTP_429", latency_ms=10.0, report=None)
+        runner = self._runner(world, lambda request: calls.append(time.monotonic()) or rate_limited,
                               api_retry_s=0.05, api_retry_window_s=0.2)
         runner.run()
         MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "UNAVAILABLE")
         snap = runner.snapshot()
         self.assertEqual((snap["api_state"], snap["local_decision"]), ("UNAVAILABLE", "OK"))
-        self.assertGreaterEqual(snap["api_attempts"], 2)
+        self.assertEqual(snap["api_report"]["reason"], "HTTP_429")
+        self.assertEqual(snap["api_attempts"], len(calls))
+        self.assertLessEqual(len(calls), 5)
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertTrue(all(b - a >= 0.045 for a, b in zip(calls, calls[1:])))
 
     def test_retries_cancelled_on_exit_and_never_touch_motors(self):
         world, calls = World(), []

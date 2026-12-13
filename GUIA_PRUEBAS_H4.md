@@ -1258,7 +1258,7 @@ Vídeo grabando **antes** de INICIO; anotad la hora UTC del primer fotograma (ho
 En la Pi:
 - Veredicto del panel ≤ 1 s: `python3 tools/resumen_intervalos_panel.py --archivo datos/telemetria/mision_<id>_panel_intervalos.jsonl` (decide el p95).
 - Línea de tiempo para el vídeo: `python3 tools/linea_tiempo.py --log datos/ensayos/ensayo_intento1_*.log --resumen datos/misiones/<id>/eventos.json --inicio-video HH:MM:SS --salida linea_1.md`.
-- Extracto de la API para `docs/ia.md`: `python3 tools/extraer_api.py --registro datos/informes_api.jsonl --n 2 --salida api.md`.
+- Extracto de la API para `docs/ia.md`: `python3 tools/extraer_api.py --registro datos/informes_api.jsonl --mision ID --evidencia-h4 --salida datos/api-ID.md` (un ID por intento; no mezclar misiones).
 - Tabla comparativa solo con los intentos: `python3 tools/comparar_ensayos.py --archivo datos/ensayos.csv --mediciones mediciones_AAAA-MM-DD.csv --ensayos intento1,intento2 --salida comparacion.md`.
 - Empaquetar: `sh scripts/recoger_evidencias.sh sistema` y `PI_HOST=admin@<IP> sh scripts/recoger_evidencias.sh empaquetar`; copiad con el `scp` que imprime (en el PC, `python` en vez de `python3`).
 

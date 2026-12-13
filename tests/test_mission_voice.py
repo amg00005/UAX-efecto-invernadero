@@ -57,6 +57,7 @@ class VoiceEventMappingTests(unittest.TestCase):
             "STOPPED:LINK_LOST": "PARADA_ENLACE",
             "SAFE_STOPPED:STOPPED:LINK_LOST": "PARADA_ENLACE",
             "BLOCKED:ALL_LINE_TIMEOUT": "SIN_SUELO",
+            "BLOCKED:EARLY_STATION_MARK": "MARCA_ANTICIPADA",
             "BLOCKED:STALL_DETECTED": "ATASCADO_PARO",
             "STALL_DETECTED": "ATASCADO_PARO",
             "LINK_LOST_PAUSED": "ENLACE_PAUSA",

@@ -32,7 +32,8 @@ def args_for(*extra):
 
 
 def mission_policy(args):
-    return LineDrivePolicy(mission_cli._autonomy(args), LineFollowPolicy(calibration(), mission_cli._line_follow_config(args)))
+    return LineDrivePolicy(mission_cli._autonomy(args), LineFollowPolicy(calibration(), mission_cli._line_follow_config(args)),
+                           min_station_drive_s=args.bahia_min_marcha_s or 0.0)
 
 
 def run_mission_track(config, track, args=None, distance_filter=None, gray_filter=None):
@@ -65,6 +66,18 @@ def run_mission_track(config, track, args=None, distance_filter=None, gray_filte
 
 
 class MissionDefaultsTests(unittest.TestCase):
+    def test_station_guard_reaches_real_factory_and_effective_settings(self):
+        args = args_for("--bahia-min-marcha-s", "8")
+        with mock.patch("robotica.grayscale_calibration.load_calibration", return_value=calibration()):
+            policy = mission_cli._line_policy_factory(args)()
+        for i in range(40):
+            command = policy.step(150.0, i / 10, simulation.GRAY_MARK)
+            if command.state is MotionState.BLOCKED:
+                break
+        self.assertEqual(command.reason, "EARLY_STATION_MARK")
+        settings = mission_cli._effective_settings(args, mission_cli._autonomy(args), None)
+        self.assertEqual(settings["bahia_min_marcha_s"], 8)
+
     def test_line_mode_defaults(self):
         autonomy = mission_cli._autonomy(args_for())
         self.assertEqual(autonomy.clear_confirm_s, 2.0)
@@ -99,6 +112,29 @@ class MissionDefaultsTests(unittest.TestCase):
 
 
 class RealMissionConfigTrackTests(unittest.TestCase):
+    def test_confirmed_early_mark_blocks_instead_of_inspecting(self):
+        def decoy(world, values):
+            return simulation.GRAY_MARK if 25 < world.sensor_xy()[0] < 38 else values
+
+        args = args_for("--bahia-min-marcha-s", "8")
+        config = SimConfig(box_cm=0.0, wall_cm=300.0, adc_noise_std=0.0)
+        commands, _, _ = run_mission_track(config, TRACK, args, gray_filter=decoy)
+        self.assertEqual(commands[-1][1].state, MotionState.BLOCKED)
+        self.assertEqual(commands[-1][1].reason, "EARLY_STATION_MARK")
+        self.assertEqual(commands[-1][1].speed, 0)
+        normal, _, _ = run_mission_track(config, TRACK, args)
+        self.assertEqual(normal[-1][1].state, MotionState.STATION)
+
+    def test_waiting_at_obstacle_does_not_spend_early_mark_guard(self):
+        policy = mission_policy(args_for("--bahia-min-marcha-s", "8"))
+        for i in range(90):
+            self.assertEqual(policy.step(10, i / 10, simulation.GRAY_LINE).speed, 0)
+        for i in range(90, 130):
+            command = policy.step(150, i / 10, simulation.GRAY_MARK)
+            if command.state is MotionState.BLOCKED:
+                break
+        self.assertEqual(command.reason, "EARLY_STATION_MARK")
+
     def test_curved_track_with_block_reaches_the_bay_and_waits_clear_confirm_s(self):
         config = SimConfig(box_cm=100.0, wall_cm=300.0, remove_box_s=3.0, adc_noise_std=0.0)
         commands, world, removed_at = run_mission_track(config, BLOCK_TRACK)

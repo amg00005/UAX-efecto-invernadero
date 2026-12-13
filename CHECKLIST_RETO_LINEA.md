@@ -57,7 +57,7 @@ Hay que rellenar estos valores:
 | Objeto bajo que el ultrasonido no ve, o mano en ángulo sin eco | **No lo detecta:** PARADA o interruptor |
 
 ## Referencia de suelo limpio (justo antes de los intentos, 2 min)
-El modelo v1 da INCIDENCIA con el suelo limpio. Con la referencia, OK/INCIDENCIA sale de comparar la foto con la bahía limpia; el modelo solo pone la clase orientativa.
+El modelo v1 ha dado INCIDENCIA en suelo limpio. La referencia complementa el modelo. Un residuo con confianza ≥0,90 conserva INCIDENCIA y los fallos de inferencia o de puntuación impiden confirmar suelo limpio.
 - [ ] Bahía **limpia**, robot parado sobre la marca, misma luz que en el intento, nadie en el encuadre.
 - [ ] `sh scripts/referencia_suelo.sh --pan-pin PX --tilt-pin PY --camara-verificada` (mismo `--tilt-suelo` que en la misión si lo cambiasteis). Entre foto y foto mover el robot 1-2 cm o girarlo un poco. Debe acabar en «Referencia guardada».
 - [ ] Comprobar: poner un residuo en la bahía y `sh scripts/referencia_suelo.sh --probar --pan-pin PX --tilt-pin PY --camara-verificada` → INCIDENCIA; quitarlo y repetir → OK. Si la luz cambia mucho (sol, persianas), repetir la referencia.
@@ -71,7 +71,7 @@ El modelo v1 da INCIDENCIA con el suelo limpio. Con la referencia, OK/INCIDENCIA
    `sh scripts/ensayo_mision.sh --intento N --linea --api --persona NOMBRE --intervenciones 0 -- --camara-suelo --pan-pin PX --tilt-pin PY --camara-verificada <ajustes>`
 4. Escribir `s` para confirmar. Después pulsar INICIO en el móvil.
 5. Retirar el bloque cuando el robot esté esperando. Tiene que reanudar solo tras unos 2 s con la vía libre.
-6. Bahía: el robot hace la foto, la decisión local y el informe de la API con los motores parados.
+6. Bahía: el robot captura y decide con los motores parados. Para el caso offline, mantener el panel en la LAN. Restaurar Internet desde la segunda terminal y dejar abierta la misión hasta comprobar el informe de la misma foto.
 7. Cerrar con normalidad o con Ctrl+C. Nunca con `kill`, porque entonces no se genera el informe.
 8. Si alguien toca el robot, anotarlo en `--intervenciones` (vuelve a lanzar con el número correcto si hace falta repetir).
 
@@ -80,7 +80,8 @@ El modelo v1 da INCIDENCIA con el suelo limpio. Con la referencia, OK/INCIDENCIA
 ## Al terminar
 - [ ] `python3 tools/resumen_intervalos_panel.py --archivo datos/telemetria/mision_<id>_panel_intervalos.jsonl` (≤ 1 s: PASA)
 - [ ] `python3 tools/linea_tiempo.py --log datos/ensayos/ensayo_intentoN_*.log --resumen datos/misiones/<id>/eventos.json --inicio-video HH:MM:SS --salida linea_N.md`
-- [ ] `python3 tools/extraer_api.py --registro datos/informes_api.jsonl --n 2 --salida api.md`
+- [ ] `python3 tools/extraer_api.py --registro datos/informes_api.jsonl --mision ID --evidencia-h4 --salida datos/api-ID.md` (sustituir ID por la misión del turno). Con una imagen válida por intento, usar `--n 1` para cada ID y cotejar que son fotos distintas.
+- [ ] Abrir `datos/misiones/ID/informe.html` junto con el resumen de intervalos y el vídeo de parada. Conservar también los fallos y los resultados incompletos.
 - [ ] `python3 tools/comparar_ensayos.py --archivo datos/ensayos.csv --mediciones mediciones_AAAA-MM-DD.csv --ensayos intento1,intento2 --salida comparacion.md`
 - [ ] `sh scripts/recoger_evidencias.sh sistema` y `PI_HOST=admin@<IP> sh scripts/recoger_evidencias.sh empaquetar`. Luego hacer el `scp` que imprime al PC.
 - [ ] Pasar al repo de clase **solo lo medido**: `docs/hitos/H4.md`, `docs/pruebas.md` y `docs/ia.md`.
@@ -90,9 +91,10 @@ El modelo v1 da INCIDENCIA con el suelo limpio. Con la referencia, OK/INCIDENCIA
 |---|---|
 | No llega a la bahía en 60 s (60 s es el máximo del código) | retirar el bloque antes, bajar `--via-libre-s` (p. ej. 1.0) o subir `--linea-velocidad` hasta 0,30, solo con lo probado en los previos |
 | Pierde la línea en la curva | bajar `--linea-velocidad` (0,20) o subir `--linea-kp`, según lo probado en los previos |
-| No hay Internet | La decisión local sigue funcionando. La API se reintenta 10 min mientras la misión siga viva (`red_internet.sh estado`) |
-| El supervisor falla en §11 | Conservar el registro, diagnosticar en banco y repetir antes de ir a pista. Último recurso si no se arregla a tiempo: desinstalar (GUIA §11 «Revertir») y trabajar con `--sin-supervisor-autorizado-por NOMBRE`, la mano en el interruptor y avisando al profesor |
+| No hay Internet | La decisión local sigue funcionando. Mantener la misión abierta y usar `red_internet.sh estado` para comprobar rutas. Tras restaurar, comprobar que llega una respuesta HTTPS real. El reintento cubre red, timeout, 429 y 5xx dentro de su ventana. |
+| El supervisor falla en §11 | Conservar el registro, diagnosticar en banco y repetir antes de ir a pista. Si persiste, avisar al docente. Último recurso, solo con su visto bueno: desinstalar (GUIA §11 «Revertir») y trabajar con `--sin-supervisor-autorizado-por NOMBRE` y la mano en el interruptor |
 | La voz dice «No arranco. Rearmad el supervisor» | Rearmar (comando de arriba) y volver a pulsar INICIO |
 | La cinta es tan ancha que los 3 grises la ven en recta y salta `ALL_LINE_TIMEOUT` | `--linea-tres-max-s 4`, comprobado en la sonda (§13.3) |
-| Salta `STALL_DETECTED` sin estar atascado | `--atasco-s 4`, o `--atasco-s 0` para desactivarlo |
+| Salta `STALL_DETECTED` sin estar atascado | Revisar eco, agarre y avance en el previo. Ajuste rápido: `--atasco-s 4`, o `--atasco-s 0` para desactivarlo (validarlo en un previo). La voz dice «Estoy atascado» |
+| Aparece `EARLY_STATION_MARK` | Se confirmó una marca antes del mínimo de marcha. Revisar la pista y la calibración. El filtro `--bahia-min-marcha-s S` es opcional, se calibra en los previos y bloquea sin inspeccionar; la voz dice «Marca de bahía demasiado pronto». |
 | El panel no carga en el móvil | El móvil tiene que estar en la misma red que la Pi. Usar la URL que imprime `ensayo_mision.sh` (no compartirla fuera del equipo) |

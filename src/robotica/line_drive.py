@@ -42,7 +42,8 @@ from robotica.autonomy import (
     MIN_SPEED, AutonomyConfig, AutonomyPolicy, DriveCommand, DriveMode, MotionState,
 )
 from robotica.line_follow import (
-    ALL_LINE_REASON, DEFAULT_MAX_MARK_S, GATE_BLIND_REASON, GATE_STUCK_REASON, LineFollowPolicy, LineState,
+    ALL_LINE_REASON, DEFAULT_MAX_MARK_S, EARLY_STATION_REASON, GATE_BLIND_REASON, GATE_STUCK_REASON,
+    LineFollowPolicy, LineState,
 )
 
 GrayReadings = tuple[float | None, float | None, float | None]
@@ -57,11 +58,14 @@ SIDE_MIN_ERROR = 0.1  # |error| mínimo para recordar el lado en que se veía la
 
 class LineDrivePolicy:
     def __init__(self, autonomy: AutonomyConfig, line: LineFollowPolicy, recover_line_s: float = 0.0,
-                 blind_budget_s: float = MAX_BLIND_S) -> None:
+                 blind_budget_s: float = MAX_BLIND_S, *, min_station_drive_s: float = 0.0) -> None:
         if not isinstance(autonomy, AutonomyConfig):
             raise ValueError("autonomy debe ser AutonomyConfig")
         if not isinstance(line, LineFollowPolicy):
             raise ValueError("line debe ser LineFollowPolicy")
+        if (isinstance(min_station_drive_s, bool) or not isinstance(min_station_drive_s, (int, float))
+                or not 0 <= min_station_drive_s <= 60):
+            raise ValueError("min_station_drive_s debe estar en [0, 60]")
         if (isinstance(recover_line_s, bool) or not isinstance(recover_line_s, (int, float))
                 or not 0.0 <= recover_line_s <= MAX_RECOVER_LINE_S):
             raise ValueError(f"recover_line_s debe estar en [0, {MAX_RECOVER_LINE_S:g}] (0 = desactivada)")
@@ -91,6 +95,9 @@ class LineDrivePolicy:
         self._follow_since_s: float | None = None  # inicio del seguimiento continuo durante la recuperación
         self._last_side = 0  # +1 línea vista a la derecha, -1 a la izquierda, 0 desconocido
         self._stopped_since_s: float | None = None  # inicio de la espera por obstáculo en curso
+        self._min_station_drive_s = min_station_drive_s
+        self._station_drive_s = 0.0
+        self._drive_tick_s: float | None = None
 
     def leave_station(self, min_gap_s: float, clear_s: float = 0.3,
                       max_mark_s: float = DEFAULT_MAX_MARK_S) -> None:
@@ -103,6 +110,13 @@ class LineDrivePolicy:
         self._line.leave_station(min_gap_s, clear_s, max_mark_s)
 
     def step(self, distance_cm: float | None, now_s: float, gray: GrayReadings | None = None) -> DriveCommand:
+        if self._drive_tick_s is not None and isinstance(now_s, (int, float)) and now_s > self._drive_tick_s:
+            self._station_drive_s += now_s - self._drive_tick_s
+        command = self._step(distance_cm, now_s, gray)
+        self._drive_tick_s = now_s if self._min_station_drive_s > 0 and command.speed > 0 else None
+        return command
+
+    def _step(self, distance_cm: float | None, now_s: float, gray: GrayReadings | None) -> DriveCommand:
         if self._blocked_reason is not None:
             return DriveCommand(0.0, 0.0, MotionState.BLOCKED, self._blocked_reason)
         if self._station_reason is not None:
@@ -122,9 +136,10 @@ class LineDrivePolicy:
         recovering = self._recover_since_s is not None
         if recovering:
             self._line.reset()  # sin enclavar: se decide aquí si se sigue buscando
-        line = self._line.step(left, center, right, now_s)
-        if line.reason in (GATE_STUCK_REASON, ALL_LINE_REASON):
-            # Sin recuperación: no hay línea que buscar (marca atascada, o 3×LÍNEA = levantado/sombra).
+        line = self._line.step(left, center, right, now_s,
+                               station_allowed=self._station_drive_s >= self._min_station_drive_s)
+        if line.reason in (GATE_STUCK_REASON, ALL_LINE_REASON, EARLY_STATION_REASON):
+            # Una marca prematura confirmada queda bloqueada igual que las otras condiciones de parada.
             return self._block(line.reason, line)
         if self._recover_s > 0 and self._blind_budget_exhausted(line, recovering, now_s):
             return self._block("LINE_BLIND_BUDGET_EXHAUSTED", line)

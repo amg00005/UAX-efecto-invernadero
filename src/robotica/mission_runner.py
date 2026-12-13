@@ -17,8 +17,9 @@ Secuencia:
    antes de la ronda siguiente. El robot sigue siempre parado.
 6. Con la API externa se hace una llamada por cada foto de la inspección, en serie
    (``api_reports``; ``api_state`` resume: AVAILABLE, PARTIAL o UNAVAILABLE). Si un
-   envío falla por red (TIMEOUT, NETWORK_ERROR, HTTP_5xx), se reintenta en segundo
-   plano con la misma petición (``api_state`` ``RETRYING``); nunca toca motores ni
+   envío falla por red (TIMEOUT, NETWORK_ERROR, HTTP_5xx) o límite de peticiones
+   (HTTP_429), se reintenta en segundo plano con la misma petición
+   (``api_state`` ``RETRYING``); nunca toca motores ni
    el estado de la misión.
 
 Tiempos de parada: ``stop_applied_ms`` es el tiempo de SOFTWARE entre el enclavamiento
@@ -87,7 +88,7 @@ BATTERY_PERIOD_S = 2.0
 BATTERY_MIN_PLAUSIBLE_V = 5.0
 BATTERY_MAX_PLAUSIBLE_V = 9.0
 BATTERY_CONFIRM_READINGS = 3
-RETRYABLE_REASONS = ("TIMEOUT", "NETWORK_ERROR")
+RETRYABLE_REASONS = ("TIMEOUT", "NETWORK_ERROR", "HTTP_429")
 FINAL_CLEAN = "BAHIA_LIMPIA"
 FINAL_OPEN = "INCIDENCIA_ABIERTA"
 FINAL_REVIEWED = "INCIDENCIA_REVISADA"
@@ -1333,7 +1334,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
 
     def _send_photo(self, entry: dict[str, Any], request: Any, round_id: int, position: int,
                     generation: int, cancel: threading.Event, interval: float, deadline: float) -> None:
-        """Envía una foto y reintenta (misma petición) solo los fallos de red/5xx dentro de la ventana."""
+        """Reutiliza la misma petición para fallos transitorios mientras quede ventana."""
         attempts = 0
         while True:
             attempts += 1
@@ -1344,7 +1345,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
             self._update_photo(entry, generation, ApiReportState.RETRYING, report, attempts=attempts,
                                next_at=time.monotonic() + interval)
             self._safe_publish()
-            if cancel.wait(interval):
+            if cancel.wait(interval) or time.monotonic() > deadline:
                 self._update_photo(entry, generation, ApiReportState.UNAVAILABLE, report, attempts=attempts)
                 return
 
