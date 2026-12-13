@@ -156,22 +156,25 @@ def _decide(scores: Mapping[str, float], min_confidence: float, latency_ms: floa
     return build(DECISION_INCIDENCIA, REASON_WASTE_DETECTED)
 
 
-# Fallos de la FOTO (no del modelo): con ellos la referencia de suelo tampoco puede decidir.
-_IMAGE_FAILURES = frozenset({REASON_IMAGE_INVALID, REASON_IMAGE_DARK, REASON_TIMEOUT})
+# Solo con una inferencia válida decide la referencia de suelo. Con cualquier otro motivo
+# (foto inválida u oscura, tiempo agotado, modelo roto/ausente/SHA distinto, etiquetas
+# inválidas o un motivo desconocido) se mantiene el resultado: nunca se convierte en OK.
+_FLOOR_REFERENCE_REASONS = frozenset({REASON_CLASSIFIED, REASON_LOW_CONFIDENCE, REASON_WASTE_DETECTED})
 
 
 def apply_floor_reference(result: LocalInferenceResult, floor: object, *,
                           min_confidence: float) -> LocalInferenceResult:
     """Combina la salida del modelo con la referencia de suelo limpio (``FloorScore``).
 
-    - Foto inválida, oscura o inferencia agotada: se mantiene el resultado (INCIDENCIA).
+    - Sin inferencia válida (foto inválida u oscura, tiempo agotado, modelo roto o ausente,
+      SHA distinto, etiquetas inválidas): se mantiene el resultado (INCIDENCIA).
     - Suelo como la referencia: OK (``SUELO_COMO_REFERENCIA``), clase ``sin_residuo``.
     - Suelo distinto: INCIDENCIA (``DISTINTO_DEL_SUELO``) con la clase de residuo más probable
       del modelo como orientación (o ``otros_residuos`` si el modelo no da ninguna).
     La confianza se fija al menos en ``min_confidence`` para que el voto de la estación la
     cuente: quien decide aquí es la referencia, no la confianza del modelo.
     """
-    if result.reason.split(":", 1)[0] in _IMAGE_FAILURES:
+    if result.reason.split(":", 1)[0] not in _FLOOR_REFERENCE_REASONS:
         return result
     detail = floor.to_dict() if hasattr(floor, "to_dict") else None
     score = float(getattr(floor, "score"))

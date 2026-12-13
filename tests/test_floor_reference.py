@@ -161,9 +161,19 @@ class ApplyFloorReferenceTest(unittest.TestCase):
         self.assertGreaterEqual(out.confidence, 0.7)
 
     def test_different_floor_without_model_scores_uses_otros_residuos(self) -> None:
-        out = apply_floor_reference(_result(reason="MODEL_ERROR", scores={}, category=None, confidence=0.0),
+        out = apply_floor_reference(_result(reason="LOW_CONFIDENCE", scores={}, category=None, confidence=0.3),
                                     _Floor(5.0), min_confidence=0.7)
         self.assertEqual((out.decision, out.category), (DECISION_INCIDENCIA, "otros_residuos"))
+
+    def test_broken_model_is_never_turned_into_ok_by_a_clean_floor(self) -> None:
+        # Modelo roto, ausente, con SHA distinto o etiquetas inválidas: la referencia no decide.
+        for reason in ("MODEL_ERROR", "MODEL_MISSING", "LABELS_INVALID", "MODEL_HASH_MISMATCH",
+                       "MODEL_ERROR:RuntimeError", "ALGO_NUEVO"):
+            with self.subTest(reason=reason):
+                broken = _result(reason=reason, scores={}, category=None, confidence=0.0)
+                out = apply_floor_reference(broken, _Floor(0.1), min_confidence=0.7)
+                self.assertIs(out, broken)
+                self.assertEqual(out.decision, DECISION_INCIDENCIA)
 
     def test_dark_or_invalid_photo_is_kept_as_is(self) -> None:
         for reason in (REASON_IMAGE_DARK, "IMAGE_INVALID", "TIMEOUT"):
