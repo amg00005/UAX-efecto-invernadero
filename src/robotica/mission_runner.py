@@ -47,6 +47,7 @@ from robotica.autonomy import AutonomyConfig, AutonomyPolicy, DriveCommand, Moti
 from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.control_bus import ControlBus
 from robotica.mission_floor import FloorConfig, FloorMixin
+from robotica.mission_link_resume import LinkResumeMixin
 from robotica.mission_patrol import PatrolMixin
 from robotica.mission_report import api_error_kind, api_error_line
 from robotica.mission_state import MissionIntent, MissionIntentOperation, SupervisedMissionState
@@ -129,8 +130,14 @@ class MissionConfig:
     stall_window_s: float = 0.0
     stall_min_change_cm: float = 3.0
     stall_max_range_cm: float = 150.0
+    # Reanudaciones por ronda tras perder el enlace (mission_link_resume): 0 = como antes
+    # (la pérdida de enlace termina la misión y enclava el supervisor).
+    link_resume_max: int = 0
 
     def __post_init__(self) -> None:
+        if (isinstance(self.link_resume_max, bool) or not isinstance(self.link_resume_max, int)
+                or not 0 <= self.link_resume_max <= 10):
+            raise ValueError("link_resume_max debe ser un entero entre 0 y 10")
         if not _finite(self.stall_window_s) or not 0 <= self.stall_window_s <= 30:
             raise ValueError("stall_window_s debe estar entre 0 (desactivado) y 30 s")
         if not _finite(self.stall_min_change_cm) or not 0 < self.stall_min_change_cm <= 50:
@@ -261,6 +268,8 @@ class _Live:
     inspecting: bool = False
     motion_label: str | None = None  # última transición de movimiento anotada
     hold_was_obstacle: bool = False
+    link_paused: bool = False  # parado por pérdida de enlace, esperando INICIO para reanudar
+    link_resume_ready: bool = False  # el latido volvió y es estable: INICIO reanuda
     final_state: str | None = None
     incident_ack_at: str | None = None
     stop_applied_ms: float | None = None
@@ -272,7 +281,7 @@ class _Live:
     inspection: _Inspection = field(default_factory=_Inspection)
 
 
-class MissionRunner(PatrolMixin, FloorMixin):
+class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
     def __init__(
         self,
         *,
@@ -431,7 +440,7 @@ class MissionRunner(PatrolMixin, FloorMixin):
             if self._config.patrol is not None:
                 outcome = self._run_patrol()
             else:
-                outcome = self._finish(self._drive_and_stop())
+                outcome = self._finish(self._drive_with_link_resume())
             self._end_round_record(number, outcome)
             self._recorder_call("end_round")
             self._floor_pause()  # la cámara queda libre para la foto de prueba de la ronda siguiente
@@ -628,7 +637,9 @@ class MissionRunner(PatrolMixin, FloorMixin):
             if not self._live.station_by_obstacle:
                 self._live.station_hold_s = None
             latched = self._arbiter.latched
-            if latched is not None:
+            if latched is not None and self._link_pause_allowed(stopped):
+                self._live.link_paused = True  # pausa de enlace: el supervisor no se enclava (desarmado)
+            elif latched is not None:
                 # La parada pasa también por la capa externa (el supervisor enclava).
                 self._safe_external_stop(f"{latched.source.value}", confirmada=stopped)
             if stopped:
@@ -1524,6 +1535,8 @@ class MissionRunner(PatrolMixin, FloorMixin):
             "rondas": self._config.rounds,
             "station_hold_s": live.station_hold_s,
             "stop_latched": latched is not None,
+            "link_paused": live.link_paused,
+            "link_resume_ready": live.link_resume_ready,
             "stop_source": latched.source.value if latched else None,
             "stop_reason": latched.reason if latched else None,
             "local_decision": live.inspection.decision.value,

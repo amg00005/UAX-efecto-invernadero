@@ -212,9 +212,11 @@ LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("linea_velocidad", "--linea-velocidad"), ("recuperar_linea", "--recuperar-linea"),
                        ("recuperar_linea_s", "--recuperar-linea-s"),
                        ("max_ciego_s", "--max-ciego-s"), ("linea_perdida_max_s", "--linea-perdida-max-s"),
-                       ("linea_tres_max_s", "--linea-tres-max-s"), ("atasco_s", "--atasco-s"))
+                       ("linea_tres_max_s", "--linea-tres-max-s"), ("atasco_s", "--atasco-s"),
+                       ("reanudar_tras_enlace", "--reanudar-tras-enlace"))
 DEFAULT_RECOVER_LINE_S = 1.5
 DEFAULT_LINE_STALL_S = 2.5
+DEFAULT_LINE_LINK_RESUMES = 3
 MAX_RECOVER_LINE_ARG_S = 3.0
 # Modo línea: hueco tolerado del ultrasonido (lecturas -1 sin eco sueltas). Con 0 cada -1
 # paraba y exigía 2 s de vía libre. 0,5 s cubre UNA lectura fallida (tick 0,1 s + lectura sin
@@ -251,6 +253,10 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--linea-perdida-max-s", type=_bounded(0.1, 1), default=None, metavar="S",
                    help=f"tiempo máximo con la línea perdida antes del bloqueo (0,1-1; por defecto "
                         f"{DEFAULT_LINE_LOST_MAX_S:g})")
+    g.add_argument("--reanudar-tras-enlace", type=int, choices=range(0, 11), default=None, metavar="N",
+                   help=f"si se pierde el enlace con el móvil el robot para igual; al volver el latido, INICIO "
+                        f"en el panel reanuda la misma ronda sin terminal ni sudo, hasta N veces por ronda "
+                        f"(por defecto {DEFAULT_LINE_LINK_RESUMES}; 0 = la pérdida de enlace termina la misión)")
     g.add_argument("--atasco-s", type=_bounded(0, 30), default=None, metavar="S",
                    help=f"parada STALL_DETECTED si mandando avanzar la distancia del ultrasonido (<150 cm) no "
                         f"cambia 3 cm en S segundos: ruedas bloqueadas, empujando algo o robot levantado "
@@ -1589,7 +1595,9 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
                              reject_start_on_low_battery=not getattr(args, "permitir_bateria_baja", False),
                              ramp=_ramp_config(args), floor=floor.config,
                              max_obstacle_hold_s=_max_obstacle_hold_s(args),
-                             stall_window_s=_line_option(args, "atasco_s", DEFAULT_LINE_STALL_S, 0.0)),
+                             stall_window_s=_line_option(args, "atasco_s", DEFAULT_LINE_STALL_S, 0.0),
+                             link_resume_max=int(_line_option(args, "reanudar_tras_enlace",
+                                                              DEFAULT_LINE_LINK_RESUMES, 0))),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],

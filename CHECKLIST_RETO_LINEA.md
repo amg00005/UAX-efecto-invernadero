@@ -20,6 +20,7 @@ Hay que rellenar estos valores:
 - [ ] **Hora:** `date`. Si está mal: `sudo timedatectl set-ntp false && sudo date -s 'AAAA-MM-DD HH:MM:SS'`.
 - [ ] **Código:** `git log --oneline -1` (el congelado) y `git status --short` vacío.
 - [ ] **Preparación:** `sh scripts/preparar_sesion.sh --sin-red --persona NOMBRE`. Tiene que salir «Todo listo».
+- [ ] **Supervisor actualizado** (desde el 13-dic el latido del panel le da 1,2 s, para que la misión pare y desarme antes y se pueda REANUDAR): si `preparar_sesion.sh` dice «supervisor desactualizado», `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar`.
 - [ ] **Supervisor encendido y rearmado:** `sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`.
 - [ ] **Calibraciones** (§13.1): cámara (`check_camera_servo.sh --canal P0/P2`), dirección (`check_steering.sh`), grises con marca (`calibrate_grayscale.sh ... --con-marca`), sonda (`probar_linea.sh`).
 - [ ] **Banco L1-L8** (§12) con las ruedas en el aire. Cualquier NO PASA = no se va a la pista.
@@ -46,7 +47,7 @@ Hay que rellenar estos valores:
 | Mano ya puesta antes de INICIO | No arranca hasta tener 2 s de vía libre |
 | Levantar el robot, sombra o suelo oscuro (los 3 grises ven «línea») | A los 2 s (las lecturas inválidas sueltas no reinician la cuenta), parada `ALL_LINE_TIMEOUT` («No veo el suelo. Me paro»). Si al levantarlo los grises NO dan «línea», ver la fila del atasco. Con `--precipicio-grises parar` también para por caída, si la calibración deja margen. **POR MEDIR en banco**: qué leen los grises levantado |
 | Ruedas bloqueadas, empujando algo o levantado ante una pared (< 150 cm) | Parada `STALL_DETECTED` a los ~3,5 s con eco (los -1 sueltos de hasta 0,6 s no reinician la cuenta) («Estoy atascado. Me paro»). Con el fondo a más de 150 cm o sin eco **no lo detecta**. `--atasco-s 0` lo desactiva |
-| Quitar la wifi o cerrar el panel | Parada `LINK_LOST` en 0,5 s («Parada. Se perdió el enlace con el móvil») |
+| Quitar la wifi/Internet del móvil o cerrar el panel | Para en 0,5 s y queda en **pausa de enlace**, desarmado («Se perdió el enlace con el móvil. Cuando vuelva, pulsad INICIO para seguir»). Al volver la wifi, **la misma pestaña se reconecta sola**; tras 1 s de latido estable el botón dice **REANUDAR** y sigue la misma ronda («Enlace recuperado. Sigo»). Sin sudo ni terminal. Hasta 3 veces por ronda (`--reanudar-tras-enlace N`; 0 = como antes). PARADA durante la pausa termina la misión |
 | INICIO dos veces, o PARADA y luego INICIO | Rechazado; hay que rearmar y relanzar |
 | Curva cerrada, hueco o empujón | Bloqueo por línea perdida («He perdido la línea. Me paro») |
 | Papel blanco en otro sitio | Lo toma por la bahía: inspecciona ahí (seguro, pero falla la misión) |

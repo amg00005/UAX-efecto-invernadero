@@ -151,8 +151,20 @@ function randomId() {
   return s;
 }
 
+var linkPaused = false, resumeReady = false;
+
 function renderStop(s) {
   var on = s.stop_latched === true;
+  linkPaused = s.link_paused === true;
+  resumeReady = s.link_resume_ready === true;
+  $("inicio").textContent = linkPaused ? "REANUDAR" : "INICIO";
+  if (linkPaused) {
+    put("parada_estado", "PAUSA: SE PERDI\\u00d3 EL ENLACE");
+    put("parada_det", resumeReady ? "Enlace recuperado. Robot parado y desarmado: pulse REANUDAR para seguir la misma ronda."
+      : "Robot parado y desarmado. Cuando vuelva la wifi, espere 1 s y pulse REANUDAR. PARADA termina la misi\\u00f3n.");
+    mark("c_parada", "aviso");
+    return;
+  }
   put("parada_estado", on ? "PARADA ENCLAVADA" : "Sin parada");
   put("parada_det", on ? "Fuente: " + (s.stop_source || "-") + " | Motivo: " + (s.stop_reason || "-") : "");
   mark("c_parada", on ? "mal" : "ok");
@@ -601,6 +613,7 @@ function startBlockReason() {
   if (document.hidden) { return "Pesta\\u00f1a en segundo plano: vuelva a esta pesta\\u00f1a."; }
   if (now - beatOkAt >= LOST_MS) { return "Sin latidos aceptados por el robot en el \\u00faltimo segundo."; }
   if (now - stateOkAt >= LOST_MS) { return "Sin estado reciente del robot (m\\u00e1s de 1 s)."; }
+  if (linkPaused && !resumeReady) { return "Enlace recuper\\u00e1ndose: espere 1 s de latido estable para REANUDAR."; }
   return "";
 }
 
@@ -611,6 +624,7 @@ function updateStart() {
 }
 
 var REJECT_HELP = {
+  LINK_NOT_STABLE: "El enlace acaba de volver. Espere un segundo con esta pesta\\u00f1a visible y pulse REANUDAR otra vez.",
   LINK_NOT_ALIVE: "El robot no ve latidos recientes de esta pesta\\u00f1a. Mantenga esta pesta\\u00f1a visible, espere a que el enlace est\\u00e9 vivo y pulse INICIO otra vez.",
   STOP_LATCHED: "Hay una parada enclavada. Rev\\u00edsela y rearme antes de iniciar."
 };

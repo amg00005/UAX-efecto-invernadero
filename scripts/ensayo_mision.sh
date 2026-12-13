@@ -198,6 +198,12 @@ fi
 ip=$($HOSTNAME_CMD -I 2>/dev/null | awk '{print $1}' || true)
 if [ -n "$ip" ]; then
     echo "Panel (no compartir fuera del equipo): http://$ip:$PUERTO_PANEL/?clave=$UAX_PANEL_TOKEN"
+    # QR para el móvil (solo en terminal: así el token no queda en registros). La URL no cambia
+    # entre ensayos (el token vive en datos/sesion.env): sirve el mismo marcador o pestaña.
+    if [ -t 1 ] && command -v "${QRENCODE_CMD:-qrencode}" >/dev/null 2>&1; then
+        "${QRENCODE_CMD:-qrencode}" -t ANSIUTF8 "http://$ip:$PUERTO_PANEL/?clave=$UAX_PANEL_TOKEN" || true
+    fi
+    echo "Si se corta la wifi: el robot para. Al volver, la misma pestaña se reconecta sola; pulsad REANUDAR."
 else
     echo "Panel: sin IP detectada (hostname -I vacío)."
 fi

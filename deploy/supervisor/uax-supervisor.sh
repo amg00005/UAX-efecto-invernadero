@@ -39,7 +39,7 @@
 #
 # Variables (todas opcionales):
 #   UAX_RUN_DIR (/run/uax-robot)  PINCTRL (pinctrl)  SYSTEMCTL (systemctl)
-#   UPTIME_FILE (/proc/uptime)    CONTROL_MAX_AGE (0.5)  PANEL_MAX_AGE (0.5)
+#   UPTIME_FILE (/proc/uptime)    CONTROL_MAX_AGE (0.5)  PANEL_MAX_AGE (1.2)
 #   LOOP_INTERVAL (0.05)          USR_PIN (25)  USR_ACTIVE_LEVEL (0 = bajo al pulsar)
 #   RESET_PIN (5)  RESET_PULSE_MS (10)  RESET_HOLD (debe ser 0 o vacío; otro valor = error al arrancar)
 #   MOTOR_DIR_PINS ("23 24": BCM de D4 y D5)  LED_PIN (26)   MISSION_UNIT (uax-mision.service)
@@ -71,7 +71,11 @@ PINCTRL=${PINCTRL:-pinctrl}
 SYSTEMCTL=${SYSTEMCTL:-systemctl}
 UPTIME_FILE=${UPTIME_FILE:-/proc/uptime}
 CONTROL_MAX_AGE=${CONTROL_MAX_AGE:-0.5}
-PANEL_MAX_AGE=${PANEL_MAX_AGE:-0.5}
+# 1,2 s (no 0,5): la misión detecta la pérdida de enlace a los 0,5 s, para y DESARMA; con el
+# robot desarmado este control no aplica y la misión puede quedar en pausa de enlace y
+# reanudarse desde el panel sin rearmar con sudo. Si la misión no reacciona, esto dispara
+# a 1,2 s (dentro de los 2 s del reto); un proceso colgado ya lo para CONTROL_MAX_AGE (0,5 s).
+PANEL_MAX_AGE=${PANEL_MAX_AGE:-1.2}
 LOOP_INTERVAL=${LOOP_INTERVAL:-0.05}
 USR_PIN=${USR_PIN:-25}
 USR_ACTIVE_LEVEL=${USR_ACTIVE_LEVEL:-0}

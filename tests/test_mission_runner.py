@@ -924,6 +924,103 @@ def _events(snap):
     return [item["event"] for item in snap["events"]]
 
 
+class LinkResumeTests(unittest.TestCase):
+    """Se pierde el enlace (wifi/Internet del móvil): para; al volver, INICIO lo reanuda sin terminal."""
+
+    def _drop_link(self, world, off_at, on_at):
+        world.script.append((off_at, lambda: setattr(world, "heartbeat", False)))
+        world.script.append((on_at, lambda: setattr(world, "heartbeat", True)))
+
+    def _external(self, runner):
+        calls = []
+        runner._hooks.request_external_stop = lambda reason, confirmada=False: calls.append(reason) or True
+        return calls
+
+    def test_link_loss_pauses_and_inicio_resumes_the_same_round(self):
+        world = World()
+        runner = build(world, drive_s=3.0, link_resume_max=3)
+        external = self._external(runner)
+        start_at(world, 0.2)
+        self._drop_link(world, 1.0, 3.0)
+        start_at(world, 5.0, "reanudar-1")
+        world.exit_at = 12.0
+        self.assertEqual(runner.run(), "ROUTE_COMPLETED")
+        events = _events(world.bus.latest())
+        self.assertIn("LINK_LOST_PAUSED", events)
+        self.assertIn("LINK_RESUMED:reanudar-1", events)
+        self.assertEqual(external, [])  # el supervisor no se enclava: no hace falta sudo para seguir
+        self.assertEqual(world.armed_calls.count(True), 2)  # se vuelve a armar al reanudar
+        self.assertEqual(world.bus.latest()["local_decision"], "OK")
+
+    def test_robot_never_moves_while_paused(self):
+        world = World()
+        runner = build(world, drive_s=3.0, link_resume_max=3)
+        start_at(world, 0.2)
+        self._drop_link(world, 1.0, 3.0)
+        marks = {}
+        world.script.append((1.8, lambda: marks.setdefault("a", len(world.events))))
+        world.script.append((4.9, lambda: marks.setdefault("b", len(world.events))))
+        start_at(world, 5.0, "reanudar-1")
+        world.exit_at = 12.0
+        runner.run()
+        between = world.events[marks["a"]:marks["b"]]
+        self.assertFalse([e for e in between if e[0] == "forward"])
+
+    def test_inicio_before_the_link_is_stable_is_rejected(self):
+        world = World()
+        runner = build(world, drive_s=3.0, link_resume_max=3)
+        start_at(world, 0.2)
+        self._drop_link(world, 1.0, 3.0)
+        start_at(world, 3.3, "pronto")  # enlace vuelto hace 0,3 s
+        world.exit_at = 6.0
+        self.assertEqual(runner.run(), "STOPPED:LINK_LOST")
+        self.assertTrue(any(e.startswith("START_REJECTED:pronto:LINK_NOT_STABLE") for e in _events(world.bus.latest())))
+
+    def test_panel_stop_while_paused_ends_the_mission(self):
+        world = World()
+        runner = build(world, drive_s=3.0, link_resume_max=3)
+        external = self._external(runner)
+        start_at(world, 0.2)
+        self._drop_link(world, 1.0, 3.0)
+        world.script.append((4.0, lambda: world.bus.submit_stop("p1")))
+        start_at(world, 5.0, "reanudar-1")
+        world.exit_at = 7.0
+        self.assertEqual(runner.run(), "STOPPED:LINK_LOST")
+        self.assertNotIn("LINK_RESUMED:reanudar-1", _events(world.bus.latest()))
+        self.assertTrue(external)  # al rendirse, la parada pasa también al supervisor
+
+    def test_without_resume_link_loss_ends_as_before(self):
+        world = World()
+        runner = build(world, drive_s=3.0)
+        external = self._external(runner)
+        start_at(world, 0.2)
+        self._drop_link(world, 1.0, 3.0)
+        start_at(world, 5.0, "reanudar-1")
+        world.exit_at = 7.0
+        self.assertEqual(runner.run(), "STOPPED:LINK_LOST")
+        self.assertTrue(external)
+
+    def test_resumes_are_bounded(self):
+        world = World()
+        runner = build(world, drive_s=10.0, link_resume_max=1)
+        start_at(world, 0.2)
+        self._drop_link(world, 1.0, 2.0)
+        start_at(world, 3.5, "r1")
+        self._drop_link(world, 5.0, 6.0)
+        start_at(world, 7.5, "r2")
+        world.exit_at = 10.0
+        self.assertEqual(runner.run(), "STOPPED:LINK_LOST")
+        events = _events(world.bus.latest())
+        self.assertIn("LINK_RESUMED:r1", events)
+        self.assertNotIn("LINK_RESUMED:r2", events)
+
+    def test_resume_max_validated(self):
+        for bad in (-1, 11, 1.5, True):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    MissionConfig(drive_s=5.0, link_resume_max=bad)
+
+
 class StallTests(unittest.TestCase):
     """Ruedas bloqueadas / robot levantado: se manda avanzar y la distancia no cambia."""
 

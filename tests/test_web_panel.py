@@ -440,6 +440,11 @@ class PageContentTests(unittest.TestCase):
         self.assertNotIn("document.write", PAGE_HTML)
         self.assertIn("textContent", PAGE_HTML)
 
+    def test_link_pause_turns_inicio_into_reanudar(self):
+        self.assertIn("s.link_paused === true", PAGE_HTML)
+        self.assertIn('"REANUDAR" : "INICIO"', PAGE_HTML)
+        self.assertIn("LINK_NOT_STABLE", PAGE_HTML)
+
     def test_token_survives_reload_in_session_storage_only(self):
         # Recargar el panel (tirar hacia abajo) no debe dejarlo sin token: sessionStorage
         # (se borra al cerrar la pestaña); nunca localStorage (persistiría en el móvil).

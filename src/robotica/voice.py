@@ -74,6 +74,9 @@ PHRASES: dict[str, str] = {
     "SIN_SUELO": "No veo el suelo. Me paro",
     "ATASCADO_PARO": "Estoy atascado. Me paro",
     "SENSOR_DISTANCIA": "No leo la distancia. Me paro",
+    "ENLACE_PAUSA": "Parada. Se perdió el enlace con el móvil. Cuando vuelva, pulsad INICIO para seguir",
+    "ENLACE_REANUDA": "Enlace recuperado. Sigo",
+    "ENLACE_ESPERA": "El enlace acaba de volver. Esperad un segundo",
 }
 EVENTS = tuple(PHRASES)
 HIGH_PRIORITY = frozenset({"PARADA", "PRECIPICIO", "OBSTACULO", "BATERIA_CRITICA",
