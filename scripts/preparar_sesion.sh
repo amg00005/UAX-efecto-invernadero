@@ -202,6 +202,29 @@ if [ -f "$MODEL_FILE" ]; then
     else
         aviso "models/actual/model.tflite DIFIERE del SHA-256 esperado ($suma)"
     fi
+    # La misión comprueba al cargar que model.tflite y labels.txt cuadran con metadata.json: si no,
+    # TODAS las fotos dan MODEL_HASH_MISMATCH/LABELS_INVALID (INCIDENCIA). Se comprueba aquí antes.
+    meta_py=$PYTHON_BIN
+    [ -x "$VENV_PY" ] && meta_py=$VENV_PY
+    if meta_msg=$("$meta_py" -I -B -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from robotica.vision_model import ModelIntegrityError, ModelLabelsError, verify_model_metadata
+model = Path(sys.argv[2])
+labels = [l.strip() for l in (model.parent / "labels.txt").read_text(encoding="utf-8").splitlines() if l.strip()]
+meta = model.parent / "metadata.json"
+try:
+    verify_model_metadata(model, labels)
+except (ModelIntegrityError, ModelLabelsError) as error:
+    print(f"{type(error).__name__}: {error}")
+    sys.exit(1)
+print("cuadra con metadata.json" if meta.is_file() else "sin metadata.json (v1 antiguo: solo aviso)")
+' "$project_dir/src" "$MODEL_FILE" 2>&1); then
+        ok "Modelo y etiquetas: $meta_msg"
+    else
+        mal "Modelo y metadata.json NO cuadran (${meta_msg##*: }): la misión daría INCIDENCIA en todas las fotos. Instala el modelo completo (model.tflite + labels.txt + metadata.json de la MISMA Release) con sh scripts/instalar_modelo.sh CARPETA"
+    fi
 else
     mal "Falta $MODEL_FILE"
 fi

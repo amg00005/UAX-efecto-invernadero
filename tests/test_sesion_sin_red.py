@@ -133,6 +133,28 @@ class PrepararSesionTests(BaseSesion):
         self.assertNotIn("Falta", res.stdout)  # el modelo se busca en models/actual
         self.assertIn("git fetch", res.stdout)
 
+    def test_modelo_que_no_cuadra_con_metadata_es_fallo(self):
+        # La misión da INCIDENCIA en todas las fotos si model.tflite no cuadra con metadata.json.
+        import hashlib
+        import json as _json
+
+        shutil.copytree(ROOT / "src" / "robotica", self.repo / "src" / "robotica")
+        actual = self.repo / "models" / "actual"
+        (actual / "labels.txt").write_text("\n".join(["carton_papel", "metal", "organico", "otros_residuos",
+                                                       "plastico", "sin_residuo", "vidrio"]) + "\n",
+                                          encoding="utf-8")
+        clases = (actual / "labels.txt").read_text(encoding="utf-8").split()
+        meta = {"clases": clases, "archivos": {"model_int8.tflite": {"sha256": "0" * 64}}}
+        (actual / "metadata.json").write_text(_json.dumps(meta), encoding="utf-8")
+        env = self.entorno(VENV_PY=sys.executable)
+        res = self.ejecutar("preparar_sesion", "--sin-red", entrada="n\n", **env)
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("Modelo y metadata.json NO cuadran", res.stdout)
+        meta["archivos"]["model_int8.tflite"]["sha256"] = hashlib.sha256(b"modelo").hexdigest()
+        (actual / "metadata.json").write_text(_json.dumps(meta), encoding="utf-8")
+        res = self.ejecutar("preparar_sesion", "--sin-red", entrada="n\n", **env)
+        self.assertIn("Modelo y etiquetas: cuadra con metadata.json", res.stdout)
+
     def test_bateria_ilegible_es_aviso_y_baja_es_fallo(self):
         # Una lectura vacía o con texto no es «batería baja» (bloquearía «Todo listo» sin motivo).
         vacia = ejecutable(self.fakes / "bat_vacia", "exit 0\n")
