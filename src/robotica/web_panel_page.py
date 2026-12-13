@@ -719,7 +719,7 @@ $("revisada").addEventListener("click", function () {
 
 $("inicio").addEventListener("click", function () {
   if (!window.confirm("\\u00bfZona despejada y persona junto al robot?")) { return; }
-  call("POST", "/api/inicio", { id: randomId() }).then(function (r) {
+  call("POST", "/api/inicio", { id: (linkPaused ? "reanudar-" : "") + randomId() }).then(function (r) {
     var ok = r.data && r.data.accepted === true, reason = (r.data && r.data.reason) || r.status;
     put("msg", ok ? "INICIO: " + reason : rejectText(reason));
   }, function () { put("msg", "No se pudo enviar INICIO."); });

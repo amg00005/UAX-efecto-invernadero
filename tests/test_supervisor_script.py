@@ -121,20 +121,20 @@ class SupervisorScriptTests(unittest.TestCase):
         self.run_script("--una-vuelta")
         self.assertIn("PANEL_SIN_LATIDO", (self.run_dir / "stop.latch").read_text())
 
-    def test_panel_heartbeat_older_than_1_2_s_trips(self):
+    def test_panel_heartbeat_older_than_1_s_trips(self):
         self.set_now(1000.0)
         (self.ctl / "armed").write_text("control 999.9\n")
         (self.ctl / "control.hb").write_text("999.900\n")
-        (self.ctl / "panel.hb").write_text("998.700\n")  # 1,3 s: respaldo dentro de los 2 s del reto
+        (self.ctl / "panel.hb").write_text("998.900\n")  # 1,1 s: respaldo dentro de los 2 s del reto
         self.run_script("--una-vuelta")
         self.assertIn("PANEL_SIN_LATIDO", (self.run_dir / "stop.latch").read_text())
 
-    def test_panel_heartbeat_of_1_s_does_not_trip(self):
+    def test_panel_heartbeat_of_0_8_s_does_not_trip(self):
         # La misión ya paró y desarmó a los 0,5 s; el supervisor deja margen para la pausa de enlace.
         self.set_now(1000.0)
         (self.ctl / "armed").write_text("control 999.9\n")
         (self.ctl / "control.hb").write_text("999.900\n")
-        (self.ctl / "panel.hb").write_text("999.000\n")
+        (self.ctl / "panel.hb").write_text("999.200\n")
         self.run_script("--una-vuelta")
         self.assertFalse((self.run_dir / "stop.latch").exists())
 

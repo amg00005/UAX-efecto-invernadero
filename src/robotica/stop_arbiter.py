@@ -84,6 +84,20 @@ class StopArbiter:
             self._latched = None
             return True
 
+    def release_if_only(self, source: StopSource, since: int, *, confirmed_by: str) -> bool:
+        """Libera la parada SOLO si la enclavada y todas las peticiones desde ``since`` son de
+        ``source``; comprobación y liberación bajo el mismo cerrojo (una PARADA que llegue a la
+        vez nunca se borra). No arranca nada."""
+        if not isinstance(confirmed_by, str) or not confirmed_by.strip():
+            return False
+        with self._lock:
+            if self._latched is None or self._latched.source is not source:
+                return False
+            if any(event.source is not source for event in self._history[max(0, since):]):
+                return False
+            self._latched = None
+            return True
+
     def _safe_now(self) -> float:
         try:
             return float(self._monotonic())

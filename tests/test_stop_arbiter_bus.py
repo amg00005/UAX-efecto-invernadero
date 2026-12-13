@@ -124,5 +124,32 @@ class ControlBusTests(unittest.TestCase):
         self.assertFalse(self.bus.take_ack())
 
 
+class ReleaseIfOnlyTests(unittest.TestCase):
+    def test_releases_only_when_every_request_since_is_of_that_source(self):
+        from robotica.stop_arbiter import StopArbiter, StopSource
+        arbiter = StopArbiter()
+        arbiter.request(StopSource.LINK_LOST, "a")
+        arbiter.request(StopSource.LINK_LOST, "b")
+        self.assertTrue(arbiter.release_if_only(StopSource.LINK_LOST, 0, confirmed_by="panel:x"))
+        self.assertFalse(arbiter())
+
+    def test_concurrent_panel_stop_is_never_erased(self):
+        from robotica.stop_arbiter import StopArbiter, StopSource
+        arbiter = StopArbiter()
+        arbiter.request(StopSource.LINK_LOST, "a")
+        arbiter.request(StopSource.PANEL, "PANEL_STOP:p")
+        self.assertFalse(arbiter.release_if_only(StopSource.LINK_LOST, 0, confirmed_by="panel:x"))
+        self.assertTrue(arbiter())
+
+    def test_other_latched_source_or_no_name_is_refused(self):
+        from robotica.stop_arbiter import StopArbiter, StopSource
+        arbiter = StopArbiter()
+        arbiter.request(StopSource.PANEL, "p")
+        self.assertFalse(arbiter.release_if_only(StopSource.LINK_LOST, 0, confirmed_by="x"))
+        arbiter2 = StopArbiter()
+        arbiter2.request(StopSource.LINK_LOST, "a")
+        self.assertFalse(arbiter2.release_if_only(StopSource.LINK_LOST, 0, confirmed_by=" "))
+
+
 if __name__ == "__main__":
     unittest.main()

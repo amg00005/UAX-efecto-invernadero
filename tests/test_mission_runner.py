@@ -946,6 +946,7 @@ class LinkResumeTests(unittest.TestCase):
         world.exit_at = 12.0
         self.assertEqual(runner.run(), "ROUTE_COMPLETED")
         events = _events(world.bus.latest())
+        self.assertNotIn("STOP_REQUESTED_DURING_PAUSE", " ".join(events))
         self.assertIn("LINK_LOST_PAUSED", events)
         self.assertIn("LINK_RESUMED:reanudar-1", events)
         self.assertEqual(external, [])  # el supervisor no se enclava: no hace falta sudo para seguir
@@ -971,10 +972,11 @@ class LinkResumeTests(unittest.TestCase):
         runner = build(world, drive_s=3.0, link_resume_max=3)
         start_at(world, 0.2)
         self._drop_link(world, 1.0, 3.0)
-        start_at(world, 3.3, "pronto")  # enlace vuelto hace 0,3 s
+        start_at(world, 3.3, "reanudar-pronto")  # enlace vuelto hace 0,3 s
         world.exit_at = 6.0
-        self.assertEqual(runner.run(), "STOPPED:LINK_LOST")
-        self.assertTrue(any(e.startswith("START_REJECTED:pronto:LINK_NOT_STABLE") for e in _events(world.bus.latest())))
+        self.assertEqual(runner.run(), "STOPPED:OPERATOR_SIGNAL")  # nadie reanudó y se cerró el proceso
+        self.assertTrue(any(e.startswith("START_REJECTED:reanudar-pronto:LINK_NOT_STABLE")
+                            for e in _events(world.bus.latest())))
 
     def test_panel_stop_while_paused_ends_the_mission(self):
         world = World()
@@ -985,9 +987,9 @@ class LinkResumeTests(unittest.TestCase):
         world.script.append((4.0, lambda: world.bus.submit_stop("p1")))
         start_at(world, 5.0, "reanudar-1")
         world.exit_at = 7.0
-        self.assertEqual(runner.run(), "STOPPED:LINK_LOST")
+        self.assertEqual(runner.run(), "STOPPED:PANEL")  # el motivo real, no LINK_LOST
         self.assertNotIn("LINK_RESUMED:reanudar-1", _events(world.bus.latest()))
-        self.assertTrue(external)  # al rendirse, la parada pasa también al supervisor
+        self.assertEqual(external, ["PANEL"])  # al rendirse, la parada pasa también al supervisor
 
     def test_without_resume_link_loss_ends_as_before(self):
         world = World()
@@ -1005,14 +1007,75 @@ class LinkResumeTests(unittest.TestCase):
         runner = build(world, drive_s=10.0, link_resume_max=1)
         start_at(world, 0.2)
         self._drop_link(world, 1.0, 2.0)
-        start_at(world, 3.5, "r1")
+        start_at(world, 3.5, "reanudar-r1")
         self._drop_link(world, 5.0, 6.0)
-        start_at(world, 7.5, "r2")
+        start_at(world, 7.5, "reanudar-r2")
         world.exit_at = 10.0
         self.assertEqual(runner.run(), "STOPPED:LINK_LOST")
         events = _events(world.bus.latest())
-        self.assertIn("LINK_RESUMED:r1", events)
-        self.assertNotIn("LINK_RESUMED:r2", events)
+        self.assertIn("LINK_RESUMED:reanudar-r1", events)
+        self.assertNotIn("LINK_RESUMED:reanudar-r2", events)
+
+    def test_other_stop_right_after_link_loss_forbids_the_pause(self):
+        from robotica.stop_arbiter import StopSource
+        world = World()
+        runner = build(world, drive_s=3.0, link_resume_max=3)
+        runner._link_seen = len(world.arbiter.history())
+        world.arbiter.request(StopSource.LINK_LOST, "PANEL_HEARTBEAT_AGE:0.6")
+        self.assertTrue(runner._link_pause_allowed(True))
+        world.arbiter.request(StopSource.PANEL, "PANEL_STOP:p1")
+        self.assertFalse(runner._link_pause_allowed(True))
+
+    def test_unconfirmed_stop_never_pauses(self):
+        from robotica.stop_arbiter import StopSource
+        world = World()
+        runner = build(world, drive_s=3.0, link_resume_max=3)
+        runner._link_seen = len(world.arbiter.history())
+        world.arbiter.request(StopSource.LINK_LOST, "PANEL_HEARTBEAT_AGE:0.6")
+        self.assertFalse(runner._link_pause_allowed(False))  # sin parada confirmada: supervisor, como siempre
+
+    def test_exit_during_pause_reports_operator_signal(self):
+        world = World()
+        runner = build(world, drive_s=3.0, link_resume_max=3)
+        start_at(world, 0.2)
+        world.script.append((1.0, lambda: setattr(world, "heartbeat", False)))
+        world.exit_at = 3.0
+        self.assertEqual(runner.run(), "STOPPED:OPERATOR_SIGNAL")
+
+    def test_leg_state_is_clean_after_resume(self):
+        world = World()
+        runner = build(world, drive_s=3.0, link_resume_max=3)
+        start_at(world, 0.2)
+        self._drop_link(world, 1.0, 3.0)
+        start_at(world, 5.0, "reanudar-1")
+        seen = {}
+        world.script.append((6.0, lambda: seen.update(ended=runner._live.drive_ended,
+                                                      phase=runner.snapshot().get("motion_state"))))
+        world.exit_at = 12.0
+        self.assertEqual(runner.run(), "ROUTE_COMPLETED")
+        self.assertIsNone(seen["ended"])  # tramo reanudado en marcha: no hereda el fin del anterior
+
+    def test_plain_inicio_from_before_the_pause_does_not_resume(self):
+        world = World()
+        runner = build(world, drive_s=3.0, link_resume_max=3)
+        start_at(world, 0.2)
+        self._drop_link(world, 1.0, 3.0)
+        start_at(world, 5.0, "inicio-viejo")  # sin el prefijo del botón REANUDAR
+        world.exit_at = 7.0
+        runner.run()
+        self.assertTrue(any(e.startswith("START_REJECTED:inicio-viejo:NOT_A_RESUME")
+                            for e in _events(world.bus.latest())))
+
+    def test_panel_stop_racing_with_resume_wins(self):
+        world = World()
+        runner = build(world, drive_s=3.0, link_resume_max=3)
+        start_at(world, 0.2)
+        self._drop_link(world, 1.0, 3.0)
+        # La PARADA y el REANUDAR llegan en el mismo tick.
+        world.script.append((5.0, lambda: (world.bus.submit_start("reanudar-x"), world.bus.submit_stop("p"))))
+        world.exit_at = 8.0
+        self.assertEqual(runner.run(), "STOPPED:PANEL")
+        self.assertNotIn("LINK_RESUMED:reanudar-x", _events(world.bus.latest()))
 
     def test_resume_max_validated(self):
         for bad in (-1, 11, 1.5, True):
