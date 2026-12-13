@@ -19,8 +19,8 @@ Hay que rellenar estos valores:
 ## Antes del reto (una vez)
 - [ ] **Hora:** `date`. Si está mal: `sudo timedatectl set-ntp false && sudo date -s 'AAAA-MM-DD HH:MM:SS'`.
 - [ ] **Código:** `git log --oneline -1` (el congelado) y `git status --short` vacío.
+- [ ] **Supervisor actualizado y comprobado en banco.** Instalar, arrancar o reiniciar y validar la revisión activa antes de habilitarla de forma permanente. Ver [guía del martes](sesiones/2026-12-15/GUIA_MARTES.md).
 - [ ] **Preparación:** `sh scripts/preparar_sesion.sh --sin-red --persona NOMBRE`. Tiene que salir «Todo listo».
-- [ ] **Supervisor actualizado** (desde el 13-dic el latido del panel le da 1,0 s, para que la misión pare y desarme antes y se pueda REANUDAR): si `preparar_sesion.sh` dice «DIFIERE del instalado», `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar`, `sudo systemctl restart uax-supervisor` y rearmar (siguiente línea). Pasos completos: `sesiones/2026-12-15/GUIA_MARTES.md`.
 - [ ] **`--servo-verificado` en `SERVO_ARGS`** de `datos/sesion.env` (desde el 13-dic `ensayo_mision.sh --linea` ya no lo pone solo: sin él la misión real NO arranca). Añádelo solo tras repetir `check_steering.sh` con el cableado del 10-dic.
 - [ ] **Un solo móvil con el mando.** Otra pestaña puede PARAR, pero no INICIO/REANUDAR ni mantener vivo el enlace mientras la del mando late. Si el móvil del mando muere, a los 2 s el robot ya está en pausa y otro móvil (o la misma pestaña recargada) toma el mando con REANUDAR.
 - [ ] **Supervisor encendido y rearmado:** `sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`.
@@ -91,7 +91,7 @@ El modelo v1 da INCIDENCIA con el suelo limpio. Con la referencia, OK/INCIDENCIA
 | No llega a la bahía en 60 s (60 s es el máximo del código) | retirar el bloque antes, bajar `--via-libre-s` (p. ej. 1.0) o subir `--linea-velocidad` hasta 0,30, solo con lo probado en los previos |
 | Pierde la línea en la curva | bajar `--linea-velocidad` (0,20) o subir `--linea-kp`, según lo probado en los previos |
 | No hay Internet | La decisión local sigue funcionando. La API se reintenta 10 min mientras la misión siga viva (`red_internet.sh estado`) |
-| El supervisor falla en §11 | Desinstalar (GUIA §11 «Revertir») y trabajar con `--sin-supervisor-autorizado-por NOMBRE` y la mano en el interruptor |
+| El supervisor falla en §11 | Conservar el registro, diagnosticar en banco y repetir antes de ir a pista. Último recurso si no se arregla a tiempo: desinstalar (GUIA §11 «Revertir») y trabajar con `--sin-supervisor-autorizado-por NOMBRE`, la mano en el interruptor y avisando al profesor |
 | La voz dice «No arranco. Rearmad el supervisor» | Rearmar (comando de arriba) y volver a pulsar INICIO |
 | La cinta es tan ancha que los 3 grises la ven en recta y salta `ALL_LINE_TIMEOUT` | `--linea-tres-max-s 4`, comprobado en la sonda (§13.3) |
 | Salta `STALL_DETECTED` sin estar atascado | `--atasco-s 4`, o `--atasco-s 0` para desactivarlo |

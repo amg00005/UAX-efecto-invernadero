@@ -30,14 +30,20 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from robotica import floor_reference as floor  # noqa: E402
-from robotica.local_inference import apply_floor_reference, warm_up as default_warm_up  # noqa: E402
+from robotica.local_inference import (  # noqa: E402
+    REASON_FLOOR_REFERENCE_INVALID,
+    apply_floor_reference,
+    floor_reference_failure,
+    warm_up as default_warm_up,
+)
 from robotica.mission_model import DEFAULT_MIN_CONFIDENCE, resolve_min_confidence  # noqa: E402
 from robotica.station_inspection import DECISION_INCIDENCIA, DECISION_OK, inspect_station  # noqa: E402
 
 REQUIRED_COLUMNS = ("id", "archivo", "etiqueta_humana", "objeto", "iluminacion", "distancia_cm", "autor_alias")
 LABELS = (DECISION_OK, DECISION_INCIDENCIA)
 TECHNICAL_FAILURES = frozenset({"MODEL_ERROR", "IMAGEN_OSCURA", "INSUFFICIENT_PHOTOS", "CAPTURE_FAILED",
-                                "INSPECTION_ERROR", "INVALID_CONFIG", "TIMEOUT", "IMAGE_INVALID"})
+                                "INSPECTION_ERROR", "INVALID_CONFIG", "TIMEOUT", "IMAGE_INVALID",
+                                REASON_FLOOR_REFERENCE_INVALID})
 DEFAULT_MODEL_DIR = ROOT / "models" / "actual"
 DEFAULT_OUTPUT_DIR = ROOT / "datos" / "validacion_modelo"
 DEFAULT_DARK_THRESHOLD = 35.0
@@ -143,8 +149,12 @@ def evaluate(refs: Sequence[Reference], images_dir: Path, classify: Callable[[Pa
                 score = floor.score_image(reference, path)
             except Exception as error:  # Igual que la misión, con fallo explícito en el informe.
                 floor_error = type(error).__name__
-                return raw
-            return apply_floor_reference(raw, score, min_confidence=min_confidence)
+                return floor_reference_failure(raw, error)
+            result = apply_floor_reference(raw, score, min_confidence=min_confidence)
+            if result.reason == REASON_FLOOR_REFERENCE_INVALID:
+                floor_error = REASON_FLOOR_REFERENCE_INVALID
+                score = None
+            return result
 
         def inspect(classifier):
             return inspect_station(capture=lambda: photo, classify=classifier, photos=1,
@@ -153,7 +163,7 @@ def evaluate(refs: Sequence[Reference], images_dir: Path, classify: Callable[[Pa
 
         inspection = inspect(combined)
         # Repetir solo el voto de estación evita invocar dos veces el modelo.
-        model = inspect(lambda _: raw) if score is not None else inspection
+        model = inspect(lambda _: raw) if reference is not None and raw is not None else inspection
         vote = inspection.votes[0] if inspection.votes else None
         results.append(ImageResult(ref, True, inspection.decision, float(inspection.confidence),
                                    (vote.category if vote and vote.category else inspection.category) or "",
@@ -209,7 +219,8 @@ def summarize(results: Sequence[ImageResult], meta: dict | None = None) -> dict:
         summary.update(
             falsos_ok_modelo=sum(r.model_decision == neg for r in dirty),
             falsos_ok_introducidos=sum(r.model_decision == pos and r.decision == neg for r in dirty),
-            falsos_ok_corregidos=sum(r.model_decision == neg and r.decision == pos for r in dirty),
+            falsos_ok_corregidos=sum(r.model_decision == neg and r.decision == pos and not r.technical_failure
+                                    for r in dirty),
             fallos_referencia_suelo=sum(bool(r.floor_error) for r in done),
         )
     return summary
@@ -282,7 +293,7 @@ def markdown_report(summary: dict, results: Sequence[ImageResult]) -> str:
                   f"- Falsos OK del modelo solo = {summary['falsos_ok_modelo']}",
                   f"- Falsos OK introducidos = {summary['falsos_ok_introducidos']}",
                   f"- Falsos OK corregidos = {summary['falsos_ok_corregidos']}",
-                  f"- Fallos de puntuación con decisión del modelo conservada = {summary['fallos_referencia_suelo']}", ""]
+                  f"- Fallos técnicos al comprobar suelo = {summary['fallos_referencia_suelo']}", ""]
     lines += ["## FALLOS (se conservan, no se ocultan)", ""]
     failures = [r for r in results if r.evaluated and (not r.acierto or r.technical_failure)]
     if failures:

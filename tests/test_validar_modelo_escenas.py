@@ -210,16 +210,19 @@ class InformeAutosuficienteTests(ValidarModeloTests):
         self.assertEqual([(r["decision_modelo"], r["decision"]) for r in rows],
                          [("INCIDENCIA", "OK"), ("OK", "INCIDENCIA")])
 
-    def test_fallo_de_puntuacion_conserva_modelo_y_no_se_cuenta_como_exito(self):
-        model = FakeModel({"a.jpg": result("sin_residuo", .9), "b.jpg": result("metal", .9)})
+    def test_fallo_de_puntuacion_no_permite_un_ok_y_se_registra(self):
+        model = FakeModel({"a.jpg": result("sin_residuo", .9), "b.jpg": result("sin_residuo", .9)})
         with patch.object(floor, "score_image", side_effect=OSError("bad")):
             code, out_dir, _, report = self.run_main(
                 ["1,a.jpg,OK,,n,30,x,", "2,b.jpg,INCIDENCIA,lata,n,30,x,"], {},
                 ["--referencia-suelo", str(self.suelo())], classify=model)
         self.assertEqual(code, 0)
         s = json.loads((out_dir / "resumen.json").read_text(encoding="utf-8"))
-        self.assertEqual(s["exactitud"], 1)
+        self.assertEqual(s["exactitud"], 0.5)
         self.assertEqual(s["fallos_tecnicos"], 2)
+        self.assertEqual(s["falsos_ok_modelo"], 1)
+        self.assertEqual(s["falsos_ok_corregidos"], 0)
+        self.assertIn("FLOOR_REFERENCE_INVALID", report)
         self.assertIn("OSError", report)
         self.assertFalse(tool()._cumple(s))
 

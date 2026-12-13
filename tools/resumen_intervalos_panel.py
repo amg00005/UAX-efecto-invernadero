@@ -7,8 +7,9 @@ Los percentiles no se pueden fusionar con exactitud; se usa el mismo criterio qu
   p50     = mediana de las p50 de los lotes
   p95     = el PEOR p95 de los lotes (conservador)
   máximo  = el máximo de los lotes
-Veredicto "≤1 s": PASA si ese p95 (peor lote) es <= 1000 ms; NO PASA si no. El máximo se muestra
-pero no decide (un solo hipo de red no suspende la prueba). Salida: 0 PASA, 1 NO PASA, 2 error.
+Veredicto "≤1 s": PASA si se registró al menos un intervalo y el máximo observado
+es <= 1000 ms. El p95 y las pérdidas se muestran como diagnóstico.
+Salida: 0 PASA, 1 NO PASA, 2 INCONCLUSO o error de lectura.
 Solo biblioteca estándar.
 """
 
@@ -84,14 +85,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Error: {args.archivo} sin lotes válidos.", file=sys.stderr)
         return 2
     r = resumir(lotes)
-    pasa = r["p95"] <= LIMITE_MS
     print(f"Lotes: {int(r['lotes'])}")
     print(f"n: {int(r['n'])}")
+    if r["n"] == 0:
+        print(f"pérdidas: {int(r['perdidas'])}")
+        print("≤1 s: INCONCLUSO (sin intervalos medidos)")
+        return 2
+    pasa = r["max"] <= LIMITE_MS
     print(f"p50: {_fmt(r['p50'])} ms (mediana de las p50 de los lotes)")
     print(f"p95: {_fmt(r['p95'])} ms (peor p95 de los lotes)")
     print(f"máximo: {_fmt(r['max'])} ms")
     print(f"pérdidas: {int(r['perdidas'])}")
-    print(f"≤1 s: {'PASA' if pasa else 'NO PASA'} (criterio: p95 <= {_fmt(LIMITE_MS)} ms)")
+    print(f"≤1 s: {'PASA' if pasa else 'NO PASA'} (criterio: máximo <= {_fmt(LIMITE_MS)} ms)")
     return 0 if pasa else 1
 
 

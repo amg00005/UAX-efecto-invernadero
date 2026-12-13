@@ -62,6 +62,7 @@ REASON_MODEL_HASH_MISMATCH = "MODEL_HASH_MISMATCH"
 # Referencia de suelo limpio (floor_reference): decide OK/INCIDENCIA comparando con la bahía limpia.
 REASON_FLOOR_MATCH = "SUELO_COMO_REFERENCIA"
 REASON_FLOOR_DIFFERENT = "DISTINTO_DEL_SUELO"
+REASON_FLOOR_REFERENCE_INVALID = "FLOOR_REFERENCE_INVALID"
 FLOOR_FALLBACK_CLASS = "otros_residuos"
 
 LEGACY_LABELS = frozenset({"ok", "incidencia"})
@@ -77,6 +78,7 @@ REASON_DESCRIPTIONS = {
     REASON_WASTE_DETECTED: "residuo detectado con confianza suficiente",
     REASON_FLOOR_MATCH: "el suelo se ve como en la referencia de bahía limpia",
     REASON_FLOOR_DIFFERENT: "hay algo distinto del suelo de referencia (clase orientativa del modelo)",
+    REASON_FLOOR_REFERENCE_INVALID: "sin decisión: no se pudo comprobar el suelo de referencia",
     REASON_IMAGE_DARK: "sin decisión: foto demasiado oscura (falta luz)",
     REASON_MODEL_HASH_MISMATCH: "sin decisión: el SHA-256 del modelo no coincide con metadata.json (o está roto)",
 }
@@ -162,6 +164,17 @@ def _decide(scores: Mapping[str, float], min_confidence: float, latency_ms: floa
 _FLOOR_REFERENCE_REASONS = frozenset({REASON_CLASSIFIED, REASON_LOW_CONFIDENCE, REASON_WASTE_DETECTED})
 
 
+def floor_reference_failure(result: LocalInferenceResult, error: Exception | None = None) -> LocalInferenceResult:
+    """Una referencia configurada que falla impide confirmar el suelo limpio."""
+    if result.reason.split(":", 1)[0] not in _FLOOR_REFERENCE_REASONS:
+        return result  # conservar la causa original de la inferencia
+    reason = REASON_FLOOR_REFERENCE_INVALID
+    if error is not None:
+        reason = f"{reason}:{type(error).__name__}"
+    return replace(result, decision=DECISION_INCIDENCIA, reason=reason,
+                   confidence=0.0, category=None, floor_reference=None)
+
+
 def apply_floor_reference(result: LocalInferenceResult, floor: object, *,
                           min_confidence: float) -> LocalInferenceResult:
     """Combina la salida del modelo con la referencia de suelo limpio (``FloorScore``).
@@ -182,8 +195,7 @@ def apply_floor_reference(result: LocalInferenceResult, floor: object, *,
     score = float(getattr(floor, "score"))
     threshold = float(getattr(floor, "threshold"))
     if not MIN_THRESHOLD <= threshold <= MAX_THRESHOLD or not math.isfinite(score) or score < 0:
-        return replace(result, decision=DECISION_INCIDENCIA, reason="FLOOR_REFERENCE_INVALID",
-                       confidence=0.0, category=None)
+        return floor_reference_failure(result)
     if (getattr(floor, "clean") and result.decision == DECISION_INCIDENCIA
             and result.category != CLEAN_CLASS and result.confidence >= WASTE_VETO_CONFIDENCE):
         return replace(result, floor_reference=detail)

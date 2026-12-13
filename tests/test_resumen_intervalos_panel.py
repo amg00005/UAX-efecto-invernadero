@@ -37,20 +37,31 @@ class ResumenIntervalosTests(unittest.TestCase):
             codigo = rip.main(list(args))
         return codigo, out.getvalue(), err.getvalue()
 
-    def test_pasa_si_p95_de_lotes_es_1000_o_menos(self):
-        ruta = self.archivo([lote(p95=700, maximo=1500), lote(p95=1000, maximo=1200)])
+    def test_pasa_si_el_maximo_es_exactamente_1000(self):
+        ruta = self.archivo([lote(p95=700, maximo=900), lote(p95=1000, maximo=1000)])
         codigo, texto, _ = self.ejecutar("--archivo", str(ruta))
         self.assertEqual(codigo, 0)
         self.assertIn("n: 20", texto)
         self.assertIn("p95: 1000", texto)
-        self.assertIn("máximo: 1500", texto)
+        self.assertIn("máximo: 1000", texto)
         self.assertIn("≤1 s: PASA", texto)
 
-    def test_no_pasa_si_p95_supera_1000(self):
-        ruta = self.archivo([lote(p95=700), lote(p95=1000.1, maximo=1100)])
+    def test_no_pasa_si_un_intervalo_supera_1000_aunque_p95_sea_inferior(self):
+        ruta = self.archivo([lote(p95=700), lote(p95=800, maximo=1000.1)])
         codigo, texto, _ = self.ejecutar("--archivo", str(ruta))
         self.assertEqual(codigo, 1)
+        self.assertIn("p95: 800", texto)
+        self.assertIn("máximo: 1000.1", texto)
         self.assertIn("≤1 s: NO PASA", texto)
+
+    def test_cero_muestras_es_inconcluso_y_muestra_las_perdidas(self):
+        ruta = self.archivo([lote(n=0, p50=0, p95=0, maximo=0, perdidas=4)])
+        codigo, texto, _ = self.ejecutar("--archivo", str(ruta))
+        self.assertEqual(codigo, 2)
+        self.assertIn("n: 0", texto)
+        self.assertIn("pérdidas: 4", texto)
+        self.assertIn("≤1 s: INCONCLUSO", texto)
+        self.assertNotIn("p95: 0", texto)
 
     def test_p50_es_la_mediana_de_las_p50_de_lotes(self):
         ruta = self.archivo([lote(p50=100), lote(p50=300), lote(p50=200)])

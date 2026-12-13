@@ -25,6 +25,7 @@ if [ -z "${UAX_PYTHON:-}" ] && [ -f datos/sesion.env ]; then
     UAX_PYTHON=$(sed -n 's/^UAX_PYTHON=//p' datos/sesion.env | tail -n 1 | tr -d '"'"'"'"')
 fi
 py=${UAX_PYTHON:-python3}
+case "$py" in '~/'*) py="${HOME:?HOME no disponible}/${py#??}" ;; esac
 command -v "$py" >/dev/null 2>&1 || { echo "Error: no se encontró $py (UAX_PYTHON o python3)." >&2; exit 127; }
 mkdir -p "$salida"
 informe="$salida/ensayo_simulado_$(date +%Y%m%d-%H%M%S).txt"
@@ -60,8 +61,6 @@ cambios=$(git status --porcelain 2>/dev/null | grep -c . || true)
     echo "Ensayo simulado ($(date '+%Y-%m-%d %H:%M')) · código $sha · cambios locales: $cambios · Python: $("$py" -c 'import sys; print(sys.version.split()[0])')"
     echo
 } > "$informe"
-total=0
-fallos=0
 tmp_out=$(mktemp)
 trap 'rm -f "$tmp_out"' EXIT
 printf '%s\n' "$PUNTOS" | while IFS='|' read -r punto prueba; do
@@ -87,12 +86,14 @@ total=$(grep -c '^\(PASA\|FALLA\)' "$informe" || true)
 fallos=$(grep -c '^FALLA' "$informe" || true)
 {
     echo
-    if [ "$fallos" -eq 0 ]; then
+    if [ "$total" -eq 0 ]; then
+        echo "RESULTADO: INCONCLUSO. No se ejecutó ningún escenario."
+    elif [ "$fallos" -eq 0 ]; then
         echo "RESULTADO: $total de $total puntos PASAN. Se puede pasar al banco con el robot."
     else
         echo "RESULTADO: $fallos de $total puntos FALLAN. No pongas el robot en el suelo hasta resolverlo."
-        echo "Detalle de una prueba: $py -I -m unittest -v <prueba>  (con PYTHONPATH=src:tests)"
+        echo "Detalle de una prueba (desde la raíz): PYTHONPATH=src:tests $py -B -m unittest -v NOMBRE_DE_PRUEBA"
     fi
 } | tee -a "$informe"
 echo "Informe: $informe"
-[ "$fallos" -eq 0 ]
+[ "$total" -gt 0 ] && [ "$fallos" -eq 0 ]

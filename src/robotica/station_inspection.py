@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from robotica.local_inference import REASON_FLOOR_REFERENCE_INVALID
 from robotica.waste_classes import CLEAN_CLASS, WASTE_CLASSES
 
 DECISION_OK = "OK"
@@ -59,6 +60,7 @@ MAX_CAUSE_CHARS = 80
 _LEGACY_OK = "ok"
 _CLASSIFIER_FAILURE_REASONS = frozenset({
     "MODEL_ERROR", "TIMEOUT", "IMAGE_INVALID", "LABELS_INVALID", "MODEL_MISSING", REASON_IMAGE_DARK,
+    REASON_FLOOR_REFERENCE_INVALID,
 })
 
 
@@ -247,6 +249,8 @@ def _aggregate(votes: tuple[PhotoVote, ...], required_valid: int) -> tuple[str, 
     if not wastes and any(v.reason == REASON_IMAGE_DARK for v in votes):
         # A oscuras la causa es la luz, no el modelo: motivo claro para el panel.
         return DECISION_INCIDENCIA, REASON_IMAGE_DARK, None, _mean([v.confidence for v in valid])
+    if not wastes and any(v.reason.split(":", 1)[0] == REASON_FLOOR_REFERENCE_INVALID for v in votes):
+        return DECISION_INCIDENCIA, REASON_FLOOR_REFERENCE_INVALID, None, 0.0
     if len(valid) < required_valid:
         reason, confidence = REASON_INSUFFICIENT_PHOTOS, _mean(winners)
     elif wastes:

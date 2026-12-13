@@ -128,8 +128,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--modelo-dir", type=Path, help="carpeta con model.tflite y labels.txt")
     p.add_argument("--referencia-suelo", type=Path, default=None, metavar="DIR",
                    help="carpeta con referencia.json de la bahía LIMPIA (scripts/referencia_suelo.sh): "
-                        "OK/INCIDENCIA según si la foto se parece al suelo de referencia; el modelo "
-                        "solo pone la clase orientativa")
+                        "combina el parecido con el suelo y la inferencia local. "
+                        "Un fallo de cualquiera impide confirmar OK")
     p.add_argument("--fotos-dir", type=Path, default=Path("capturas/mision"))
     p.add_argument("--confianza-minima", type=_bounded(0.5, 0.99), default=None, metavar="0.5-0.99",
                    help="confianza mínima de la IA local; sin ella se usa umbral_validado de "
@@ -1231,7 +1231,7 @@ def _classifier(args: argparse.Namespace):
     if not getattr(args, "referencia_suelo", None):
         return model
     from robotica.floor_reference import load_reference, score_image
-    from robotica.local_inference import apply_floor_reference
+    from robotica.local_inference import apply_floor_reference, floor_reference_failure
 
     reference = load_reference(args.referencia_suelo)  # ya validada en _validate
 
@@ -1239,9 +1239,9 @@ def _classifier(args: argparse.Namespace):
         result = model(photo)
         try:
             floor = score_image(reference, photo)
-        except Exception as error:  # foto ilegible: se queda la decisión del modelo (lado seguro)
+        except Exception as error:
             print(f"AVISO: referencia de suelo no aplicada a {photo}: {type(error).__name__}", file=sys.stderr)
-            return result
+            return floor_reference_failure(result, error)
         return apply_floor_reference(result, floor, min_confidence=_min_confidence(args))
 
     return with_floor

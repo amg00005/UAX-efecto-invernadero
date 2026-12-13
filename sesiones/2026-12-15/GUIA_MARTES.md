@@ -18,13 +18,15 @@ roles: interruptor, panel, terminal, anotar.
 
 ## 1. Código y supervisor (15 min)
 1. `git pull`
-2. `sudo sh scripts/install_services.sh --confirmo --grupo admin` (sin `--habilitar` todavía)
-3. `sh scripts/bench_stop_tests.sh` → tiene que pasar (paradas de banco, ruedas en el aire).
-4. Si pasa: `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar` y
-   `sudo systemctl restart uax-supervisor` (el instalador NO reinicia el que está corriendo).
-5. Rearmar: `sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`
-6. `sh scripts/preparar_sesion.sh --sin-red --persona NOMBRE` → «Todo listo». Si dice «DIFIERE del instalado»,
-   el paso 2-4 no se hizo bien. Modelo congelado: v1, SHA `1540eb0e…` (Release `modelo-v1`).
+2. Instalar: `sudo sh scripts/install_services.sh --confirmo --grupo admin`. Arrancar para el banco:
+   `sudo systemctl start uax-supervisor` (si ya estaba activo: `sudo systemctl restart uax-supervisor`;
+   el instalador no reinicia el que corre). Comprobar `systemctl status uax-mcu-hold uax-supervisor`: los dos `active`.
+3. Rearmar: `sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`.
+   Banco de parada, ruedas en el aire: `sh scripts/bench_stop_tests.sh --repeticiones 5` → tiene que acabar en
+   «PASA». Si dice INCOMPLETO o FALLA, se resuelve en el banco antes de la pista (detalle: [§11 de la guía de pruebas](../../GUIA_PRUEBAS_H4.md#11-supervisor-y-servicios-de-arranque-validación-en-banco-obligatoria-antes-del-suelo)).
+4. Si pasa, dejarlo permanente: `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar`.
+   Comprobar que sigue `active` y rearmar si queda un enclavamiento (comando del paso 3).
+5. `sh scripts/preparar_sesion.sh --sin-red --persona NOMBRE` debe indicar «Todo listo». Modelo congelado previsto: v1, SHA `1540eb0e…` (Release `modelo-v1`).
 
 ## 2. Ensayo simulado (5 min, sin motores)
 `sh scripts/ensayo_simulado.sh` → «RESULTADO: 21 de 21 puntos PASAN.»
@@ -76,9 +78,9 @@ Ajustes de cámara comunes (los mismos que la referencia): `CAM="--camara-suelo 
 Velocidad: la de línea por defecto (0,30); no tocarla. Nunca por encima del 60 %.
 
 ## 9. Panel (durante los previos)
-Mirar «Intervalo recibido». Al acabar:
+Usar solo la pestaña del móvil de mando para medir la frecuencia. La prueba de pérdida de enlace con un segundo panel se registra aparte. Observar o grabar «Intervalo recibido» durante la marcha. Al acabar:
 `python3 tools/resumen_intervalos_panel.py --archivo datos/telemetria/mision_<id>_panel_intervalos.jsonl`
-PASA si dice «≤1 s: PASA» (peor p95 ≤ 1000 ms). Anotar también el máximo y cada «SUPERA 1 s» que se vea.
+El resumen da PASA si hay muestras archivadas y su intervalo máximo es de hasta 1000 ms. Guardar el máximo, el p95 y las pérdidas. Cotejar con el móvil, porque el resumen solo recoge los lotes que llegaron al fichero. Si la medición quedó incompleta, repetir durante la marcha.
 
 ## 10. Cierre (10 min)
 `sh scripts/recoger_evidencias.sh sistema` y `sh scripts/recoger_evidencias.sh empaquetar`.

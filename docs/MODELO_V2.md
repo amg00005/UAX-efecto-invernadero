@@ -29,8 +29,9 @@ python3 tools/validar_modelo_escenas.py --referencia datos/verdad.csv --imagenes
 
 Revisar el informe aunque el proceso termine con código 0. Comparar falsos OK del modelo,
 introducidos y corregidos, falsas incidencias y fallos técnicos. La evaluación es por imagen.
-Repetir en misión para comprobar el voto conjunto. Si falla la puntuación de suelo, la misión
-actual conserva la salida del modelo y el evaluador marca el fallo técnico.
+Repetir en misión para comprobar el voto conjunto. Con la referencia activada, un fallo al
+puntuar el suelo conserva cualquier error previo del modelo o registra una incidencia técnica.
+La salida local no puede declarar la escena limpia en ese caso.
 
 El 12-dic se probó solo la referencia con recortes de moqueta del vídeo H3 del 30-nov.
 

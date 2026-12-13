@@ -152,6 +152,41 @@ class _Floor:
 
 
 class ApplyFloorReferenceTest(unittest.TestCase):
+    def test_scoring_error_is_explicit_in_mission_and_station(self):
+        from robotica import mission_cli
+        from robotica.station_inspection import inspect_station
+
+        args = mission_cli._parser().parse_args(
+            ["--simulado", "--modelo-dir", "models/actual", "--referencia-suelo", "suelo"])
+        clean = _result(DECISION_OK, "CLASSIFIED", CLEAN_CLASS, 0.97)
+        broken = _result(reason="MODEL_ERROR:RuntimeError", confidence=0.0, category=None)
+        with mock.patch("robotica.floor_reference.load_reference"), \
+                mock.patch("robotica.floor_reference.score_image", side_effect=OSError), \
+                mock.patch("robotica.local_inference.classify_photo", side_effect=[clean, clean, broken]):
+            classify = mission_cli._classifier(args)
+            photo = Path("foto.jpg")
+            failure = classify(photo)
+            self.assertEqual(failure.decision, DECISION_INCIDENCIA)
+            self.assertEqual(failure.reason, "FLOOR_REFERENCE_INVALID:OSError")
+            self.assertIsNone(failure.category)
+            inspection = inspect_station(capture=lambda: photo, classify=classify, photos=1,
+                                         station_id="bahia")
+            self.assertEqual(inspection.decision, DECISION_INCIDENCIA)
+            self.assertEqual(inspection.reason, "FLOOR_REFERENCE_INVALID")
+            self.assertIs(classify(photo), broken)
+
+    def test_scoring_error_in_single_photo_diagnostic_is_a_failure(self):
+        from robotica import infer_image_cli
+
+        model = _result(DECISION_OK, "CLASSIFIED", CLEAN_CLASS, 0.97)
+        with mock.patch("robotica.floor_reference.score_image", side_effect=OSError), \
+                mock.patch.object(infer_image_cli, "run_local_inference", return_value=model):
+            report = infer_image_cli.measure_image(object(), Path("foto.jpg"), repeats=1, warmup=0,
+                                                  min_confidence=0.7, timeout_s=5, floor_reference=object())
+        self.assertEqual(report["decision"], DECISION_INCIDENCIA)
+        self.assertEqual(report["motivo"], "FLOOR_REFERENCE_INVALID:OSError")
+        self.assertTrue(report["_fallo"])
+
     def test_confident_waste_survives_clean_floor(self):
         for confidence in (0.90, 0.99):
             for reason in ("WASTE_DETECTED", "CLASSIFIED", "LOW_CONFIDENCE"):

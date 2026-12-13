@@ -71,12 +71,13 @@ def measure_image(classifier, image: Path, *, repeats: int, warmup: int, min_con
     floor_detail = None
     if floor_reference is not None:
         from robotica.floor_reference import score_image
-        from robotica.local_inference import apply_floor_reference
+        from robotica.local_inference import apply_floor_reference, floor_reference_failure
 
         try:
             floor = score_image(floor_reference, image)
-        except Exception as error:  # foto ilegible: queda la decisión del modelo
+        except Exception as error:
             floor_detail = {"error": type(error).__name__}
+            results = [floor_reference_failure(r, error) for r in results]
         else:
             floor_detail = floor.to_dict()
             results = [apply_floor_reference(r, floor, min_confidence=min_confidence) for r in results]
@@ -145,6 +146,8 @@ def _emit(payload: dict, as_json: bool, out: Callable[[str], None]) -> None:
         if floor and "puntuacion" in floor:
             out(f"  referencia de suelo: {floor['puntuacion']:.2f} / umbral {floor['umbral']:.2f} → "
                 + ("como la bahía limpia" if floor["limpio"] else "distinto del suelo"))
+        elif floor and "error" in floor:
+            out(f"  referencia de suelo: error de puntuación ({floor['error']})")
     out("La IA no ordena movimiento: ante INCIDENCIA o fallo el robot permanece detenido.")
 
 
