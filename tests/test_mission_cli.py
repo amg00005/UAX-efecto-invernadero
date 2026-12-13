@@ -1249,6 +1249,30 @@ class EffectiveSettingsWiringTests(unittest.TestCase):
             self.assertIn(key, s)
         self.assertNotIn("token-super-secreto-123456", json.dumps(stamp))
 
+    def test_stamp_fingerprints_the_floor_reference(self):
+        import hashlib
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ref_dir = Path(tmp)
+            (ref_dir / "referencia.json").write_bytes(b'{"v": 1}')
+            args = mission_cli._parser().parse_args(["--simulado", "--referencia-suelo", str(ref_dir)])
+            fake = SimpleNamespace(threshold=2.5, n_images=8)
+            with patch("robotica.floor_reference.load_reference", return_value=fake):
+                first = mission_cli._run_stamp(args, git=lambda a: (0, ""))
+                (ref_dir / "referencia.json").write_bytes(b'{"v": 2}')  # regenerada en la misma carpeta
+                second = mission_cli._run_stamp(args, git=lambda a: (0, ""))
+        ref = first["ajustes"]["referencia_suelo"]
+        self.assertEqual((ref["sha256"], ref["umbral"], ref["fotos"]),
+                         (hashlib.sha256(b'{"v": 1}').hexdigest(), 2.5, 8))
+        self.assertNotEqual(first["ajustes"]["referencia_suelo"]["sha256"],
+                            second["ajustes"]["referencia_suelo"]["sha256"])
+        self.assertNotEqual(first["config_sha256"], second["config_sha256"])
+
+    def test_stamp_without_floor_reference_says_so(self):
+        args = mission_cli._parser().parse_args(["--simulado"])
+        self.assertIsNone(mission_cli._run_stamp(args, git=lambda a: (0, ""))["ajustes"]["referencia_suelo"])
+
     def test_via_libre_default_and_range(self):
         parse = mission_cli._parser().parse_args
         self.assertEqual(mission_cli._autonomy(parse(["--simulado"])).clear_confirm_s, 2.0)

@@ -1367,10 +1367,32 @@ def _effective_settings(args: argparse.Namespace, autonomy: AutonomyConfig, came
     if args.modo == "linea":
         line = _line_follow_config(args)
         settings.update(kp_deg=line.kp_deg, kd_deg_s=line.kd_deg_s,
-                        calibracion_grises_sha256=file_sha256(args.calibracion_grises))
+                        calibracion_grises_sha256=file_sha256(args.calibracion_grises),
+                        reanudar_tras_enlace=int(_line_option(args, "reanudar_tras_enlace",
+                                                              DEFAULT_LINE_LINK_RESUMES, 0)))
+    settings.update(_floor_reference_settings(args))
     if camera_aim is not None:
         settings["camara"] = dict(camera_aim)
     return settings
+
+
+def _floor_reference_settings(args: argparse.Namespace) -> dict:
+    """Huella de la referencia de suelo: regenerarla cambia OK/INCIDENCIA, así que cambia el hash del sello."""
+    folder = getattr(args, "referencia_suelo", None)
+    if not folder:
+        return {"referencia_suelo": None}
+    from robotica.floor_reference import REFERENCE_FILE, FloorReferenceError, load_reference
+    from robotica.mission_model import file_sha256
+
+    source = Path(folder)
+    if source.is_dir():
+        source = source / REFERENCE_FILE
+    try:
+        reference = load_reference(source)
+    except FloorReferenceError as error:  # ya validada en _validate; aquí solo se deja constancia
+        return {"referencia_suelo": {"sha256": file_sha256(source), "error": str(error)[:200]}}
+    return {"referencia_suelo": {"sha256": file_sha256(source), "umbral": reference.threshold,
+                                 "fotos": reference.n_images}}
 
 
 def _run_stamp(args: argparse.Namespace, *, git: Any = None, camera_aim: dict | None = None) -> dict:

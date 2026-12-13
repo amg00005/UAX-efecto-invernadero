@@ -111,7 +111,10 @@ def build_stamp(args: Any, *, speed: float, extra: Mapping[str, Any] | None = No
     ``settings`` es la configuración YA resuelta (kp, kd, umbrales, SHA del modelo y de la calibración...).
     """
     state = read_git_state(git)
-    stamp = {**state, "config_sha256": config_sha256(effective_config(args, extra)),
+    config = effective_config(args, extra)
+    if settings:  # SHA del modelo, de la calibración y de la referencia de suelo: si cambian, cambia el hash
+        config = {**config, "ajustes": _plain(dict(settings))}
+    stamp = {**state, "config_sha256": config_sha256(config),
              "velocidad": speed, "api_fallo_forzado": api_forced_failure}
     if settings:
         stamp["ajustes"] = _plain(dict(settings))
