@@ -67,13 +67,16 @@ trap 'rm -f "$tmp_out"' EXIT
 printf '%s\n' "$PUNTOS" | while IFS='|' read -r punto prueba; do
     [ -n "$punto" ] || continue
     if timeout 240 "$py" -I -B -c '
-import sys, unittest
+import os, sys, unittest
 sys.path[:0] = [sys.argv[1], sys.argv[2]]
 suite = unittest.defaultTestLoader.loadTestsFromName(sys.argv[3])
-result = unittest.TextTestRunner(stream=open("/dev/null", "w"), verbosity=0).run(suite)
-sys.exit(0 if result.wasSuccessful() and result.testsRun and not result.skipped else 1)
+result = unittest.TextTestRunner(stream=open(os.devnull, "w"), verbosity=0).run(suite)
+sys.exit(1 if not result.wasSuccessful() or not result.testsRun else 3 if result.skipped else 0)
 ' "$project_dir/src" "$project_dir/tests" "$prueba" >"$tmp_out" 2>&1; then
         linea="PASA   $punto"
+    elif [ $? -eq 3 ]; then
+        # Saltada = falta una dependencia (numpy/Pillow) en ESTE Python: también cuenta como fallo.
+        linea="FALLA  $punto  (SALTADA: falta numpy o Pillow en $py; usa el UAX_PYTHON de la IA)"
     else
         linea="FALLA  $punto  ($prueba)"
     fi

@@ -650,6 +650,7 @@ function rejectText(reason) {
 function onVisibility() {
   var note = $("oculta");
   if (document.hidden) { return; }
+  lastRecvAt = null;  // el hueco de la pestaña oculta no es un fallo del enlace: sin falso SUPERA 1 s
   note.textContent = "PESTA\\u00d1A EN SEGUNDO PLANO: el robot se parar\\u00e1";
   note.style.display = "block";
   if (noteTimer) { clearTimeout(noteTimer); }

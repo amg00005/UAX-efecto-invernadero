@@ -1,0 +1,97 @@
+# H4 · Sesión del martes 15 con el robot (guía corregida)
+
+Corrige la guía del 13-dic tras revisarla contra los scripts. Cambios: orden supervisor → preparar_sesion,
+reinicio y rearme del supervisor, línea completa de `SERVO_ARGS`, cámara en las misiones, `--api` en el
+previo 3, ensayo aparte para cronometrar el enlace, modos de `recoger_evidencias.sh` y criterio del panel.
+
+**Listo si:** ensayo simulado 21/21 PASAN en la Pi · banco de seguridad pasa · los 3 previos llegan a la bahía
+con la decisión correcta · `resumen_intervalos_panel.py` da PASA.
+**Siempre** una persona con la mano en el interruptor de la HAT mientras los motores puedan moverse.
+Si un paso no pasa, no se sigue.
+
+Todo en la Pi: `ssh admin@10.150.9.61`, carpeta `~/UAX-efecto-invernadero`.
+
+## 0. Antes de llegar
+Batería + cargador · dos móviles cargados (pantalla sin bloqueo, sin ahorro de batería) · multímetro, cinta negra,
+papel, caja del obstáculo, residuo · agarre de ruedas (limpiar con alcohol) · libro plano · portátil con `git pull` ·
+roles: interruptor, panel, terminal, anotar.
+
+## 1. Código y supervisor (15 min)
+1. `git pull`
+2. `sudo sh scripts/install_services.sh --confirmo --grupo admin` (sin `--habilitar` todavía)
+3. `sh scripts/bench_stop_tests.sh` → tiene que pasar (paradas de banco, ruedas en el aire).
+4. Si pasa: `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar` y
+   `sudo systemctl restart uax-supervisor` (el instalador NO reinicia el que está corriendo).
+5. Rearmar: `sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`
+6. `sh scripts/preparar_sesion.sh --sin-red --persona NOMBRE` → «Todo listo». Si dice «DIFIERE del instalado»,
+   el paso 2-4 no se hizo bien. Modelo congelado: v1, SHA `1540eb0e…` (Release `modelo-v1`).
+
+## 2. Ensayo simulado (5 min, sin motores)
+`sh scripts/ensayo_simulado.sh` → «RESULTADO: 21 de 21 puntos PASAN.»
+Si sale «SALTADA: falta numpy o Pillow», no se está usando el Python de la IA (`UAX_PYTHON` en `datos/sesion.env`).
+
+## 3. Dirección, cámara y grises (25 min, ruedas en el aire)
+- `sh scripts/check_steering.sh --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE` (interactivo).
+  Si pasa, **sustituir** `SERVO_ARGS` en `datos/sesion.env` por la línea ENTERA que propone el script
+  (`--servo-direccion P1 [--invertir-direccion] --offset-direccion X --servo-verificado`). Sin `--servo-verificado`
+  la misión en línea no arranca.
+- `sh scripts/check_camera_servo.sh --canal P0 --rango-amplio --persona NOMBRE` y lo mismo con `--canal P2`.
+- `sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --con-marca --linea-barrido --barrido-s 6 --muestras 20 --cableado-verificado --sobrescribir`
+- `sh scripts/probar_linea.sh --calibracion calibracion_grises.json --cableado-verificado` moviendo el robot a mano
+  por línea, curva y bahía. **Anotar qué leen los grises con el robot levantado** (para el paso 4).
+
+## 4. Banco de peores casos (25 min)
+`sh scripts/banco_peores_casos.sh` (no mueve motores; las misiones se lanzan en otra terminal con el comando que muestra).
+- Batería: placa vs multímetro, PASA si la diferencia es ≤ 0,2 V.
+- Robot levantado: para a los ~2 s y dice «No veo el suelo». Solo si los tres grises leen «línea» al levantarlo;
+  si no, a ~1 s dice «He perdido la línea» (también vale: para).
+- Ruedas bloqueadas con pared a 50, 100 y 140 cm: para a los ~3,5 s y dice «Estoy atascado» (necesita eco < 150 cm).
+- Velocidad real: recta hacia la caja a 120-150 cm (`tools/medir_velocidad.py`).
+- Distancia de parada ante la caja: 10 veces, anotar cm.
+
+## 5. Banco de seguridad (15 min)
+- PARADA desde el panel en marcha · mano delante · no arranca solo.
+- Quitar la wifi del móvil en mitad de la misión → pausa; devolverla → REANUDAR sigue.
+- **Tiempo de pérdida de enlace** (ensayo aparte, SIN reanudar):
+  `sh scripts/ensayo_mision.sh --ensayo banco-enlace --linea --persona NOMBRE -- --reanudar-tras-enlace 0`,
+  quitar la wifi y después `sh scripts/cronometrar_enlace.sh datos/ensayos`. Con REANUDAR sale «Total 0».
+  Grabar en vídeo para medir la parada física (el script solo mide la decisión del software).
+
+## 6. Referencia de suelo con la luz de clase (5 min)
+Bahía limpia, robot sobre la marca:
+`sh scripts/referencia_suelo.sh --pan-pin P0 --tilt-pin P2 --camara-verificada` (mover 1-2 cm entre fotos).
+Si sale «umbral … superior a 4.0»: revisar luz, encuadre y objetos y repetir. No subir `--margen`.
+PASA: `sh scripts/referencia_suelo.sh --probar --pan-pin P0 --tilt-pin P2 --camara-verificada` → «LIMPIO» con la bahía
+vacía y «DISTINTO DEL SUELO → INCIDENCIA» con el residuo.
+
+## 7. IA sin Internet (10 min)
+Ajustes de cámara comunes (los mismos que la referencia): `CAM="--camara-suelo --pan-pin P0 --tilt-pin P2 --camara-verificada --referencia-suelo datos/referencia_suelo"`
+- `sh scripts/p04_sin_internet.sh --persona NOMBRE --mision -- --ensayo P04L --linea --persona NOMBRE --notas 'suelo limpio sin Internet' -- $CAM`
+- Igual con `--ensayo P04R` y `--notas 'residuo sin Internet'`. Anotar a mano qué había de verdad.
+
+## 8. Tres previos (35 min)
+- Previo 1 (pista y bahía): `sh scripts/ensayo_mision.sh --linea --previo 1 --persona NOMBRE -- $CAM`
+- Previo 2 (obstáculo y reanudación): igual con `--previo 2`.
+- Previo 3 (completa con panel y API): `sh scripts/ensayo_mision.sh --linea --api --previo 3 --persona NOMBRE -- $CAM`
+Velocidad: la de línea por defecto (0,30); no tocarla. Nunca por encima del 60 %.
+
+## 9. Panel (durante los previos)
+Mirar «Intervalo recibido». Al acabar:
+`python3 tools/resumen_intervalos_panel.py --archivo datos/telemetria/mision_<id>_panel_intervalos.jsonl`
+PASA si dice «≤1 s: PASA» (peor p95 ≤ 1000 ms). Anotar también el máximo y cada «SUPERA 1 s» que se vea.
+
+## 10. Cierre (10 min)
+`sh scripts/recoger_evidencias.sh sistema` y `sh scripts/recoger_evidencias.sh empaquetar`.
+Apuntar `git rev-parse --short HEAD`: es la versión congelada para el jueves.
+
+## Qué anotar
+SHA congelado · ensayo simulado (`datos/ensayos/ensayo_simulado_<fecha>.txt`) · batería, levantado, atasco,
+velocidad, distancia de parada (`datos/banco/peores_casos_<fecha>.md`) · tiempo de enlace (software y vídeo) ·
+panel (p95 y máximo) · cada previo (`datos/ensayos/ensayo_previoN_*.log`) · casos sin Internet (verdad vs robot).
+
+## Decisiones antes del jueves
+Acceso del profesor al repo privado · agarre de las ruedas · PARADA y enlace dentro de un intento o aparte ·
+roles del jueves · velocidad como está.
+
+Recordatorio: el interruptor de la HAT es la única parada que no depende del software. Un objeto bajo sin eco
+no se detecta.

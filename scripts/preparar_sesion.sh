@@ -223,7 +223,7 @@ print("cuadra con metadata.json" if meta.is_file() else "sin metadata.json (v1 a
 ' "$project_dir/src" "$MODEL_FILE" 2>&1); then
         ok "Modelo y etiquetas: $meta_msg"
     else
-        mal "Modelo y metadata.json NO cuadran (${meta_msg##*: }): la misión daría INCIDENCIA en todas las fotos. Instala el modelo completo (model.tflite + labels.txt + metadata.json de la MISMA Release) con sh scripts/instalar_modelo.sh CARPETA"
+        mal "Modelo y metadata.json NO cuadran ($meta_msg): la misión daría INCIDENCIA en todas las fotos. Instala el modelo completo (model.tflite + labels.txt + metadata.json de la MISMA Release) con sh scripts/instalar_modelo.sh CARPETA"
     fi
 else
     mal "Falta $MODEL_FILE"
