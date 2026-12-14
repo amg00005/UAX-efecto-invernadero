@@ -238,6 +238,12 @@ for unidad in uax-mcu-hold uax-supervisor; do
         mal "$unidad NO activo (sudo systemctl status $unidad)"
     fi
 done
+# uax-h4 (misión al arrancar) choca con ensayo_mision.sh: el modo recomendado es la terminal (tmux) con uax-h4 parado.
+if [ "$($SYSTEMCTL_CMD is-active uax-h4.service 2>/dev/null || true)" = active ]; then
+    aviso "uax-h4 ACTIVO (arranque automático): bien si lo usáis a propósito; ensayo_mision.sh NO funcionará a la vez. Para usar la terminal: sudo systemctl disable --now uax-h4 (y comprueba: systemctl is-active uax-h4 -> inactive)"
+else
+    ok "uax-h4 no activo (modo terminal)"
+fi
 
 # (e2) supervisor instalado = supervisor del repo (el supervisor queda siempre encendido con la copia instalada)
 titulo "e2) Supervisor instalado"

@@ -38,11 +38,13 @@ _REJECT: tuple[tuple[str, str], ...] = (
     ("LINK_NOT_STABLE", "ENLACE_ESPERA"),
     ("BATTERY_LOW", "NO_ARRANCO_BATERIA"),
     ("INCIDENT_NOT_ACKNOWLEDGED", "NO_ARRANCO_INCIDENCIA"),
+    ("NO_LINE_UNDER_ROBOT", "NO_ARRANCO_LINEA"),
 )
 
 # Por prefijo, en orden (el primero que coincide gana).
 _PREFIX: tuple[tuple[str, str], ...] = (
     ("START_ACCEPTED:", "MISION_EN_MARCHA"),
+    ("COMMAND_ACCEPTED:TERMINAR:", "MISION_TERMINADA"),
     ("LINK_RESUMED:", "ENLACE_REANUDA"),
     ("PAUSE_RESUMED:", "REANUDA"),
     ("PAUSED:", "PAUSA"),

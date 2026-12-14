@@ -1273,6 +1273,20 @@ h1{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1
 """
 
 
+def _atomic_write_text(path: Path, text: str, *, newline: str = "\n") -> None:
+    """Escribe ``text`` en ``path`` mediante un temporal del mismo directorio y ``os.replace``."""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8", newline=newline)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
 def write_report(
     data: Mapping[str, Any],
     reports_dir: Path | str = DEFAULT_REPORTS_DIR,
@@ -1301,17 +1315,14 @@ def write_report(
         )
         html_path = target_dir / "informe.html"
         summary_path = target_dir / "resumen.json"
-        html_path.write_text(html_text, encoding="utf-8", newline="\n")
-        summary_path.write_text(
-            json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
+        # Escritura atómica (.tmp + os.replace): un corte de energía deja la versión anterior o la nueva, nunca a medias.
         events = data.get("events")
         if events:  # historial para tools/linea_tiempo.py (events[].t); junto a resumen.json
-            (target_dir / "eventos.json").write_text(
-                json.dumps({"mission_id": mission_id, "events": list(events)}, ensure_ascii=False, indent=2) + EOL,
-                encoding="utf-8", newline=EOL)
+            _atomic_write_text(target_dir / "eventos.json",
+                               json.dumps({"mission_id": mission_id, "events": list(events)},
+                                          ensure_ascii=False, indent=2) + EOL, newline=EOL)
+        _atomic_write_text(summary_path, json.dumps(summary, ensure_ascii=False, indent=2) + "\n", newline="\n")
+        _atomic_write_text(html_path, html_text, newline="\n")
         return ReportWriteResult(
             ok=True,
             reason="OK",

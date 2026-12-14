@@ -51,6 +51,9 @@ h1{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12
 #inicio{grid-column:1 / 3;min-height:84px}
 #pausa{background:#8a5a00;color:#fff}
 #examinar{background:#1b3a8a;color:#fff}
+#terminar{grid-column:1 / 3;background:#3d3d46;color:#fff}
+#terminar[hidden]{display:none}
+#reloj_aviso,#api_previa{font-weight:700;color:#8a0018}
 #botonera button:disabled{background:#d9d9d6;color:#4a4a52}
 #botonera_motivo{grid-column:1 / 3}
 #obst_caja{display:none;background:#fff4d6;border-radius:18px;padding:14px;margin:10px 0;box-shadow:inset 0 6px 0 #e69a00,0 6px 18px rgba(20,20,30,.08)}
@@ -135,12 +138,13 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div id="sim" role="status" hidden>SIMULACI&Oacute;N &mdash; no hay robot</div>
 <div id="enlace" role="alert">ENLACE PERDIDO &mdash; la parada autom&aacute;tica est&aacute; prevista pero no confirmada. Use el interruptor de la HAT.<div class="peq" id="ultimo"></div></div>
 <div id="oculta" role="alert"></div>
-<div id="cab" role="status"><div class="et">Hora robot</div><div id="hora_g">-</div><div id="fase_g">-</div><div class="valor" id="ronda"></div><div class="peq" id="hora"></div></div>
+<div id="cab" role="status"><div class="et">Hora robot</div><div id="hora_g">-</div><div id="fase_g">-</div><div class="valor" id="ronda"></div><div class="peq" id="hora"></div><div class="peq" id="reloj_aviso" role="alert" hidden></div></div>
 <div id="msg" aria-live="polite"></div>
 <div id="botonera">
 <button id="inicio" type="button" disabled>INICIO</button>
 <button id="pausa" type="button" disabled>PAUSA</button>
 <button id="examinar" type="button" disabled>EXAMINAR</button>
+<button id="terminar" type="button" hidden>TERMINAR<br><small>cerrar y guardar evidencias</small></button>
 <div id="inicio_motivo" aria-live="polite">Esperando enlace con el robot...</div>
 </div>
 <div id="obst_caja" role="group" aria-labelledby="obst_titulo"><h2 id="obst_titulo">Obst&aacute;culo delante</h2>
@@ -183,7 +187,7 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div class="caja" id="c_patrulla" hidden><h2>Patrulla</h2><div class="valor" id="pat_res">-</div><div class="peq" id="pat_det"></div><table id="patrulla_tabla"><thead><tr><th>Bah&iacute;a</th><th>Trayecto</th><th>Decisi&oacute;n</th><th>Inspecci&oacute;n</th></tr></thead><tbody id="patrulla_cuerpo"></tbody></table></div>
 <div class="caja" id="c_vigilancia" hidden><h2>Vigilancia del suelo</h2><div class="valor" id="vig_res">-</div><div class="peq" id="vig_det"></div><div class="peq" id="vig_peligro"></div><div class="peq" id="vig_espera" hidden></div><div class="peq">Ojo: la cámara no protege ante bordes ni agua; solo los grises (precipicio) paran.</div><ol id="vig_lista"></ol></div>
 <div class="caja" id="c_odometria" hidden><h2>Odometr&iacute;a</h2><div class="valor" id="odo_dist">-</div><div class="peq" id="odo_pos"></div><div class="peq" id="odo_aviso">Posici&oacute;n ESTIMADA sin encoders: la deriva crece con el recorrido</div></div>
-<div class="caja" id="c_api"><h2>API externa</h2><div class="peq" id="api_error" hidden role="alert"></div><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
+<div class="caja" id="c_api"><h2>API externa</h2><div class="peq" id="api_previa" hidden role="alert"></div><div class="peq" id="api_error" hidden role="alert"></div><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
 <div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="intervalo_med"></div><div class="peq" id="frec">Actualizaci&oacute;n del estado: esperando datos...</div></div>
 <div class="caja"><h2>Historial de eventos</h2><ol id="lista_ev"></ol><div class="peq" id="ev_txt">Sin eventos</div></div>
 <div class="caja"><h2>&Uacute;ltima inspecci&oacute;n</h2><img id="foto" alt="Foto de la &uacute;ltima inspecci&oacute;n" hidden><div class="peq" id="foto_txt">Sin foto</div><div class="peq" id="foto_hora"></div></div>
@@ -308,8 +312,51 @@ function renderStamp(s) {
   mark("c_sello", modified ? "mal" : "ok");
 }
 
+var PREFLIGHT_HELP = { CLAVE_RECHAZADA: "la clave de la API no es v\u00e1lida o fue rechazada (401/403)", CUOTA_AGOTADA: "cuota de la API agotada (429)", SIN_RED: "sin red hacia la API", SIN_CONFIGURACION: "faltan proveedor, modelo o clave de la API", MODELS_NO_DISPONIBLE: "la API no deja listar modelos: la prueba no es concluyente", RESPUESTA_ATIPICA: "respuesta inesperada de la API" };
+var CLOCK_LIMIT_S = 60;
+
+function renderPreflight(s) {
+  var st = obj(s.sello), pf = st ? obj(st.api_preflight) : null;
+  var bad = !!(pf && pf.ok === false);
+  show("api_previa", bad);
+  if (!bad) { return; }
+  var why = typeof pf.reason === "string" && pf.reason ? pf.reason : "MOTIVO_DESCONOCIDO";
+  put("api_previa", "PRUEBA PREVIA DE LA API FALL\u00d3 (" + why + "): " + (PREFLIGHT_HELP[why] || "la API puede no responder") + ". La misi\u00f3n sigue con la decisi\u00f3n local; las fotos se reintentan.");
+}
+
+function renderClock(s) {
+  // Hora de la Pi (server_time, viva en cada sondeo) frente a la del m\u00f3vil; el retardo de red es despreciable frente a 60 s.
+  var piMs = typeof s.server_time === "string" ? Date.parse(s.server_time) : NaN;
+  var st = obj(s.sello), rel = st ? obj(st.reloj) : null, noNtp = !!(rel && rel.ntp_sincronizado === false);
+  var diffS = isNaN(piMs) ? null : Math.round((piMs - Date.now()) / 1000);
+  var off = diffS !== null && Math.abs(diffS) > CLOCK_LIMIT_S;
+  show("reloj_aviso", off);
+  if (!off) { return; }
+  put("reloj_aviso", "HORA DE LA PI DESAJUSTADA: va " + Math.abs(diffS) + " s " + (diffS > 0 ? "por delante" : "por detr\u00e1s") + " del m\u00f3vil" + (noNtp ? " (la Pi no tiene NTP sincronizado)" : "") + ". Las horas de evidencias e informes pueden no cuadrar.");
+}
+
+var myIntents = {}, myIntentOrder = [], seenRejects = {}, seenRejectOrder = [];
+
+function rememberIntent(id, label) {
+  myIntents[id] = label; myIntentOrder.push(id);
+  if (myIntentOrder.length > 32) { delete myIntents[myIntentOrder.shift()]; }
+}
+
+function watchRejections(s) {
+  // Los rechazos de la misión llegan como eventos START_REJECTED:<id>:<motivo> / COMMAND_REJECTED:<id>:<motivo>.
+  var list = arr(s.events);
+  for (var i = 0; i < list.length; i++) {
+    var ev = list[i] && typeof list[i].event === "string" ? list[i].event : "";
+    var m = /^(START_REJECTED|COMMAND_REJECTED):([A-Za-z0-9_-]{1,64}):([A-Z0-9_]{1,64})$/.exec(ev);
+    if (!m || !myIntents[m[2]] || seenRejects[ev]) { continue; }
+    seenRejects[ev] = true; seenRejectOrder.push(ev);
+    if (seenRejectOrder.length > 64) { delete seenRejects[seenRejectOrder.shift()]; }
+    put("msg", m[1] === "START_REJECTED" ? rejectText(m[3]) : myIntents[m[2]] + " rechazado (" + m[3] + "): " + (CMD_HELP[m[3]] || "reint\u00e9ntelo."));
+  }
+}
+
 function renderApi(s) {
-  renderApiError(s);
+  renderApiError(s); renderPreflight(s);
   var down = s.api_state === "UNAVAILABLE" || s.api_state === "API_NO_DISPONIBLE";
   var partial = s.api_state === "PARTIAL";
   var reps = Array.isArray(s.api_reports) ? s.api_reports : [], okCount = 0;
@@ -516,7 +563,7 @@ var PHASE_TXT = { ESPERANDO: "Esperando", EN_RUTA: "En ruta", OBSTACULO: "Obst\u
 var INTERNET_TXT = { OK: "INTERNET OK", SIN_INTERNET: "SIN INTERNET", SIN_API: "SIN API (no configurada)", DESCONOCIDO: "INTERNET: sin datos" };
 var KIND_TXT = { INTERNET_PERDIDO: "Internet perdido", INTERNET_RECUPERADO: "Internet recuperado", API_INTENTO: "Intento de API", API_OK: "API respondi\u00f3", API_FALLO: "API fall\u00f3", ENLACE_PERDIDO: "Enlace con el m\u00f3vil perdido", ENLACE_PAUSA: "Robot en pausa por enlace", ENLACE_REANUDADO: "Misi\u00f3n reanudada", VEREDICTO_LOCAL: "Veredicto local" };
 var ORIGIN_TXT = { OBSTACULO: "Obst\u00e1culo", MANUAL: "Manual", BAHIA: "Bah\u00eda" };
-var CMD_HELP = { MUST_BE_STOPPED: "El robot debe estar parado para examinar.", AVOID_DISABLED: "Sortear est\u00e1 desactivado en esta misi\u00f3n.", OTHER_CONTROLLER: "Otra pesta\u00f1a tiene el mando.", VIEWS_UNAVAILABLE: "El examen con varias vistas no est\u00e1 activado en esta misi\u00f3n.", COMMANDS_UNAVAILABLE: "El robot no admite esta orden ahora.", TOO_MANY_PENDING_COMMANDS: "Demasiadas \u00f3rdenes pendientes: espere un momento." };
+var CMD_HELP = { MUST_BE_STOPPED: "El robot debe estar parado para examinar.", AVOID_DISABLED: "Sortear est\u00e1 desactivado en esta misi\u00f3n.", OTHER_CONTROLLER: "Otra pesta\u00f1a tiene el mando.", VIEWS_UNAVAILABLE: "El examen con varias vistas no est\u00e1 activado en esta misi\u00f3n.", COMMANDS_UNAVAILABLE: "El robot no admite esta orden ahora.", TOO_MANY_PENDING_COMMANDS: "Demasiadas \u00f3rdenes pendientes: espere un momento.", MISSION_NOT_FINISHED: "La misi\u00f3n a\u00fan no ha terminado: TERMINAR solo sirve con el robot en reposo final. Para parar ahora use PARADA.", INVALID_COMMAND: "Este robot no admite esa orden (versi\u00f3n antigua del programa)." };
 var manualPaused = false, stoppedNow = false, runningNow = false, avoidOn = false, askOn = false, askExamId = "", lostSeenAt = 0, wasLost = false;
 var thumbs = {}, thumbOrder = [], thumbBusy = {}, examKey = null, offKey = null, progKey = null;
 
@@ -574,6 +621,9 @@ function renderButtons(s) {
   $("examinar").disabled = !stoppedNow || examining || document.hidden;
   $("examinar").textContent = examining ? "EXAMINANDO..." : "EXAMINAR";
   $("pausa").textContent = manualPaused ? "EN PAUSA" : "PAUSA";
+  // TERMINAR solo aparece cuando la misión dice que ya puede cerrarse (reposo final).
+  $("terminar").hidden = s.can_finish !== true;
+  $("terminar").disabled = s.can_finish !== true || document.hidden;
 }
 
 function renderObstacle(s) {
@@ -853,7 +903,9 @@ function renderH4(s) {
 
 function sendCmd(path, label, extra, id) {
   put("msg", label + ": enviando...");
-  call("POST", path, { id: id || randomId() }).then(function (r) {
+  id = id || randomId();
+  rememberIntent(id, label);
+  call("POST", path, { id: id }).then(function (r) {
     var d = r.data || {}, reason = d.reason || r.status;
     var text = d.accepted === true ? label + " aceptado." : label + " rechazado (" + reason + "): " + (CMD_HELP[reason] || "reint\u00e9ntelo.");
     put("msg", text);
@@ -863,6 +915,10 @@ function sendCmd(path, label, extra, id) {
 
 $("pausa").addEventListener("click", function () { sendCmd("/api/pausa", "PAUSA"); });
 $("examinar").addEventListener("click", function () { sendCmd("/api/examinar", "EXAMINAR"); });
+$("terminar").addEventListener("click", function () {
+  if (!window.confirm("\u00bfTerminar la misi\u00f3n? El programa se cerrar\u00e1 y guardar\u00e1 las evidencias. El robot no se mover\u00e1.")) { return; }
+  sendCmd("/api/terminar", "TERMINAR", undefined, ("terminar-" + randomId()).slice(0, 64));
+});
 $("seguir").addEventListener("click", function () {
   if (!window.confirm("\u00bfEl obst\u00e1culo ya est\u00e1 retirado de delante del robot?")) { return; }
   sendCmd("/api/seguir", "SEGUIR", "obst_res");
@@ -904,6 +960,7 @@ function render(s) {
   put("con", s.link_connected === false ? "Enlace del robot: DESCONECTADO" : (s.link_connected === true ? "Enlace del robot: CONECTADO" : "-"));
   put("evento", s.waiting_round_confirmation === true ? "Coloca el robot en la salida y pulsa R en la terminal" : (s.last_event ? "Evento: " + s.last_event : ""));
   renderStop(s); renderDistance(s); renderApi(s); renderStamp(s); renderBeatFreq(); renderH4(s);
+  renderClock(s); watchRejections(s);
 }
 
 var photoKey = null, photoUrl = null, photoBusy = false, photoRetryAt = 0, PHOTO_RETRY_MS = 10000, INC_MS = 5000, PHOTO_TIMEOUT_MS = 4000;
@@ -1109,7 +1166,9 @@ function updateStart() {
 var REJECT_HELP = {
   LINK_NOT_STABLE: "El enlace acaba de volver. Espere un segundo con esta pesta\\u00f1a visible y pulse REANUDAR otra vez.",
   LINK_NOT_ALIVE: "El robot no ve latidos recientes de esta pesta\\u00f1a. Mantenga esta pesta\\u00f1a visible, espere a que el enlace est\\u00e9 vivo y pulse INICIO otra vez.",
-  STOP_LATCHED: "Hay una parada enclavada. Rev\\u00edsela y rearme antes de iniciar."
+  STOP_LATCHED: "Hay una parada enclavada. Rev\\u00edsela y rearme antes de iniciar.",
+  MISSION_ENDED: "La misi\\u00f3n ya termin\\u00f3: no se puede iniciar otra ronda. Pulse TERMINAR para cerrar y guardar las evidencias y lance una misi\\u00f3n nueva.",
+  NO_LINE_UNDER_ROBOT: "El robot no ve la l\\u00ednea debajo. Col\\u00f3quelo sobre la cinta (los grises deben marcar L\\u00cdNEA) y pulse otra vez."
 };
 
 function rejectText(reason) {
@@ -1218,7 +1277,9 @@ $("revisada").addEventListener("click", function () {
 
 $("inicio").addEventListener("click", function () {
   if (!window.confirm("\\u00bfZona despejada y persona junto al robot?")) { return; }
-  call("POST", "/api/inicio", { id: ((linkPaused || manualPaused) ? "reanudar-" : "") + randomId() }).then(function (r) {
+  var startId = (((linkPaused || manualPaused) ? "reanudar-" : "") + randomId()).slice(0, 64);
+  rememberIntent(startId, "INICIO");
+  call("POST", "/api/inicio", { id: startId }).then(function (r) {
     var ok = r.data && r.data.accepted === true, reason = (r.data && r.data.reason) || r.status;
     put("msg", ok ? "INICIO: " + reason : rejectText(reason));
   }, function () { put("msg", "No se pudo enviar INICIO."); });

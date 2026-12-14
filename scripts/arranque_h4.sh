@@ -13,7 +13,8 @@
 # servicio es la misión (Type=notify, watchdog) y su código de salida llega a systemd.
 # Uso: sh scripts/arranque_h4.sh --confirmo     (--simular imprime el comando sin ejecutarlo ni crear logs)
 # Inyectables (pruebas): SESION_ENV, MISSION_SH, CALIBRACION_JSON, REFERENCIA_DIR, MODELO_DIR,
-#   ENSAYOS_DIR, DURACION_LINEA_S (60), PUERTO_PANEL (si no está en sesion.env: 8080).
+#   ENSAYOS_DIR, DURACION_LINEA_S (60), PUERTO_PANEL (si no está en sesion.env: 8080), DF_CMD (df).
+# Con < 100 MiB libres no lanza la misión (DISK_FULL); con < 300 MiB avisa.
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 MISSION_SH=${MISSION_SH:-$project_dir/scripts/mission.sh}
@@ -36,6 +37,24 @@ done
 [ "$confirmado" -eq 1 ] || { echo "Falta --confirmo (lanza la misión en modo línea esperando INICIO)." >&2; exit 2; }
 
 cd "$project_dir"
+# Espacio libre (df) donde se escriben fotos y evidencias: < 300 MiB avisa; < 100 MiB no lanza (DISK_FULL).
+DISCO_AVISO_MIB=300
+DISCO_MINIMO_MIB=100
+comprobar_disco() {
+    libre_kib=$(${DF_CMD:-df} -Pk "$1" 2>/dev/null | LC_ALL=C awk 'NR==2 {print $4}') || libre_kib=""
+    case $libre_kib in
+        ''|*[!0-9]*) echo "AVISO: no se pudo comprobar el espacio libre en $1 (df)." >&2; return 0 ;;
+    esac
+    libre_mib=$((libre_kib / 1024))
+    if [ "$libre_mib" -lt "$DISCO_MINIMO_MIB" ]; then
+        echo "Error DISK_FULL: solo quedan $libre_mib MiB libres en $1 (mínimo $DISCO_MINIMO_MIB MiB). Empaqueta las evidencias, borra capturas/ o datos/ antiguos y repite." >&2
+        return 1
+    fi
+    if [ "$libre_mib" -lt "$DISCO_AVISO_MIB" ]; then
+        echo "AVISO: quedan solo $libre_mib MiB libres en $1 (menos de $DISCO_AVISO_MIB MiB): fotos y evidencias pueden no caber." >&2
+    fi
+    return 0
+}
 [ -f "$SESION_ENV" ] || { echo "Error: falta $SESION_ENV (sh scripts/preparar_sesion.sh)." >&2; exit 1; }
 
 # valor_env VAR: última línea activa VAR=..., sin comillas externas ni CR. No ejecuta nada.
@@ -91,6 +110,8 @@ set -- --ultrasonido D2:D3 --modo linea --calibracion-grises "$CALIBRACION_JSON"
     $SERVO_ARGS $BOTON_ARGS $CAMARA_ARGS $referencia_arg $api_arg --panel-puerto "$PUERTO_PANEL"
 set +f
 
+# Antes de redirigir al log: el error DISK_FULL queda también en el journal del servicio.
+comprobar_disco "$project_dir" || exit 1
 if [ "$simular" -eq 1 ]; then
     printf 'sh %s' "$MISSION_SH"; printf ' %s' "$@"; printf '\n'
     exit 0

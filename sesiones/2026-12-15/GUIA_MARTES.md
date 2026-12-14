@@ -85,9 +85,20 @@ Usar solo la pestaña del móvil de mando para medir la frecuencia. La prueba de
 `python3 tools/resumen_intervalos_panel.py --archivo datos/telemetria/mision_<id>_panel_intervalos.jsonl`
 El resumen da PASA si hay muestras archivadas y su intervalo máximo es de hasta 1000 ms. Guardar el máximo, el p95 y las pérdidas. Cotejar con el móvil, porque el resumen solo recoge los lotes que llegaron al fichero. Si la medición quedó incompleta, repetir durante la marcha.
 
+## 9b. Casos añadidos el 14-dic (20 min, banco salvo que se diga)
+Lista completa en [CHECKLIST_RETO_LINEA.md](../../CHECKLIST_RETO_LINEA.md) («Casos añadidos el 14-dic»). Hoy se comprueba y se anota:
+- `systemctl is-active uax-h4` → `inactive` (modo terminal en `tmux`). Con `uax-h4` activo, `ensayo_mision.sh` y `preparar_sesion.sh` fallan con un mensaje claro.
+- `sudo iw dev wlan0 set power_save off` y `iw dev wlan0 get power_save` → `Power save: off` (repetir tras cada arranque).
+- Hotspot de reserva con un móvil distinto del del panel; en el móvil del panel no se abre la cámara.
+- Eco del ultrasonido: pared o caja a menos de 3 m delante en cada tramo de la pista (Sensores en vivo del panel).
+- Batería ≥ 7,6 V. Duración de marcha ≈ 2× el tiempo medido salida→bahía (tope 60 s). Marca de bahía ≥ 2·v·0,3 s + 5 cm con la v medida.
+- Panel: TERMINAR aparece solo con la misión terminada y cierra guardando evidencias; un INICIO tras el final se rechaza con `MISSION_ENDED`; INICIO con el robot fuera de la cinta se rechaza con `NO_LINE_UNDER_ROBOT`. Avisos de «PRUEBA PREVIA DE LA API FALLÓ» y «HORA DE LA PI DESAJUSTADA» (> 60 s).
+- Banco, ruedas en el aire y mano en el interruptor: apagado brusco de la Pi durante una marcha (¿paran las ruedas?), `pkill -9 -f mission_cli` con el supervisor activo (debe cortar y enclavar), y `vcgencmd get_throttled` antes y después (`throttled=0x0` esperado). Anotar lo observado; no dar por bueno lo que no se vea.
+- Recuperación sin portátil: SSH desde un móvil distinto del del panel y `tmux attach -t reto`.
+
 ## 10. Cierre (10 min)
-`sh scripts/recoger_evidencias.sh sistema` y `sh scripts/recoger_evidencias.sh empaquetar`.
-Apuntar `git rev-parse --short HEAD`: es la versión congelada para el jueves.
+`sh scripts/recoger_evidencias.sh sistema` y `sh scripts/recoger_evidencias.sh empaquetar` (los dos guardan el journal de `uax-supervisor`, `uax-mcu-hold` y `uax-h4` y `journalctl --list-boots`). Sin portátil, a un USB: `sh scripts/recoger_evidencias.sh empaquetar --salida /media/<usuario>/<USB>` y `sync`.
+Apuntar `git rev-parse --short HEAD`: es la versión congelada para el jueves. Marcarla con `git tag -a reto-17dic -m "versión congelada del reto"`; el jueves no se hace `git pull`.
 
 ## Qué anotar
 SHA congelado · ensayo simulado (`datos/ensayos/ensayo_simulado_<fecha>.txt`) · batería, levantado, atasco,

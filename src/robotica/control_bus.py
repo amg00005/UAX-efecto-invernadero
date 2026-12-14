@@ -24,7 +24,7 @@ _ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MAX_PENDING_STARTS = 4
 MAX_PENDING_COMMANDS = 8
 # Órdenes del panel que NO mueven nada: la misión decide si las acepta según su estado.
-COMMAND_KINDS = frozenset({"PAUSA", "EXAMINAR", "SORTEAR", "SEGUIR", "VISTAS_FRENTE", "VISTAS_VARIAS"})
+COMMAND_KINDS = frozenset({"PAUSA", "EXAMINAR", "SORTEAR", "SEGUIR", "VISTAS_FRENTE", "VISTAS_VARIAS", "TERMINAR"})
 
 
 @dataclass(frozen=True)
@@ -72,7 +72,7 @@ class ControlBus:
         return BusReply(True, "START_QUEUED")
 
     def submit_command(self, kind: str, intent_id: str) -> BusReply:
-        """PAUSA, EXAMINAR, SORTEAR, SEGUIR, VISTAS_FRENTE o VISTAS_VARIAS: solo se encolan; la misión valida si procede."""
+        """PAUSA, EXAMINAR, SORTEAR, SEGUIR, VISTAS_FRENTE, VISTAS_VARIAS o TERMINAR: solo se encolan; la misión valida si procede."""
         if not isinstance(kind, str) or kind not in COMMAND_KINDS:
             return BusReply(False, "INVALID_COMMAND")
         if not isinstance(intent_id, str) or not _ID_PATTERN.fullmatch(intent_id):

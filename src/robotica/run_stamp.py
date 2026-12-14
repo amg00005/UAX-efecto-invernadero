@@ -14,6 +14,7 @@ import hashlib
 import json
 import re
 import subprocess
+from datetime import datetime, timezone
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -121,6 +122,26 @@ def build_stamp(args: Any, *, speed: float, extra: Mapping[str, Any] | None = No
     return stamp
 
 
+CLOCK_TIMEOUT_S = 2.0
+ClockRunner = Callable[[], str]
+
+
+def _timedatectl_ntp() -> str:
+    done = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=CLOCK_TIMEOUT_S, check=False)
+    return done.stdout if done.returncode == 0 else ""
+
+
+def read_clock(*, ntp: ClockRunner | None = None, now: Callable[[], datetime] | None = None) -> dict[str, Any]:
+    """``{"ntp_sincronizado": bool|None, "hora_pi_utc": iso}``; None si timedatectl no responde (p. ej. sin systemd)."""
+    try:
+        answer = (ntp or _timedatectl_ntp)().strip().lower()
+    except Exception:  # noqa: BLE001 - sin timedatectl o tiempo agotado
+        answer = ""
+    synced = True if answer == "yes" else False if answer == "no" else None
+    return {"ntp_sincronizado": synced, "hora_pi_utc": (now or (lambda: datetime.now(timezone.utc)))().isoformat()}
+
+
 def is_modified(stamp: Mapping[str, Any]) -> bool:
     return stamp.get("arbol") == TREE_MODIFIED
 
@@ -146,4 +167,14 @@ def stamp_lines(stamp: Mapping[str, Any]) -> list[str]:
     if stamp.get("api_fallo_forzado"):
         lines.append(f"AVISO: ENSAYO con fallo de API forzado ({stamp['api_fallo_forzado']}); "
                      "no hay llamadas reales a la API")
+    preflight = stamp.get("api_preflight")
+    if isinstance(preflight, Mapping):
+        lines.append("API: clave/cuota OK" if preflight.get("ok") else
+                     f"AVISO: API: clave/cuota NO OK ({preflight.get('reason', UNKNOWN)})")
+    clock = stamp.get("reloj")
+    if isinstance(clock, Mapping):
+        if clock.get("ntp_sincronizado") is False:
+            lines.append("AVISO: reloj de la Pi SIN sincronizar con NTP: las horas de las evidencias pueden estar "
+                         "desfasadas")
+        lines.append(f"SELLO reloj Pi (UTC): {clock.get('hora_pi_utc')} · NTP: {clock.get('ntp_sincronizado')}")
     return lines

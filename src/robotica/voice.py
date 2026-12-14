@@ -96,6 +96,8 @@ PHRASES: dict[str, str] = {
     "SORTEO_HECHO": "Línea encontrada. Sigo",
     "SORTEO_FALLA": "No encuentro la línea. Me paro",
     "SORTEO_BLOQUEO": "Algo delante. Me paro",
+    "NO_ARRANCO_LINEA": "No veo la línea. Colócame sobre la cinta",
+    "MISION_TERMINADA": "Misión terminada. Guardando evidencias",
 }
 EVENTS = tuple(PHRASES)
 HIGH_PRIORITY = frozenset({"PARADA", "PRECIPICIO", "OBSTACULO", "BATERIA_CRITICA",

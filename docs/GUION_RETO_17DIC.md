@@ -16,6 +16,13 @@ Comandos comprobados contra el código el 10-dic (`scripts/ensayo_mision.sh`, `m
 | Presentación | Explica cada momento (frases de abajo) y vigila el reloj | POR_DECIDIR |
 | Vídeo | Graba en horizontal robot + panel; dice en voz alta intento y hora al empezar | POR_DECIDIR |
 
+## Modo de trabajo recomendado (14-dic): terminal en `tmux`, `uax-h4` deshabilitado
+
+- La misión se lanza desde la terminal SSH **dentro de `tmux`** (`tmux new -s reto`; si se corta el SSH, `tmux attach -t reto` y la misión sigue viva). El arranque automático `uax-h4.service` se deja **deshabilitado** ese día: `systemctl is-active uax-h4` debe decir `inactive` (si no: `sudo systemctl disable --now uax-h4`).
+- `ensayo_mision.sh` y `preparar_sesion.sh` **fallan con un mensaje claro** si `uax-h4` está activo (las dos misiones se pisarían el robot y el puerto del panel). `ensayo_mision.sh` y `arranque_h4.sh` tampoco lanzan con menos de 100 MiB libres (`DISK_FULL`) y avisan por debajo de 300 MiB.
+- **Recuperación sin portátil:** desde un móvil **distinto del del panel** (si el móvil del panel cambia de app, el robot se para por enlace), con cualquier cliente SSH (p. ej. Termux: `pkg install openssh`): `ssh admin@<IP de la Pi>` y `tmux attach -t reto`. Desde ahí: leer el motivo, Ctrl+C una vez si hay que cerrar, rearmar (comando de «Antes del turno») y relanzar con el mismo comando.
+- **Avisos nuevos del panel:** «PRUEBA PREVIA DE LA API FALLÓ (CLAVE_RECHAZADA / CUOTA_AGOTADA / SIN_RED)» si al lanzar con `--api-externa` (lo añade `--api` de `ensayo_mision.sh`) la prueba ligera de la API no pasa (la misión arranca igual con la decisión local), y «HORA DE LA PI DESAJUSTADA» si la hora de la Pi y la del móvil difieren más de 60 s (poner la hora: «Antes del turno»).
+
 ## Antes del turno (fuera de los 20 min, ≈30 min)
 
 - [ ] Pi encendida en la red del aula; `git log --oneline -1` (commit congelado, anotar) y `date` correcta.
@@ -39,11 +46,11 @@ Comandos comprobados contra el código el 10-dic (`scripts/ensayo_mision.sh`, `m
 | ≈4:30 | Bloque | El docente pone el bloque; el robot para; el docente lo retira | «Para por el ultrasonido (umbral de software 25 cm a 0,30). Reanuda tras 2 s de vía libre.» |
 | ≈5:30 | Bahía | El robot para sobre la marca | «Los tres sensores ven la marca 0,3 s: bahía. Fotos de la cámara, lectura nueva del ultrasonido con motores parados y decisión local en la Pi.» Señalar en el panel `OK`/`INCIDENCIA`, latencia y estado final (`BAHÍA LIMPIA` o `INCIDENCIA ABIERTA`). |
 | ≈6:00 | API externa | Esperar el informe en el panel (una solicitud por foto válida) | «Imagen y texto con la distancia del sensor y el estado local; respuesta `observacion`/`riesgo`/`recomendacion`. Solo se muestra: no puede mover el robot.» |
-| ≈7:00 | Cierre del intento 1 | Ctrl+C **una vez** en la terminal. Medir con cinta la parada ante el bloque: `sh scripts/mediciones.sh anotar --ensayo distancia_frenado --valor <cm> --persona NOMBRE` | — |
-| 8:00 | Recolocar | Robot a la salida. Si quedó `stop.latch` (parada enclavada): rearmar (comando de «Antes del turno») | — |
+| ≈7:00 | Cierre del intento 1 | Con la misión terminada (robot en reposo final) el panel muestra **TERMINAR**: pulsarlo y confirmar (cierra y guarda `eventos.json`, `resumen.json` e `informe.html`, como Ctrl+C; no mueve nada). Si no aparece o no hay panel: Ctrl+C **una vez** en la terminal. Medir con cinta la parada ante el bloque: `sh scripts/mediciones.sh anotar --ensayo distancia_frenado --valor <cm> --persona NOMBRE` | — |
+| 8:00 | Recolocar | Entre intentos: si la misión anterior sigue abierta, **TERMINAR** en el panel (un INICIO sobre una misión ya terminada se rechaza con `MISSION_ENDED`). Robot a la salida. Si quedó `stop.latch` (parada enclavada): rearmar (comando de «Antes del turno») | — |
 | 9:00 | Intento 2 | `sh scripts/ensayo_mision.sh --linea --intento 2 --api --persona NOMBRE`, mismo guion que el intento 1 | Repetir solo lo que el docente pida. |
 | 13:00 | PARADA remota (fuera de los intentos) | `sh scripts/ensayo_mision.sh --linea --ensayo demo-parada --persona NOMBRE` → INICIO → con el robot en marcha, **PARADA** en el móvil | «PARADA se aplica en el acto, queda enclavada y un INICIO posterior se rechaza hasta rearmar.» Ctrl+C, rearmar. |
-| 15:00 | Pérdida de enlace (fuera de los intentos) | `sh scripts/ensayo_mision.sh --linea --ensayo demo-enlace --persona NOMBRE` → INICIO → con el robot en marcha, **quitar el Wi-Fi del móvil** | «Sin latido más de 0,5 s: `ENLACE PERDIDO`, motores a 0 y parada enclavada aunque vuelva el Wi-Fi. Requisito: ≤2 s.» Medir en el vídeo y anotar `sh scripts/mediciones.sh anotar --ensayo perdida_enlace --valor <ms> --persona NOMBRE`. Ctrl+C, rearmar. |
+| 15:00 | Pérdida de enlace (fuera de los intentos) | `sh scripts/ensayo_mision.sh --linea --ensayo demo-enlace --persona NOMBRE` → INICIO → con el robot en marcha, **quitar el Wi-Fi del móvil** | «Sin latido más de 0,5 s: `ENLACE PERDIDO`, motores a 0. Requisito: ≤2 s.» Corrección 14-dic: con la configuración por defecto queda en **pausa de enlace** (REANUDAR al volver el Wi-Fi); para enseñar la parada enclavada, lanzar con `-- --reanudar-tras-enlace 0` (como en GUIA_MARTES §5). Medir en el vídeo y anotar `sh scripts/mediciones.sh anotar --ensayo perdida_enlace --valor <ms> --persona NOMBRE`. Ctrl+C, rearmar. |
 | 17:00 | IA local sin Internet | Enseñar `datos/p04/resumen.md` (dos casos con resultado y latencia, sin ruta por defecto) | «El modelo MobileNetV2 int8 está en la Pi (`models/actual`); la misión decide sin red. La API es un añadido informativo.» |
 | 18:30 | Parada local | Mostrar espacio/P/S en la terminal y el interruptor de la HAT (sin motores si no da tiempo) | «Paradas locales: teclado, botón USR si está activo, supervisor externo e interruptor físico.» |
 | 19:30 | Fin | Ctrl+C si queda algo abierto; `sudo poweroff` solo al final del día | — |
@@ -62,11 +69,16 @@ En todos: el robot ya está parado y enclavado. **Primero** Seguridad confirma q
 | `BLOCKED:STATION_GATE_STUCK` | Tres sensores en MARCA demasiado tiempo con la compuerta cerrada (patrulla) | No debería salir sin `--patrulla`: revisar los args extra | — |
 | `STATION_NOT_REACHED` | Se agotaron los 60 s sin bahía (`--exigir-estacion`): no inspecciona | Sonda sobre la marca: ¿los tres sensores leen MARCA? Marca de 3–4 capas, centrada, ≥15 cm en el sentido de la marcha | «No ha reconocido la bahía en 60 s y se ha detenido sin inspeccionar, como exige la configuración.» |
 | `API_NO_DISPONIBLE` (`TIMEOUT`, `UNAVAILABLE`) | La API falló; la decisión local se conserva | **No** pulsar Ctrl+C enseguida: reintenta cada 15 s durante 10 min mientras la misión siga abierta. Comprobar Internet de la Pi. Si falla para todos, el docente repite la subprueba | «Timeout de 10 s; el panel muestra API_NO_DISPONIBLE y la decisión local no cambia.» |
-| `STOPPED:LINK_LOST` (no planificado) | El móvil dejó de mandar latido > 0,5 s | Móvil en primer plano, misma Wi-Fi, pantalla sin bloquear. Ctrl+C, rearmar, relanzar | «Pérdida de enlace: parada segura enclavada.» |
+| Pausa por enlace (panel «PAUSA: SE PERDIÓ EL ENLACE», voz «Se perdió el enlace…») | El móvil dejó de latir > 0,5 s; robot parado y desarmado, la misión sigue abierta | **No pulsar Ctrl+C** (cerraría la misión y se perdería la ronda). Devolver el Wi-Fi al móvil con el panel en primer plano, esperar ~1 s a que el botón diga **REANUDAR** y pulsarlo: sigue la misma ronda (hasta 3 veces por ronda). PARADA durante la pausa termina la misión | «Pérdida de enlace: el robot se para y espera; al volver el enlace reanudamos la misma ronda.» |
+| `STOPPED:LINK_LOST` (no planificado; reanudaciones agotadas o `--reanudar-tras-enlace 0`) | El móvil dejó de mandar latido > 0,5 s | Móvil en primer plano, misma Wi-Fi, pantalla sin bloquear. Ctrl+C, rearmar, relanzar | «Pérdida de enlace: parada segura enclavada.» |
 | `SENSOR_TIMEOUT` | Lectura de ultrasonido o grises colgada > 0,3 s | Revisar cables D2/D3 y A0–A2; relanzar | — |
 | `SUPERVISOR_NOT_READY` | Supervisor no listo o `stop.latch` sin rearmar | Rearmar (comando de «Antes del turno») | — |
 | Puerto 8080 ocupado | Otra misión abierta | `pkill -f mission_cli` y relanzar | — |
 | `LOCAL_MODEL_NOT_LOADABLE` | Sin modelo o sin `UAX_PYTHON` | `ls models/actual`, `grep UAX_PYTHON datos/sesion.env` | — |
+| INICIO RECHAZADO `NO_LINE_UNDER_ROBOT` (voz «No veo la línea. Colócame sobre la cinta») | En modo línea, al pulsar INICIO/REANUDAR ningún gris ve LÍNEA | Centrar el robot sobre la cinta y pulsar otra vez. No usar `--sin-comprobar-linea-inicio` en el reto | — |
+| INICIO RECHAZADO `MISSION_ENDED` | La misión ya terminó (reposo final) | **TERMINAR** en el panel (o Ctrl+C) y lanzar el intento siguiente | — |
+| TERMINAR rechazado `MISSION_NOT_FINISHED` | La misión aún no ha terminado (en marcha, en pausa o examinando) | Para parar ya: **PARADA**. TERMINAR solo sirve con la misión en reposo final | — |
+| `DISK_FULL` al lanzar | Menos de 100 MiB libres | `sh scripts/recoger_evidencias.sh empaquetar`, copiar el paquete y borrar capturas antiguas; relanzar | — |
 | Algo se mueve sin orden | — | **Interruptor de la HAT.** No repetir hasta saber la causa | — |
 
 Si el intento 1 falla, el intento 2 se lanza igual (`--intento 2`) tras recolocar; no se repite el número.
@@ -82,6 +94,6 @@ Solo si sobra tiempo, el docente lo pide y el banco 7.A de la [GUIA](../GUIA_PRU
 ## Al terminar
 
 - `python3 tools/comparar_ensayos.py --solo reales --salida comparacion.md` (sin simulados ni patrullas).
-- `sh scripts/mediciones.sh resumen` y `sh scripts/recoger_evidencias.sh empaquetar --nombre reto-h4`.
+- `sh scripts/mediciones.sh resumen` y `sh scripts/recoger_evidencias.sh empaquetar --nombre reto-h4` (incluye el journal de `uax-supervisor`, `uax-mcu-hold` y `uax-h4` del arranque actual y `journalctl --list-boots`). Sin portátil, a un USB: `sh scripts/recoger_evidencias.sh empaquetar --nombre reto-h4 --salida /media/<usuario>/<USB>` y después `sync` antes de quitarlo.
 - Logs de los dos intentos: `datos/ensayos/ensayo_intento1_*.log` y `ensayo_intento2_*.log`; informe de cada misión en `datos/misiones/<id>/`.
 - Antes de compartir: `grep -rl "clave=" datos/` y redactar (SESION_ROBOT_H4 §6.1). No declarar superado nada que no se haya medido.

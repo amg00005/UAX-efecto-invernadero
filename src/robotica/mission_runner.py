@@ -95,7 +95,10 @@ BATTERY_PERIOD_S = 2.0
 BATTERY_MIN_PLAUSIBLE_V = 5.0
 BATTERY_MAX_PLAUSIBLE_V = 9.0
 BATTERY_CONFIRM_READINGS = 3
-RETRYABLE_REASONS = ("TIMEOUT", "NETWORK_ERROR", "HTTP_429")
+RETRYABLE_REASONS = ("TIMEOUT", "NETWORK_ERROR", "HTTP_429", "INVALID_RESPONSE")
+MAX_INVALID_RETRIES = 2  # INVALID_RESPONSE se reintenta como mucho 2 veces más (no infinito)
+CANCELLED_AT_EXIT = "CANCELLED_AT_EXIT"  # reintento cancelado al cerrar la misión (no es un fallo final)
+STEER_REFRESH_S = 0.2  # la dirección se reenvía al menos cada tanto aunque no cambie
 FINAL_CLEAN = "BAHIA_LIMPIA"
 FINAL_OPEN = "INCIDENCIA_ABIERTA"
 FINAL_REVIEWED = "INCIDENCIA_REVISADA"
@@ -147,10 +150,14 @@ class MissionConfig:
     obstacle_exam: bool = False
     avoid_enabled: bool = False
     idle_sensors_s: float = 0.0
+    # Modo línea (con read_grayscale): INICIO y REANUDAR se rechazan (NO_LINE_UNDER_ROBOT) si ningún canal ve LÍNEA.
+    require_line_at_start: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.obstacle_exam, bool) or not isinstance(self.avoid_enabled, bool):
             raise ValueError("obstacle_exam y avoid_enabled deben ser booleanos")
+        if not isinstance(self.require_line_at_start, bool):
+            raise ValueError("require_line_at_start debe ser booleano")
         if not _finite(self.idle_sensors_s) or not 0 <= self.idle_sensors_s <= 10:
             raise ValueError("idle_sensors_s debe estar entre 0 (desactivado) y 10 s")
         if (isinstance(self.link_resume_max, bool) or not isinstance(self.link_resume_max, int)
@@ -265,6 +272,9 @@ class MissionHooks:
     # Cada evento del historial (START_ACCEPTED, OBSTACLE_HOLD, STATION_REACHED...): voz de la misión.
     # Nunca debe bloquear; si lanza, se ignora.
     on_event: Callable[[str], None] = lambda event: None
+    # Se llama UNA vez con el resultado (outcome) al entrar en reposo final (o tras un error interno): permite
+    # escribir las evidencias ya, sin esperar al cierre. Si lanza, se ignora.
+    on_mission_finished: Callable[[str], None] | None = None
 
 
 @dataclass
@@ -362,6 +372,12 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         self._api_thread: threading.Thread | None = None
         self._api_threads: list[threading.Thread] = []  # incluye rondas anteriores aún reintentando
         self._api_cancels: list[threading.Event] = []
+        self._api_sent: list[tuple[str, dict[str, Any], Any]] = []  # (id estable, entrada, solicitud) de cada foto
+        self._finished_notified = False
+        self._finished_thread: threading.Thread | None = None
+        self._armed_unconfirmed_off = False  # True: armado o parada/desarme sin confirmar (no se late control.hb)
+        self._last_gray_seen_line = False  # la última lectura en marcha veía LINE/MARK (para REANUDAR)
+        self._last_steer_at: float | None = None
         self._api_cancel = threading.Event()  # cancela los reintentos de la ronda en curso
         self._api_attempts = 0
         self._api_gen = 0  # informe en curso (uno por bahía/ronda); un hilo viejo no pisa al nuevo
@@ -445,6 +461,13 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         self._offline.start()
         try:
             return self._run_rounds()
+        except Exception:
+            try:
+                self._stop_motion()  # antes de nada: motores a 0
+            except Exception:  # noqa: BLE001
+                pass
+            self._notify_finished("INTERNAL_ERROR")  # las evidencias se escriben aunque la misión reviente
+            raise
         finally:
             self._offline.stop()
             self._views_close_wait()  # un barrido en curso devuelve la cámara a la base (con latido del watchdog)
@@ -472,7 +495,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             self._announce_waiting()
             if not self._wait_for_start():
                 # Una PARADA en reposo no cierra el panel: el estado sigue visible.
-                self._idle_until_exit()
+                self._rest_final(outcome)
                 self._publish()
                 return self._outcome_with_rest_stop(outcome)
             self._rounds_started = number
@@ -494,8 +517,47 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             if not self._wait_incident_ack():
                 break
             self._begin_round(number + 1)
-        self._idle_until_exit()
+        self._rest_final(outcome)
         return self._outcome_with_rest_stop(outcome)
+
+    def _rest_final(self, outcome: str) -> None:
+        """Reposo final: la misión terminó. Avisa al hook una vez y espera la salida (Ctrl+C o TERMINAR)."""
+        self._ended = True
+        self._notify_finished(self._outcome_with_rest_stop(outcome))
+        self._idle_until_exit()
+
+    def _motors_not_confirmed_stopped(self) -> bool:
+        """Armado, o parada/desarme fallidos: el robot no está confirmado parado y desarmado."""
+        return self._armed_unconfirmed_off
+
+    def _notify_finished(self, outcome: str) -> None:
+        """Hook de fin en un hilo demonio: el reposo (latido, watchdog, panel) sigue sin esperarlo."""
+        if self._finished_notified:
+            return
+        self._finished_notified = True
+        hook = self._hooks.on_mission_finished
+        if hook is None:
+            return
+
+        def call() -> None:
+            try:
+                hook(outcome)
+            except Exception as error:  # noqa: BLE001 - las evidencias tempranas nunca rompen la misión
+                self._hooks.log(f"aviso: on_mission_finished falló ({type(error).__name__})")
+
+        self._finished_thread = threading.Thread(target=call, daemon=True)
+        self._finished_thread.start()
+
+    def final_api_ids(self) -> set[str]:
+        """Ids (los de pending_api_requests) con respuesta final: AVAILABLE o fallo no reintentable."""
+        with self._api_lock:
+            return {ident for ident, entry, _request in self._api_sent if _is_final_entry(entry)}
+
+    def pending_api_requests(self) -> list[tuple[str, Any]]:
+        """(id estable, solicitud) de toda foto sin respuesta final: PENDING, RETRYING y fallos transitorios
+        (incluidas las canceladas al cerrar). Complementaria de ``final_api_ids``."""
+        with self._api_lock:
+            return [(ident, request) for ident, entry, request in self._api_sent if not _is_final_entry(entry)]
 
     def _announce_waiting(self) -> None:
         """Una vez, al quedar esperando el primer INICIO: aviso por voz (y de rearme si el supervisor no está armado)."""
@@ -550,7 +612,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         return outcome
 
     def _idle_until_exit(self) -> None:
-        while not self._should_exit():
+        while not self._should_exit() and not self._finish_requested:
             self._idle_tick()
 
     def _await_api_report(self) -> None:
@@ -639,6 +701,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
                 return self._reject(intent_id, f"SUPERVISOR_NOT_READY:{reason}")
         if self._config.reject_start_on_low_battery and self._battery_is_low():
             return self._reject(intent_id, "BATTERY_LOW")
+        if not self._line_under_robot():
+            return self._reject(intent_id, "NO_LINE_UNDER_ROBOT")
         intent = MissionIntent(intent_id, MissionIntentOperation.START, self._wall_clock(), START_TTL)
         result = self._state.submit(intent)
         if not result.accepted:
@@ -679,6 +743,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             self._read_distance_cm()
             if not self._hooks.beat_control() and self._config.require_supervisor:
                 raise RuntimeError("CONTROL_HEARTBEAT_UNWRITABLE")
+            self._armed_unconfirmed_off = True  # hasta confirmar parada y desarme el robot cuenta como armado
             self._hooks.set_armed(True)  # lanza si no puede armar: se para sin moverse
             self._live.drive_started = self._monotonic()
             self._live.obstacle_hold_s, self._live.obstacle_hold_at = 0.0, None
@@ -698,6 +763,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             if not self._live.station_by_obstacle:
                 self._live.station_hold_s = None
             latched = self._arbiter.latched
+            had_latch = latched is not None
             if latched is not None and self._link_pause_allowed(stopped):
                 self._live.link_paused = True  # pausa de enlace: el supervisor no se enclava (desarmado)
             elif latched is not None:
@@ -706,13 +772,18 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             if stopped:
                 try:
                     self._hooks.set_armed(False)
+                    self._armed_unconfirmed_off = False
                 except Exception as error:
                     self._hooks.log(f"no se pudo desarmar: {type(error).__name__}")
                     self._arbiter.request(StopSource.INTERNAL_ERROR, "DISARM_FAILED")
+                    if not had_latch:
+                        self._safe_external_stop("DISARM_FAILED", confirmada=False)
             else:
                 # Sin confirmación de parada se deja "armado": al morir el latido
                 # del control, el supervisor externo dispara.
                 self._arbiter.request(StopSource.INTERNAL_ERROR, "STOP_FAILED")
+                if not had_latch:  # con parada previa ya se avisó arriba; si no, el supervisor debe enterarse ya
+                    self._safe_external_stop("STOP_FAILED", confirmada=False)
                 outcome = "STOP_FAILED"
         return outcome
 
@@ -750,6 +821,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             if self._hooks.read_grayscale is not None:
                 gray = self._policy_grayscale()
                 self._last_gray = tuple(gray) if gray is not None else None
+                self._note_gray_seen(policy, gray)
                 command = policy.step(distance, elapsed, gray)
                 self._live.line = line_sample(gray, command)
             else:
@@ -911,6 +983,17 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             return  # arranque en espera: no es una transición
         self._record(label if label != "HOLD" else f"HOLD:{command.reason}")
 
+    def _note_gray_seen(self, policy: Any, gray: Any) -> None:
+        classify = getattr(policy, "classify_gray", None)
+        if gray is None or not callable(classify):
+            return
+        try:
+            classes = classify(tuple(gray))
+        except Exception:  # noqa: BLE001 - informativo
+            return
+        if classes:
+            self._last_gray_seen_line = any(c in ("LINE", "MARK") for c in classes)
+
     def _apply(self, command: DriveCommand) -> None:
         previous = self._live.command
         self._live.command = command
@@ -922,8 +1005,12 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             return
         if self._arbiter():  # parada enclavada: no se escribe nada a los motores
             return
-        if previous is None or previous.steer_deg != command.steer_deg:
+        now = self._monotonic()
+        # Se reenvía en cada ciclo de marcha (≤ STEER_REFRESH_S): un servo que perdió una orden se corrige solo.
+        if (previous is None or previous.steer_deg != command.steer_deg or self._last_steer_at is None
+                or now - self._last_steer_at >= STEER_REFRESH_S or now < self._last_steer_at):
             self._hooks.steering.set_steering(command.steer_deg)
+            self._last_steer_at = now
         if self._arbiter():  # la parada pudo llegar durante la orden de dirección
             return
         self._hooks.drive.drive_forward(command.speed)
@@ -1390,6 +1477,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         with self._api_lock:
             self._api_current = entries
             self._api_rounds.setdefault(round_id, []).extend(entries)
+            self._api_sent.extend((self._request_id(round_id, entry), entry, request)
+                                  for entry, request in zip(entries, items))
         self._set_api(ApiReportState.PENDING, None, attempts=0)
         self._api_count = len(items)
         self._api_cancel = threading.Event()
@@ -1399,6 +1488,10 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         self._api_threads = [t for t in self._api_threads if t.is_alive()] + [self._api_thread]
         self._api_cancels.append(self._api_cancel)
         self._api_thread.start()
+
+    def _request_id(self, round_id: int, entry: dict[str, Any]) -> str:
+        base = self._mission_id or "mision"
+        return f"{base}-r{round_id}-f{entry['photo_index']}"
 
     def _api_worker(self, batch: list[tuple[dict[str, Any], Any]], round_id: int, generation: int,
                     cancel: threading.Event) -> None:
@@ -1419,25 +1512,35 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
                     generation: int, cancel: threading.Event, interval: float, deadline: float) -> None:
         """Reutiliza la misma petición para fallos transitorios mientras quede ventana."""
         attempts = 0
+        invalid = 0
         while True:
             attempts += 1
             state, report = self._send_attempt(request, round_id=round_id, position=position, attempt=attempts)
-            if not self._will_retry(state, report, cancel, interval, deadline):
+            if str(report.get("reason", "")) == "INVALID_RESPONSE" and state is ApiReportState.UNAVAILABLE:
+                invalid += 1
+            if not self._will_retry(state, report, cancel, interval, deadline, invalid):
                 self._update_photo(entry, generation, state, report, attempts=attempts)
                 return
             self._update_photo(entry, generation, ApiReportState.RETRYING, report, attempts=attempts,
                                next_at=time.monotonic() + interval)
             self._safe_publish()
-            if cancel.wait(interval) or time.monotonic() > deadline:
+            if cancel.wait(interval):  # cierre de la misión: no es un fallo final, la solicitud sigue pendiente
+                self._update_photo(entry, generation, ApiReportState.UNAVAILABLE,
+                                   {**report, "reason": CANCELLED_AT_EXIT, "last_reason": report.get("reason")},
+                                   attempts=attempts)
+                return
+            if time.monotonic() > deadline:
                 self._update_photo(entry, generation, ApiReportState.UNAVAILABLE, report, attempts=attempts)
                 return
 
     def _will_retry(self, state: ApiReportState, report: dict[str, Any], cancel: threading.Event,
-                    interval: float, deadline: float) -> bool:
+                    interval: float, deadline: float, invalid: int = 0) -> bool:
         if state is not ApiReportState.UNAVAILABLE or cancel.is_set():
             return False
         reason = str(report.get("reason", ""))
         if reason not in RETRYABLE_REASONS and not (reason.startswith("HTTP_5") and len(reason) == 8):
+            return False
+        if reason == "INVALID_RESPONSE" and invalid > MAX_INVALID_RETRIES:
             return False
         return time.monotonic() + interval <= deadline
 
@@ -1501,13 +1604,18 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         self._hooks.notify_watchdog()
         # control.hb fresco también en reposo: el supervisor solo atiende el rearme del panel con él vivo.
         # beat() solo escribe el latido; no arma nada.
+        # Con el robot armado o sin parada confirmada NO se late: el supervisor externo debe disparar.
         try:
-            self._hooks.beat_control()
+            if not self._motors_not_confirmed_stopped():
+                self._hooks.beat_control()
         except Exception as error:  # noqa: BLE001 - el latido nunca rompe la espera
             self._hooks.log(f"latido de control en reposo fallido: {type(error).__name__}")
         self._patrol_watch()  # en patrulla el robot parado entre bahías también vigila enlace y supervisor
         self._poll_ack()
         self._idle_commands()
+        if self._ended:  # tras el final un INICIO ya no tiene sentido: se rechaza, no se encola
+            for request in self._bus.take_start_requests():
+                self._reject(request.intent_id, "MISSION_ENDED")
         self._sample_battery_idle()
         self._sample_sensors_idle()
         self._publish()
@@ -1672,6 +1780,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             "pose": self._safe_pose(),
             "ramp_offered": live.ramp_offered,
             **self._ramp_settings(),
+            "can_finish": (self._ended and not self._finish_requested
+                           and not self._motors_not_confirmed_stopped()),
             "telemetry_ok": getattr(self._recorder, "ok", True) is not False,
         }
         data.update(line_snapshot_fields(live.line))
@@ -1760,6 +1870,21 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             return self._hooks.supervisor_ready()
         except Exception as error:
             return False, type(error).__name__
+
+
+_TRANSIENT_REASONS = ("CANCELLED", CANCELLED_AT_EXIT, "TIMEOUT", "NETWORK_ERROR", "HTTP_429")
+
+
+def _is_final_entry(entry: dict[str, Any]) -> bool:
+    """AVAILABLE, o UNAVAILABLE con un motivo que no se reintentaría (INVALID_RESPONSE solo si agotado)."""
+    state, reason = entry["state"], str(entry.get("reason") or "")
+    if state == ApiReportState.AVAILABLE.value:
+        return True
+    if state != ApiReportState.UNAVAILABLE.value or reason in _TRANSIENT_REASONS:
+        return False
+    if reason.startswith("HTTP_5") and len(reason) == 8:
+        return False
+    return not (reason == "INVALID_RESPONSE" and entry.get("attempts", 0) <= MAX_INVALID_RETRIES)
 
 
 def _photo_name_of(result: Any) -> str | None:

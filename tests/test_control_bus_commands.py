@@ -46,7 +46,8 @@ class ControlBusCommandTests(unittest.TestCase):
         self.assertEqual(replies[-1].reason, "TOO_MANY_PENDING_COMMANDS")
 
     def test_command_kinds_contract(self):
-        self.assertEqual(COMMAND_KINDS, frozenset({"PAUSA", "EXAMINAR", "SORTEAR", "SEGUIR", "VISTAS_FRENTE", "VISTAS_VARIAS"}))
+        self.assertEqual(COMMAND_KINDS, frozenset({"PAUSA", "EXAMINAR", "SORTEAR", "SEGUIR", "VISTAS_FRENTE", "VISTAS_VARIAS",
+                                                "TERMINAR"}))
 
     def test_commands_never_touch_the_stop_arbiter(self):
         arbiter = StopArbiter()

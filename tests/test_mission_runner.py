@@ -1564,8 +1564,9 @@ class ApiRetryTests(unittest.TestCase):
         self.assertGreater(retrying[0][2], 0.0)
         self.assertIn("API:RETRYING:1", _events(runner.snapshot()))
 
-    def test_http_4xx_and_invalid_response_are_not_retried(self):
-        for reason in ("HTTP_401", "HTTP_403", "INVALID_RESPONSE", "HTTP_404"):
+    def test_http_4xx_are_not_retried(self):
+        # INVALID_RESPONSE ya no está aquí: se reintenta hasta 2 veces más (tests/test_casos_mision.py).
+        for reason in ("HTTP_401", "HTTP_403", "HTTP_404"):
             with self.subTest(reason=reason):
                 world, calls = World(), []
                 result = SimpleNamespace(state="UNAVAILABLE", reason=reason, latency_ms=10.0, report=None)
@@ -1777,12 +1778,12 @@ class PerPhotoApiTests(unittest.TestCase):
 
     def test_all_photos_failing_is_unavailable_with_last_reason(self):
         world, logged = World(), []
-        reasons = iter(["HTTP_400", "HTTP_401", "INVALID_RESPONSE"])
+        reasons = iter(["HTTP_400", "HTTP_401", "HTTP_404"])
         runner = self._runner(world, lambda request: self._fail(next(reasons)), logged)
         runner.run()
         MissionRunnerTests._wait_until(lambda: runner.snapshot()["api_state"] == "UNAVAILABLE")
         snap = runner.snapshot()
-        self.assertEqual(snap["api_report"]["reason"], "INVALID_RESPONSE")
+        self.assertEqual(snap["api_report"]["reason"], "HTTP_404")
         self.assertEqual(len(logged), 3)
 
     def test_pending_until_the_last_photo_arrives(self):

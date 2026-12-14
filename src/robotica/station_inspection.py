@@ -184,14 +184,24 @@ def _vote_from_result(index: int, path: str, result: object, min_confidence: flo
     return vote(KIND_WASTE, category, confidence)  # category None: modelo antiguo ok/incidencia
 
 
-def _take_photo(index: int, capture: Callable[[], Any], classify: Callable[[Any], Any],
-                min_confidence: float) -> PhotoVote:
+def _capture_once(capture: Callable[[], Any]) -> tuple[Any, str | None]:
+    """(foto, None) o (None, motivo del fallo)."""
     try:
         photo = capture()
     except Exception as error:
-        return _failed_vote(index, KIND_CAPTURE_FAILED, f"CAPTURE_ERROR:{_cause(error)}", None)
+        return None, f"CAPTURE_ERROR:{_cause(error)}"
     if photo is None:
-        return _failed_vote(index, KIND_CAPTURE_FAILED, REASON_CAPTURE_FAILED, None)
+        return None, REASON_CAPTURE_FAILED
+    return photo, None
+
+
+def _take_photo(index: int, capture: Callable[[], Any], classify: Callable[[Any], Any],
+                min_confidence: float) -> PhotoVote:
+    photo, failure = _capture_once(capture)
+    if failure is not None:
+        photo, failure = _capture_once(capture)  # un reintento: un fallo suelto de la cámara no vale como «sin foto»
+    if failure is not None:
+        return _failed_vote(index, KIND_CAPTURE_FAILED, failure, None)
     path = str(photo)
     try:
         result = classify(photo if isinstance(photo, Path) else Path(path))

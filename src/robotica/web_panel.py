@@ -45,7 +45,7 @@ MAX_DRAIN_BYTES = 65536
 TOKEN_HEADER = "X-Panel-Token"
 _POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada", "/api/rampa", "/api/mapa/estado",
                 "/api/panel-intervalos", "/api/pausa", "/api/examinar", "/api/sortear", "/api/seguir",
-                "/api/vistas_frente", "/api/vistas_varias", "/api/rearmar")
+                "/api/vistas_frente", "/api/vistas_varias", "/api/rearmar", "/api/terminar")
 _GET_ROUTES = ("/", "/api/estado", "/api/foto", "/api/incidencias", "/mapa", "/api/mapa",
                "/api/mapa/incidencias", "/api/mapa/foto", "/api/mapa/exportar.csv",
                "/api/mapa/exportar.geojson", "/api/misiones")
@@ -69,7 +69,10 @@ _PHOTO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 _COMMAND_ROUTES = {"/api/pausa": ("PAUSA", False), "/api/examinar": ("EXAMINAR", True),
                    "/api/sortear": ("SORTEAR", True), "/api/seguir": ("SEGUIR", True),
                    # Modo de fotos del examen (una o varias vistas): solo el mando; no mueve nada al pulsar.
-                   "/api/vistas_frente": ("VISTAS_FRENTE", True), "/api/vistas_varias": ("VISTAS_VARIAS", True)}
+                   "/api/vistas_frente": ("VISTAS_FRENTE", True), "/api/vistas_varias": ("VISTAS_VARIAS", True),
+                   # Cierre ordenado tras el final de la misión: solo el mando; la misión decide si lo acepta
+                   # (MISSION_NOT_FINISHED si aún no ha terminado). No mueve nada.
+                   "/api/terminar": ("TERMINAR", True)}
 # Nombre de rearme: un único criterio (rearm_request.valid_name, el mismo del supervisor).
 valid_rearm_name = _valid_rearm_name
 _MISSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -385,7 +388,7 @@ class WebPanelServer:
             return reply
 
     def handle_command(self, kind: str, body: Any, client: str, *, needs_control: bool) -> tuple[int, BusReply]:
-        """PAUSA/EXAMINAR/SORTEAR/SEGUIR: solo deposita una intención; nunca mueve el robot."""
+        """PAUSA/EXAMINAR/SORTEAR/SEGUIR/TERMINAR: solo deposita una intención; nunca mueve el robot."""
         submit = getattr(self._bus, "submit_command", None)
         if not callable(submit):
             return 503, BusReply(False, "COMMANDS_UNAVAILABLE")

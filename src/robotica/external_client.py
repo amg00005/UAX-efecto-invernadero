@@ -394,6 +394,16 @@ def send_report(request: ExternalReportRequest, config: ApiConfig, *, opener=Non
     return fail("INVALID_RESPONSE", _excerpt(returned, config.api_key), returned)
 
 
+_LOCKS: dict[str, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _path_lock(path: Path) -> threading.Lock:
+    key = os.path.abspath(path)
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(key, threading.Lock())
+
+
 class ApiReportLog:
     """Registro JSON Lines de solo añadir de las llamadas a la API; sin imagen ni clave."""
 
@@ -404,7 +414,7 @@ class ApiReportLog:
                provider: str | None = None, model: str | None = None, mission_id: str | None = None,
                round_number: int | None = None, photo_index: int | None = None,
                photo_name: str | None = None, attempt: int | None = None,
-               sent_at: datetime | None = None) -> None:
+               sent_at: datetime | None = None, reenvio: bool = False) -> None:
         """Una línea por intento. ``photo_name`` (o el de la solicitud) se reduce al nombre del archivo."""
         if photo_index is None:
             photo_index = getattr(request, "photo_index", None)
@@ -415,15 +425,20 @@ class ApiReportLog:
                                          else getattr(request, "photo_name", None)),
             "attempt": attempt, "sent_at": sent_at.isoformat() if isinstance(sent_at, datetime) else None,
         }
+        if reenvio:  # reenvío de una solicitud pendiente de una misión anterior (mission_id = el original)
+            entry["reenvio"] = True
         if provider is not None:
             entry["provider"] = provider
         if model is not None:
             entry["model"] = model
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        # Solo legible por el usuario del robot (en Windows el modo se ignora).
-        fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+        line = json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n"
+        # La misión y el hilo de reenvío escriben a la vez: un lock por ruta y la línea entera en un solo write.
+        with _path_lock(self._path):
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            # Solo legible por el usuario del robot (en Windows el modo se ignora).
+            fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
+                handle.write(line)
 
 
 FORCED_FAILURE_KINDS = {"timeout": "TIMEOUT", "error": "HTTP_500"}
@@ -484,6 +499,30 @@ def list_models(config: ApiConfig, *, opener=None) -> tuple[list[str] | None, st
     ids = [_CONTROL_CHARS.sub(" ", item["id"]).removeprefix("models/")
            for item in data if isinstance(item, dict) and isinstance(item.get("id"), str)]
     return ids, "OK"
+
+
+PREFLIGHT_TIMEOUT_S = 5.0
+_PREFLIGHT_REASONS = {"HTTP_401": "CLAVE_RECHAZADA", "HTTP_403": "CLAVE_RECHAZADA", "HTTP_429": "CUOTA_AGOTADA",
+                      "NETWORK_ERROR": "SIN_RED", "TIMEOUT": "SIN_RED"}
+
+
+def api_preflight(config: ApiConfig, *, opener=None, now: Callable[[], datetime] | None = None) -> dict:
+    """Prueba previa ligera (GET /models, sin foto, tope 5 s): ``{"ok": bool, "reason": str, "at": iso}``.
+
+    401/403 -> CLAVE_RECHAZADA, 429 -> CUOTA_AGOTADA, red/tiempo -> SIN_RED. Un 404/405 en /models (el proveedor no lo
+    ofrece) o una respuesta atípica con HTTP 200 cuentan como alcanzable (``ok`` true). Nunca lanza ni incluye la clave.
+    """
+    clock = now or (lambda: datetime.now(timezone.utc))
+    ids, reason = list_models(replace(config, timeout_s=min(config.timeout_s, PREFLIGHT_TIMEOUT_S)), opener=opener)
+    if ids is not None:
+        ok, code = True, "OK"
+    elif reason in ("HTTP_404", "HTTP_405"):
+        ok, code = True, "MODELS_NO_DISPONIBLE"
+    elif reason == "INVALID_RESPONSE":
+        ok, code = True, "RESPUESTA_ATIPICA"
+    else:
+        ok, code = False, _PREFLIGHT_REASONS.get(reason, reason)
+    return {"ok": ok, "reason": code, "at": clock().isoformat()}
 
 
 def _timeout_arg(raw: str) -> float:

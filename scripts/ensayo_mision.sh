@@ -14,7 +14,8 @@
 # Antes de lanzar exige escribir `s` en la terminal tras una lista de comprobación de seguridad.
 # Variables inyectables (pruebas): DATE_CMD, MISSION_SH, RESUMEN_PY, PYTHON_BIN, SESION_ENV, HOSTNAME_CMD,
 # DURACION_LINEA_S (60; tope 60 en modo línea), MODELO_DIR (models/actual), PUERTO_PANEL (8080),
-# ENTRADA_CONFIRMACION (fichero del que se lee la confirmación; por defecto /dev/tty).
+# ENTRADA_CONFIRMACION (fichero del que se lee la confirmación; por defecto /dev/tty), SYSTEMCTL_CMD (systemctl),
+# DF_CMD (df). No lanza si el servicio uax-h4 está activo ni si quedan < 100 MiB libres (DISK_FULL).
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 MISSION_SH=${MISSION_SH:-$project_dir/scripts/mission.sh}
@@ -113,6 +114,32 @@ for extra in "$@"; do
 done
 
 cd "$project_dir"
+# uax-h4 (misión lanzada al arrancar) ya ocupa el robot y el puerto del panel: no se lanza otra encima.
+if [ "$(${SYSTEMCTL_CMD:-systemctl} is-active uax-h4.service 2>/dev/null || true)" = active ]; then
+    echo "Error: el servicio uax-h4 está ACTIVO (misión de arranque automático): ya controla el robot y el panel." >&2
+    echo "Para trabajar desde la terminal páralo y deshabilítalo: sudo systemctl disable --now uax-h4" >&2
+    echo "(compruébalo con: systemctl is-active uax-h4  -> debe decir inactive). No se ha lanzado nada." >&2
+    exit 1
+fi
+# Espacio libre (df) donde se escriben fotos y evidencias: < 300 MiB avisa; < 100 MiB no lanza (DISK_FULL).
+DISCO_AVISO_MIB=300
+DISCO_MINIMO_MIB=100
+comprobar_disco() {
+    libre_kib=$(${DF_CMD:-df} -Pk "$1" 2>/dev/null | LC_ALL=C awk 'NR==2 {print $4}') || libre_kib=""
+    case $libre_kib in
+        ''|*[!0-9]*) echo "AVISO: no se pudo comprobar el espacio libre en $1 (df)." >&2; return 0 ;;
+    esac
+    libre_mib=$((libre_kib / 1024))
+    if [ "$libre_mib" -lt "$DISCO_MINIMO_MIB" ]; then
+        echo "Error DISK_FULL: solo quedan $libre_mib MiB libres en $1 (mínimo $DISCO_MINIMO_MIB MiB). Empaqueta las evidencias, borra capturas/ o datos/ antiguos y repite." >&2
+        return 1
+    fi
+    if [ "$libre_mib" -lt "$DISCO_AVISO_MIB" ]; then
+        echo "AVISO: quedan solo $libre_mib MiB libres en $1 (menos de $DISCO_AVISO_MIB MiB): fotos y evidencias pueden no caber." >&2
+    fi
+    return 0
+}
+comprobar_disco "$project_dir" || exit 1
 if [ ! -f "$SESION_ENV" ]; then
     echo "Error: falta $SESION_ENV. Ejecuta antes: sh scripts/preparar_sesion.sh" >&2
     exit 1

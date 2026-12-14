@@ -58,6 +58,21 @@ Hay que rellenar estos valores:
 | Rampa de subida | La ve como obstáculo y espera (`--max-espera-obstaculo-s 30` acorta la espera) |
 | Objeto bajo que el ultrasonido no ve, o mano en ángulo sin eco | **No lo detecta:** PARADA o interruptor |
 
+## Casos añadidos el 14-dic (comprobar antes de cada sesión con el robot)
+- [ ] **Modo terminal:** `systemctl is-active uax-h4` → `inactive` (si no: `sudo systemctl disable --now uax-h4`). `ensayo_mision.sh` y `preparar_sesion.sh` fallan con mensaje claro si está activo. La misión, en `tmux`.
+- [ ] **Ahorro de energía de la wifi apagado:** `sudo iw dev wlan0 set power_save off` y comprobar `iw dev wlan0 get power_save` → `Power save: off`. No persiste tras reiniciar: repetirlo después de cada arranque.
+- [ ] **Hotspot de reserva con un móvil DISTINTO del del panel** (el del panel no debe salir del navegador ni compartir datos a la vez).
+- [ ] **No abrir la cámara del móvil del panel** (ni fotos ni vídeo): el navegador pasa a segundo plano y el robot para por enlace. El vídeo, con otro móvil.
+- [ ] **Eco del ultrasonido en cada tramo:** delante del robot tiene que haber pared o caja a menos de 3 m en toda la pista (sin eco no hay parada por obstáculo ni detector de atasco). Comprobar con «Sensores en vivo» del panel (distancia con valor, no «sin valor») moviendo el robot a mano por cada tramo.
+- [ ] **Batería ≥ 7,6 V** antes de cada intento (`preparar_sesion.sh` la lee; si no, multímetro).
+- [ ] **Duración de marcha ≈ 2× lo medido:** con el tiempo real de salida a bahía de los previos (T s), `DURACION_LINEA_S` ≈ 2·T (tope 60 en modo línea). Sin medir, se deja 60.
+- [ ] **Largo de la marca de bahía ≥ 2·v·0,3 s + 5 cm**, con v = velocidad real medida en cm/s (`tools/medir_velocidad.py`); p. ej. con v medida de X cm/s, 0,6·X + 5 cm. Sin v medida, no dar el tamaño por bueno.
+- [ ] **Versión congelada con tag:** `git tag -a reto-17dic -m "versión congelada del reto"` el último día de ensayo y anotar `git rev-parse --short HEAD`. **El 17 no se hace `git pull`**; comprobar `git describe --tags` → `reto-17dic`.
+- [ ] **Hora:** si el panel muestra «HORA DE LA PI DESAJUSTADA» (> 60 s con el móvil), poner la hora antes de lanzar.
+- [ ] **API:** si el panel muestra «PRUEBA PREVIA DE LA API FALLÓ», revisar clave/cuota/red (`sh scripts/prueba_api.sh`); la misión sigue con la decisión local.
+- [ ] **Entre intentos:** TERMINAR en el panel (aparece solo con la misión terminada; pide confirmación; cierra y guarda evidencias como Ctrl+C, sin mover nada). Pérdida de enlace: **esperar y REANUDAR**, no Ctrl+C.
+- [ ] **Ensayos de banco (ruedas en el aire, mano en el interruptor, anotar lo observado sin suponer):** (1) apagado brusco de la Pi durante una marcha de banco: ¿las ruedas paran? Si no, interruptor; (2) `kill -9` de la misión con el supervisor activo (`pkill -9 -f mission_cli` desde otra terminal): el supervisor debe cortar y enclavar; (3) `vcgencmd get_throttled` antes y después de una misión (`throttled=0x0` = sin bajada de tensión ni temperatura; otro valor, anotarlo y revisar fuente y batería).
+
 ## Referencia de suelo limpio (justo antes de los intentos, 2 min)
 El modelo v1 ha dado INCIDENCIA en suelo limpio. La referencia complementa el modelo. Un residuo con confianza ≥0,90 conserva INCIDENCIA y los fallos de inferencia o de puntuación impiden confirmar suelo limpio.
 - [ ] Bahía **limpia**, robot parado sobre la marca, misma luz que en el intento, nadie en el encuadre.
@@ -85,7 +100,7 @@ El modelo v1 ha dado INCIDENCIA en suelo limpio. La referencia complementa el mo
 - [ ] `python3 tools/extraer_api.py --registro datos/informes_api.jsonl --mision ID --evidencia-h4 --salida datos/api-ID.md` (sustituir ID por la misión del turno). Con una imagen válida por intento, usar `--n 1` para cada ID y cotejar que son fotos distintas.
 - [ ] Abrir `datos/misiones/ID/informe.html` junto con el resumen de intervalos y el vídeo de parada. Conservar también los fallos y los resultados incompletos.
 - [ ] `python3 tools/comparar_ensayos.py --archivo datos/ensayos.csv --mediciones mediciones_AAAA-MM-DD.csv --ensayos intento1,intento2 --salida comparacion.md`
-- [ ] `sh scripts/recoger_evidencias.sh sistema` y `PI_HOST=admin@<IP> sh scripts/recoger_evidencias.sh empaquetar`. Luego hacer el `scp` que imprime al PC.
+- [ ] `sh scripts/recoger_evidencias.sh sistema` y `PI_HOST=admin@<IP> sh scripts/recoger_evidencias.sh empaquetar`. Luego hacer el `scp` que imprime al PC. Ambos guardan el journal de `uax-supervisor`, `uax-mcu-hold` y `uax-h4` y `journalctl --list-boots`. Sin PC: `sh scripts/recoger_evidencias.sh empaquetar --salida /media/<usuario>/<USB>` y `sync` antes de quitar el USB.
 - [ ] Pasar al repo de clase **solo lo medido**: `docs/hitos/H4.md`, `docs/pruebas.md` y `docs/ia.md`.
 
 ## Plan B
@@ -100,4 +115,8 @@ El modelo v1 ha dado INCIDENCIA en suelo limpio. La referencia complementa el mo
 | Salta `STALL_DETECTED` sin estar atascado | Revisar eco, agarre y avance en el previo. Ajuste rápido: `--atasco-s 4`, o `--atasco-s 0` para desactivarlo (validarlo en un previo). La voz dice «Estoy atascado» |
 | Aparece `EARLY_STATION_MARK` | Se confirmó una marca antes del mínimo de marcha. Revisar la pista y la calibración. El filtro `--bahia-min-marcha-s S` es opcional, se calibra en los previos y bloquea sin inspeccionar; la voz dice «Marca de bahía demasiado pronto». |
 | El sorteo (`--sortear-obstaculos`, botón SORTEAR) no rodea el bloque o falla | **Solo con el robot ya probado en banco; nunca en la prueba sin ensayarlo.** Calibrar en un previo con el bloque real y la mano en el interruptor: `--sortear-lado` (izquierda/derecha según el espacio libre), `--sortear-giro-grados` (10-35; el servo recorta a 25) y `--sortear-tiempos SALIDA,PARALELO,VUELTA_MAX` (defecto 1.0,1.2,3.0 s; suma ≤ 8). `ENTRY_MARGIN_CM` (7 cm) y la velocidad tope 0,25 son estimaciones: dependen de la velocidad REAL a 0,25, a medir en banco con `tools/medir_velocidad.py` (no hay valor medido aún). Con ~6 cm/s los defectos NO rodean un bloque ancho: subir SALIDA (hasta 3) y VUELTA_MAX, y dejar sitio al lado. `AVOID_BLOCKED` («Algo delante. Me paro»): algo a < `stop_cm` durante la maniobra o ultrasonido inválido > 0,3 s; alargar SALIDA o cambiar de lado. `AVOID_LINE_NOT_FOUND` («No encuentro la línea. Me paro»): la vuelta no cruzó la cinta; subir VUELTA_MAX o ajustar giro/lado. En ambos casos la misión termina parada: recolocar a mano y rearmar. Si no se calibra, no usar SORTEAR: SEGUIR (retirar el bloque) es lo seguro |
+| `DISK_FULL` al lanzar (menos de 100 MiB libres) | Empaquetar evidencias, copiarlas y borrar capturas antiguas; relanzar |
+| INICIO rechazado `NO_LINE_UNDER_ROBOT` | Colocar el robot centrado sobre la cinta y pulsar otra vez |
+| INICIO rechazado `MISSION_ENDED` | La misión ya terminó: TERMINAR en el panel (o Ctrl+C) y lanzar el siguiente intento |
+| Se corta el SSH y no hay portátil | Desde un móvil distinto del del panel con un cliente SSH: `ssh admin@<IP>` y `tmux attach -t reto` |
 | El panel no carga en el móvil | El móvil tiene que estar en la misma red que la Pi. Usar la URL que imprime `ensayo_mision.sh` (no compartirla fuera del equipo) |

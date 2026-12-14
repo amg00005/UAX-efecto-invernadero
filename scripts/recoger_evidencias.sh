@@ -17,18 +17,31 @@ Uso:
 Modos:
   sistema     Crea CARPETA/AAAAMMDD-HHMMSS-sistema/ con un .txt por comando
               (versión del sistema, modelo de Pi, temperatura, red, disco,
-              servicios, git, modelos...) y un RESUMEN.txt con OK/FALLO por
-              comando. Si un comando falla o no existe, lo anota y sigue.
+              servicios uax-supervisor, uax-mcu-hold y uax-h4, git, modelos,
+              journal del arranque actual de esos servicios y lista de
+              arranques...) y un RESUMEN.txt con OK/FALLO por comando. Si un
+              comando falla o no existe, lo anota y sigue.
   empaquetar  Crea CARPETA/NOMBRE-AAAAMMDD-HHMMSS.tar.gz con: las carpetas
               previas de CARPETA, datos/, mediciones_*.csv,
               calibracion_grises.json, los registros bench_stop_*.txt y las
-              fotos de misión y búsqueda (capturas/mision, capturas/busqueda). Imprime la ruta, el tamaño y
-              el comando scp.
+              fotos de misión y búsqueda (capturas/mision, capturas/busqueda).
+              Antes guarda una carpeta AAAAMMDD-HHMMSS-journal con
+              `journalctl -b -u uax-supervisor -u uax-mcu-hold -u uax-h4`
+              y `journalctl --list-boots` (qué pasó si la Pi se reinició).
+              Imprime la ruta, el tamaño y el comando scp.
 
 Opciones:
   --salida CARPETA  Dónde guardar (por defecto: evidencias). Si es relativa,
                     se cuenta desde la carpeta del repositorio.
   --nombre NOMBRE   Prefijo del paquete (por defecto: sesion-h4-AAAA-MM-DD).
+
+Copiar a un USB (sin portátil):
+  sh scripts/recoger_evidencias.sh empaquetar --salida /media/<usuario>/<USB>
+  sync        (espere a que termine antes de quitar el USB)
+  Con --salida en /media/... o /mnt/... solo se escribe el .tar.gz en el
+  USB: las carpetas previas y el journal se toman de evidencias/ del
+  repositorio (no se empaqueta el resto del contenido del USB). El script
+  ejecuta sync al terminar, pero repetirlo no hace daño.
 
 Seguridad y tamaño:
   - Nunca se incluye /etc/default/uax-robot, ningún *.env (p. ej.
@@ -112,11 +125,16 @@ for m in ("ai_edge_litert", "numpy", "PIL"):
         print(m, "no disponible:", e)
 '
 }
-f_servicios() { systemctl is-active uax-supervisor.service uax-mcu-hold.service; }
+f_servicios() { systemctl is-active uax-supervisor.service uax-mcu-hold.service uax-h4.service; }
 f_estado() {
     tmp=$DEST/.estado.tmp
-    systemctl status --no-pager uax-supervisor.service uax-mcu-hold.service > "$tmp" 2>&1 || true
-    head -20 "$tmp"; rm -f "$tmp"
+    systemctl status --no-pager uax-supervisor.service uax-mcu-hold.service uax-h4.service > "$tmp" 2>&1 || true
+    head -30 "$tmp"; rm -f "$tmp"
+}
+# Journal del arranque actual de los servicios del robot y lista de arranques (reinicios, cortes de luz).
+guardar_journal() {
+    run_si journalctl journal-servicios journalctl -b -u uax-supervisor -u uax-mcu-hold -u uax-h4 --no-pager
+    run_si journalctl journal-arranques journalctl --list-boots --no-pager
 }
 f_modelos_ls() { ls -la "$REPO/models"; }
 # Hay algún modelo en models/*.tflite o models/*/model.tflite (ls falla si UN patrón no casa).
@@ -172,6 +190,7 @@ modo_sistema() {
         omitir run-uax-robot /run/uax-robot
     fi
     run_si pinctrl pinctrl-lectura pinctrl get 5,25,26
+    guardar_journal
     printf 'Evidencias del sistema guardadas en: %s\n' "$DEST"
     printf 'Resumen (%s):\n' "$RESUMEN"
     cat "$RESUMEN"
@@ -239,14 +258,34 @@ anadir_arbol() {
     find "$1" -type f | while IFS= read -r f; do anadir_archivo "$f"; done
 }
 
+# Carpeta de la que se toman las carpetas previas (sistema, journal): con --salida en un USB
+# (/media, /mnt) es evidencias/ del repositorio, para no empaquetar el resto del USB.
+origen_previas() {
+    case $SALIDA in
+        /media/*|/mnt/*) printf '%s\n' "$REPO/evidencias" ;;
+        *) printf '%s\n' "$SALIDA" ;;
+    esac
+}
+
 modo_empaquetar() {
     mkdir -p "$SALIDA"
+    PREVIAS=$(origen_previas)
+    # Instantánea del journal (solo lectura) dentro de las carpetas previas: entra en el paquete.
+    if have journalctl; then
+        DEST=$PREVIAS/$SELLO-journal
+        mkdir -p "$DEST"
+        RESUMEN=$DEST/RESUMEN.txt
+        : > "$RESUMEN"
+        guardar_journal
+    else
+        echo 'AVISO: journalctl no existe en este equipo: el paquete va sin journal de los servicios.' >&2
+    fi
     cd "$REPO"
     LISTA=$(mktemp "${TMPDIR:-/tmp}/evidencias.XXXXXX")
     CENSURADOS=.censurados.$$
     trap 'rm -rf "$LISTA" "$CENSURADOS" "$SECRETOS"' EXIT
     preparar_secretos
-    for d in "$SALIDA"/*/; do anadir_arbol "${d%/}"; done
+    for d in "$PREVIAS"/*/; do anadir_arbol "${d%/}"; done
     anadir_arbol datos
     for f in mediciones_*.csv calibracion_grises.json; do anadir_archivo "$f"; done
     for f in "${BENCH_LOG_DIR:-.}"/bench_stop_*.txt; do anadir_archivo "$f"; done
@@ -262,6 +301,14 @@ modo_empaquetar() {
     printf 'Archivos incluidos: %s\n' "$(wc -l < "$LISTA" | tr -d ' ')"
     printf 'Paquete: %s\n' "$PAQUETE"
     printf 'Tamaño: %s\n' "$TAM"
+    case $SALIDA in
+        /media/*|/mnt/*)
+            if have sync && sync; then
+                echo 'sync hecho: ya puede retirar el USB (expúlselo antes si el escritorio lo ofrece).'
+            else
+                echo 'AVISO: no se pudo ejecutar sync: escriba sync y espere antes de quitar el USB.' >&2
+            fi ;;
+    esac
     echo 'No incluidos por tamaño: models/*.tflite y dataset/ (las fotos de dataset/ se pasan aparte).'
     echo 'Para traerlo a su portátil, ejecute EN EL PORTÁTIL:'
     if [ -n "${PI_HOST:-}" ]; then

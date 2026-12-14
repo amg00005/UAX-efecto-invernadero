@@ -174,6 +174,9 @@ def _parser() -> argparse.ArgumentParser:
                    help="ENSAYO: la API externa falla a propósito (timeout o HTTP 500) sin abrir ninguna conexión; "
                         "solo afecta al cliente externo, no al movimiento ni a la decisión local. Exige "
                         "--api-externa y no se admite con --sin-supervisor-autorizado-por ni --rampa")
+    p.add_argument("--sin-comprobar-linea-inicio", action="store_true",
+                   help="modo línea: NO exige ver la cinta bajo el robot para aceptar INICIO/REANUDAR "
+                        "(por defecto se rechaza con NO_LINE_UNDER_ROBOT si ningún canal ve la línea)")
     p.add_argument("--registro-api", type=Path, default=Path("datos/informes_api.jsonl"),
                    help="registro de informes de la API (JSON Lines; datos/ no se sube a Git)")
     p.add_argument("--api-reintento-s", type=_bounded(5, 120), default=15.0, metavar="5-120",
@@ -1616,21 +1619,198 @@ def _stamp_lines(stamp: dict) -> list[str]:
     return stamp_lines(stamp)
 
 
+def _line_start_config(args: argparse.Namespace) -> dict:
+    """``require_line_at_start`` solo en modo línea y solo si MissionConfig ya lo tiene (hasta entonces, nada)."""
+    if args.modo != "linea" or "require_line_at_start" not in getattr(MissionConfig, "__dataclass_fields__", {}):
+        return {}
+    return {"require_line_at_start": not getattr(args, "sin_comprobar_linea_inicio", False)}
+
+
+def _stamp_extras(args: argparse.Namespace) -> dict:
+    """``reloj`` siempre y ``api_preflight`` con --api-externa real; solo informan, nunca impiden arrancar."""
+    from robotica.run_stamp import read_clock
+
+    extras: dict = {"reloj": read_clock()}
+    if args.api_externa and not args.api_fallo_forzado:
+        extras["api_preflight"] = _api_preflight()
+    return extras
+
+
+def _api_preflight() -> dict:
+    """Llamada real ligera a la API (GET /models, <=5 s, sin foto). Nunca lanza ni muestra la clave."""
+    from datetime import datetime as _dt
+
+    try:
+        from robotica.external_client import api_preflight
+
+        config = _load_api_config()
+        result = api_preflight(config) if config is not None else {
+            "ok": False, "reason": "SIN_CONFIGURACION", "at": _dt.now(timezone.utc).isoformat()}
+    except Exception as error:  # noqa: BLE001 - la prueba previa nunca impide arrancar
+        result = {"ok": False, "reason": f"ERROR_{type(error).__name__}"[:40],
+                  "at": _dt.now(timezone.utc).isoformat()}
+    if not result["ok"]:
+        _log(f"API: clave/cuota NO OK ({result['reason']})")
+    return result
+
+
+DISK_WARN_MIB = 300
+DISK_STOP_MIB = 100
+
+
+def _free_mib(path: Path) -> float | None:
+    """MiB libres del volumen que contiene ``path`` (o su ancestro existente más cercano)."""
+    import shutil
+
+    current = Path(path).absolute()
+    while not current.exists() and current != current.parent:
+        current = current.parent
+    try:
+        return shutil.disk_usage(current).free / (1024 * 1024)
+    except OSError:
+        return None
+
+
+def _disk_free_mib(args: argparse.Namespace) -> float | None:
+    """Mínimo de espacio libre entre los directorios donde escribe la misión (fotos, telemetría, informes, API)."""
+    folders = [args.fotos_dir, args.telemetria_dir, args.informes_dir, Path(args.registro_api).parent]
+    values = [v for v in (_free_mib(Path(f)) for f in folders) if v is not None]
+    return min(values) if values else None
+
+
+def _disk_problem(args: argparse.Namespace) -> str | None:
+    free = _disk_free_mib(args)
+    if free is not None and free < DISK_STOP_MIB:
+        _log(f"DISCO LLENO: quedan {free:.0f} MiB libres (< {DISK_STOP_MIB}); no se arranca. Libera espacio")
+        return "DISK_FULL"
+    return None
+
+
+def _disk_warning(args: argparse.Namespace, voice: Any) -> None:
+    free = _disk_free_mib(args)
+    if free is None or free >= DISK_WARN_MIB:
+        return
+    _log(f"AVISO: poco espacio en disco: {free:.0f} MiB libres (< {DISK_WARN_MIB}). Libera espacio antes del reto")
+    try:
+        if voice is not None:
+            voice.speak("Poco espacio en disco")
+    except Exception as error:  # noqa: BLE001
+        _log(f"aviso: voz del disco ({type(error).__name__})")
+
+
+class _WatchdogKeeper:
+    """Mantiene vivo el watchdog de systemd (trozos <= 0,2 s) mientras el cierre bloquea (panel, API, informe)."""
+
+    CHUNK_S = 0.2
+
+    def __init__(self, ping: Any) -> None:
+        self._ping = ping
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="watchdog-cierre", daemon=True)
+
+    def _loop(self) -> None:
+        while True:
+            try:
+                self._ping()
+            except Exception:  # noqa: BLE001 - nunca debe romper el cierre
+                pass
+            if self._stop.wait(self.CHUNK_S):
+                return
+
+    def __enter__(self) -> "_WatchdogKeeper":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stop.set()
+        self._thread.join(timeout=1.0)
+
+
+def _api_pending_active(args: argparse.Namespace, hooks: Any) -> bool:
+    return bool(args.api_externa and not args.api_fallo_forzado and getattr(hooks, "send_report", None)
+                and getattr(hooks, "log_api", None))
+
+
+def _start_api_resend(args: argparse.Namespace, hooks: Any) -> Any:
+    """Reenvía en segundo plano las solicitudes pendientes de misiones anteriores. Nunca bloquea el INICIO."""
+    if not _api_pending_active(args, hooks):
+        return None
+    try:
+        from robotica.api_pending import pending_dir_for, start_resend
+
+        _thread, stop = start_resend(pending_dir_for(args.registro_api), hooks.send_report, hooks.log_api,
+                                     retry_s=float(args.api_reintento_s), log=_log)
+        return stop
+    except Exception as error:  # noqa: BLE001
+        _log(f"aviso: reenvío de la API pendiente no iniciado ({type(error).__name__})")
+        return None
+
+
+def _pending_api_snapshot(runner: Any) -> list:
+    fn = getattr(runner, "pending_api_requests", None)
+    if not callable(fn):
+        return []
+    try:
+        return list(fn())
+    except Exception as error:  # noqa: BLE001
+        _log(f"aviso: no se pudo leer la API pendiente ({type(error).__name__})")
+        return []
+
+
+def _save_pending_api(runner: Any, args: argparse.Namespace, hooks: Any, mission_id: str) -> list[str]:
+    """Guarda las solicitudes sin respuesta final (sin secretos) ANTES de cancelar; devuelve sus ids."""
+    if not _api_pending_active(args, hooks):
+        return []
+    items = _pending_api_snapshot(runner)
+    if not items:
+        return []
+    from robotica.api_pending import pending_dir_for, save_pending
+
+    save_pending(pending_dir_for(args.registro_api), items, mission_id=mission_id,
+                 now=datetime.now(timezone.utc), log=_log)
+    return [str(item_id) for item_id, _request in items]
+
+
+def _reconcile_pending_api(runner: Any, args: argparse.Namespace, saved_ids: list[str]) -> None:
+    """Tras esperar a la API, borra SOLO lo guardado que el runner da por final (``final_api_ids``).
+
+    Lo cancelado al cerrar (CANCELLED_AT_EXIT, TIMEOUT con el cancel puesto...) no es final: se conserva.
+    Sin ``final_api_ids`` no se borra nada.
+    """
+    fn = getattr(runner, "final_api_ids", None)
+    if not saved_ids or not callable(fn):
+        return
+    try:
+        final = {str(i) for i in fn()}
+    except Exception as error:  # noqa: BLE001
+        _log(f"aviso: no se pudo leer la API final ({type(error).__name__})")
+        return
+    from robotica.api_pending import discard, pending_dir_for
+
+    discard(pending_dir_for(args.registro_api), [i for i in saved_ids if i in final], log=_log)
+
+
 def _panel_intervals_path(args: argparse.Namespace, mission_id: str) -> Path:
     return Path(args.telemetria_dir) / f"mision_{mission_id}_panel_intervalos.jsonl"
 
 
 def _write_mission_report(*, runner: Any, args: argparse.Namespace, mission_id: str,
                           outcome: str, started_at: datetime, hooks: Any,
-                          run_stamp: dict | None = None) -> Path | None:
-    """Espera acotada a envíos de API en curso y genera informe.html y resumen.json sin lanzar."""
+                          run_stamp: dict | None = None, final: bool = True) -> Path | None:
+    """Genera informe.html, resumen.json y eventos.json sin lanzar (atómico).
+
+    ``final=True`` (cierre): guarda la API pendiente, espera acotada a los envíos en curso (cancelándolos)
+    y reescribe. ``final=False`` (misión ya terminada, robot aún vivo): solo escribe, sin esperar ni cancelar nada.
+    """
     from robotica.mission_report import collect_mission, write_report
 
     try:
+        saved_ids = _save_pending_api(runner, args, hooks, mission_id) if final else []
         await_fn = getattr(runner, "await_pending_api", None)
-        if callable(await_fn):
+        if final and callable(await_fn):
             api_timeout = float(getattr(hooks, "api_timeout_s", 30.0) or 30.0)
             await_fn(timeout_s=min(max(api_timeout, 0.0) + 2.0, 35.0))
+            _reconcile_pending_api(runner, args, saved_ids)
         data = collect_mission(
             runner,
             mission_id=mission_id,
@@ -1649,7 +1829,7 @@ def _write_mission_report(*, runner: Any, args: argparse.Namespace, mission_id: 
         )
         result = write_report(data, args.informes_dir, log=_log)
         if result.ok and result.html_path is not None:
-            _log(f"informe de misión generado en {result.html_path}")
+            _log(f"informe de misión {'generado' if final else 'guardado ya (misión terminada)'} en {result.html_path}")
             return result.html_path
     except Exception as error:  # noqa: BLE001
         _log(f"aviso: fallo al generar el informe de misión ({type(error).__name__})")
@@ -1711,6 +1891,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if problem:
         if problem == "RONDAS_REQUIRE_KEYBOARD":
             print(RONDAS_KEYBOARD_EXPLANATION, file=sys.stderr, flush=True)
+        print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": problem}))
+        return 2
+    problem = _disk_problem(args)
+    if problem:
         print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": problem}))
         return 2
     hat_lock = None
@@ -1816,7 +2000,8 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     mission_id = recorder.stamp
     started_at = datetime.now(timezone.utc)
     _log(f"misión {mission_id}")
-    stamp = _run_stamp(args, camera_aim=camera_aim)
+    with _WatchdogKeeper(getattr(hooks, "notify_watchdog", lambda: None)):  # la prueba de API tarda hasta 5 s
+        stamp = {**_run_stamp(args, camera_aim=camera_aim), **_stamp_extras(args)}
     for line in _stamp_lines(stamp):
         _log(line)
     patrol = _patrol_config(args)
@@ -1841,7 +2026,8 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
                              idle_sensors_s=_idle_sensors_s(args),
                              stall_window_s=_line_option(args, "atasco_s", DEFAULT_LINE_STALL_S, 0.0),
                              link_resume_max=int(_line_option(args, "reanudar_tras_enlace",
-                                                              DEFAULT_LINE_LINK_RESUMES, 0))),
+                                                              DEFAULT_LINE_LINK_RESUMES, 0)),
+                             **_line_start_config(args)),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
         avoid_policy_factory=_avoid_policy_factory(args),
@@ -1872,6 +2058,20 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     outcome: str | None = None
     report_failed = False
     voice = _mission_voice(args, hooks)  # antes de run(); se cierra en el finally
+    _disk_warning(args, voice)
+    resend_stop = _start_api_resend(args, hooks)
+    report_lock = threading.Lock()
+
+    def evidence_now(final_outcome: str) -> None:
+        """Misión terminada y robot aún vivo: eventos/resumen/informe YA (por si se corta la energía después)."""
+        with report_lock:
+            _write_mission_report(runner=runner, args=args, mission_id=mission_id, outcome=final_outcome,
+                                  started_at=started_at, hooks=hooks, run_stamp=stamp, final=False)
+
+    try:
+        hooks.on_mission_finished = evidence_now
+    except AttributeError:  # ganchos de prueba sin __dict__
+        pass
     try:
         sources = start_stop_sources(
             arbiter, keyboard=args.parada_teclado,
@@ -1904,17 +2104,29 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
         warning = _lan_warning(args.panel_host)  # 0.0.0.0 por defecto: el móvil entra por la wifi
         if warning:
             print(warning, file=sys.stderr, flush=True)
-        outcome = runner.run()
+        try:
+            outcome = runner.run()
+        except Exception as error:  # noqa: BLE001 - el informe sale igualmente, con INTERNAL_ERROR
+            outcome = "INTERNAL_ERROR"
+            _log(f"ERROR INTERNO en la misión ({type(error).__name__}: {str(error)[:120]})")
+            try:
+                hooks.drive.stop()  # best effort: parada explícita
+            except Exception:  # noqa: BLE001
+                pass
     finally:
-        stop_all(sources)
-        panel.stop()
-        recorder.close()
-        _close_voice(voice)
-        if outcome is not None and callable(getattr(runner, "round_records", None)):
-            report_failed = _write_mission_report(
-                runner=runner, args=args, mission_id=mission_id, outcome=outcome,
-                started_at=started_at, hooks=hooks, run_stamp=stamp,
-            ) is None
+        with _WatchdogKeeper(getattr(hooks, "notify_watchdog", lambda: None)):
+            if resend_stop is not None:
+                resend_stop.set()
+            stop_all(sources)
+            panel.stop()
+            recorder.close()
+            _close_voice(voice)
+            if outcome is not None and callable(getattr(runner, "round_records", None)):
+                with report_lock:
+                    report_failed = _write_mission_report(
+                        runner=runner, args=args, mission_id=mission_id, outcome=outcome,
+                        started_at=started_at, hooks=hooks, run_stamp=stamp,
+                    ) is None
     # Las rondas intermedias ya imprimieron su línea al cerrarse; la última (o la
     # que acaba en parada) se imprime aquí, con el estado más reciente y los fallos
     # de evidencia (fotos, incidencia, informe), que no cambian el estado ni el código.

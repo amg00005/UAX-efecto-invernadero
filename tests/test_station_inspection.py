@@ -46,12 +46,18 @@ class Rig:
     def __init__(self, folder: Path, outputs, captures_fail=()):
         self.folder, self.outputs, self.captures_fail = folder, list(outputs), set(captures_fail)
         self.captured = 0
+        self._retrying = False  # la captura se reintenta una vez: un fallo «de la foto» son dos llamadas seguidas
         self.waits: list[float] = []
 
     def capture(self):
         index = self.captured
         self.captured += 1
         if index in self.captures_fail:
+            if not self._retrying:
+                self._retrying = True
+                self.captured -= 1  # mismo índice de foto en el reintento
+            else:
+                self._retrying = False
             return None
         path = self.folder / f"f{index}.jpg"
         path.write_bytes(jpeg())
@@ -154,7 +160,7 @@ class StationInspectionTests(unittest.TestCase):
 
         def flaky():
             calls["n"] += 1
-            if calls["n"] == 2:
+            if calls["n"] in (2, 3):  # falla la captura y también su reintento
                 raise OSError("camara ocupada")
             return rig.capture()
         result = rig.run(capture=flaky)

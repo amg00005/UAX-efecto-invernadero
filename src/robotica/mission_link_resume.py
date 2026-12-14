@@ -52,6 +52,7 @@ class LinkResumeMixin:
     ExamMixin / ExtrasMixin (_handle_commands, _exam_busy, _exam_reset_for_new_leg, _sample_sensors_idle)."""
 
     _link_resumes: int = 0
+    _line_probe: Any = None  # política solo para clasificar grises al arrancar/reanudar
     _link_seen: int = 0  # eventos del árbitro al empezar el tramo
 
     def _link_pause_allowed(self, stopped: bool) -> bool:
@@ -171,6 +172,38 @@ class LinkResumeMixin:
                 return event.source
         return None
 
+    def _line_under_robot(self, resume: bool = False) -> bool:
+        """Modo línea: lectura fresca de grises en reposo; False si ningún canal ve LÍNEA.
+
+        LINE o MARK cuentan como «sobre la cinta». Sin ``read_grayscale``, sin la opción, sin política que
+        clasifique o sin clasificación posible no se puede juzgar: True. Al REANUDAR basta que la última
+        lectura en marcha viera cinta (el robot no se mueve en pausa).
+        """
+        if not self._config.require_line_at_start or self._hooks.read_grayscale is None:
+            return True
+        probe = self._line_probe
+        if probe is None:
+            try:
+                probe = self._line_probe = self._policy_factory()
+            except Exception:  # noqa: BLE001 - sin sonda no se juzga
+                return True
+        classify = getattr(probe, "classify_gray", None)
+        if not callable(classify):
+            return True
+        try:
+            gray = tuple(self._hooks.read_grayscale())
+            classes = classify(gray)
+        except Exception as error:  # noqa: BLE001 - no se ve nada: no se arranca
+            self._hooks.log(f"comprobación de línea fallida: {type(error).__name__}")
+            return False
+        self._last_gray = gray
+        if classes is None:
+            self._hooks.log("comprobación de línea: sin clasificación posible, se permite")
+            return True
+        if any(c in ("LINE", "MARK") for c in classes):
+            return True
+        return bool(resume and self._last_gray_seen_line)
+
     def _link_alive_now(self) -> bool:
         age = self._bus.heartbeat_age()
         return age is not None and age <= self._config.link_timeout_s
@@ -193,6 +226,8 @@ class LinkResumeMixin:
                 return self._reject(intent_id, f"SUPERVISOR_NOT_READY:{reason}")
         if self._config.reject_start_on_low_battery and self._battery_is_low():
             return self._reject(intent_id, "BATTERY_LOW")
+        if not self._line_under_robot(resume=True):
+            return self._reject(intent_id, "NO_LINE_UNDER_ROBOT")
         if not self._release_pause(source, intent_id):
             return self._reject(intent_id, "STOP_REQUESTED_DURING_PAUSE")
         self._accepted_start_ids.add(intent_id)

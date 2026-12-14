@@ -7,7 +7,7 @@ tramo (``HELD``) y en pausa (``PAUSED``). Cada orden se acepta o se rechaza con 
 ``COMMAND_REJECTED:<id>:<motivo>``.
 
 Motivos de rechazo: MUST_BE_STOPPED (EXAMINAR en marcha), NOT_RUNNING (PAUSA sin tramo en curso),
-ALREADY_PAUSED, STALE (orden con más de 3 s), PAUSE_UNAVAILABLE_IN_PATROL, EXAM_IN_PROGRESS, NO_OBSTACLE_PROMPT, AVOID_DISABLED y los
+ALREADY_PAUSED, MISSION_NOT_FINISHED y MOTORS_NOT_CONFIRMED_STOPPED (TERMINAR), STALE (orden con más de 3 s), PAUSE_UNAVAILABLE_IN_PATROL, EXAM_IN_PROGRESS, NO_OBSTACLE_PROMPT, AVOID_DISABLED y los
 NOT_RUNNING, AVOID_UNAVAILABLE_IN_PATROL y AVOID_NOT_IMPLEMENTED (sin política de maniobra).
 VISTAS_FRENTE y VISTAS_VARIAS (modo de fotos del PRÓXIMO examen) se aceptan en cualquier contexto
 (``COMMAND_ACCEPTED:VISTAS_<X>:<id>``) y se rechazan con VIEWS_UNAVAILABLE si no hay ``--examen-vistas``.
@@ -33,6 +33,8 @@ class CommandsMixin:
 
     def _commands_init(self) -> None:
         self._deferred_commands: list[Any] = []
+        self._ended = False  # reposo final: la misión ya terminó (solo queda salir)
+        self._finish_requested = False  # TERMINAR aceptada: salida ordenada
         self._carried_drive_s = 0.0  # tiempo de marcha ya gastado antes de una pausa manual
 
     def _take_commands(self) -> list[Any]:
@@ -72,6 +74,8 @@ class CommandsMixin:
             reason = self._command_follow(command.intent_id)
         elif kind in ("VISTAS_FRENTE", "VISTAS_VARIAS"):
             reason = self._command_views(kind, command.intent_id)  # válida en cualquier contexto
+        elif kind == "TERMINAR":
+            reason = self._command_finish(command.intent_id)
         elif kind == "SORTEAR":
             reason = self._command_avoid(command.intent_id, context)
             if reason is None:
@@ -104,6 +108,20 @@ class CommandsMixin:
             return "MUST_BE_STOPPED"
         if not self._start_exam("MANUAL", command.intent_id):
             return "EXAM_IN_PROGRESS"
+        return None
+
+    def _command_finish(self, intent_id: str) -> str | None:
+        """TERMINAR: solo con la misión ya terminada (reposo final); pide la salida ordenada sin enclavar parada."""
+        if not self._ended:
+            return "MISSION_NOT_FINISHED"
+        if self._motors_not_confirmed_stopped():
+            return "MOTORS_NOT_CONFIRMED_STOPPED"  # que el supervisor dispare; no se sale como si nada
+        if not self._finish_requested:
+            self._finish_requested = True
+            latched = self._arbiter.latched
+            if latched is not None:  # PARADA en reposo: el supervisor enclava stop.latch como en marcha
+                self._safe_external_stop(latched.source.value, confirmada=True)
+            self._event(f"COMMAND_ACCEPTED:TERMINAR:{intent_id}")
         return None
 
     def _drive_commands(self) -> bool:
