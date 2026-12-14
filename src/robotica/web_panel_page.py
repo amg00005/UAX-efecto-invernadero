@@ -44,9 +44,49 @@ h1{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12
 #latido_fijo.mal{background:#fff1ee;color:#b00020;box-shadow:inset 0 0 0 2px #d9352b}
 #parada{display:block;width:100%;min-height:96px;font-size:40px;font-weight:800;letter-spacing:.06em;background:#d00000;color:#fff;border:0;border-radius:20px;box-shadow:0 6px 20px rgba(208,0,0,.45)}
 #parada:active{background:#8a0000}
-#inicio{display:block;width:100%;min-height:56px;font-size:20px;font-weight:600;background:#1f7a46;color:#fff;border:0;border-radius:16px}
-#inicio:disabled{background:#d9d9d6;color:#4a4a52}
+#inicio{background:#1f7a46;color:#fff}
 #inicio_motivo{min-height:1.4em;font-size:14px;color:#7a4b00;margin:6px 4px}
+#botonera{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+#botonera button{min-height:72px;font-size:22px;font-weight:800;border:0;border-radius:16px;letter-spacing:.04em}
+#inicio{grid-column:1 / 3;min-height:84px}
+#pausa{background:#8a5a00;color:#fff}
+#examinar{background:#1b3a8a;color:#fff}
+#botonera button:disabled{background:#d9d9d6;color:#4a4a52}
+#botonera_motivo{grid-column:1 / 3}
+#obst_caja{display:none;background:#fff4d6;border-radius:18px;padding:14px;margin:10px 0;box-shadow:inset 0 6px 0 #e69a00,0 6px 18px rgba(20,20,30,.08)}
+#obst_caja h2{font-size:15px;color:#6a4400}
+#obst_foto,.miniatura{display:block;max-width:100%;height:auto;border-radius:12px;background:#e4e4e0}
+.miniatura{width:96px;min-height:48px;float:left;margin:0 10px 6px 0}
+#obst_botones{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+#obst_botones button{min-height:72px;font-size:20px;font-weight:800;border:0;border-radius:14px;color:#fff}
+#seguir{background:#1f7a46}
+#sortear{background:#1b3a8a}
+#c_offline{border-radius:18px;padding:14px 16px;margin:10px 0;background:#fff;box-shadow:inset 0 8px 0 #e69a00,0 6px 18px rgba(20,20,30,.08)}
+#c_offline.ok{box-shadow:inset 0 8px 0 #2e9b57,0 6px 18px rgba(20,20,30,.08)}
+#c_offline.mal{background:#fff1ee;box-shadow:inset 0 8px 0 #d9352b,0 6px 18px rgba(20,20,30,.08)}
+#off_estado{font-size:28px;font-weight:800}
+#off_enlace_banner{display:none;background:#b00020;color:#fff;border-radius:12px;padding:10px;margin:8px 0;font-weight:700}
+#off_enlace_banner.vuelto{background:#8a5a00}
+#off_foto{max-width:100%;height:auto;border-radius:12px;display:block;margin-top:6px}
+#lista_off,#lista_off_enlace,#lista_examenes{margin:4px 0 0;padding-left:20px}
+#lista_examenes{padding-left:0;list-style:none}
+#lista_examenes li{border-top:1px solid #e4e4e0;padding:8px 0;overflow:hidden}
+.sens3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:8px 0}
+.sens3 div{background:#f2f2f0;border-radius:12px;padding:8px;text-align:center;font-weight:700;border:3px solid transparent}
+.sens3 .LINE{border-color:#1b1b1f}.sens3 .MARK{border-color:#e69a00;background:#fff4d6}.sens3 .INVALID{border-color:#d9352b}
+#barra_obst{height:16px;border-radius:8px;background:#e4e4e0;overflow:hidden;margin:6px 0}
+#barra_obst_in{height:100%;width:0;background:#2e9b57}
+#barra_obst.si #barra_obst_in{background:#d9352b}
+#obst_si_no{font-weight:800}
+#fases{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:6px 0;padding:0}
+#fases li{flex:1 1 30%;min-width:96px;border-radius:10px;padding:6px;background:#f2f2f0;font-size:13px;text-align:center;border:3px solid transparent}
+#fases li.actual{border-color:#1b3a8a;background:#dfe6ff;font-weight:800}
+#fases li.hecha{background:#e7f6ec}
+#c_supervisor{display:none}
+#c_supervisor input{width:100%;min-height:48px;font-size:18px;padding:6px 10px;border:2px solid #4a4a52;border-radius:10px;margin:6px 0}
+#rearmar{display:block;width:100%;min-height:64px;font-size:20px;font-weight:800;background:#b00020;color:#fff;border:0;border-radius:14px}
+#rearmar:disabled{background:#d9d9d6;color:#4a4a52}
+input:focus-visible{outline:3px solid #14141a;outline-offset:2px}
 button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 #foto{display:block;max-width:100%;height:auto;border-radius:12px}
 #lista_inc,#lista_ev,#lista_misiones{margin:0;padding-left:20px}
@@ -78,6 +118,35 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div id="oculta" role="alert"></div>
 <div id="cab" role="status"><div class="et">Hora robot</div><div id="hora_g">-</div><div id="fase_g">-</div><div class="valor" id="ronda"></div><div class="peq" id="hora"></div></div>
 <div id="msg" aria-live="polite"></div>
+<div id="botonera">
+<button id="inicio" type="button" disabled>INICIO</button>
+<button id="pausa" type="button" disabled>PAUSA</button>
+<button id="examinar" type="button" disabled>EXAMINAR</button>
+<div id="inicio_motivo" aria-live="polite">Esperando enlace con el robot...</div>
+</div>
+<div id="obst_caja" role="group" aria-labelledby="obst_titulo"><h2 id="obst_titulo">Obst&aacute;culo delante</h2>
+<div aria-live="polite"><div class="valor" id="obst_estado">-</div></div>
+<img id="obst_foto" alt="Foto del obst&aacute;culo" hidden>
+<div class="peq" id="obst_local"></div><div class="peq" id="obst_api"></div>
+<div id="obst_botones"><button id="seguir" type="button">SEGUIR<br><small>ya lo hemos retirado</small></button><button id="sortear" type="button" hidden>SORTEAR</button></div>
+<div class="peq" id="obst_res" aria-live="polite"></div></div>
+<div class="caja" id="c_supervisor"><h2>Supervisor sin armar</h2><div class="peq" id="sup_txt"></div>
+<div id="rearm_form"><label for="rearm_nombre" class="peq">Su nombre (2-40 letras)</label><input id="rearm_nombre" type="text" maxlength="40" autocomplete="off">
+<label class="peq" for="rearm_confirmo"><input id="rearm_confirmo" type="checkbox"> Zona despejada, interruptor de la HAT accesible y persona supervisando</label>
+<button id="rearmar" type="button">REARMAR</button></div><div class="peq" id="rearm_res" aria-live="polite"></div></div>
+<section id="c_offline" aria-labelledby="off_titulo"><h2 id="off_titulo">SIN CONEXI&Oacute;N &middot; Internet</h2>
+<div id="off_estado" role="status" aria-live="polite">-</div><div class="peq" id="off_desde"></div>
+<div id="off_enlace_banner" role="alert"><span id="off_enlace_txt"></span><ul id="lista_off_enlace"></ul></div>
+<div class="peq" id="off_api"></div><div class="peq" id="off_local"></div>
+<div class="peq">&Uacute;ltima foto tomada antes de perder la conexi&oacute;n:</div>
+<img id="off_foto" alt="&Uacute;ltima foto antes de perder la conexi&oacute;n" hidden><div class="peq" id="off_foto_txt">Sin foto</div>
+<div class="peq">Eventos (el m&aacute;s reciente primero):</div><ol id="lista_off"></ol><div class="peq" id="off_ev_txt">Sin eventos</div></section>
+<div class="caja" id="c_sensores"><h2>Sensores en vivo</h2>
+<div class="valor" id="s_dist">-</div><div id="barra_obst"><div id="barra_obst_in"></div></div><div class="peq">Obst&aacute;culo: <span id="obst_si_no">-</span></div>
+<div class="sens3" id="s_grises"><div id="s_g0">-</div><div id="s_g1">-</div><div id="s_g2">-</div></div>
+<div class="peq" id="s_bat"></div><div class="peq" id="s_vel"></div></div>
+<div class="caja" id="c_progreso"><h2>Progreso en la pista</h2><ol id="fases"></ol><div class="peq" id="prog_txt"></div></div>
+<div class="caja" id="c_examenes"><h2>Ex&aacute;menes</h2><ol id="lista_examenes"></ol><div class="peq" id="ex_txt">Sin ex&aacute;menes</div></div>
 <div class="caja" id="c_sello" hidden><h2>Sello de ejecuci&oacute;n</h2><div class="peq" id="sello_aviso" hidden></div><div class="peq" id="sello_txt"></div><div class="peq" id="sello_ensayo" hidden></div></div>
 <div id="revisada_caja" role="alert"><span id="revisada_titulo">INCIDENCIA ABIERTA: revisad la bah&iacute;a</span><div class="peq" id="revisada_hora"></div><button id="revisada" type="button">Incidencia revisada (no mueve el robot)</button><div class="peq" id="revisada_res" aria-live="polite"></div></div>
 <div id="rampa_caja" role="alert"><span id="rampa_titulo">Parado ante algo: &iquest;es la rampa?</span><div class="peq" id="rampa_txt"></div><button id="rampa" type="button">ES UNA RAMPA: SUBIR</button><div class="peq" id="rampa_res" aria-live="polite"></div></div>
@@ -100,8 +169,6 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div class="peq" id="mapa_txt"></div><div class="peq">Para revisar y cerrar incidencias, abrid el mapa completo <b>en otro dispositivo</b> (aqu&iacute;, cambiar de pesta&ntilde;a para el robot).</div>
 <button type="button" id="mapa_copiar" style="margin-top:8px;min-height:44px;border:0;border-radius:12px;padding:8px 14px;font-size:15px">Copiar enlace del mapa</button><span class="peq" id="mapa_copiado"></span></div>
 <div class="caja" id="c_misiones"><h2>Misiones anteriores</h2><ol id="lista_misiones"></ol><div class="peq" id="misiones_txt">Sin misiones anteriores</div></div>
-<button id="inicio" type="button" disabled>INICIO</button>
-<div id="inicio_motivo" aria-live="polite">Esperando enlace con el robot...</div>
 <div id="parada_barra"><div id="latido_fijo" class="mal" role="status">Latido m&oacute;vil: esperando latidos...</div><button id="parada" type="button">PARADA</button></div>
 <script>
 "use strict";
@@ -169,8 +236,15 @@ var linkPaused = false, resumeReady = false;
 function renderStop(s) {
   var on = s.stop_latched === true;
   linkPaused = s.link_paused === true;
-  resumeReady = s.link_resume_ready === true;
-  $("inicio").textContent = linkPaused ? "REANUDAR" : "INICIO";
+  var manual = s.paused === true;
+  resumeReady = linkPaused ? s.link_resume_ready === true : (manual && s.resume_ready !== false);
+  $("inicio").textContent = (linkPaused || manual) ? "REANUDAR" : "INICIO";
+  if (manual && !linkPaused) {
+    put("parada_estado", "PAUSA MANUAL");
+    put("parada_det", "Robot parado en pausa. Pulse REANUDAR para seguir. PARADA termina la misi\u00f3n.");
+    mark("c_parada", "aviso");
+    return;
+  }
   if (linkPaused) {
     put("parada_estado", "PAUSA: SE PERDI\\u00d3 EL ENLACE");
     put("parada_det", resumeReady ? "Enlace recuperado. Robot parado y desarmado: pulse REANUDAR para seguir la misma ronda."
@@ -414,6 +488,241 @@ function renderBeatFreq() {
   el.className = ok ? "ok" : "mal";
 }
 
+var PHASES = ["ESPERANDO", "EN_RUTA", "OBSTACULO", "BAHIA", "INSPECCION", "FIN"];
+var PHASE_TXT = { ESPERANDO: "Esperando", EN_RUTA: "En ruta", OBSTACULO: "Obst\u00e1culo", BAHIA: "Bah\u00eda", INSPECCION: "Inspecci\u00f3n", FIN: "Fin" };
+var INTERNET_TXT = { OK: "INTERNET OK", SIN_INTERNET: "SIN INTERNET", SIN_API: "SIN API (no configurada)", DESCONOCIDO: "INTERNET: sin datos" };
+var KIND_TXT = { INTERNET_PERDIDO: "Internet perdido", INTERNET_RECUPERADO: "Internet recuperado", API_INTENTO: "Intento de API", API_OK: "API respondi\u00f3", API_FALLO: "API fall\u00f3", ENLACE_PERDIDO: "Enlace con el m\u00f3vil perdido", ENLACE_PAUSA: "Robot en pausa por enlace", ENLACE_REANUDADO: "Misi\u00f3n reanudada", VEREDICTO_LOCAL: "Veredicto local" };
+var ORIGIN_TXT = { OBSTACULO: "Obst\u00e1culo", MANUAL: "Manual", BAHIA: "Bah\u00eda" };
+var CMD_HELP = { MUST_BE_STOPPED: "El robot debe estar parado para examinar.", AVOID_DISABLED: "Sortear est\u00e1 desactivado en esta misi\u00f3n.", OTHER_CONTROLLER: "Otra pesta\u00f1a tiene el mando.", COMMANDS_UNAVAILABLE: "El robot no admite esta orden ahora.", TOO_MANY_PENDING_COMMANDS: "Demasiadas \u00f3rdenes pendientes: espere un momento." };
+var manualPaused = false, stoppedNow = false, runningNow = false, avoidOn = false, askOn = false, lostSeenAt = 0, wasLost = false;
+var thumbs = {}, thumbOrder = [], thumbBusy = {}, examKey = null, offKey = null, progKey = null;
+
+function fx(v, d) { return (typeof v === "number" && isFinite(v)) ? v.toFixed(d) : "-"; }
+function obj(v) { return (v && typeof v === "object" && !Array.isArray(v)) ? v : null; }
+function arr(v) { return Array.isArray(v) ? v : []; }
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) { e.className = cls; } if (text !== undefined) { e.textContent = text; } return e; }
+function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+
+function setThumb(img, name) {
+  if (typeof name !== "string" || !/^[A-Za-z0-9_.-]{1,80}$/.test(name)) { img.hidden = true; img.removeAttribute("src"); img.dataset.name = ""; return; }
+  img.dataset.name = name;
+  if (thumbs[name]) { img.src = thumbs[name]; img.hidden = false; return; }
+  img.hidden = true;
+  if (thumbBusy[name]) { return; }
+  thumbBusy[name] = true;
+  fetch("/api/foto?nombre=" + encodeURIComponent(name), { headers: { "X-Panel-Token": token }, cache: "no-store" }).then(function (r) {
+    if (r.status !== 200) { return null; }
+    return r.blob();
+  }).then(function (b) {
+    delete thumbBusy[name];
+    if (!b) { return; }
+    thumbs[name] = URL.createObjectURL(b); thumbOrder.push(name);
+    if (thumbOrder.length > 24) { var old = thumbOrder.shift(); URL.revokeObjectURL(thumbs[old]); delete thumbs[old]; }
+    if (img.dataset.name === name) { img.src = thumbs[name]; img.hidden = false; }
+  }).catch(function () { delete thumbBusy[name]; });
+}
+
+function localText(l) {
+  l = obj(l);
+  if (!l) { return "Local: sin dato"; }
+  return "Local: " + (l.decision || "-") + (l.category ? " (" + l.category + ")" : "") + " \u00b7 conf " + fx(l.confidence, 2) + (l.reason ? " \u00b7 " + l.reason : "");
+}
+
+function apiText(a) {
+  a = obj(a);
+  if (!a) { return "API: sin dato"; }
+  var t = "API: " + (a.state || "-");
+  if (a.reason) { t += " (" + a.reason + ")"; }
+  if (a.state === "RETRYING" || a.state === "PENDING") { t += " \u00b7 intento " + (a.attempts === undefined ? "-" : a.attempts) + (typeof a.next_at_s === "number" ? " \u00b7 pr\u00f3ximo en " + a.next_at_s.toFixed(1) + " s" : ""); }
+  var r = obj(a.report);
+  if (r) { t += " | Observaci\u00f3n: " + (r.observacion || "-") + " | Riesgo: " + (r.riesgo || "-") + " | Recomendaci\u00f3n: " + (r.recomendacion || "-"); }
+  return t;
+}
+
+function renderButtons(s) {
+  var prog = obj(s.progress), phase = prog && typeof prog.phase === "string" ? prog.phase : "";
+  var sens = obj(s.sensors), op = obj(s.obstacle_prompt);
+  manualPaused = s.paused === true;
+  var examining = !!(op && op.state === "EXAMINING");
+  var speedZero = !!(sens && (sens.speed === 0 || sens.speed_reason === "PARADO"));
+  stoppedNow = manualPaused || phase === "ESPERANDO" || phase === "FIN" || speedZero || s.stop_latched === true;
+  runningNow = !manualPaused && s.stop_latched !== true && phase !== "" && phase !== "ESPERANDO" && phase !== "FIN" && !speedZero;
+  $("pausa").disabled = !runningNow || document.hidden;
+  $("examinar").disabled = !stoppedNow || examining || document.hidden;
+  $("examinar").textContent = examining ? "EXAMINANDO..." : "EXAMINAR";
+  $("pausa").textContent = manualPaused ? "EN PAUSA" : "PAUSA";
+}
+
+function renderObstacle(s) {
+  var op = obj(s.obstacle_prompt), st = op ? op.state : "NONE";
+  askOn = st === "ASK"; avoidOn = !!(op && op.avoid_enabled === true);
+  var on = st === "EXAMINING" || st === "ASK" || st === "AVOIDING";
+  $("obst_caja").style.display = on ? "block" : "none";
+  $("seguir").hidden = st !== "ASK";
+  $("sortear").hidden = !(st === "ASK" && avoidOn);
+  $("obst_botones").style.display = st === "ASK" ? "grid" : "none";
+  if (!on) { return; }
+  put("obst_estado", st === "EXAMINING" ? "Examinando el obst\u00e1culo (robot parado)..." : (st === "AVOIDING" ? "Sorteando el obst\u00e1culo" : "El robot est\u00e1 parado ante un obst\u00e1culo"));
+  var exam = null, list = arr(s.exams);
+  for (var i = 0; i < list.length; i++) { if (list[i] && op && list[i].id === op.exam_id) { exam = list[i]; break; } }
+  if (!exam && st !== "EXAMINING" && list.length) { exam = list[0]; }
+  setThumb($("obst_foto"), exam ? exam.photo : null);
+  put("obst_local", exam ? localText(exam.local) : (st === "EXAMINING" ? "Examinando…" : "Local: sin dato"));
+  put("obst_api", exam ? apiText(exam.api) : (st === "EXAMINING" ? "Examinando…" : "API: sin dato"));
+}
+
+function renderOffline(s) {
+  var o = obj(s.offline), net = o && typeof o.internet === "string" ? o.internet : "DESCONOCIDO";
+  put("off_estado", INTERNET_TXT[net] || net);
+  $("c_offline").className = net === "OK" ? "ok" : (net === "SIN_INTERNET" ? "mal" : "");
+  put("off_desde", o && o.since ? "Desde las " + hhmmss(o.since) : "");
+  var pre = o ? obj(o.last_photo_before_loss) : null;
+  setThumb($("off_foto"), pre ? pre.photo : null);
+  put("off_foto_txt", pre ? "Tomada a las " + hhmmss(pre.at) : "Sin foto");
+  var exams = arr(s.exams), last = exams.length ? obj(exams[0]) : null;
+  put("off_api", last ? apiText(last.api) : "API: sin intentos");
+  put("off_local", last ? "Veredicto del modelo local (sin conexi\u00f3n): " + localText(last.local).replace("Local: ", "") : "Veredicto del modelo local: sin dato");
+  var events = o ? arr(o.events) : [], key = JSON.stringify(events);
+  if (key === offKey) { return; }
+  offKey = key;
+  var ol = $("lista_off"), ul = $("lista_off_enlace"), recent = [];
+  clear(ol); clear(ul);
+  for (var i = 0; i < events.length; i++) {
+    var e = obj(events[i]) || {}, text = hhmmss(e.at) + " " + (KIND_TXT[e.kind] || e.kind || "-") + (e.detail ? ": " + e.detail : "");
+    ol.appendChild(el("li", "peq", text));
+    if (typeof e.kind === "string" && e.kind.indexOf("ENLACE_") === 0) { recent.push(text); }
+  }
+  for (var j = 0; j < recent.length && j < 6; j++) { ul.appendChild(el("li", "peq", recent[j])); }
+  put("off_ev_txt", events.length ? "" : "Sin eventos");
+}
+
+function renderLinkBanner() {
+  var b = $("off_enlace_banner"), now = Date.now();
+  if (lost) { wasLost = true; lostSeenAt = 0; b.className = ""; b.style.display = "block"; put("off_enlace_txt", "Sin enlace con el robot: est\u00e1 en PAUSA. Cuando vuelva la wifi pulse REANUDAR."); return; }
+  if (wasLost) { wasLost = false; lostSeenAt = now; }
+  if (lostSeenAt && now - lostSeenAt < 60000) { b.className = "vuelto"; b.style.display = "block"; put("off_enlace_txt", "Enlace recuperado. Esto fue lo que pas\u00f3:"); }
+  else { b.style.display = "none"; }
+}
+
+function renderSensors(s) {
+  var z = obj(s.sensors) || {}, dist = typeof z.distance_cm === "number" ? z.distance_cm : (typeof s.distance_cm === "number" ? s.distance_cm : null);
+  put("s_dist", dist !== null ? "Distancia: " + dist.toFixed(1) + " cm" : "Distancia: sin valor");
+  var obst = z.obstacle === true;
+  put("obst_si_no", z.obstacle === undefined ? "sin dato" : (obst ? "S\u00cd" : "NO"));
+  $("barra_obst").className = obst ? "si" : "";
+  $("barra_obst_in").style.width = dist !== null ? Math.max(4, Math.min(100, 100 - dist)) + "%" : "0";
+  var g = arr(z.gray), cls = arr(z.gray_class), names = ["Izq", "Cen", "Der"];
+  for (var i = 0; i < 3; i++) {
+    var c = typeof cls[i] === "string" ? cls[i] : "";
+    $("s_g" + i).textContent = names[i] + ": " + fx(g[i], 0) + (c ? " " + c : "");
+    $("s_g" + i).className = c;
+  }
+  var bat = typeof z.battery_v === "number" ? z.battery_v : (typeof s.battery_v === "number" ? s.battery_v : null);
+  put("s_bat", "Bater\u00eda: " + (bat !== null ? bat.toFixed(2).replace(".", ",") + " V" : "sin dato"));
+  put("s_vel", "Velocidad mandada: " + (typeof z.speed === "number" ? Math.round(z.speed * 100) + " %" : "-") + " \u00b7 motivo: " + (z.speed_reason || "-"));
+}
+
+function renderProgress(s) {
+  var p = obj(s.progress), phase = p && typeof p.phase === "string" ? p.phase : "";
+  var times = {}, list = p ? arr(p.phases) : [];
+  for (var i = 0; i < list.length; i++) { var f = obj(list[i]); if (f && typeof f.name === "string") { times[f.name] = f; } }
+  var el_s = p && typeof p.elapsed_s === "number" ? p.elapsed_s : null;
+  var key = JSON.stringify([phase, times, el_s !== null ? Math.floor(el_s) : null]);
+  if (key === progKey) { return; }
+  progKey = key;
+  var ol = $("fases"), cur = PHASES.indexOf(phase);
+  clear(ol);
+  for (var k = 0; k < PHASES.length; k++) {
+    var n = PHASES[k], t = times[n], li = el("li", k === cur ? "actual" : (k < cur ? "hecha" : ""), PHASE_TXT[n]);
+    if (k === cur) { li.setAttribute("aria-current", "step"); }
+    if (t && typeof t.start_s === "number") {
+      var end = typeof t.end_s === "number" ? t.end_s : el_s;
+      li.appendChild(el("div", "peq", "desde " + fx(t.start_s, 1) + " s" + (typeof end === "number" ? " \u00b7 " + (end - t.start_s).toFixed(1) + " s" : "")));
+    }
+    ol.appendChild(li);
+  }
+  put("prog_txt", phase ? "Fase actual: " + (PHASE_TXT[phase] || phase) + (el_s !== null ? " \u00b7 tiempo total " + fx(el_s, 1) + " s" : "") : "Sin datos de progreso");
+}
+
+function renderExams(s) {
+  var list = arr(s.exams), key = JSON.stringify(list);
+  if (key === examKey) { return; }
+  examKey = key;
+  var ol = $("lista_examenes");
+  clear(ol);
+  for (var i = 0; i < list.length; i++) {
+    var x = obj(list[i]); if (!x) { continue; }
+    var li = document.createElement("li"), img = el("img", "miniatura");
+    img.alt = "Foto del examen " + (x.id || ""); img.hidden = true;
+    li.appendChild(img); setThumb(img, x.photo);
+    li.appendChild(el("div", "valor", (ORIGIN_TXT[x.origin] || x.origin || "-") + " \u00b7 " + hhmmss(x.at)));
+    li.appendChild(el("div", "peq", localText(x.local)));
+    li.appendChild(el("div", "peq", apiText(x.api)));
+    ol.appendChild(li);
+  }
+  put("ex_txt", list.length ? "" : "Sin ex\u00e1menes");
+}
+
+var REARM_HELP = {
+  LATCH_NEEDS_CLI: "este bloqueo no se libera desde el panel; rearme por terminal con sudo --rearmar --confirmado-por NOMBRE.",
+  MISSION_ARMED: "la misión está armada; rearme por terminal con sudo --rearmar --confirmado-por NOMBRE.",
+  CONFIRMATION_REQUIRED: "marque la casilla de confirmación.",
+  INVALID_NAME: "nombre no válido (2-40 letras, espacios o guion).",
+  NOT_LATCHED: "no hay parada enclavada.",
+  REARM_PENDING: "ya hay una petición en curso."
+};
+
+function renderSupervisor(s) {
+  var sup = obj(s.supervisor), on = !!(sup && sup.latched === true);
+  $("c_supervisor").style.display = on ? "block" : "none";
+  if (!on) { return; }
+  var pending = sup.rearm_pending === true, allowed = sup.panel_rearm_allowed === true;
+  $("rearm_form").style.display = allowed ? "block" : "none";
+  if (allowed) {
+    put("sup_txt", "El supervisor est\u00e1 enclavado" + (sup.latch_reason ? " (" + sup.latch_reason + ")" : "") + ". El robot no arrancar\u00e1 hasta rearmarlo: escriba su nombre, confirme y pulse REARMAR.");
+  } else {
+    put("sup_txt", "Bloqueo por " + (sup.latch_reason || "motivo desconocido") + ": rearme por terminal (sudo /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE)");
+  }
+  $("rearmar").disabled = pending;
+  if (pending) { put("rearm_res", "Petici\u00f3n enviada: esperando al supervisor..."); }
+}
+
+function renderH4(s) {
+  renderButtons(s); renderObstacle(s); renderOffline(s); renderLinkBanner();
+  renderSensors(s); renderProgress(s); renderExams(s); renderSupervisor(s);
+}
+
+function sendCmd(path, label, extra) {
+  put("msg", label + ": enviando...");
+  call("POST", path, { id: randomId() }).then(function (r) {
+    var d = r.data || {}, reason = d.reason || r.status;
+    var text = d.accepted === true ? label + " aceptado." : label + " rechazado (" + reason + "): " + (CMD_HELP[reason] || "reint\u00e9ntelo.");
+    put("msg", text);
+    if (extra) { put(extra, text); }
+  }, function () { put("msg", "No se pudo enviar " + label + "."); });
+}
+
+$("pausa").addEventListener("click", function () { sendCmd("/api/pausa", "PAUSA"); });
+$("examinar").addEventListener("click", function () { sendCmd("/api/examinar", "EXAMINAR"); });
+$("seguir").addEventListener("click", function () {
+  if (!window.confirm("\u00bfEl obst\u00e1culo ya est\u00e1 retirado de delante del robot?")) { return; }
+  sendCmd("/api/seguir", "SEGUIR", "obst_res");
+});
+$("sortear").addEventListener("click", function () {
+  if (!window.confirm("\u00bfSortear el obst\u00e1culo? Compruebe que hay espacio alrededor.")) { return; }
+  sendCmd("/api/sortear", "SORTEAR", "obst_res");
+});
+$("rearmar").addEventListener("click", function () {
+  var name = $("rearm_nombre").value.trim();
+  if (name.length < 2 || name.length > 40 || !/^[A-Za-z\u00c1\u00c9\u00cd\u00d3\u00da\u00dc\u00d1\u00e1\u00e9\u00ed\u00f3\u00fa\u00fc\u00f1 -]+$/.test(name) || !/[A-Za-z\u00c1\u00c9\u00cd\u00d3\u00da\u00dc\u00d1\u00e1\u00e9\u00ed\u00f3\u00fa\u00fc\u00f1]/.test(name)) { put("rearm_res", "Escriba un nombre de 2 a 40 letras."); return; }
+  if (!$("rearm_confirmo").checked) { put("rearm_res", "Marque la casilla: zona despejada, interruptor de la HAT accesible y persona supervisando."); return; }
+  put("rearm_res", "Enviando...");
+  call("POST", "/api/rearmar", { nombre: name, confirmo: true }).then(function (r) {
+    var d = r.data || {}, why = d.reason || r.status;
+    put("rearm_res", d.accepted === true ? "Rearme pedido: " + why : "No aceptado: " + (REARM_HELP[why] || why));
+  }, function () { put("rearm_res", "No se pudo enviar la petici\u00f3n."); });
+});
+
 function render(s) {
   show("sim", s.simulated === true);
   linkConn = s.link_connected === true;
@@ -434,7 +743,7 @@ function render(s) {
   put("dec_det", cat + "Confianza: " + conf + " | Latencia: " + lat + why + (decAt ? " | Hora: " + hhmmss(decAt) : ""));
   put("con", s.link_connected === false ? "Enlace del robot: DESCONECTADO" : (s.link_connected === true ? "Enlace del robot: CONECTADO" : "-"));
   put("evento", s.waiting_round_confirmation === true ? "Coloca el robot en la salida y pulsa R en la terminal" : (s.last_event ? "Evento: " + s.last_event : ""));
-  renderStop(s); renderDistance(s); renderApi(s); renderStamp(s); renderBeatFreq();
+  renderStop(s); renderDistance(s); renderApi(s); renderStamp(s); renderBeatFreq(); renderH4(s);
 }
 
 var photoKey = null, photoUrl = null, photoBusy = false, photoRetryAt = 0, PHOTO_RETRY_MS = 10000, INC_MS = 5000, PHOTO_TIMEOUT_MS = 4000;
@@ -626,6 +935,7 @@ function startBlockReason() {
   if (document.hidden) { return "Pesta\\u00f1a en segundo plano: vuelva a esta pesta\\u00f1a."; }
   if (now - beatOkAt >= LOST_MS) { return "Sin latidos aceptados por el robot en el \\u00faltimo segundo."; }
   if (now - stateOkAt >= LOST_MS) { return "Sin estado reciente del robot (m\\u00e1s de 1 s)."; }
+  if (manualPaused && !linkPaused && !resumeReady) { return "Pausa: el robot a\u00fan se est\u00e1 deteniendo; espere para REANUDAR."; }
   if (linkPaused && !resumeReady) { return "Enlace recuper\\u00e1ndose: espere 1 s de latido estable para REANUDAR."; }
   return "";
 }
@@ -663,6 +973,7 @@ function checkLink() {
   lost = gap > LOST_MS;
   $("enlace").style.display = lost ? "block" : "none";
   updateStart();
+  renderLinkBanner();
   put("ultimo", "\\u00daltimo dato: " + lastDataTime);
   renderFreq();
   renderBeatFreq();
@@ -747,7 +1058,7 @@ $("revisada").addEventListener("click", function () {
 
 $("inicio").addEventListener("click", function () {
   if (!window.confirm("\\u00bfZona despejada y persona junto al robot?")) { return; }
-  call("POST", "/api/inicio", { id: (linkPaused ? "reanudar-" : "") + randomId() }).then(function (r) {
+  call("POST", "/api/inicio", { id: ((linkPaused || manualPaused) ? "reanudar-" : "") + randomId() }).then(function (r) {
     var ok = r.data && r.data.accepted === true, reason = (r.data && r.data.reason) || r.status;
     put("msg", ok ? "INICIO: " + reason : rejectText(reason));
   }, function () { put("msg", "No se pudo enviar INICIO."); });

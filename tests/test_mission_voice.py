@@ -99,5 +99,52 @@ class RunnerOnEventHookTests(unittest.TestCase):
         hooks.on_event("START_ACCEPTED:x")  # por defecto no hace nada
 
 
+class H4PlusVoiceTests(unittest.TestCase):
+    def test_new_events_map_to_their_short_spanish_phrases(self) -> None:
+        cases = {
+            "AWAITING_START": "ESPERANDO_INICIO",
+            "REARM_NEEDED:NOT_ARMED": "REARMAR_PANEL",
+            "PAUSED:p1": "PAUSA",
+            "PAUSE_RESUMED:reanudar-1": "REANUDA",
+            "EXAM_STARTED:OBSTACULO:obs-1": "EXAMINO",
+            "EXAM_STARTED:MANUAL:e1": "EXAMINO",
+            "OBSTACLE_ASK:obs-1": "OBSTACULO_PREGUNTA",
+            "INTERNET_LOST": "SIN_INTERNET",
+            "INTERNET_RECOVERED": "INTERNET_VUELVE",
+            "EXAM_RESULT:MANUAL:e1:OK": "EXAMEN_LIMPIO",
+            "EXAM_RESULT:OBSTACULO:obs-1:INCIDENCIA": "EXAMEN_INCIDENCIA",
+        }
+        for event, expected in cases.items():
+            with self.subTest(event=event):
+                self.assertEqual(voice_event_for(event), expected)
+
+    def test_rejections_and_internal_events_stay_silent(self) -> None:
+        for event in ("COMMAND_REJECTED:p1:NOT_RUNNING", "COMMAND_ACCEPTED:SEGUIR:s1", "PAUSE_LINK_LOST"):
+            with self.subTest(event=event):
+                self.assertIsNone(voice_event_for(event))
+
+    def test_required_phrases_text(self) -> None:
+        expected = {
+            "ESPERANDO_INICIO": "Esperando indicación para empezar la prueba",
+            "REARMAR_PANEL": "Rearmad desde el panel",
+            "PAUSA": "En pausa",
+            "EXAMINO": "Examino lo que tengo delante",
+            "OBSTACULO_PREGUNTA": "Obstáculo. ¿Sigo o lo sorteo?",
+            "SIN_INTERNET": "Sin Internet. Decido con el modelo local",
+            "INTERNET_VUELVE": "Internet recuperado",
+        }
+        for event, text in expected.items():
+            with self.subTest(event=event):
+                self.assertEqual(render_phrase(event, {}), text)
+                self.assertIn(event, EVENTS)
+
+    def test_mission_voice_says_the_new_events(self) -> None:
+        voice = FakeVoice()
+        speak = MissionVoice(voice)
+        for event in ("AWAITING_START", "PAUSED:p1", "INTERNET_LOST"):
+            speak(event)
+        self.assertEqual(voice.said, ["ESPERANDO_INICIO", "PAUSA", "SIN_INTERNET"])
+
+
 if __name__ == "__main__":
     unittest.main()

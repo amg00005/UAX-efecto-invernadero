@@ -204,6 +204,26 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(backend.spoken[1:], ["Camino libre. Sigo", "Búsqueda terminada"])
         voice.close()
 
+    def test_link_pause_and_panel_rearm_are_high_priority(self) -> None:
+        from robotica.voice import HIGH_PRIORITY
+        for event in ("ENLACE_PAUSA", "REARMAR_PANEL", "PAUSA"):
+            self.assertIn(event, HIGH_PRIORITY)
+
+    def test_full_queue_of_high_priority_drops_oldest_for_new_high(self) -> None:
+        backend = FakeBackend(gated=True)
+        voice = make(backend, max_queue=2)
+        voice.say("EN_MARCHA")
+        backend.started.wait(2)
+        voice.say("PARADA")
+        voice.say("PRECIPICIO")
+        self.assertTrue(voice.say("ENLACE_PAUSA"))
+        backend.gate.set()
+        voice.join()
+        self.assertEqual(len(backend.spoken), 3)
+        self.assertNotIn("Parada", backend.spoken[1:])
+        self.assertIn(render_phrase("ENLACE_PAUSA", {}), backend.spoken)
+        voice.close()
+
     def test_unknown_event_ignored_with_log(self) -> None:
         voice = make(FakeBackend())
         with self.assertLogs("robotica.voice", level="WARNING"):

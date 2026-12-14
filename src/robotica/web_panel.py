@@ -33,6 +33,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from robotica.control_bus import BusReply, ControlBus
+from robotica.rearm_request import valid_name as _valid_rearm_name
 from robotica.web_map_page import MAP_HTML
 from robotica.web_panel_page import PAGE_HTML
 
@@ -43,7 +44,8 @@ MAX_BODY_BYTES = 1024
 MAX_DRAIN_BYTES = 65536
 TOKEN_HEADER = "X-Panel-Token"
 _POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada", "/api/rampa", "/api/mapa/estado",
-                "/api/panel-intervalos")
+                "/api/panel-intervalos", "/api/pausa", "/api/examinar", "/api/sortear", "/api/seguir",
+                "/api/rearmar")
 _GET_ROUTES = ("/", "/api/estado", "/api/foto", "/api/incidencias", "/mapa", "/api/mapa",
                "/api/mapa/incidencias", "/api/mapa/foto", "/api/mapa/exportar.csv",
                "/api/mapa/exportar.geojson", "/api/misiones")
@@ -61,6 +63,13 @@ MAX_INTERVAL_COUNT = 1000
 MAX_INTERVAL_MS = 60_000.0
 MAX_NOMINAL_MS = 10_000
 _PHOTO_SUFFIXES = (".jpg", ".jpeg")
+_NAMED_PHOTO_SUFFIXES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+_PHOTO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+# Orden de panel -> clase de mando del bus. PAUSA la puede dar cualquier pestaña con token (como PARADA).
+_COMMAND_ROUTES = {"/api/pausa": ("PAUSA", False), "/api/examinar": ("EXAMINAR", True),
+                   "/api/sortear": ("SORTEAR", True), "/api/seguir": ("SEGUIR", True)}
+# Nombre de rearme: un único criterio (rearm_request.valid_name, el mismo del supervisor).
+valid_rearm_name = _valid_rearm_name
 _MISSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -138,6 +147,8 @@ class WebPanelServer:
         missions_dir: Path | Callable[[], Path | None] | None = None,
         intervals_path: Path | Callable[[], Path | None] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
+        on_rearm: Callable[[str], BusReply] | None = None,
+        photo_lookup: Callable[[str], Path | None] | None = None,
     ) -> None:
         if not isinstance(token, str) or not token.strip():
             raise ValueError("El token del panel no puede estar vacío.")
@@ -155,6 +166,8 @@ class WebPanelServer:
         # Aleatorio por arranque: la página detecta así una misión/servidor nuevo.
         self._instance_id = secrets.token_hex(8)
         self._latest_photo = latest_photo
+        self._on_rearm = on_rearm
+        self._photo_lookup = photo_lookup
         self._recent_incidents = recent_incidents
         self.waste_map = waste_map  # web_map.WasteMapSource o None (mapa sin datos)
         self._missions_dir = missions_dir
@@ -203,28 +216,39 @@ class WebPanelServer:
             payload["latido_supervisor_ok"] = self._beat_ok
         return payload
 
-    def photo_bytes(self) -> tuple[int, bytes]:
-        """(estado HTTP, JPEG). El cliente nunca influye en qué archivo se lee."""
-        if self._latest_photo is None:
-            return 404, b""
+    def photo_bytes(self, name: str | None = None) -> tuple[int, bytes, str]:
+        """(estado HTTP, imagen, tipo MIME). Sin nombre: la última foto. Con nombre ya validado:
+        ``photo_lookup`` decide el archivo; el cliente nunca aporta una ruta."""
+        if name is None:
+            getter = self._latest_photo
+        else:
+            lookup = self._photo_lookup
+            getter = (lambda: lookup(name)) if lookup is not None else None
+        if getter is None:
+            return 404, b"", ""
         try:
-            path = self._latest_photo()
-            if path is None or path.suffix.lower() not in _PHOTO_SUFFIXES:
-                return 404, b""
+            path = getter()
+            if path is None:
+                return 404, b"", ""
+            suffix = path.suffix.lower()
+            allowed = _NAMED_PHOTO_SUFFIXES if name is not None else {s: "image/jpeg" for s in _PHOTO_SUFFIXES}
+            if suffix not in allowed:
+                return 404, b"", ""
+            mime = allowed[suffix]
             fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
             with os.fdopen(fd, "rb") as handle:
                 info = os.fstat(handle.fileno())
                 if not stat.S_ISREG(info.st_mode):
-                    return 404, b""
+                    return 404, b"", ""
                 if info.st_size > MAX_PHOTO_BYTES:
-                    return 413, b""
+                    return 413, b"", ""
                 data = handle.read(MAX_PHOTO_BYTES + 1)
         except Exception:
-            LOGGER.warning("Panel web: no se pudo leer la última foto.")
-            return 404, b""
+            LOGGER.warning("Panel web: no se pudo leer la foto pedida.")
+            return 404, b"", ""
         if len(data) > MAX_PHOTO_BYTES:
-            return 413, b""
-        return 200, data
+            return 413, b"", ""
+        return 200, data, mime
 
     def incidents_payload(self) -> dict[str, Any]:
         """Últimas incidencias con campos en lista blanca (sin rutas ni hashes)."""
@@ -357,6 +381,37 @@ class WebPanelServer:
             if reply.accepted:
                 self._controller, self._controller_seen = client, self._monotonic()
             return reply
+
+    def handle_command(self, kind: str, body: Any, client: str, *, needs_control: bool) -> tuple[int, BusReply]:
+        """PAUSA/EXAMINAR/SORTEAR/SEGUIR: solo deposita una intención; nunca mueve el robot."""
+        submit = getattr(self._bus, "submit_command", None)
+        if not callable(submit):
+            return 503, BusReply(False, "COMMANDS_UNAVAILABLE")
+        intent_id = body.get("id") if isinstance(body, dict) else None
+        if needs_control:
+            with self._client_lock:
+                if self._other_controller(client):
+                    return 400, BusReply(False, "OTHER_CONTROLLER")
+                reply = submit(kind, intent_id)
+        else:
+            reply = submit(kind, intent_id)
+        return (200 if reply.accepted else 400), reply
+
+    def handle_rearm(self, body: Any) -> tuple[int, BusReply]:
+        """Pide el rearme al supervisor con un nombre; el supervisor (root) decide."""
+        if self._on_rearm is None:
+            return 503, BusReply(False, "REARM_UNAVAILABLE")
+        name = body.get("nombre") if isinstance(body, dict) else None
+        if not isinstance(name, str) or name != name.strip() or not valid_rearm_name(name):
+            return 400, BusReply(False, "INVALID_NAME")
+        if body.get("confirmo") is not True:
+            return 400, BusReply(False, "CONFIRMATION_REQUIRED")
+        try:
+            reply = self._on_rearm(name)
+        except Exception:
+            LOGGER.warning("Panel web: fallo al pedir el rearme.")
+            return 500, BusReply(False, "REARM_FAILED")
+        return (200 if reply.accepted else 409), reply
 
     def handle_intervals(self, body: Any) -> tuple[int, BusReply]:
         """Guarda un lote de intervalos medidos en el navegador; solo informa, nunca mueve el robot."""
@@ -574,10 +629,13 @@ def build_panel(
     waste_map: Any = None,
     missions_dir: Path | Callable[[], Path | None] | None = None,
     intervals_path: Path | Callable[[], Path | None] | None = None,
+    on_rearm: Callable[[str], BusReply] | None = None,
+    photo_lookup: Callable[[str], Path | None] | None = None,
 ) -> WebPanelServer:
     return WebPanelServer(bus, host=host, port=port, token=token, on_heartbeat=on_heartbeat,
                           latest_photo=latest_photo, recent_incidents=recent_incidents,
-                          waste_map=waste_map, missions_dir=missions_dir, intervals_path=intervals_path)
+                          waste_map=waste_map, missions_dir=missions_dir, intervals_path=intervals_path,
+                          on_rearm=on_rearm, photo_lookup=photo_lookup)
 
 
 def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
@@ -740,9 +798,18 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
             if not self._token_valid():
                 self._reply(403, False, "TOKEN_INVALIDO")
                 return
-            status, data = panel.photo_bytes()
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            name = None
+            if "nombre" in query:
+                values = query["nombre"]
+                name = values[0] if len(values) == 1 else ""
+                if not _PHOTO_NAME_RE.fullmatch(name) or ".." in name or \
+                        Path(name).suffix.lower() not in _NAMED_PHOTO_SUFFIXES:
+                    self._reply(400, False, "NOMBRE_FOTO_INVALIDO")
+                    return
+            status, data, mime = panel.photo_bytes(name)
             if status == 200:
-                self._send(200, data, "image/jpeg")
+                self._send(200, data, mime)
             else:
                 self._reply(status, False, "FOTO_NO_DISPONIBLE" if status == 404 else "FOTO_DEMASIADO_GRANDE")
 
@@ -765,6 +832,21 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                     return
                 reply = panel.handle_heartbeat(self._panel_client())
                 self._reply(200, reply.accepted, reply.reason)
+            elif path in _COMMAND_ROUTES:
+                kind, needs_control = _COMMAND_ROUTES[path]
+                body, status, reason = self._read_json()
+                if status:
+                    self._reply(status, False, reason)
+                else:
+                    code, reply = panel.handle_command(kind, body, self._panel_client(), needs_control=needs_control)
+                    self._reply(code, reply.accepted, reply.reason)
+            elif path == "/api/rearmar":
+                body, status, reason = self._read_json()
+                if status:
+                    self._reply(status, False, reason)
+                else:
+                    code, reply = panel.handle_rearm(body)
+                    self._reply(code, reply.accepted, reply.reason)
             elif path == "/api/revisada":
                 if not self._consume_small_body():
                     return

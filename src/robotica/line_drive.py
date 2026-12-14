@@ -32,6 +32,12 @@ Durante la recuperación la línea solo se da por recuperada tras ``RECOVERY_CON
 su tiempo. Además, el tiempo ACUMULADO sin línea real por recorrido (pérdidas + recuperaciones,
 sin contar esperas por obstáculo) no puede superar ``blind_budget_s`` (4 s por defecto, solo
 por constructor): al superarlo, BLOQUEO enclavado ``LINE_BLIND_BUDGET_EXHAUSTED``.
+
+Velocidad adaptativa: además de la reducción en curva, al acercarse a un obstáculo la velocidad
+baja de forma proporcional entre ``2*avoid_cm`` (velocidad de crucero) y ``avoid_cm`` (``MIN_SPEED``);
+por debajo de ``avoid_cm`` se queda en ``MIN_SPEED`` hasta que la política de obstáculo pare en
+``stop_cm``. Nunca supera la velocidad configurada. ``speed_reason`` dice por qué es la que es
+(PARADO, CRUCERO, CURVA, OBSTACULO_CERCA, RECUPERACION) y ``classify_gray`` da la clase de cada gris.
 """
 
 from __future__ import annotations
@@ -41,6 +47,7 @@ from dataclasses import replace
 from robotica.autonomy import (
     MIN_SPEED, AutonomyConfig, AutonomyPolicy, DriveCommand, DriveMode, MotionState,
 )
+from robotica.grayscale_calibration import SURFACE_FLOOR, SURFACE_LINE, SURFACE_MARK
 from robotica.line_follow import (
     ALL_LINE_REASON, DEFAULT_MAX_MARK_S, EARLY_STATION_REASON, GATE_BLIND_REASON, GATE_STUCK_REASON,
     LineFollowPolicy, LineState,
@@ -54,6 +61,8 @@ MAX_RECOVERIES = 3  # recuperaciones por recorrido: evita un bucle perder/recupe
 RECOVERY_CONFIRM_S = 0.2  # seguimiento continuo exigido para dar por recuperada la línea
 MAX_BLIND_S = 4.0  # tope acumulado por recorrido de tiempo sin línea real (con recuperación activa)
 SIDE_MIN_ERROR = 0.1  # |error| mínimo para recordar el lado en que se veía la línea
+NEAR_OBSTACLE_SPAN = 2.0  # la reducción por obstáculo empieza a NEAR_OBSTACLE_SPAN * avoid_cm
+_GRAY_CLASS_NAMES = {SURFACE_LINE: "LINE", SURFACE_FLOOR: "FLOOR", SURFACE_MARK: "MARK"}
 
 
 class LineDrivePolicy:
@@ -98,6 +107,27 @@ class LineDrivePolicy:
         self._min_station_drive_s = min_station_drive_s
         self._station_drive_s = 0.0
         self._drive_tick_s: float | None = None
+        self._distance_cm: float | None = None
+        self._moving_reason = "CRUCERO"
+        self.speed_reason = "PARADO"  # motivo de la velocidad del último ciclo (solo informa)
+
+    def classify_gray(self, gray: GrayReadings | None) -> tuple[str, str, str] | None:
+        """Clase de cada gris ("LINE", "FLOOR", "MARK" o "INVALID") con la calibración del seguimiento."""
+        if gray is None or len(gray) != 3:
+            return None
+        try:
+            channels = self._line._cal.channels  # noqa: SLF001 - misma clasificación que el seguimiento
+            use_mark = self._line._uses_mark()  # noqa: SLF001
+            result = []
+            for channel, value in zip(channels, gray):
+                if (isinstance(value, bool) or not isinstance(value, (int, float)) or value != value
+                        or not 0.0 <= float(value) <= 4095.0):
+                    result.append("INVALID")
+                else:
+                    result.append(_GRAY_CLASS_NAMES.get(channel.classify(float(value), use_mark), "INVALID"))
+            return (result[0], result[1], result[2])
+        except Exception:  # noqa: BLE001 - es solo informativo
+            return None
 
     def leave_station(self, min_gap_s: float, clear_s: float = 0.3,
                       max_mark_s: float = DEFAULT_MAX_MARK_S) -> None:
@@ -112,7 +142,15 @@ class LineDrivePolicy:
     def step(self, distance_cm: float | None, now_s: float, gray: GrayReadings | None = None) -> DriveCommand:
         if self._drive_tick_s is not None and isinstance(now_s, (int, float)) and now_s > self._drive_tick_s:
             self._station_drive_s += now_s - self._drive_tick_s
+        self._distance_cm = distance_cm
+        self._moving_reason = "CRUCERO"
         command = self._step(distance_cm, now_s, gray)
+        if command.speed <= 0:
+            self.speed_reason = "PARADO"
+        elif command.reason == "LINE_RECOVERING":
+            self.speed_reason = "RECUPERACION"
+        else:
+            self.speed_reason = self._moving_reason
         self._drive_tick_s = now_s if self._min_station_drive_s > 0 and command.speed > 0 else None
         return command
 
@@ -233,5 +271,20 @@ class LineDrivePolicy:
                 return self._block(None, line)
             return DriveCommand(0.0, 0.0, MotionState.HOLD, line.reason or "GRAYSCALE_INVALID")
         # Por debajo de MIN_SPEED los motores no vencen la carga: no se baja de ahí.
-        speed = max(MIN_SPEED, self._cruise * line.speed_factor)
-        return DriveCommand(min(speed, self._cruise), line.steer_deg, MotionState.CRUISE, line.reason)
+        speed = min(max(MIN_SPEED, self._cruise * line.speed_factor), self._cruise)
+        self._moving_reason = "CURVA" if speed < self._cruise - 1e-9 else "CRUCERO"
+        near = self._near_obstacle_speed()
+        if near < speed - 1e-9:
+            speed, self._moving_reason = near, "OBSTACULO_CERCA"
+        return DriveCommand(speed, line.steer_deg, MotionState.CRUISE, line.reason)
+
+    def _near_obstacle_speed(self) -> float:
+        """Tope de velocidad por cercanía: crucero a 2*avoid_cm, MIN_SPEED a avoid_cm (lineal)."""
+        distance = self._distance_cm
+        if (isinstance(distance, bool) or not isinstance(distance, (int, float)) or distance != distance
+                or self._cruise <= MIN_SPEED):
+            return self._cruise
+        span = (NEAR_OBSTACLE_SPAN - 1.0) * self._avoid_cm
+        fraction = (float(distance) - self._avoid_cm) / span if span > 0 else 1.0
+        fraction = min(1.0, max(0.0, fraction))
+        return MIN_SPEED + (self._cruise - MIN_SPEED) * fraction

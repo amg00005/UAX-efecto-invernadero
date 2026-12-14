@@ -100,3 +100,15 @@ roles del jueves · velocidad como está.
 
 Recordatorio: el interruptor de la HAT es la única parada que no depende del software. Un objeto bajo sin eco
 no se detecta.
+
+## Arranque sin terminal y URL fija
+**Arranque al encender (opcional, deshabilitado por defecto).** `uax-h4.service` lanza la misión en modo línea y la deja esperando INICIO desde el panel; nada se mueve solo. Reutiliza `datos/sesion.env` (SERVO_ARGS con `--servo-verificado`, BOTON_ARGS, CAMARA_ARGS, UAX_PYTHON, PUERTO_PANEL, token y claves de la API) y `calibracion_grises.json`; usa `datos/referencia_suelo` si existe y `--api-externa` si hay proveedor, modelo y clave. Cada arranque deja `datos/ensayos/ensayo_h4auto_<fecha>.log`.
+- Revisar el comando sin lanzar nada: `sh scripts/arranque_h4.sh --simular`
+- Instalar: `sudo sh scripts/install_services.sh --confirmo --arranque-h4` (edita `User=` y las rutas de `/etc/systemd/system/uax-h4.service` si hace falta). Habilitar: añadir `--habilitar-h4`; esto deshabilita `uax-mision.service` (no pueden convivir: `Conflicts=`).
+- Tras cada misión terminada con éxito vuelve a «esperando». Si sale con error, PARADA o el watchdog la mata, no se relanza y el supervisor enclava.
+- Tras encender, el supervisor queda enclavado (BOOT). En el panel aparece REARMAR: escribe tu nombre (2-40 letras ASCII, tildes, espacio o guion) y marca la casilla obligatoria «Zona despejada, interruptor de la HAT accesible y persona supervisando». **Ese es el paso de confirmación humana del arranque automático**: el lanzador pasa las banderas de seguridad física, pero sin casilla y nombre el panel responde 400 `CONFIRMATION_REQUIRED` y nada se libera. El supervisor registra «confirmado por NOMBRE desde el panel». Misión viva (`control.hb` fresco). Petición de más de 10 s: se ignora.
+- El panel solo puede liberar el latch `BOOT` y `PARADA_CONFIRMADA:*` (salvo `BOTON_USR`), y solo si no existe `ctl/armed`. Cualquier otro bloqueo (`CONTROL_SIN_LATIDO`, `PANEL_SIN_LATIDO`, `ARMED_ANOMALO`, `CONTROL_EXIT`, `BOTON_USR`...) se rechaza (`LATCH_NEEDS_CLI`/`MISSION_ARMED`, queda en el log) y exige por terminal `sudo /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`.
+
+**URL fija.** `sh scripts/url_fija.sh --confirmo [--hostname uax-robot]` fija el nombre de la Pi (solo con `--hostname`), comprueba `avahi-daemon` y muestra `http://uax-robot.local:8080/?clave=…` con QR (si hay `qrencode`) únicamente en una terminal; en un pipe o log no imprime la clave. No cambia la configuración de red. El token de `datos/sesion.env` es persistente: la URL y el QR valen entre arranques.
+- Limitaciones: algunos Android no resuelven `.local` (mDNS) y hay redes (colegio, hotspots, aislamiento de clientes) que bloquean multicast.
+- Alternativa: reservar una IP fija para la Pi en el router (reserva DHCP por MAC) y abrir `http://IP:8080/?clave=…` con el mismo token; el QR de `ensayo_mision.sh` ya usa la IP.

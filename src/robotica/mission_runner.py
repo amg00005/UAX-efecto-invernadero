@@ -47,8 +47,12 @@ from typing import Any
 from robotica.autonomy import AutonomyConfig, AutonomyPolicy, DriveCommand, MotionState
 from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.control_bus import ControlBus
+from robotica.mission_commands import CommandsMixin
+from robotica.mission_exam import EXAM_REASON, ExamMixin
+from robotica.mission_extras import ExtrasMixin
 from robotica.mission_floor import FloorConfig, FloorMixin
-from robotica.mission_link_resume import LinkResumeMixin
+from robotica.mission_link_resume import MANUAL_PAUSE_OUTCOME, LinkResumeMixin
+from robotica.mission_offline import link_events_for
 from robotica.mission_patrol import PatrolMixin
 from robotica.mission_report import api_error_kind, api_error_line
 from robotica.mission_state import MissionIntent, MissionIntentOperation, SupervisedMissionState
@@ -134,8 +138,18 @@ class MissionConfig:
     # Reanudaciones por ronda tras perder el enlace (mission_link_resume): 0 = como antes
     # (la pérdida de enlace termina la misión y enclava el supervisor).
     link_resume_max: int = 0
+    # H4+: examen automático (foto + modelo + API) al esperar ante el obstáculo; sorteo permitido
+    # (--sortear-obstaculos; la maniobra la aporta ``_avoid_obstacle``); muestreo de sensores en reposo
+    # cada idle_sensors_s segundos para el panel (0 = no se leen sensores en reposo).
+    obstacle_exam: bool = False
+    avoid_enabled: bool = False
+    idle_sensors_s: float = 0.0
 
     def __post_init__(self) -> None:
+        if not isinstance(self.obstacle_exam, bool) or not isinstance(self.avoid_enabled, bool):
+            raise ValueError("obstacle_exam y avoid_enabled deben ser booleanos")
+        if not _finite(self.idle_sensors_s) or not 0 <= self.idle_sensors_s <= 10:
+            raise ValueError("idle_sensors_s debe estar entre 0 (desactivado) y 10 s")
         if (isinstance(self.link_resume_max, bool) or not isinstance(self.link_resume_max, int)
                 or not 0 <= self.link_resume_max <= 10):
             raise ValueError("link_resume_max debe ser un entero entre 0 y 10")
@@ -234,6 +248,10 @@ class MissionHooks:
     # Odometría estimada (OdometryTracker por duck-typing: update/reset/snapshot) o None.
     odometry: Any = None
     notify_watchdog: Callable[[], None] = lambda: None
+    # Sonda de Internet (True = alcanzable); solo se usa con API configurada. Corre en un hilo, nunca en el bucle.
+    probe_internet: Callable[[], bool] | None = None
+    # Estado del supervisor para el panel: dict con armed/latched/latch_reason/rearm_pending o None.
+    supervisor_state: Callable[[], dict | None] | None = None
     log: Callable[[str], None] = lambda message: None
     # Cada evento del historial (START_ACCEPTED, OBSTACLE_HOLD, STATION_REACHED...): voz de la misión.
     # Nunca debe bloquear; si lanza, se ignora.
@@ -270,7 +288,8 @@ class _Live:
     motion_label: str | None = None  # última transición de movimiento anotada
     hold_was_obstacle: bool = False
     link_paused: bool = False  # parado por pérdida de enlace, esperando INICIO para reanudar
-    link_resume_ready: bool = False  # el latido volvió y es estable: INICIO reanuda
+    link_resume_ready: bool = False  # el latido volvió y es estable: INICIO reanuda (enlace o pausa manual)
+    paused: bool = False  # pausa manual del panel: motores a 0, esperando INICIO «reanudar-»
     final_state: str | None = None
     incident_ack_at: str | None = None
     stop_applied_ms: float | None = None
@@ -282,7 +301,7 @@ class _Live:
     inspection: _Inspection = field(default_factory=_Inspection)
 
 
-class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
+class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, ExamMixin, ExtrasMixin):
     def __init__(
         self,
         *,
@@ -363,6 +382,10 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
         self._round_confirmed = False
         self._floor_init()
         self._odometry_failed = False
+        self._commands_init()
+        self._exam_init()
+        self._extras_init()
+        self._waiting_announced = False
 
     @staticmethod
     def _default_policy_factory(config: MissionConfig, autonomy: AutonomyConfig) -> Callable[[], Any]:
@@ -406,9 +429,12 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
         y con un INICIO nuevo del panel; todo lo demás deja SAFE_STOPPED.
         """
         self._mission_thread = threading.get_ident()
+        self._offline.start()
         try:
             return self._run_rounds()
         finally:
+            self._offline.stop()
+            self.join_exams(1.0)
             self._floor_stop()  # la cámara nunca sobrevive a la misión
             # Si una ronda quedó a medias por una excepción inesperada, cerrar su registro.
             with self._api_lock:
@@ -430,6 +456,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
         for number in range(1, self._config.rounds + 1):
             self._round = number
             self._start_light_check()
+            self._announce_waiting()
             if not self._wait_for_start():
                 # Una PARADA en reposo no cierra el panel: el estado sigue visible.
                 self._idle_until_exit()
@@ -456,6 +483,17 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
             self._begin_round(number + 1)
         self._idle_until_exit()
         return self._outcome_with_rest_stop(outcome)
+
+    def _announce_waiting(self) -> None:
+        """Una vez, al quedar esperando el primer INICIO: aviso por voz (y de rearme si el supervisor no está armado)."""
+        if self._waiting_announced:
+            return
+        self._waiting_announced = True
+        self._record("AWAITING_START")
+        if self._config.require_supervisor:
+            ready, reason = self._safe_supervisor()
+            if not ready:
+                self._record(f"REARM_NEEDED:{str(reason)[:40]}")
 
     def _recorder_call(self, method: str, *args: Any) -> None:
         if self._recorder is None:
@@ -539,6 +577,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
         self._patrol_reset()
         self._odometry_call("reset")
         self._bump_api_gen()
+        self._progress.enter("ESPERANDO")
+        self._exam_reset_for_new_leg()
         # Los reintentos de la ronda anterior siguen en su hilo (log_api deja constancia);
         # _set_api ignora lo que no sea de la ronda en curso. Solo se cancelan al salir.
         self._api_thread = None
@@ -575,6 +615,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
             return self._reject(intent_id, "ROUND_NOT_CONFIRMED")
         if intent_id in self._accepted_start_ids:
             return self._reject(intent_id, "INTENT_ID_USED")
+        if self._exam_busy():
+            return self._reject(intent_id, "EXAM_IN_PROGRESS")  # la foto se toma con los motores parados
         age = self._bus.heartbeat_age()
         if age is None or age > self._config.link_timeout_s:
             return self._reject(intent_id, "LINK_NOT_ALIVE")
@@ -591,6 +633,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
         self._accepted_start_ids.add(intent_id)
         self._set_awaiting_confirmation(False)  # la confirmación se consume al empezar la ronda
         self._event(f"START_ACCEPTED:{intent_id}")
+        self._progress.enter("EN_RUTA")
         return True
 
     def _battery_is_low(self) -> bool:
@@ -609,6 +652,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
     def _drive_and_stop(self, leave_gap_s: float | None = None) -> str:
         """Un tramo: arma, conduce, para y desarma. ``leave_gap_s`` cierra la compuerta de marca (patrulla)."""
         policy = self._policy_factory()
+        self._last_policy = policy
         outcome = "INTERNAL_ERROR"
         try:
             leave_station = getattr(policy, "leave_station", None)
@@ -666,6 +710,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
             self._check_floor()
             if self._arbiter():
                 continue
+            if self._drive_commands():  # PAUSA manual: motores a 0, sin enclavar nada
+                return MANUAL_PAUSE_OUTCOME
             if self._config.require_station and self._live.obstacle_hold_s > self._config.max_obstacle_hold_s:
                 self._arbiter.request(StopSource.MISSION, "OBSTACLE_HOLD_TIMEOUT")
                 continue
@@ -684,11 +730,12 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
             self._take_ramp_request(policy, elapsed)
             if self._hooks.read_grayscale is not None:
                 gray = self._policy_grayscale()
+                self._last_gray = tuple(gray) if gray is not None else None
                 command = policy.step(distance, elapsed, gray)
                 self._live.line = line_sample(gray, command)
             else:
                 command = policy.step(distance, elapsed)
-            command = self._floor_limit(command)
+            command = self._exam_gate(self._floor_limit(command))
             self._track_obstacle_hold(command)
             if command.state is MotionState.BLOCKED:
                 self._arbiter.request(StopSource.MISSION, command.reason)
@@ -697,6 +744,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
             if command.speed > 0 and self._arbiter():
                 continue
             self._apply(command)
+            self._obstacle_exam_tick(command)
             self._check_stall(command, distance)
             self._odometry_call("update", command.speed, command.steer_deg, True)
             self._offer_ramp(policy)
@@ -733,13 +781,15 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
     def _drive_budget_used(self) -> float:
         """Tiempo del tramo que cuenta para drive_s; con require_station no cuenta la espera ante el obstáculo."""
         used = self._monotonic() - (self._live.drive_started or 0.0)
-        return used - self._live.obstacle_hold_s if self._config.require_station else used
+        used = used - self._live.obstacle_hold_s if self._config.require_station else used
+        return used + self._carried_drive_s  # lo gastado antes de una pausa manual (no se consume en pausa)
 
     def _track_obstacle_hold(self, command: DriveCommand) -> None:
         """Acumula (en monotónico) el tiempo parado esperando a que se retire el obstáculo."""
         live = self._live
         now = self._monotonic()
-        holding = command.state is MotionState.HOLD and command.reason in OBSTACLE_HOLD_REASONS
+        holding = command.state is MotionState.HOLD and (
+            command.reason in OBSTACLE_HOLD_REASONS or command.reason == EXAM_REASON)
         if holding and live.obstacle_hold_at is not None and now > live.obstacle_hold_at:
             live.obstacle_hold_s += now - live.obstacle_hold_at
         live.obstacle_hold_at = now if holding else None
@@ -827,6 +877,10 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
         else:
             label = state.value
         previous = live.motion_label
+        if label == "OBSTACLE_HOLD":
+            self._progress.enter("OBSTACULO")
+        elif label in ("RESUMED", "MOVING"):
+            self._progress.enter("EN_RUTA")
         live.motion_label = label if label not in ("RESUMED", "MOVING") else "CRUISE"
         if label == previous or live.motion_label == previous:
             return
@@ -998,6 +1052,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
 
     def _inspect_at_station(self) -> None:
         self._event("STATION_REACHED")
+        self._progress.enter("BAHIA")
         self._live.inspecting = True
         self._record("INSPECTING")
         self._publish()  # el panel ve el robot parado antes de la foto y la IA
@@ -1057,6 +1112,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
         self._floor_pause()  # rpicam-still necesita la cámara libre
         try:
             self._wait_light_check()  # la cámara no se comparte con la foto de prueba
+            self._progress.enter("INSPECCION")
             self._inspect_stopped()
         finally:
             # La cámara de vigilancia NO se reanuda aquí: solo al empezar el siguiente tramo.
@@ -1112,6 +1168,10 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
             requests = [result.report_request]  # resultado sin solicitudes por foto: la representativa
         self._record_round_inspection(self._round, result, requests)
         self._start_api_report(requests, getattr(result, "report_reason", None))
+        self._offline.note_photo(_photo_name_of(result))
+        with self._api_lock:
+            first_entry = self._api_current[0] if self._api_current else None
+        self._register_bay_exam(result, self._station_id_override or self._hooks.station_id, first_entry)
         self._publish()
 
     def _inspection_wait(self, seconds: float) -> None:
@@ -1361,12 +1421,15 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
     def _send_attempt(self, request: Any, *, round_id: int, position: int,
                       attempt: int) -> tuple[ApiReportState, dict[str, Any]]:
         sent_at = self._wall_clock()
+        self._offline.note_api_attempt(attempt)
         try:
             result = self._hooks.send_report(request)
             state, report = _api_view(result)
         except Exception as error:
             self._hooks.log(f"envío del informe fallido: {type(error).__name__}")
+            self._offline.note_api_result(False, "CLIENT_ERROR", attempt)
             return ApiReportState.UNAVAILABLE, {"reason": "CLIENT_ERROR", "latency_ms": None}
+        self._offline.note_api_result(state is ApiReportState.AVAILABLE, report.get("reason"), attempt)
         if self._hooks.log_api is not None:
             try:
                 self._hooks.log_api(request, result, now=self._wall_clock(), mission_id=self._mission_id,
@@ -1404,6 +1467,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
         ))
         self._event(f"SAFE_STOPPED:{reason}",
                     history=reason if reason.startswith("STOPPED:") else f"STOPPED:{reason}")
+        self._progress.enter("FIN")
         self._sample_battery_idle()
         self._publish()
 
@@ -1412,9 +1476,17 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
         # En reposo el enlace solo se muestra: no hay movimiento que parar y
         # marcarlo como perdido dejaría la misión en SAFE_STOPPED antes de empezar.
         self._hooks.notify_watchdog()
+        # control.hb fresco también en reposo: el supervisor solo atiende el rearme del panel con él vivo.
+        # beat() solo escribe el latido; no arma nada.
+        try:
+            self._hooks.beat_control()
+        except Exception as error:  # noqa: BLE001 - el latido nunca rompe la espera
+            self._hooks.log(f"latido de control en reposo fallido: {type(error).__name__}")
         self._patrol_watch()  # en patrulla el robot parado entre bahías también vigila enlace y supervisor
         self._poll_ack()
+        self._idle_commands()
         self._sample_battery_idle()
+        self._sample_sensors_idle()
         self._publish()
         self._wait(self._config.tick_s)
 
@@ -1429,6 +1501,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
             entry = {"t": self._wall_clock().isoformat(), "event": text}
             self._events.append(entry)
             self._event_log.append(entry)
+        for kind, detail in link_events_for(text):
+            self._offline.add_event(kind, detail)
         try:
             self._hooks.on_event(text)
         except Exception as error:  # noqa: BLE001 - la voz u otro observador nunca para el control
@@ -1578,9 +1652,10 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
             "telemetry_ok": getattr(self._recorder, "ok", True) is not False,
         }
         data.update(line_snapshot_fields(live.line))
+        data.update(self._distance_fields(status, now))
+        data.update(self._extra_snapshot(data))
         if self._run_stamp is not None:
             data["sello"] = dict(self._run_stamp)
-        data.update(self._distance_fields(status, now))
         floor = self._floor_snapshot()
         if floor is not None:
             data["vigilancia"] = floor
@@ -1661,6 +1736,13 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin):
             return self._hooks.supervisor_ready()
         except Exception as error:
             return False, type(error).__name__
+
+
+def _photo_name_of(result: Any) -> str | None:
+    from robotica.external_report import photo_basename
+
+    photo = getattr(result, "photo", None)
+    return photo_basename(str(photo)) if photo else None
 
 
 def _finite(value: object) -> bool:

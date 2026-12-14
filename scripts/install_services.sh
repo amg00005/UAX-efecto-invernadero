@@ -6,6 +6,11 @@
 #   sudo sh scripts/install_services.sh --desinstalar --confirmo
 #   sh scripts/install_services.sh --simular      (solo muestra las acciones)
 #   sudo sh scripts/install_services.sh --confirmo --habilitar   (SOLO tras pasar el banco)
+#   sudo sh scripts/install_services.sh --confirmo --arranque-h4 [--habilitar-h4]
+#       instala ADEMÁS uax-h4.service (misión en modo línea esperando INICIO al encender,
+#       scripts/arranque_h4.sh). Sin --habilitar-h4 queda NO habilitado. --habilitar-h4 lo
+#       habilita (y deshabilita uax-mision.service: no pueden convivir). Edite User= y las
+#       rutas de la unidad instalada si el proyecto no está en /home/admin/UAX-efecto-invernadero.
 #
 # Instala los scripts en /usr/local/lib/uax-robot y las unidades uax-mcu-hold y
 # uax-supervisor en /etc/systemd/system; NO las habilita, NO las arranca ni
@@ -33,6 +38,8 @@ confirmed=0
 uninstall=0
 dry=0
 habilitar=0
+arranque_h4=0
+habilitar_h4=0
 grupo_arg=
 expect_grupo=0
 for arg in "$@"; do
@@ -47,12 +54,19 @@ for arg in "$@"; do
         --desinstalar) uninstall=1 ;;
         --simular) dry=1 ;;
         --habilitar) habilitar=1 ;;
-        -h|--ayuda) sed -n '2,24p' "$0"; exit 0 ;;
+        --arranque-h4) arranque_h4=1 ;;
+        --habilitar-h4) habilitar_h4=1 ;;
+        -h|--ayuda) sed -n '2,30p' "$0"; exit 0 ;;
         *) printf 'Argumento desconocido: %s\n' "$arg" >&2; exit 2 ;;
     esac
 done
 if [ "$expect_grupo" -eq 1 ]; then
     printf '%s\n' 'Falta el nombre de grupo tras --grupo.' >&2
+    exit 2
+fi
+
+if [ "$habilitar_h4" -eq 1 ] && [ "$arranque_h4" -ne 1 ]; then
+    printf '%s\n' '--habilitar-h4 exige --arranque-h4.' >&2
     exit 2
 fi
 
@@ -107,10 +121,10 @@ scripts_list="uax-supervisor.sh uax-mcu-hold.sh"
 units_list="uax-mcu-hold.service uax-supervisor.service"
 
 if [ "$uninstall" -eq 1 ]; then
-    for unit in uax-supervisor.service uax-mcu-hold.service; do
+    for unit in uax-h4.service uax-supervisor.service uax-mcu-hold.service; do
         run "$SYSTEMCTL" disable --now "$unit" || true
     done
-    for unit in $units_list; do run rm -f "$UNIT_DIR/$unit"; done
+    for unit in $units_list uax-h4.service; do run rm -f "$UNIT_DIR/$unit"; done
     for s in $scripts_list; do run rm -f "$LIB_DIR/$s"; done
     run rmdir "$LIB_DIR" 2>/dev/null || true
     run "$SYSTEMCTL" daemon-reload
@@ -120,6 +134,11 @@ fi
 
 resolve_group
 
+if [ "$arranque_h4" -eq 1 ]; then
+    for f in deploy/systemd/uax-h4.service scripts/arranque_h4.sh; do
+        [ -f "$project_dir/$f" ] || { printf 'Falta %s\n' "$f" >&2; exit 1; }
+    done
+fi
 for s in $scripts_list; do
     [ -f "$project_dir/deploy/supervisor/$s" ] || { printf 'Falta deploy/supervisor/%s\n' "$s" >&2; exit 1; }
 done
@@ -156,7 +175,20 @@ else
     run chown root:root "$DEFAULTS_FILE" 2>/dev/null || true
 fi
 
+if [ "$arranque_h4" -eq 1 ]; then
+    run install -m 0644 -o root -g root "$project_dir/deploy/systemd/uax-h4.service" "$UNIT_DIR/uax-h4.service"
+fi
+
 run "$SYSTEMCTL" daemon-reload
+if [ "$arranque_h4" -eq 1 ]; then
+    if [ "$habilitar_h4" -eq 1 ]; then
+        run "$SYSTEMCTL" disable uax-mision.service || true
+        run "$SYSTEMCTL" enable uax-h4.service
+        printf '%s\n' 'uax-h4.service HABILITADO (no arrancado): al encender lanzará la misión en modo línea esperando INICIO.'
+    else
+        printf '%s\n' 'uax-h4.service instalado, NO habilitado. Para habilitarlo: repita con --arranque-h4 --habilitar-h4.'
+    fi
+fi
 if [ "$habilitar" -eq 1 ]; then
     run "$SYSTEMCTL" enable uax-mcu-hold.service uax-supervisor.service
     cat <<'EOT'

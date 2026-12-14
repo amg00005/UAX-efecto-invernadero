@@ -22,10 +22,20 @@ from robotica.stop_arbiter import StopArbiter, StopSource
 
 _ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MAX_PENDING_STARTS = 4
+MAX_PENDING_COMMANDS = 8
+# Órdenes del panel que NO mueven nada: la misión decide si las acepta según su estado.
+COMMAND_KINDS = frozenset({"PAUSA", "EXAMINAR", "SORTEAR", "SEGUIR"})
 
 
 @dataclass(frozen=True)
 class StartRequest:
+    intent_id: str
+    received_monotonic: float
+
+
+@dataclass(frozen=True)
+class Command:
+    kind: str
     intent_id: str
     received_monotonic: float
 
@@ -43,6 +53,7 @@ class ControlBus:
         self._lock = threading.Lock()
         self._snapshot: dict[str, Any] = {"mission_phase": "IDLE", "mission_reason": "NOT_STARTED"}
         self._pending_starts: list[StartRequest] = []
+        self._pending_commands: list[Command] = []
         self._last_heartbeat: float | None = None
         self._ack_expected = False  # la misión espera que alguien revise una incidencia
         self._ack_pending = False
@@ -59,6 +70,18 @@ class ControlBus:
                 return BusReply(False, "TOO_MANY_PENDING_STARTS")
             self._pending_starts.append(StartRequest(intent_id, self._monotonic()))
         return BusReply(True, "START_QUEUED")
+
+    def submit_command(self, kind: str, intent_id: str) -> BusReply:
+        """PAUSA, EXAMINAR, SORTEAR o SEGUIR: solo se encolan; la misión valida si procede."""
+        if not isinstance(kind, str) or kind not in COMMAND_KINDS:
+            return BusReply(False, "INVALID_COMMAND")
+        if not isinstance(intent_id, str) or not _ID_PATTERN.fullmatch(intent_id):
+            return BusReply(False, "INVALID_INTENT_ID")
+        with self._lock:
+            if len(self._pending_commands) >= MAX_PENDING_COMMANDS:
+                return BusReply(False, "TOO_MANY_PENDING_COMMANDS")
+            self._pending_commands.append(Command(kind, intent_id, self._monotonic()))
+        return BusReply(True, "COMMAND_QUEUED")
 
     def submit_stop(self, intent_id: str) -> BusReply:
         """La parada se aplica aunque el identificador sea inválido."""
@@ -119,6 +142,12 @@ class ControlBus:
     def take_start_requests(self) -> tuple[StartRequest, ...]:
         with self._lock:
             pending, self._pending_starts = tuple(self._pending_starts), []
+            return pending
+
+    def take_commands(self) -> tuple[Command, ...]:
+        """Vacía la cola de órdenes (PAUSA, EXAMINAR, SORTEAR, SEGUIR) en orden de llegada."""
+        with self._lock:
+            pending, self._pending_commands = tuple(self._pending_commands), []
             return pending
 
     def expect_ack(self, expected: bool) -> None:

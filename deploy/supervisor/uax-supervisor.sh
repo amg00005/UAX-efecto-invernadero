@@ -37,12 +37,24 @@
 #   uax-supervisor.sh --disparar-si-anomalo M  dispara si hay armed o SERVICE_RESULT != success
 #   uax-supervisor.sh --rearmar --confirmado-por NOMBRE
 #
+# Rearme pedido desde el panel: el control (no root) escribe ctl/rearm.request
+# ("NOMBRE\nEPOCH\n", src/robotica/rearm_request.py). El fichero es HOSTIL (ctl lo
+# escribe el grupo de la misión): solo se acepta si es regular y no symlink, de
+# <= 200 bytes, con NOMBRE [A-Za-zÁÉÍÓÚÜÑáéíóúüñ -]{2,40} y EPOCH de hace <= 10 s;
+# además debe haber stop.latch y control.hb FRESCO (<= REARM_REQ_HB_MAX_S, 2 s):
+# quien pide está vivo (a diferencia del rearme por CLI, que exige control PARADO).
+# SOLO se acepta si el motivo del latch es BOOT o PARADA_CONFIRMADA:* (salvo
+# BOTON_USR) y NO existe ctl/armed (no se borra); si no, se registra
+# LATCH_NEEDS_CLI / MISSION_ARMED y hace falta --rearmar con sudo.
+# Después aplica el mismo rearme (mismos pasos y registro con el nombre). La
+# petición se borra siempre (rm -f, sin seguir symlinks). REARM_NOW: epoch (pruebas).
+#
 # Variables (todas opcionales):
 #   UAX_RUN_DIR (/run/uax-robot)  PINCTRL (pinctrl)  SYSTEMCTL (systemctl)
 #   UPTIME_FILE (/proc/uptime)    CONTROL_MAX_AGE (0.5)  PANEL_MAX_AGE (1.0)
 #   LOOP_INTERVAL (0.05)          USR_PIN (25)  USR_ACTIVE_LEVEL (0 = bajo al pulsar)
 #   RESET_PIN (5)  RESET_PULSE_MS (10)  RESET_HOLD (debe ser 0 o vacío; otro valor = error al arrancar)
-#   MOTOR_DIR_PINS ("23 24": BCM de D4 y D5)  LED_PIN (26)   MISSION_UNIT (uax-mision.service)
+#   MOTOR_DIR_PINS ("23 24": BCM de D4 y D5)  LED_PIN (26)   MISSION_UNIT (lista: "uax-mision.service uax-h4.service")
 #   REARM_QUIET_S (2)  REARM_SETTLE (0.2)  UAX_RUN_GROUP (grupo de ctl)
 #   ROOT_UID (0; solo pruebas: uid que se considera "root" para stop.latch)
 #   MKTEMP (mktemp)  READ_TIMEOUT (0.2 s por lectura en ctl)
@@ -85,7 +97,7 @@ RESET_PULSE_MS=${RESET_PULSE_MS:-10}
 RESET_HOLD=${RESET_HOLD:-0}
 MOTOR_DIR_PINS=${MOTOR_DIR_PINS:-23 24}
 LED_PIN=${LED_PIN:-26}
-MISSION_UNIT=${MISSION_UNIT:-uax-mision.service}
+MISSION_UNIT=${MISSION_UNIT:-uax-mision.service uax-h4.service}
 REARM_QUIET_S=${REARM_QUIET_S:-2}
 REARM_SETTLE=${REARM_SETTLE:-0.2}
 WATCHDOG_EVERY=${WATCHDOG_EVERY:-5}
@@ -94,12 +106,16 @@ ROOT_UID=${ROOT_UID:-0}
 MKTEMP=${MKTEMP:-mktemp}
 READ_TIMEOUT=${READ_TIMEOUT:-0.2}
 PROC_DIR=${PROC_DIR:-/proc}
+REARM_REQ_MAX_AGE_S=${REARM_REQ_MAX_AGE_S:-10}
+REARM_REQ_HB_MAX_S=${REARM_REQ_HB_MAX_S:-2}
+REARM_REQ_MAX_BYTES=200
 
 CTL_DIR="$RUN_DIR/ctl"
 HAT_LOCK="$CTL_DIR/hat.lock"
 CONTROL_HB="$CTL_DIR/control.hb"
 PANEL_HB="$CTL_DIR/panel.hb"
 ARMED="$CTL_DIR/armed"
+REARM_REQ="$CTL_DIR/rearm.request"
 STOP_REQ="$CTL_DIR/stop.request"
 CONFIRMED_TAG=confirmada
 SUPERVISOR_HB="$RUN_DIR/supervisor.hb"
@@ -342,11 +358,11 @@ signal_control_pids() {
 trip() {
     _reason=$(sanitize "$1")
     control_pids
-    "$SYSTEMCTL" kill -s STOP "$MISSION_UNIT" >/dev/null 2>&1 || true
+    for _u in $MISSION_UNIT; do "$SYSTEMCTL" kill -s STOP "$_u" >/dev/null 2>&1 || true; done
     signal_control_pids STOP
     hold_reset
     ensure_latch "$_reason"
-    "$SYSTEMCTL" kill -s KILL "$MISSION_UNIT" >/dev/null 2>&1 || true
+    for _u in $MISSION_UNIT; do "$SYSTEMCTL" kill -s KILL "$_u" >/dev/null 2>&1 || true; done
     signal_control_pids KILL
     "$PINCTRL" set "$LED_PIN" op dh >/dev/null 2>&1 || true
     log "PARADA DISPARADA: $_reason (PID control:${CONTROL_PIDS:- ninguno})"
@@ -459,6 +475,9 @@ one_lap() {
     else
         _clock_ok=0
     fi
+    if check_rearm_request; then
+        return 0
+    fi
     if latch_present; then
         ensure_latch "LATCH_NO_VALIDO"
         reassert_latched
@@ -512,6 +531,31 @@ run_loop() {
     done
 }
 
+# rearm_fail CODIGO MENSAJE: deja el motivo en REARM_ERR_* y devuelve 1 (sin salir).
+rearm_fail() {
+    REARM_ERR_CODE=$1
+    REARM_ERR_MSG=$2
+    return 1
+}
+
+# rearm_release NOMBRE ORIGEN: pasos comunes del rearme (CLI y panel). No sale: devuelve 1.
+rearm_release() {
+    log "REARME $2 confirmado por: $1"
+    rm -f -- "$LATCH" "$ARMED" "$CONTROL_HB" "$PANEL_HB" "$STOP_REQ" 2>/dev/null
+    if latch_present; then
+        rearm_fail 4 "no se pudo borrar $LATCH (no es un fichero normal); rearme abortado"; return 1
+    fi
+    # Espera a que una vuelta del bucle que ya viera el latch termine de
+    # reafirmar GPIO5 en bajo antes de liberarlo.
+    sleep "$REARM_SETTLE"
+    if ! "$PINCTRL" set "$RESET_PIN" op dh >/dev/null 2>&1; then
+        atomic_write "$LATCH" "REARME_FALLIDO $(date '+%Y-%m-%dT%H:%M:%S%z')"
+        rearm_fail 4 "pinctrl no pudo liberar GPIO$RESET_PIN; se restablece el latch"; return 1
+    fi
+    "$PINCTRL" set "$LED_PIN" op dl >/dev/null 2>&1 || true
+    log "GPIO$RESET_PIN liberado (salida en alto); latch y armed borrados"
+}
+
 rearm() {
     _who=$1
     case $_who in
@@ -519,26 +563,106 @@ rearm() {
     esac
     to_ms "$REARM_QUIET_S" || die "REARM_QUIET_S inválido" 2
     _quiet_ms=$REPLY_MS
-    if "$SYSTEMCTL" is-active --quiet "$MISSION_UNIT" >/dev/null 2>&1; then
-        die "el servicio $MISSION_UNIT sigue activo; deténgalo antes de rearmar" 3
-    fi
+    for _u in $MISSION_UNIT; do
+        if "$SYSTEMCTL" is-active --quiet "$_u" >/dev/null 2>&1; then
+            die "el servicio $_u sigue activo; deténgalo antes de rearmar" 3
+        fi
+    done
     if read_now_ms && file_age_ms "$CONTROL_HB" && [ "$AGE_MS" -le "$_quiet_ms" ]; then
         die "control.hb es reciente (${AGE_MS} ms): hay un control activo; deténgalo antes de rearmar" 3
     fi
-    log "REARME manual confirmado por: $_who"
-    rm -f -- "$LATCH" "$ARMED" "$CONTROL_HB" "$PANEL_HB" "$STOP_REQ" 2>/dev/null
-    if latch_present; then
-        die "no se pudo borrar $LATCH (no es un fichero normal); rearme abortado" 4
+    rearm_release "$_who" manual || die "$REARM_ERR_MSG" "$REARM_ERR_CODE"
+}
+
+# --- Rearme pedido desde el panel (ctl/rearm.request; el fichero es hostil) ---
+REARM_NAME_RE='^([A-Za-z -]|Á|É|Í|Ó|Ú|Ü|Ñ|á|é|í|ó|ú|ü|ñ){2,40}$'
+_rearm_anom_logged=0
+
+# Lista blanca de motivos de stop.latch que el panel puede liberar: BOOT (latch
+# de arranque, uax-mcu-hold) y PARADA_CONFIRMADA:* (parada pedida por una persona
+# desde el panel/control: el STOP ya se confirmó), salvo PARADA_CONFIRMADA:BOTON_USR
+# (botón físico). Todo lo demás (CONTROL_SIN_LATIDO, PANEL_SIN_LATIDO, ARMED_ANOMALO,
+# CONTROL_EXIT, BOTON_USR, PETICION_CONTROL*, LATCH_NO_VALIDO, REARME_FALLIDO...)
+# es una anomalía real y exige rearme por CLI con sudo.
+# panel_rearm_reason_ok: deja LATCH_REASON (primer token, saneado) y devuelve 0 si permitido.
+panel_rearm_reason_ok() {
+    LATCH_REASON=
+    latch_valid || return 1
+    safe_read "$LATCH" || return 1
+    _first=${REPLY_TXT%% *}
+    LATCH_REASON=$(printf '%s' "$_first" | tr -c 'A-Za-z0-9_:.-' '_' | cut -c1-64)
+    case $LATCH_REASON in
+        PARADA_CONFIRMADA:BOTON_USR) return 1 ;;
+        BOOT|PARADA_CONFIRMADA:?*) return 0 ;;
+    esac
+    return 1
+}
+
+# rearm_req_parse: lee la petición (<= 200 bytes, con timeout, sin eval) y deja
+# REQ_NAME y REQ_EPOCH validados. Devuelve 1 si algo no cuadra (REQ_WHY = motivo).
+rearm_req_parse() {
+    _raw=$(timeout "$READ_TIMEOUT" head -c $((REARM_REQ_MAX_BYTES + 1)) -- "$REARM_REQ" 2>/dev/null) \
+        || { REQ_WHY="ilegible"; return 1; }
+    [ "$(printf '%s' "$_raw" | wc -c)" -le "$REARM_REQ_MAX_BYTES" ] || { REQ_WHY="demasiado grande"; return 1; }
+    REQ_NAME=$(printf '%s\n' "$_raw" | sed -n '1p')
+    REQ_EPOCH=$(printf '%s\n' "$_raw" | sed -n '2p')
+    [ "$(printf '%s\n' "$_raw" | wc -l)" -le 2 ] || { REQ_WHY="demasiadas líneas"; return 1; }
+    case $REQ_NAME in *[!\ -]*) ;; *) REQ_WHY="nombre vacío"; return 1 ;; esac
+    if ! printf '%s\n' "$REQ_NAME" | LC_ALL=C grep -Eq "$REARM_NAME_RE"; then
+        REQ_WHY="nombre inválido"; return 1
     fi
-    # Espera a que una vuelta del bucle que ya viera el latch termine de
-    # reafirmar GPIO5 en bajo antes de liberarlo.
-    sleep "$REARM_SETTLE"
-    if ! "$PINCTRL" set "$RESET_PIN" op dh >/dev/null 2>&1; then
-        atomic_write "$LATCH" "REARME_FALLIDO $(date '+%Y-%m-%dT%H:%M:%S%z')"
-        die "pinctrl no pudo liberar GPIO$RESET_PIN; se restablece el latch" 4
+    case $REQ_EPOCH in ''|*[!0-9]*) REQ_WHY="hora inválida"; return 1 ;; esac
+    [ "${#REQ_EPOCH}" -le 12 ] || { REQ_WHY="hora inválida"; return 1; }
+    _now=${REARM_NOW:-$(date +%s)}
+    case $_now in ''|*[!0-9]*) REQ_WHY="reloj ilegible"; return 1 ;; esac
+    _age=$((_now - REQ_EPOCH))
+    [ "$_age" -ge -2 ] || { REQ_WHY="hora en el futuro"; return 1; }
+    [ "$_age" -le "$REARM_REQ_MAX_AGE_S" ] || { REQ_WHY="caducada (${_age} s)"; return 1; }
+    return 0
+}
+
+# check_rearm_request: devuelve 0 solo si rearmó (la vuelta termina). Borra siempre la petición.
+check_rearm_request() {
+    reg_state "$REARM_REQ"
+    case $? in
+        1) return 1 ;;
+        2) rm -f -- "$REARM_REQ" 2>/dev/null
+           if [ -e "$REARM_REQ" ] || [ -L "$REARM_REQ" ]; then
+               [ "$_rearm_anom_logged" -eq 1 ] || log "aviso: rearm.request anómalo (no regular) y no se pudo borrar"
+               _rearm_anom_logged=1
+           else
+               log "petición de rearme IGNORADA: no es un fichero regular (symlink/FIFO/directorio)"
+           fi
+           return 1 ;;
+    esac
+    _rearm_anom_logged=0
+    if ! rearm_req_parse; then
+        rm -f -- "$REARM_REQ" 2>/dev/null
+        log "petición de rearme IGNORADA: ${REQ_WHY:-malformada}"
+        return 1
     fi
-    "$PINCTRL" set "$LED_PIN" op dl >/dev/null 2>&1 || true
-    log "GPIO$RESET_PIN liberado (salida en alto); latch y armed borrados"
+    _name=$REQ_NAME
+    rm -f -- "$REARM_REQ" 2>/dev/null
+    if ! latch_present; then
+        log "petición de rearme de $_name IGNORADA: no hay parada enclavada"
+        return 1
+    fi
+    if [ -e "$ARMED" ] || [ -L "$ARMED" ]; then
+        log "petición de rearme de $_name RECHAZADA (MISSION_ARMED): existe ctl/armed; rearme por terminal"
+        return 1
+    fi
+    if ! panel_rearm_reason_ok; then
+        log "petición de rearme de $_name RECHAZADA (LATCH_NEEDS_CLI): bloqueo por ${LATCH_REASON:-ilegible}; rearme por terminal con sudo --rearmar"
+        return 1
+    fi
+    log "rearme confirmado por $_name desde el panel (latch ${LATCH_REASON})"
+    if ! { [ "$_clock_ok" -eq 1 ] && file_age_ms "$CONTROL_HB" && [ "$AGE_MS" -le $((REARM_HB_MS)) ]; }; then
+        log "petición de rearme de $_name IGNORADA: control.hb no es fresco (el control que pide no está vivo)"
+        return 1
+    fi
+    rearm_release "$_name" "desde el panel" || { log "rearme desde el panel FALLIDO: $REARM_ERR_MSG"; return 1; }
+    _latched_pulsed=0
+    return 0
 }
 
 # --- Programa principal ---
@@ -572,6 +696,8 @@ to_ms "$CONTROL_MAX_AGE" || die "CONTROL_MAX_AGE inválido: $CONTROL_MAX_AGE" 2
 CONTROL_MAX_MS=$REPLY_MS
 to_ms "$PANEL_MAX_AGE" || die "PANEL_MAX_AGE inválido: $PANEL_MAX_AGE" 2
 PANEL_MAX_MS=$REPLY_MS
+to_ms "$REARM_REQ_HB_MAX_S" || die "REARM_REQ_HB_MAX_S inválido: $REARM_REQ_HB_MAX_S" 2
+REARM_HB_MS=$REPLY_MS
 
 for _cmd in timeout head stat basename "$MKTEMP"; do
     command -v "$_cmd" >/dev/null 2>&1 || die "falta el comando requerido: $_cmd" 2

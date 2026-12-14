@@ -91,6 +91,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--estacion-por-obstaculo", type=_bounded(1, 30), default=None, metavar="SEGUNDOS",
                    help="solo --modo esperar: si el robot espera ante un obstáculo (dentro del umbral de parada, "
                         "con sensor válido) SEGUNDOS seguidos (1-30), se da por alcanzada la bahía e inspecciona")
+    p.add_argument("--sortear-obstaculos", action="store_true", default=False,
+                   help="solo --modo linea: habilita el botón SORTEAR del panel ante un obstáculo (por defecto "
+                        "desactivado: el robot espera a que lo retiren). La maniobra de sorteo aún no está "
+                        "implementada: SORTEAR se rechaza con AVOID_NOT_IMPLEMENTED y se vuelve a preguntar")
     p.add_argument("--exigir-estacion", action="store_true",
                    help="si se agota --duracion-s sin llegar a la bahía, para sin inspeccionar (STATION_NOT_REACHED)")
     p.add_argument("--max-espera-obstaculo-s", type=_bounded(1, 600), default=None, metavar="S",
@@ -488,6 +492,8 @@ def _validate(args: argparse.Namespace) -> str | None:
         return f"{args.modo.upper()}_REQUIRES_VERIFIED_STEERING_SERVO"
     if args.estacion_por_obstaculo is not None and args.modo != "esperar":
         return "STATION_BY_OBSTACLE_REQUIRES_WAIT_MODE"
+    if getattr(args, "sortear_obstaculos", False) and args.modo != "linea":
+        return "AVOID_OBSTACLES_REQUIRES_LINE_MODE"
     if args.exigir_estacion and args.estacion_por_obstaculo is None and args.modo != "linea":
         return "REQUIRE_STATION_NEEDS_STATION_SOURCE"
     problem = _check_ramp(args)
@@ -1382,10 +1388,115 @@ def _effective_settings(args: argparse.Namespace, autonomy: AutonomyConfig, came
                         calibracion_grises_sha256=file_sha256(args.calibracion_grises),
                         reanudar_tras_enlace=int(_line_option(args, "reanudar_tras_enlace",
                                                               DEFAULT_LINE_LINK_RESUMES, 0)))
+    settings.update(sortear_obstaculos=bool(getattr(args, "sortear_obstaculos", False)),
+                    examen_obstaculo=args.modo == "linea", sensores_reposo_s=_idle_sensors_s(args))
     settings.update(_floor_reference_settings(args))
     if camera_aim is not None:
         settings["camara"] = dict(camera_aim)
     return settings
+
+
+IDLE_SENSORS_S = 0.5  # muestreo de sensores en reposo para el panel (modo línea)
+
+
+def _idle_sensors_s(args: argparse.Namespace) -> float:
+    return IDLE_SENSORS_S if args.modo == "linea" else 0.0
+
+
+def _run_dir_of(args: argparse.Namespace) -> Path:
+    from robotica.heartbeat import default_run_dir
+
+    return Path(args.run_dir) if args.run_dir else Path(default_run_dir())
+
+
+def _photo_lookup(folder: Path):
+    """Foto de la misión por NOMBRE (sin rutas): solo dentro de ``folder``, sin symlinks, .jpg/.jpeg/.png."""
+    allowed = re.compile(r"[A-Za-z0-9_.-]{1,80}")
+    extensions = (".jpg", ".jpeg", ".png")
+
+    def lookup(name: str) -> Path | None:
+        if not isinstance(name, str) or not allowed.fullmatch(name) or not name.lower().endswith(extensions):
+            return None
+        candidate = Path(folder) / name
+        try:
+            if candidate.is_symlink() or not candidate.is_file():
+                return None
+            if candidate.resolve().parent != Path(folder).resolve():
+                return None
+        except OSError:
+            return None
+        return candidate
+    return lookup
+
+
+def _rearm_handler(run_dir: Path):
+    """``on_rearm(nombre)`` del panel: pide el rearme al supervisor (módulo cargado al usarlo)."""
+    from robotica.control_bus import BusReply
+
+    def handle(name: str):
+        try:
+            from robotica.rearm_request import request_rearm
+        except ImportError:
+            return BusReply(False, "REARM_UNAVAILABLE")
+        try:
+            ok, reason = request_rearm(run_dir, name)
+        except Exception as error:  # noqa: BLE001 - el panel recibe un motivo, nunca un fallo
+            _log(f"aviso: petición de rearme fallida ({type(error).__name__})")
+            return BusReply(False, "REARM_UNAVAILABLE")
+        return BusReply(bool(ok), str(reason))
+    return handle
+
+
+def _supervisor_state_provider(run_dir: Path):
+    """Estado del supervisor para el panel (solo lee ficheros); None-es si el módulo no está o falla."""
+    def state() -> dict | None:
+        try:
+            from robotica.rearm_request import supervisor_state
+
+            return supervisor_state(run_dir)
+        except Exception:  # noqa: BLE001 - informativo
+            return None
+    return state
+
+
+def _internet_probe(args: argparse.Namespace):
+    """Sonda TCP (1 s) al host de la API; None si no hay API real (sin API o fallo forzado) o no se puede leer."""
+    if not args.api_externa or args.api_fallo_forzado or getattr(args, "simulado", False):
+        return None
+    from urllib.parse import urlparse
+
+    from robotica.mission_offline import make_tcp_probe
+
+    try:
+        config = _load_api_config()
+        parsed = urlparse(config.base_url)
+        host = parsed.hostname
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except Exception:  # noqa: BLE001 - sin sonda se sigue con los resultados de la API
+        return None
+    return make_tcp_probe(host, port, 1.0) if host else None
+
+
+def _wire_panel_hooks(hooks: Any, args: argparse.Namespace, run_dir: Path) -> None:
+    """Estado del supervisor y sonda de Internet en los ganchos (si el objeto de ganchos los admite)."""
+    for name, value in (("supervisor_state", _supervisor_state_provider(run_dir)),
+                        ("probe_internet", _internet_probe(args))):
+        try:
+            setattr(hooks, name, value)
+        except AttributeError:  # ganchos de prueba sin esos campos
+            pass
+
+
+def _panel_extras(panel_builder: Any, args: argparse.Namespace, run_dir: Path) -> dict:
+    """Parámetros nuevos del panel (on_rearm, photo_lookup); solo los que su constructor ya acepta."""
+    import inspect
+
+    wanted = {"on_rearm": _rearm_handler(run_dir), "photo_lookup": _photo_lookup(args.fotos_dir)}
+    try:
+        accepted = set(inspect.signature(panel_builder).parameters)
+    except (TypeError, ValueError):
+        return {}
+    return {key: value for key, value in wanted.items() if key in accepted}
 
 
 def _floor_reference_settings(args: argparse.Namespace) -> dict:
@@ -1593,9 +1704,12 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     if _without_supervisor(args) and not args.simulado:
         _log(f"AVISO: sin supervisor externo (autorizado por {args.sin_supervisor_autorizado_por.strip()}): "
              "la parada depende solo de este proceso y del interruptor de la HAT")
+    run_dir = _run_dir_of(args)
+    _wire_panel_hooks(hooks, args, run_dir)
     try:
         panel = build_panel(bus, host=args.panel_host, port=args.panel_puerto,
                             token=os.environ[TOKEN_ENV].strip(), on_heartbeat=panel_beat,
+                            **_panel_extras(build_panel, args, run_dir),
                             latest_photo=_latest_photo_provider(args.fotos_dir),
                             recent_incidents=_recent_incidents_provider(args.incidencias),
                             waste_map=_waste_map(args),
@@ -1629,6 +1743,9 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
                              reject_start_on_low_battery=not getattr(args, "permitir_bateria_baja", False),
                              ramp=_ramp_config(args), floor=floor.config,
                              max_obstacle_hold_s=_max_obstacle_hold_s(args),
+                             obstacle_exam=args.modo == "linea",
+                             avoid_enabled=bool(getattr(args, "sortear_obstaculos", False)),
+                             idle_sensors_s=_idle_sensors_s(args),
                              stall_window_s=_line_option(args, "atasco_s", DEFAULT_LINE_STALL_S, 0.0),
                              link_resume_max=int(_line_option(args, "reanudar_tras_enlace",
                                                               DEFAULT_LINE_LINK_RESUMES, 0))),

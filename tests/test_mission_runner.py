@@ -1900,8 +1900,12 @@ class TelemetryRecorderTests(unittest.TestCase):
         self.assertTrue(summary["fases"])
         self.assertTrue(all({"fase", "duracion_s"} == set(f) for f in summary["fases"]))
         self.assertNotIn(token, text)
-        for hidden in ('"api_token"', '"photo"', '"ruta"', '"note"', "x.jpg", "/home/pi"):
+        # "photo" ya no se oculta: exams[].photo lleva solo el NOMBRE del fichero (contrato H4+), nunca una ruta.
+        for hidden in ('"api_token"', '"ruta"', '"note"', "x.jpg", "/home/pi"):
             self.assertNotIn(hidden, text)
+        for sample in samples:
+            for exam in sample.get("exams", ()):
+                self.assertNotIn("/", exam.get("photo") or "")
         self.assertTrue(all("logged_at" in s and "recorded_at" in s for s in samples))
 
     def test_write_failure_is_logged_once_and_never_raises(self):

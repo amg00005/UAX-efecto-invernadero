@@ -23,6 +23,9 @@ _EXACT: dict[str, str] = {
     "LOCAL_DECISION:INCIDENCIA": "INCIDENCIA",
     "SAFE_STOPPED:MISSION_COMPLETE": "FIN_MISION",
     "STOPPED:MISSION_COMPLETE": "FIN_MISION",  # así lo guarda el historial (_record)
+    "AWAITING_START": "ESPERANDO_INICIO",
+    "INTERNET_LOST": "SIN_INTERNET",
+    "INTERNET_RECOVERED": "INTERNET_VUELVE",
 }
 
 # Motivo de rechazo del INICIO (START_REJECTED:<id>:<motivo>) por prefijo del motivo.
@@ -38,6 +41,11 @@ _REJECT: tuple[tuple[str, str], ...] = (
 _PREFIX: tuple[tuple[str, str], ...] = (
     ("START_ACCEPTED:", "MISION_EN_MARCHA"),
     ("LINK_RESUMED:", "ENLACE_REANUDA"),
+    ("PAUSE_RESUMED:", "REANUDA"),
+    ("PAUSED:", "PAUSA"),
+    ("EXAM_STARTED:", "EXAMINO"),
+    ("OBSTACLE_ASK:", "OBSTACULO_PREGUNTA"),
+    ("REARM_NEEDED", "REARMAR_PANEL"),
     ("HOLD:SENSOR_INVALID", "SENSOR_DISTANCIA"),
     ("BLOCKED:LINE_", "LINEA_PERDIDA"),  # LINE_NOT_SEEN_TIMEOUT, LINE_LOST_TIMEOUT, LINE_RECOVERY_...
     ("BLOCKED:ALL_LINE_TIMEOUT", "SIN_SUELO"),
@@ -59,6 +67,8 @@ def voice_event_for(event: object) -> str | None:
     exact = _EXACT.get(event)
     if exact is not None:
         return exact
+    if event.startswith("EXAM_RESULT:"):
+        return "EXAMEN_LIMPIO" if event.endswith(":OK") else "EXAMEN_INCIDENCIA"
     if event.startswith("START_REJECTED:"):
         reason = event.split(":", 2)[2] if event.count(":") >= 2 else ""
         return next((v for r, v in _REJECT if reason.startswith(r)), "NO_ARRANCO")

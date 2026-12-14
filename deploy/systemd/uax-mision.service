@@ -5,6 +5,8 @@
 Description=UAX Robot: proceso de control (misión) con watchdog
 After=uax-supervisor.service
 Wants=uax-supervisor.service
+# No puede convivir con el arranque automático del reto (uax-h4.service): habilite solo uno.
+Conflicts=uax-h4.service
 
 [Service]
 # El proceso Python debe enviar READY=1 y WATCHDOG=1 (sd_notify). Si deja de

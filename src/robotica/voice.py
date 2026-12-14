@@ -78,12 +78,24 @@ PHRASES: dict[str, str] = {
     "ENLACE_PAUSA": "Parada. Se perdió el enlace con el móvil. Cuando vuelva, pulsad INICIO para seguir",
     "ENLACE_REANUDA": "Enlace recuperado. Sigo",
     "ENLACE_ESPERA": "El enlace acaba de volver. Esperad un segundo",
+    # H4+: pausa manual, exámenes, obstáculo con pregunta, Internet y arranque sin terminal.
+    "ESPERANDO_INICIO": "Esperando indicación para empezar la prueba",
+    "REARMAR_PANEL": "Rearmad desde el panel",
+    "PAUSA": "En pausa",
+    "REANUDA": "Reanudo la marcha",
+    "EXAMINO": "Examino lo que tengo delante",
+    "EXAMEN_LIMPIO": "Examen: sin residuo",
+    "EXAMEN_INCIDENCIA": "Examen: posible residuo",
+    "OBSTACULO_PREGUNTA": "Obstáculo. ¿Sigo o lo sorteo?",
+    "SIN_INTERNET": "Sin Internet. Decido con el modelo local",
+    "INTERNET_VUELVE": "Internet recuperado",
 }
 EVENTS = tuple(PHRASES)
 HIGH_PRIORITY = frozenset({"PARADA", "PRECIPICIO", "OBSTACULO", "BATERIA_CRITICA",
                            "SALIDA_NO_ENCONTRADA", "BATERIA_SIN_VUELTA", "AYUDA_NECESARIA",
                            "OBSTACULO_PARO", "LINEA_PERDIDA", "PARADA_ENLACE", "SIN_SUELO",
-                           "ATASCADO_PARO", "SENSOR_DISTANCIA", "MARCA_ANTICIPADA"})
+                           "ATASCADO_PARO", "SENSOR_DISTANCIA", "MARCA_ANTICIPADA",
+                           "ENLACE_PAUSA", "REARMAR_PANEL", "PAUSA"})
 
 CATEGORY_LABELS: dict[str, str] = {
     "sin_residuo": "sin residuo",
@@ -307,6 +319,9 @@ class Voice:
         if priority == 0:
             self._pending = [item for item in self._pending if item[0] == 0]
         if len(self._pending) < self._max_queue:
+            return True
+        if priority == 0:  # cola llena de avisos altos: el nuevo sustituye al más antiguo
+            del self._pending[0]
             return True
         for index, item in enumerate(self._pending):
             if item[0] > priority or (priority == 1 and item[0] == 1):
