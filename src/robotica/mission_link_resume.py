@@ -7,6 +7,11 @@ supervisor no exige latidos sin ``armed``). Cuando el latido vuelve y se mantien
 ``LINK_RESUME_STABLE_S`` seguidos, una persona pulsa INICIO en el panel y la misma ronda
 sigue desde donde estaba (nuevo tramo con su presupuesto ``drive_s``).
 
+SORTEO: SORTEAR aceptado cierra el tramo de línea (motores a 0, desarma) y abre un tramo con la política de maniobra
+(``AvoidManeuverPolicy``) en el mismo bucle; si ve la línea, otro tramo con política de línea nueva. PAUSA durante la
+maniobra: se corta, y al REANUDAR el tramo siguiente es de LÍNEA con política nueva (si el obstáculo sigue delante
+vuelve a examinar y preguntar con el robot parado; si no, la línea perdida acaba en parada segura).
+
 Nunca se reanuda solo: hace falta un INICIO nuevo, posterior a la pérdida, con el
 supervisor listo y sin batería baja. Cualquier otra parada durante la pausa (PARADA del
 panel, tecla, botón, Ctrl+C, supervisor) termina la misión como antes y entonces sí se
@@ -34,6 +39,8 @@ LINK_LOST_OUTCOME = "STOPPED:LINK_LOST"
 # de antes de la pérdida que llegue tarde (retransmisión) no reanuda.
 RESUME_ID_PREFIX = "reanudar-"
 MANUAL_PAUSE_OUTCOME = "PAUSED:MANUAL"
+AVOID_REQUESTED_OUTCOME = "AVOID:REQUESTED"  # SORTEAR aceptado: cerrar el tramo de línea, abrir el de maniobra
+AVOID_FINISHED_OUTCOME = "AVOID:FINISHED"  # la maniobra vio la línea: cerrar el tramo, abrir uno de línea
 PAUSE_LINK = "LINK"
 PAUSE_PANEL = "PANEL"
 
@@ -62,9 +69,18 @@ class LinkResumeMixin:
     def _drive_with_link_resume(self) -> str:
         self._link_resumes = 0
         self._carried_drive_s = 0.0
+        avoid_policy = None  # política de maniobra del tramo en curso (None = tramo de línea)
         while True:
             self._link_seen = len(self._arbiter.history())
-            outcome = self._drive_and_stop()
+            outcome = self._drive_and_stop(policy=avoid_policy)
+            if avoid_policy is not None:
+                self._end_avoid_leg(outcome)
+                avoid_policy = None
+                if outcome == AVOID_FINISHED_OUTCOME:
+                    continue  # tramo nuevo con política de línea nueva
+            elif outcome == AVOID_REQUESTED_OUTCOME:
+                avoid_policy = self._begin_avoid_leg()
+                continue  # sin política (fallo) el árbitro ya tiene una parada y el tramo siguiente termina
             source = self._pause_source(outcome)
             if source is None:
                 return self._unpaused_outcome(outcome)

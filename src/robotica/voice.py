@@ -89,13 +89,18 @@ PHRASES: dict[str, str] = {
     "OBSTACULO_PREGUNTA": "Obstáculo. ¿Sigo o lo sorteo?",
     "SIN_INTERNET": "Sin Internet. Decido con el modelo local",
     "INTERNET_VUELVE": "Internet recuperado",
+    # Sorteo del obstáculo (modo línea, --sortear-obstaculos).
+    "SORTEO": "Sorteo el obstáculo",
+    "SORTEO_HECHO": "Línea encontrada. Sigo",
+    "SORTEO_FALLA": "No encuentro la línea. Me paro",
+    "SORTEO_BLOQUEO": "Algo delante. Me paro",
 }
 EVENTS = tuple(PHRASES)
 HIGH_PRIORITY = frozenset({"PARADA", "PRECIPICIO", "OBSTACULO", "BATERIA_CRITICA",
                            "SALIDA_NO_ENCONTRADA", "BATERIA_SIN_VUELTA", "AYUDA_NECESARIA",
                            "OBSTACULO_PARO", "LINEA_PERDIDA", "PARADA_ENLACE", "SIN_SUELO",
                            "ATASCADO_PARO", "SENSOR_DISTANCIA", "MARCA_ANTICIPADA",
-                           "ENLACE_PAUSA", "REARMAR_PANEL", "PAUSA"})
+                           "ENLACE_PAUSA", "REARMAR_PANEL", "PAUSA", "SORTEO_FALLA", "SORTEO_BLOQUEO"})
 
 CATEGORY_LABELS: dict[str, str] = {
     "sin_residuo": "sin residuo",

@@ -12,7 +12,8 @@ reintentos que la inspección de bahía. Reglas de seguridad:
   ya sin bloquear el movimiento.
 
 ``obstacle_prompt``: NONE -> EXAMINING -> ASK -> (SEGUIR) NONE | (SORTEAR) AVOIDING.
-``_avoid_obstacle`` es el GANCHO de la maniobra de sorteo (la implementará otro agente).
+SORTEAR no maniobra aquí: ``_command_avoid`` valida y el bucle (``_drive_with_link_resume``) cierra el tramo de
+línea y abre un tramo con ``AvoidManeuverPolicy`` (avoid_maneuver.py).
 """
 
 from __future__ import annotations
@@ -22,13 +23,13 @@ import time
 from typing import Any
 
 from robotica.autonomy import DriveCommand, MotionState
+from robotica.mission_link_resume import AVOID_FINISHED_OUTCOME
 from robotica.telemetry import ApiReportState
 
 MAX_EXAMS = 10
 EXAM_TIMEOUT_S = 20.0  # plazo máximo de foto + modelo (la captura ya tiene su timeout en dataset_capture)
 EXAM_TIMEOUT_REASON = "EXAM_TIMEOUT"
 EXAM_REASON = "EXAM_IN_PROGRESS"
-AVOID_DONE = "AVOID_DONE"
 AVOID_NOT_IMPLEMENTED = "AVOID_NOT_IMPLEMENTED"
 PROMPT_NONE, PROMPT_EXAMINING, PROMPT_ASK, PROMPT_AVOIDING = "NONE", "EXAMINING", "ASK", "AVOIDING"
 _API_VIEW_STATES = {"PENDING", "RETRYING", "AVAILABLE", "UNAVAILABLE"}
@@ -52,6 +53,7 @@ class ExamMixin:
         # La vigilancia del suelo se pausa/reanuda SOLO desde el hilo de misión (el hilo del examen no
         # toca la cámara compartida mientras ``_check_floor`` la usa).
         self._exam_floor_paused = False
+        self._avoid_pending = False  # SORTEAR aceptado: el bucle cierra el tramo y abre el de maniobra
 
     # --- instantánea -----------------------------------------------------------
     def exams_snapshot(self) -> list[dict[str, Any]]:
@@ -347,16 +349,46 @@ class ExamMixin:
             del self._exams[MAX_EXAMS:]
 
     # --- comandos del obstáculo ------------------------------------------------------------
-    def _avoid_obstacle(self) -> str:
-        """GANCHO de la maniobra de sorteo (aún NO implementada; la hará otro agente).
+    def _prompt_state(self) -> str:
+        with self._exam_lock:
+            return self._prompt["state"]
 
-        Se llama desde el hilo de la misión, con el robot parado ante el obstáculo, tras un SORTEAR aceptado
-        (``--sortear-obstaculos`` y estado ASK). Debe devolver ``AVOID_DONE`` si el robot terminó el sorteo
-        y está de nuevo sobre la línea, o un motivo de fallo (p. ej. ``AVOID_FAILED``); cualquier otro
-        valor se rechaza como evento y el estado vuelve a ASK. Debe respetar el árbitro de paradas y no
-        puede saltarse nunca el ultrasonido. Hasta entonces devuelve ``AVOID_NOT_IMPLEMENTED``.
+    def _note_avoid_phase(self, policy: Any) -> None:
+        """Una vez por cambio de fase de la maniobra (``AVOID_PHASE:<fase>``); las políticas de línea no la tienen."""
+        phase = getattr(policy, "maneuver_phase", None)
+        if isinstance(phase, str) and phase != self._avoid_phase_seen:
+            self._avoid_phase_seen = phase
+            self._event(f"AVOID_PHASE:{phase}")
+
+    def _begin_avoid_leg(self) -> Any | None:
+        """Tras un SORTEAR aceptado y con el tramo de línea ya cerrado: política de la maniobra (o None si falla).
+
+        La maniobra corre como un tramo más del bucle de conducción (armado, latidos, árbitro, pausa y
+        pérdida de enlace siguen funcionando). ``obstacle_prompt`` pasa a AVOIDING durante el tramo.
         """
-        return AVOID_NOT_IMPLEMENTED
+        exam_id = self.prompt_snapshot()["exam_id"]
+        self._avoid_pending = False
+        self._avoid_phase_seen = None
+        # Un SORTEAR diferido o duplicado no puede lanzar una segunda maniobra.
+        self._deferred_commands = [c for c in self._deferred_commands if getattr(c, "kind", None) != "SORTEAR"]
+        try:
+            policy = self._avoid_policy_factory()
+        except Exception as error:  # noqa: BLE001 - sin maniobra no se mueve nada: parada
+            from robotica.stop_arbiter import StopSource
+
+            self._arbiter.request(StopSource.INTERNAL_ERROR, f"AVOID_ERROR:{type(error).__name__}")
+            self._set_prompt(PROMPT_NONE, None)
+            return None
+        self._reset_after_link_resume()  # estado del tramo limpio (borra la pregunta del obstáculo)
+        self._set_prompt(PROMPT_AVOIDING, exam_id)
+        self._event(f"AVOID_STARTED:{getattr(policy, 'side', '')}")
+        return policy
+
+    def _end_avoid_leg(self, outcome: str) -> None:
+        """Fin del tramo de maniobra: éxito (AVOID_DONE) o cualquier otra salida; la pregunta ya no tiene sentido."""
+        self._set_prompt(PROMPT_NONE, None)
+        if outcome == AVOID_FINISHED_OUTCOME:
+            self._event("AVOID_DONE")
 
     def _command_follow(self, intent_id: str) -> str | None:
         """SEGUIR: «ya lo hemos retirado». Solo borra la pregunta; la vía libre la sigue decidiendo la política."""
@@ -366,27 +398,25 @@ class ExamMixin:
         self._event(f"COMMAND_ACCEPTED:SEGUIR:{intent_id}")
         return None
 
-    def _command_avoid(self, intent_id: str) -> str | None:
+    def _command_avoid(self, intent_id: str, context: str = "RUN") -> str | None:
+        """SORTEAR: solo valida y marca la petición. El tramo de línea se cierra y la maniobra la corre el bucle."""
         if not self._config.avoid_enabled:
             return "AVOID_DISABLED"
+        if context not in ("RUN", "HELD"):
+            return "NOT_RUNNING"
+        if self._config.patrol is not None:
+            return "AVOID_UNAVAILABLE_IN_PATROL"
         prompt = self.prompt_snapshot()
         if prompt["state"] != PROMPT_ASK:
             return "NO_OBSTACLE_PROMPT"
+        if not str(intent_id).startswith(f"sortear-{prompt['exam_id']}-"):
+            return "AVOID_STALE_PROMPT"  # la orden no corresponde a la pregunta ASK vigente
+        if self._avoid_policy_factory is None:
+            return AVOID_NOT_IMPLEMENTED
+        self._avoid_pending = True
         self._set_prompt(PROMPT_AVOIDING, prompt["exam_id"])
         self._event(f"COMMAND_ACCEPTED:SORTEAR:{intent_id}")
-        try:
-            outcome = self._avoid_obstacle()
-        except Exception as error:  # noqa: BLE001 - un fallo del sorteo para el robot
-            from robotica.stop_arbiter import StopSource
-
-            self._arbiter.request(StopSource.INTERNAL_ERROR, f"AVOID_ERROR:{type(error).__name__}")
-            outcome = f"AVOID_ERROR:{type(error).__name__}"
-        if outcome == AVOID_DONE:
-            self._set_prompt(PROMPT_NONE, None)
-            self._event("AVOID_DONE")
-            return None
-        self._set_prompt(PROMPT_ASK, prompt["exam_id"])
-        return str(outcome)[:60]
+        return None
 
 
 def _hold_reasons() -> frozenset[str]:

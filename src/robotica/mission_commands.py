@@ -8,7 +8,7 @@ tramo (``HELD``) y en pausa (``PAUSED``). Cada orden se acepta o se rechaza con 
 
 Motivos de rechazo: MUST_BE_STOPPED (EXAMINAR en marcha), NOT_RUNNING (PAUSA sin tramo en curso),
 ALREADY_PAUSED, STALE (orden con más de 3 s), PAUSE_UNAVAILABLE_IN_PATROL, EXAM_IN_PROGRESS, NO_OBSTACLE_PROMPT, AVOID_DISABLED y los
-que devuelva ``_avoid_obstacle`` (AVOID_NOT_IMPLEMENTED).
+NOT_RUNNING, AVOID_UNAVAILABLE_IN_PATROL y AVOID_NOT_IMPLEMENTED (sin política de maniobra).
 
 La PAUSA manual NO enclava el árbitro ni toca el supervisor: el tramo termina con motores a 0 y el
 robot espera en ``_wait_pause_resume`` (ver mission_link_resume). Sin límite de pausas.
@@ -50,7 +50,7 @@ class CommandsMixin:
         self._event(f"COMMAND_REJECTED:{command.intent_id}:{reason}")
 
     def _handle_commands(self, context: str) -> bool:
-        """Procesa la cola. True si se aceptó una PAUSA (solo en RUN/HELD); el resto queda para después."""
+        """Procesa la cola. True si se aceptó una PAUSA o un SORTEAR (solo en RUN/HELD); el resto queda para después."""
         # Plazo del examen en todos los estados; solo en marcha (RUN/HELD) pide además parada al árbitro.
         self._exam_check_timeout(stop_mission=context in (CTX_RUN, CTX_HELD))
         commands = self._take_commands()
@@ -69,7 +69,9 @@ class CommandsMixin:
         elif kind == "SEGUIR":
             reason = self._command_follow(command.intent_id)
         elif kind == "SORTEAR":
-            reason = self._command_avoid(command.intent_id)
+            reason = self._command_avoid(command.intent_id, context)
+            if reason is None:
+                return True  # aceptada: el bucle de conducción cierra el tramo y abre el de maniobra
         else:
             reason = "INVALID_COMMAND"
         if reason is not None:

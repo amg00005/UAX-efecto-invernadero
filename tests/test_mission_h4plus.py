@@ -358,10 +358,10 @@ class ExamTests(unittest.TestCase):
         world = World()
         runner = self._obstacle_runner(world, lambda t: 15.0 if t >= 1.0 else 150.0, avoid_enabled=True)
         world.script.append((2.0, lambda: runner.join_exams(3.0)))
-        command_at(world, 2.5, "SORTEAR", "o1")
+        command_at(world, 2.5, "SORTEAR", "sortear-obs-1-o1")
         world.exit_at = 4.0
         runner.run()
-        self.assertIn("COMMAND_REJECTED:o1:AVOID_NOT_IMPLEMENTED", events_of(runner))
+        self.assertIn("COMMAND_REJECTED:sortear-obs-1-o1:AVOID_NOT_IMPLEMENTED", events_of(runner))
         self.assertEqual(runner.prompt_snapshot(), {"state": "ASK", "exam_id": "obs-1", "avoid_enabled": True})
 
     def test_follow_or_avoid_without_prompt_are_rejected(self):

@@ -93,8 +93,9 @@ def _parser() -> argparse.ArgumentParser:
                         "con sensor válido) SEGUNDOS seguidos (1-30), se da por alcanzada la bahía e inspecciona")
     p.add_argument("--sortear-obstaculos", action="store_true", default=False,
                    help="solo --modo linea: habilita el botón SORTEAR del panel ante un obstáculo (por defecto "
-                        "desactivado: el robot espera a que lo retiren). La maniobra de sorteo aún no está "
-                        "implementada: SORTEAR se rechaza con AVOID_NOT_IMPLEMENTED y se vuelve a preguntar")
+                        "desactivado: el robot espera a que lo retiren). SORTEAR cierra el tramo de línea y "
+                        "ejecuta una maniobra temporizada (salida, paralelo, vuelta buscando la línea; sin marcha "
+                        "atrás); ver --sortear-lado, --sortear-giro-grados y --sortear-tiempos (calibrar en el previo)")
     p.add_argument("--exigir-estacion", action="store_true",
                    help="si se agota --duracion-s sin llegar a la bahía, para sin inspeccionar (STATION_NOT_REACHED)")
     p.add_argument("--max-espera-obstaculo-s", type=_bounded(1, 600), default=None, metavar="S",
@@ -218,7 +219,9 @@ LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("max_ciego_s", "--max-ciego-s"), ("linea_perdida_max_s", "--linea-perdida-max-s"),
                        ("linea_tres_max_s", "--linea-tres-max-s"), ("atasco_s", "--atasco-s"),
                        ("reanudar_tras_enlace", "--reanudar-tras-enlace"),
-                       ("bahia_min_marcha_s", "--bahia-min-marcha-s"))
+                       ("bahia_min_marcha_s", "--bahia-min-marcha-s"),
+                       ("sortear_lado", "--sortear-lado"), ("sortear_giro_grados", "--sortear-giro-grados"),
+                       ("sortear_tiempos", "--sortear-tiempos"))
 DEFAULT_RECOVER_LINE_S = 1.5
 DEFAULT_LINE_STALL_S = 2.5
 DEFAULT_LINE_LINK_RESUMES = 3
@@ -236,8 +239,39 @@ DEFAULT_LINE_LOST_MAX_S = 1.0
 DEFAULT_MAX_OBSTACLE_HOLD_S = 120.0
 
 
+def _avoid_times(text: str) -> tuple[float, float, float]:
+    """SALIDA,PARALELO,VUELTA_MAX en segundos (rangos y suma en avoid_maneuver)."""
+    from robotica.avoid_maneuver import AvoidConfig
+
+    parts = text.split(",")
+    try:
+        exit_s, parallel_s, return_s = (float(part) for part in parts) if len(parts) == 3 else (None,) * 3
+        AvoidConfig(exit_s=exit_s, parallel_s=parallel_s, return_max_s=return_s)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(
+            "formato SALIDA,PARALELO,VUELTA_MAX en segundos, p. ej. 1.0,1.2,3.0 (rangos 0,3-3 / 0-4 / 0,5-6; "
+            f"suma <= 8): {str(exc)[:80]}") from exc
+    return exit_s, parallel_s, return_s
+
+
+def _add_avoid_options(g: argparse._ArgumentGroup) -> None:
+    from robotica.avoid_maneuver import DEFAULT_STEER_DEG, DEFAULT_TIMES_S, STEER_RANGE_DEG
+
+    g.add_argument("--sortear-lado", choices=("izquierda", "derecha"), default=None,
+                   help="lado por el que se rodea el bloque con SORTEAR (por defecto izquierda); exige "
+                        "--sortear-obstaculos. Calibrar en el previo")
+    g.add_argument("--sortear-giro-grados", type=_bounded(*STEER_RANGE_DEG), default=None, metavar="GRADOS",
+                   help=f"giro de la salida y de la vuelta ({STEER_RANGE_DEG[0]:g}-{STEER_RANGE_DEG[1]:g}; por "
+                        f"defecto {DEFAULT_STEER_DEG:g}; el servo recorta a 25). Calibrar en el previo")
+    g.add_argument("--sortear-tiempos", type=_avoid_times, default=None, metavar="SALIDA,PARALELO,VUELTA_MAX",
+                   help="segundos de cada fase de la maniobra (por defecto "
+                        f"{','.join(f'{t:g}' for t in DEFAULT_TIMES_S)}; la VUELTA acaba antes si ve la línea; "
+                        "suma <= 8 s). Calibrar en el previo con el bloque")
+
+
 def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("ajuste del modo línea", "solo válidas con --modo linea; sin ellas se usan los valores por defecto")
+    _add_avoid_options(g)
     g.add_argument("--linea-kp", type=_bounded(1, 100), default=None, metavar="GRADOS",
                    help="ganancia proporcional de la dirección (1-100; por defecto la de LineFollowConfig)")
     g.add_argument("--linea-kd", type=_bounded(0, 20), default=None, metavar="GRADOS_S",
@@ -494,6 +528,11 @@ def _validate(args: argparse.Namespace) -> str | None:
         return "STATION_BY_OBSTACLE_REQUIRES_WAIT_MODE"
     if getattr(args, "sortear_obstaculos", False) and args.modo != "linea":
         return "AVOID_OBSTACLES_REQUIRES_LINE_MODE"
+    if not getattr(args, "sortear_obstaculos", False) and any(
+            getattr(args, name, None) is not None for name in ("sortear_lado", "sortear_giro_grados", "sortear_tiempos")):
+        print("--sortear-lado/--sortear-giro-grados/--sortear-tiempos exigen --sortear-obstaculos", file=sys.stderr,
+              flush=True)
+        return "AVOID_OPTIONS_REQUIRE_AVOID_OBSTACLES"
     if args.exigir_estacion and args.estacion_por_obstaculo is None and args.modo != "linea":
         return "REQUIRE_STATION_NEEDS_STATION_SOURCE"
     problem = _check_ramp(args)
@@ -652,6 +691,34 @@ def _line_policy_factory(args: argparse.Namespace):
     minimum = getattr(args, "bahia_min_marcha_s", None) or 0.0
     return lambda: LineDrivePolicy(autonomy, LineFollowPolicy(calibration, config), recover_s,
                                    min_station_drive_s=minimum)
+
+
+def _avoid_config(args: argparse.Namespace):
+    from robotica.avoid_maneuver import DEFAULT_STEER_DEG, DEFAULT_TIMES_S, SIDE_RIGHT, SIDE_LEFT, AvoidConfig
+
+    times = getattr(args, "sortear_tiempos", None) or DEFAULT_TIMES_S
+    giro = getattr(args, "sortear_giro_grados", None)
+    return AvoidConfig(side=SIDE_RIGHT if getattr(args, "sortear_lado", None) == "derecha" else SIDE_LEFT,
+                       steer_deg=DEFAULT_STEER_DEG if giro is None else giro,
+                       exit_s=times[0], parallel_s=times[1], return_max_s=times[2])
+
+
+def _avoid_policy_factory(args: argparse.Namespace):
+    """Fábrica de la política de sorteo (solo modo línea con --sortear-obstaculos); None si no está habilitado."""
+    if args.modo != "linea" or not getattr(args, "sortear_obstaculos", False):
+        return None
+    from robotica.avoid_maneuver import AvoidManeuverPolicy
+    from robotica.grayscale_calibration import load_calibration
+    from robotica.line_drive import LineDrivePolicy
+    from robotica.line_follow import LineFollowPolicy
+
+    autonomy = _autonomy(args)
+    config = _avoid_config(args)
+    # Misma clasificación suelo/línea/marca que el seguimiento (la política solo la consulta, no la mueve).
+    classifier = LineDrivePolicy(autonomy, LineFollowPolicy(load_calibration(args.calibracion_grises),
+                                                            _line_follow_config(args))).classify_gray
+    return lambda: AvoidManeuverPolicy(config, stop_cm=autonomy.stop_cm, avoid_speed=autonomy.avoid_speed,
+                                       classify_gray=classifier)
 
 
 def _line_follow_config(args: argparse.Namespace):
@@ -1388,6 +1455,10 @@ def _effective_settings(args: argparse.Namespace, autonomy: AutonomyConfig, came
                         calibracion_grises_sha256=file_sha256(args.calibracion_grises),
                         reanudar_tras_enlace=int(_line_option(args, "reanudar_tras_enlace",
                                                               DEFAULT_LINE_LINK_RESUMES, 0)))
+    if getattr(args, "sortear_obstaculos", False) and args.modo == "linea":
+        avoid = _avoid_config(args)
+        settings.update(sortear_lado=avoid.side, sortear_giro_grados=avoid.steer_deg,
+                        sortear_tiempos_s=[avoid.exit_s, avoid.parallel_s, avoid.return_max_s])
     settings.update(sortear_obstaculos=bool(getattr(args, "sortear_obstaculos", False)),
                     examen_obstaculo=args.modo == "linea", sensores_reposo_s=_idle_sensors_s(args))
     settings.update(_floor_reference_settings(args))
@@ -1751,6 +1822,7 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
                                                               DEFAULT_LINE_LINK_RESUMES, 0))),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
+        avoid_policy_factory=_avoid_policy_factory(args),
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
         on_round_end=lambda number, result, snap: _print_round(number, args.rondas, result, snap),
         recorder=recorder, mission_id=mission_id,

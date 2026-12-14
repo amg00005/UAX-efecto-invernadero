@@ -494,7 +494,7 @@ var INTERNET_TXT = { OK: "INTERNET OK", SIN_INTERNET: "SIN INTERNET", SIN_API: "
 var KIND_TXT = { INTERNET_PERDIDO: "Internet perdido", INTERNET_RECUPERADO: "Internet recuperado", API_INTENTO: "Intento de API", API_OK: "API respondi\u00f3", API_FALLO: "API fall\u00f3", ENLACE_PERDIDO: "Enlace con el m\u00f3vil perdido", ENLACE_PAUSA: "Robot en pausa por enlace", ENLACE_REANUDADO: "Misi\u00f3n reanudada", VEREDICTO_LOCAL: "Veredicto local" };
 var ORIGIN_TXT = { OBSTACULO: "Obst\u00e1culo", MANUAL: "Manual", BAHIA: "Bah\u00eda" };
 var CMD_HELP = { MUST_BE_STOPPED: "El robot debe estar parado para examinar.", AVOID_DISABLED: "Sortear est\u00e1 desactivado en esta misi\u00f3n.", OTHER_CONTROLLER: "Otra pesta\u00f1a tiene el mando.", COMMANDS_UNAVAILABLE: "El robot no admite esta orden ahora.", TOO_MANY_PENDING_COMMANDS: "Demasiadas \u00f3rdenes pendientes: espere un momento." };
-var manualPaused = false, stoppedNow = false, runningNow = false, avoidOn = false, askOn = false, lostSeenAt = 0, wasLost = false;
+var manualPaused = false, stoppedNow = false, runningNow = false, avoidOn = false, askOn = false, askExamId = "", lostSeenAt = 0, wasLost = false;
 var thumbs = {}, thumbOrder = [], thumbBusy = {}, examKey = null, offKey = null, progKey = null;
 
 function fx(v, d) { return (typeof v === "number" && isFinite(v)) ? v.toFixed(d) : "-"; }
@@ -555,6 +555,7 @@ function renderButtons(s) {
 
 function renderObstacle(s) {
   var op = obj(s.obstacle_prompt), st = op ? op.state : "NONE";
+  askExamId = st === "ASK" && op && typeof op.exam_id === "string" ? op.exam_id : "";
   askOn = st === "ASK"; avoidOn = !!(op && op.avoid_enabled === true);
   var on = st === "EXAMINING" || st === "ASK" || st === "AVOIDING";
   $("obst_caja").style.display = on ? "block" : "none";
@@ -692,9 +693,9 @@ function renderH4(s) {
   renderSensors(s); renderProgress(s); renderExams(s); renderSupervisor(s);
 }
 
-function sendCmd(path, label, extra) {
+function sendCmd(path, label, extra, id) {
   put("msg", label + ": enviando...");
-  call("POST", path, { id: randomId() }).then(function (r) {
+  call("POST", path, { id: id || randomId() }).then(function (r) {
     var d = r.data || {}, reason = d.reason || r.status;
     var text = d.accepted === true ? label + " aceptado." : label + " rechazado (" + reason + "): " + (CMD_HELP[reason] || "reint\u00e9ntelo.");
     put("msg", text);
@@ -710,7 +711,8 @@ $("seguir").addEventListener("click", function () {
 });
 $("sortear").addEventListener("click", function () {
   if (!window.confirm("\u00bfSortear el obst\u00e1culo? Compruebe que hay espacio alrededor.")) { return; }
-  sendCmd("/api/sortear", "SORTEAR", "obst_res");
+  if (!askExamId || !/^[A-Za-z0-9_-]{1,40}$/.test(askExamId)) { put("obst_res", "Espere a la pregunta del obst\u00e1culo."); return; }
+  sendCmd("/api/sortear", "SORTEAR", "obst_res", ("sortear-" + askExamId + "-" + randomId()).slice(0, 64));
 });
 $("rearmar").addEventListener("click", function () {
   var name = $("rearm_nombre").value.trim();

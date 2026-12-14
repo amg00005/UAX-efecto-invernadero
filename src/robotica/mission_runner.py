@@ -51,7 +51,9 @@ from robotica.mission_commands import CommandsMixin
 from robotica.mission_exam import EXAM_REASON, ExamMixin
 from robotica.mission_extras import ExtrasMixin
 from robotica.mission_floor import FloorConfig, FloorMixin
-from robotica.mission_link_resume import MANUAL_PAUSE_OUTCOME, LinkResumeMixin
+from robotica.mission_link_resume import (
+    AVOID_FINISHED_OUTCOME, AVOID_REQUESTED_OUTCOME, MANUAL_PAUSE_OUTCOME, LinkResumeMixin,
+)
 from robotica.mission_offline import link_events_for
 from robotica.mission_patrol import PatrolMixin
 from robotica.mission_report import api_error_kind, api_error_line
@@ -315,6 +317,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         wait: Callable[[float], None],
         should_exit: Callable[[], bool],
         policy_factory: Callable[[], Any] | None = None,
+        avoid_policy_factory: Callable[[], Any] | None = None,
         on_round_end: Callable[[int, str, dict[str, Any]], None] | None = None,
         recorder: Any | None = None,
         mission_id: str | None = None,
@@ -332,6 +335,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         self._wait = wait
         self._should_exit = should_exit
         self._policy_factory = policy_factory or self._default_policy_factory(config, autonomy)
+        self._avoid_policy_factory = avoid_policy_factory  # maniobra de sorteo (modo línea, --sortear-obstaculos)
+        self._avoid_phase_seen: str | None = None
         self._state = SupervisedMissionState(clock=wall_clock)
         self._live = _Live()
         self._api_lock = threading.Lock()
@@ -649,9 +654,12 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         return False
 
     # --- conducción --------------------------------------------------------
-    def _drive_and_stop(self, leave_gap_s: float | None = None) -> str:
-        """Un tramo: arma, conduce, para y desarma. ``leave_gap_s`` cierra la compuerta de marca (patrulla)."""
-        policy = self._policy_factory()
+    def _drive_and_stop(self, leave_gap_s: float | None = None, policy: Any = None) -> str:
+        """Un tramo: arma, conduce, para y desarma. ``leave_gap_s`` cierra la compuerta de marca (patrulla).
+
+        ``policy`` (maniobra de sorteo) sustituye a la política de línea solo en ESTE tramo.
+        """
+        policy = policy if policy is not None else self._policy_factory()
         self._last_policy = policy
         outcome = "INTERNAL_ERROR"
         try:
@@ -710,7 +718,10 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             self._check_floor()
             if self._arbiter():
                 continue
-            if self._drive_commands():  # PAUSA manual: motores a 0, sin enclavar nada
+            if self._drive_commands():  # PAUSA manual o SORTEAR aceptado: se cierra el tramo, motores a 0
+                if self._avoid_pending:
+                    self._carried_drive_s = self._drive_budget_used()  # la maniobra suma al presupuesto drive_s
+                    return AVOID_REQUESTED_OUTCOME
                 return MANUAL_PAUSE_OUTCOME
             if self._config.require_station and self._live.obstacle_hold_s > self._config.max_obstacle_hold_s:
                 self._arbiter.request(StopSource.MISSION, "OBSTACLE_HOLD_TIMEOUT")
@@ -735,6 +746,10 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
                 self._live.line = line_sample(gray, command)
             else:
                 command = policy.step(distance, elapsed)
+            self._note_avoid_phase(policy)
+            if getattr(policy, "finished", False) is True:  # sorteo hecho: la línea está de nuevo bajo el robot
+                self._carried_drive_s = self._drive_budget_used()
+                return AVOID_FINISHED_OUTCOME
             command = self._exam_gate(self._floor_limit(command))
             self._track_obstacle_hold(command)
             if command.state is MotionState.BLOCKED:
@@ -877,7 +892,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         else:
             label = state.value
         previous = live.motion_label
-        if label == "OBSTACLE_HOLD":
+        if label == "OBSTACLE_HOLD" or self._prompt_state() == "AVOIDING":
             self._progress.enter("OBSTACULO")
         elif label in ("RESUMED", "MOVING"):
             self._progress.enter("EN_RUTA")
