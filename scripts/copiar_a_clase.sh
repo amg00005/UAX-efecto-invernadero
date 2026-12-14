@@ -103,6 +103,9 @@ anadir_arbol "tests" "tests"
 anadir_arbol "tools" "tools"
 anadir_arbol "deploy" "deploy"
 anadir_archivo "pyproject.toml" "pyproject.toml"
+# CSV de ejemplo de la validación etiquetada (plantilla sin fotos ni datos reales; lo lee tools/validar_modelo_escenas.py).
+[ -f "$ROBOT_DIR/data/validacion/referencia_humana.example.csv" ] && \
+    anadir_archivo "data/validacion/referencia_humana.example.csv" "data/validacion/referencia_humana.example.csv"
 # Ejemplos de configuración que leen el código y los tests (zonas, rondas, marcas); nunca los reales.
 for cfg in "$ROBOT_DIR"/config/*.example.json; do
     [ -f "$cfg" ] && anadir_archivo "config/${cfg##*/}" "config/${cfg##*/}"
