@@ -1,5 +1,8 @@
 # Guion del reto · 17 de diciembre (H4, misión en línea)
 
+> **14-dic: sin pruebas con las ruedas en el aire.** «Banco» aquí es el nombre de la prueba: se hace en el suelo, con el robot en la pista, ≥ 1,5 m libres delante, velocidad baja, una persona con la mano en el interruptor y otra lista para cogerlo.
+
+
 Turno de unos **20 minutos** con **dos intentos** (ficha del reto: `docs/reto_final.md` y `docs/hitos/H4.md` del repo de clase; 18:30–20:30). Se demuestra la misión común en el robot real: pista de 2–2,5 m con curva suave, parada ante el bloque y reanudación cuando el docente lo retira, bahía por marca transversal, fotos y distancia del ultrasonido, IA local `OK`/`INCIDENCIA` sin Internet, informe de la API externa con imagen y texto, panel en el móvil con `INICIO`/`PARADA` y parada segura al perder el enlace.
 
 Comandos comprobados contra el código el 10-dic (`scripts/ensayo_mision.sh`, `mission_cli.py`, `mission_runner.py`). Lo no medido en el robot se marca **POR MEDIR**; lo que el equipo aún tiene que decidir, **POR_DECIDIR**.

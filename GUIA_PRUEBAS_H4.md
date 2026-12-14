@@ -1,5 +1,8 @@
 # Guía de pruebas H4: todo lo nuevo, en el robot y en el PC
 
+> **Cambio 14-dic:** ya NO se hacen pruebas con las ruedas en el aire. Donde esta guía diga «banco» o «ruedas en el aire», hacerlo en el suelo (robot en la pista, ≥ 1,5 m libres delante, una persona con la mano en el interruptor y otra lista para cogerlo), a velocidad baja. El apagado brusco de la Pi no se ensaya.
+
+
 **Para:** estudiantes que van a trabajar con el robot PiCar-X, el portátil y los móviles.
 **Base:** commit `55042b4` (en `main`): arreglos de seguridad de la búsqueda sobre `65c5b6c` (que incluye `d121893`: búsqueda con mapa, preflight, batería y vuelta a la salida). Cada comando, flag, puerto y valor por defecto se ha sacado del código o se ha comprobado con `--help` en el PC. Lo que aún no está comprobado en el robot se marca **POR VERIFICAR**.
 > **RETO H4 (17-dic) = MODO LÍNEA.** El camino completo con comandos está en **§13** y en la hoja de una página [CHECKLIST_RETO_LINEA.md](CHECKLIST_RETO_LINEA.md). Código mínimo en la Pi: el último de `main` del 10-dic o posterior (`git log --oneline -1`). Las secciones 4-7 (mando, app, voz, búsqueda) son extras.

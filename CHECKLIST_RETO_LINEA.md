@@ -1,5 +1,8 @@
 # Checklist del reto H4: modo línea (una página)
 
+> **14-dic: sin pruebas con las ruedas en el aire.** «Banco» aquí es el nombre de la prueba: se hace en el suelo, con el robot en la pista, ≥ 1,5 m libres delante, velocidad baja, una persona con la mano en el interruptor y otra lista para cogerlo.
+
+
 El detalle de cada paso está en [GUIA_PRUEBAS_H4.md](GUIA_PRUEBAS_H4.md) §0, §11, §12 y §13. Todo se hace en la Pi, en `~/UAX-efecto-invernadero`.
 
 Hay que rellenar estos valores:
@@ -27,7 +30,7 @@ Hay que rellenar estos valores:
 - [ ] **Un solo móvil con el mando.** Otra pestaña puede PARAR, pero no INICIO/REANUDAR ni mantener vivo el enlace mientras la del mando late. Si el móvil del mando muere, a los 2 s el robot ya está en pausa y otro móvil (o la misma pestaña recargada) toma el mando con REANUDAR.
 - [ ] **Supervisor encendido y rearmado:** `sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`.
 - [ ] **Calibraciones** (§13.1): cámara (`check_camera_servo.sh --canal P0/P2`), dirección (`check_steering.sh`), grises con marca (`calibrate_grayscale.sh ... --con-marca`), sonda (`probar_linea.sh`).
-- [ ] **Banco L1-L8** (§12) con las ruedas en el aire. Cualquier NO PASA = no se va a la pista.
+- [ ] **L1-L8** (§12) en el suelo (robot en la pista, ≥ 1,5 m libres delante, una persona con la mano en el interruptor y otra lista para cogerlo), a velocidad baja. Cualquier NO PASA = no se sigue con la misión completa.
 - [ ] **3 previos** (§13.2). Medir 10 veces `distancia_parada`. Congelar los `<ajustes>`.
 - [ ] **2 casos sin Internet** (§13.3) y un caso con la API caída forzada.
 - [ ] **Banco de peores casos** (12-dic): `sh scripts/banco_peores_casos.sh` con alguien en el interruptor. Mide batería frente a multímetro, grises con el robot levantado, ruedas bloqueadas con pared a 50/100/140 cm y velocidad real (`tools/medir_velocidad.py`). Sin esto la revisión de seguridad no da la pista por buena.
@@ -71,7 +74,7 @@ Hay que rellenar estos valores:
 - [ ] **Hora:** si el panel muestra «HORA DE LA PI DESAJUSTADA» (> 60 s con el móvil), poner la hora antes de lanzar.
 - [ ] **API:** si el panel muestra «PRUEBA PREVIA DE LA API FALLÓ», revisar clave/cuota/red (`sh scripts/prueba_api.sh`); la misión sigue con la decisión local.
 - [ ] **Entre intentos:** TERMINAR en el panel (aparece solo con la misión terminada; pide confirmación; cierra y guarda evidencias como Ctrl+C, sin mover nada). Pérdida de enlace: **esperar y REANUDAR**, no Ctrl+C.
-- [ ] **Ensayos de banco (ruedas en el aire, mano en el interruptor, anotar lo observado sin suponer):** (1) apagado brusco de la Pi durante una marcha de banco: ¿las ruedas paran? Si no, interruptor; (2) `kill -9` de la misión con el supervisor activo (`pkill -9 -f mission_cli` desde otra terminal): el supervisor debe cortar y enclavar; (3) `vcgencmd get_throttled` antes y después de una misión (`throttled=0x0` = sin bajada de tensión ni temperatura; otro valor, anotarlo y revisar fuente y batería).
+- [ ] **Ensayos en el suelo (robot en la pista, ≥ 1,5 m libres delante, una persona con la mano en el interruptor y otra lista para cogerlo); anotar lo observado sin suponer:** (1) el apagado brusco de la Pi NO se ensaya: si la Pi se cuelga en marcha, interruptor; (2) `kill -9` de la misión con el supervisor activo (`pkill -9 -f mission_cli` desde otra terminal): el supervisor debe cortar y enclavar; (3) `vcgencmd get_throttled` antes y después de una misión (`throttled=0x0` = sin bajada de tensión ni temperatura; otro valor, anotarlo y revisar fuente y batería).
 
 ## Referencia de suelo limpio (justo antes de los intentos, 2 min)
 El modelo v1 ha dado INCIDENCIA en suelo limpio. La referencia complementa el modelo. Un residuo con confianza ≥0,90 conserva INCIDENCIA y los fallos de inferencia o de puntuación impiden confirmar suelo limpio.

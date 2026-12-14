@@ -1,5 +1,8 @@
 # H4 · Sesión del martes 15 con el robot (guía corregida)
 
+> **14-dic: sin pruebas con las ruedas en el aire.** «Banco» aquí es el nombre de la prueba: se hace en el suelo, con el robot en la pista, ≥ 1,5 m libres delante, velocidad baja, una persona con la mano en el interruptor y otra lista para cogerlo.
+
+
 Corrige la guía del 13-dic tras revisarla contra los scripts. Cambios: orden supervisor → preparar_sesion,
 reinicio y rearme del supervisor, línea completa de `SERVO_ARGS`, cámara en las misiones, `--api` en el
 previo 3, ensayo aparte para cronometrar el enlace, modos de `recoger_evidencias.sh` y criterio del panel.
@@ -22,7 +25,7 @@ roles: interruptor, panel, terminal, anotar.
    `sudo systemctl start uax-supervisor` (si ya estaba activo: `sudo systemctl restart uax-supervisor`;
    el instalador no reinicia el que corre). Comprobar `systemctl status uax-mcu-hold uax-supervisor`: los dos `active`.
 3. Rearmar: `sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por NOMBRE`.
-   Banco de parada, ruedas en el aire: `sh scripts/bench_stop_tests.sh --repeticiones 5` → tiene que acabar en
+   Prueba de parada en el suelo (robot en la pista, ≥ 1,5 m libres delante, una persona con la mano en el interruptor y otra lista para cogerlo): `sh scripts/bench_stop_tests.sh --repeticiones 5` → tiene que acabar en
    «PASA». Si dice INCOMPLETO o FALLA, se resuelve en el banco antes de la pista (detalle: [§11 de la guía de pruebas](../../GUIA_PRUEBAS_H4.md#11-supervisor-y-servicios-de-arranque-validación-en-banco-obligatoria-antes-del-suelo)).
 4. Si pasa, dejarlo permanente: `sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar`.
    Comprobar que sigue `active` y rearmar si queda un enclavamiento (comando del paso 3).
@@ -32,7 +35,7 @@ roles: interruptor, panel, terminal, anotar.
 `sh scripts/ensayo_simulado.sh` → «RESULTADO: 21 de 21 puntos PASAN.»
 Si sale «SALTADA: falta numpy o Pillow», no se está usando el Python de la IA (`UAX_PYTHON` en `datos/sesion.env`).
 
-## 3. Dirección, cámara y grises (25 min, ruedas en el aire)
+## 3. Dirección, cámara y grises (25 min, en el suelo, robot sobre la pista y mano en el interruptor)
 - `sh scripts/check_steering.sh --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE` (interactivo).
   Si pasa, **sustituir** `SERVO_ARGS` en `datos/sesion.env` por la línea ENTERA que propone el script
   (`--servo-direccion P1 [--invertir-direccion] --offset-direccion X --servo-verificado`). Sin `--servo-verificado`
@@ -93,7 +96,7 @@ Lista completa en [CHECKLIST_RETO_LINEA.md](../../CHECKLIST_RETO_LINEA.md) («Ca
 - Eco del ultrasonido: pared o caja a menos de 3 m delante en cada tramo de la pista (Sensores en vivo del panel).
 - Batería ≥ 7,6 V. Duración de marcha ≈ 2× el tiempo medido salida→bahía (tope 60 s). Marca de bahía ≥ 2·v·0,3 s + 5 cm con la v medida.
 - Panel: TERMINAR aparece solo con la misión terminada y cierra guardando evidencias; un INICIO tras el final se rechaza con `MISSION_ENDED`; INICIO con el robot fuera de la cinta se rechaza con `NO_LINE_UNDER_ROBOT`. Avisos de «PRUEBA PREVIA DE LA API FALLÓ» y «HORA DE LA PI DESAJUSTADA» (> 60 s).
-- Banco, ruedas en el aire y mano en el interruptor: apagado brusco de la Pi durante una marcha (¿paran las ruedas?), `pkill -9 -f mission_cli` con el supervisor activo (debe cortar y enclavar), y `vcgencmd get_throttled` antes y después (`throttled=0x0` esperado). Anotar lo observado; no dar por bueno lo que no se vea.
+- En el suelo (robot en la pista, ≥ 1,5 m libres delante, una persona con la mano en el interruptor y otra lista para cogerlo), a la velocidad de la misión: `pkill -9 -f mission_cli` con el supervisor activo (debe cortar y enclavar; anotar cuántos cm avanza hasta parar) y `vcgencmd get_throttled`. El apagado brusco de la Pi NO se ensaya (en el suelo el robot seguiría con el último PWM): esa barrera es el interruptor antes y después (`throttled=0x0` esperado). Anotar lo observado; no dar por bueno lo que no se vea.
 - Recuperación sin portátil: SSH desde un móvil distinto del del panel y `tmux attach -t reto`.
 
 ## 10. Cierre (10 min)
@@ -126,16 +129,16 @@ no se detecta.
 
 ## Sorteo del obstáculo (`--sortear-obstaculos`): banco y pista
 Sin ensayar no se usa en el reto: por defecto SORTEAR está desactivado y SEGUIR (retirar el bloque) es lo seguro. La maniobra es temporizada (SALIDA arco, PARALELO recto, VUELTA arco buscando la línea con los grises), solo hacia delante y por el MISMO bucle: PARADA, PAUSA, pérdida de enlace y ultrasonido la cortan al instante.
-1. **Banco (ruedas en el aire, sin pista).** Lanzar con `--sortear-obstaculos` y un obstáculo delante: tras el examen el panel pregunta SEGUIR/SORTEAR. Pulsar SORTEAR y comprobar la dirección (SALIDA hacia el lado elegido, recto, VUELTA al lado contrario; voz «Sorteo el obstáculo»), velocidad ≤ 0,25, y que PARADA/PAUSA paran las ruedas al instante. Con las ruedas en el aire la línea no aparece: debe acabar en `AVOID_LINE_NOT_FOUND` («No encuentro la línea. Me paro») a los ~5 s con los tiempos por defecto. Tapar el ultrasonido con la mano en la maniobra: `AVOID_BLOCKED` («Algo delante. Me paro»).
+1. **Primera prueba en el suelo (robot en la pista, ≥ 1,5 m libres delante, una persona con la mano en el interruptor y otra lista para cogerlo).** Lanzar con `--sortear-obstaculos` y un obstáculo delante: tras el examen el panel pregunta SEGUIR/SORTEAR. Pulsar SORTEAR y comprobar la dirección (SALIDA hacia el lado elegido, recto, VUELTA al lado contrario; voz «Sorteo el obstáculo»), velocidad ≤ 0,25, y que PARADA/PAUSA paran las ruedas al instante. Si la VUELTA no cruza la cinta debe acabar en `AVOID_LINE_NOT_FOUND` («No encuentro la línea. Me paro») a los ~5 s con los tiempos por defecto. Tapar el ultrasonido con la mano en la maniobra: `AVOID_BLOCKED` («Algo delante. Me paro»).
 2. **Pista, mano en el interruptor (siempre).** Previo con el bloque real, sobre la línea y con sitio libre al lado. Empezar con `--sortear-lado` del lado con más espacio, `--sortear-giro-grados 25` y `--sortear-tiempos 1.0,1.2,3.0`; con el bloque estrecho puede bastar, con uno ancho subir SALIDA (≤ 3 s) y VUELTA_MAX, cambiando UN valor por previo. Anotar: distancia al bloque en la salida, si lo roza, dónde cruza la cinta y si vuelve a seguir la línea («Línea encontrada. Sigo»). Si tras la VUELTA no ve la línea, parar y recolocar a mano.
 3. Anotar los valores que funcionan (lado, giro, tiempos) en `datos/ensayos/` junto al previo; el sello de ajustes del arranque los registra (`sortear_lado`, `sortear_giro_grados`, `sortear_tiempos_s`). Una PAUSA durante la maniobra la corta; al REANUDAR sigue un tramo de línea nuevo (si el bloque sigue delante, vuelve a examinar y preguntar con el robot parado).
 4. **Medir antes de calibrar:** la velocidad real a 0,25 (`python3 tools/medir_velocidad.py`, ruedas en suelo, sin inventar el valor): de ella dependen `ENTRY_MARGIN_CM` (7 cm, solo en la SALIDA) y el tope de 0,25 de la maniobra. En PARALELO y VUELTA cualquier objeto a < `stop_cm` bloquea sin margen.
-5. **Banco: PAUSA a mitad de maniobra.** Con las ruedas en el aire (sin línea): SORTEAR, pulsar PAUSA durante la SALIDA o el PARALELO, comprobar que las ruedas paran, pulsar REANUDAR y comprobar que el tramo siguiente es de línea: sin ver la línea debe acabar PARADO (línea perdida) y, si el obstáculo sigue delante, volver a preguntar SEGUIR/SORTEAR con el robot parado. Nunca debe repetir la maniobra solo. Una orden SORTEAR vieja o duplicada se rechaza (`AVOID_STALE_PROMPT`): el panel envía el id de la pregunta vigente.
+5. **PAUSA a mitad de maniobra, en el suelo (robot en la pista, ≥ 1,5 m libres delante, una persona con la mano en el interruptor y otra lista para cogerlo):** SORTEAR, pulsar PAUSA durante la SALIDA o el PARALELO, comprobar que las ruedas paran, pulsar REANUDAR y comprobar que el tramo siguiente es de línea: si no ve la línea debe acabar PARADO (línea perdida) y, si el obstáculo sigue delante, volver a preguntar SEGUIR/SORTEAR con el robot parado. Nunca debe repetir la maniobra solo. Una orden SORTEAR vieja o duplicada se rechaza (`AVOID_STALE_PROMPT`): el panel envía el id de la pregunta vigente.
 
 
-## Examen con varias vistas (`--examen-vistas`): solo banco
+## Examen con varias vistas (`--examen-vistas`): prueba en el suelo
 Opcional y apagado por defecto. Exige `--camara-suelo` (en `CAM`) y `--vigilancia-camara off`. Con la opción, el panel muestra «Fotos: Frente | Varias» (solo el mando lo cambia; empieza en Frente). En Varias, cada examen (obstáculo, EXAMINAR y uno extra tras la bahía, `BAHIA_VISTAS`) hace 5 fotos con el robot PARADO moviendo solo la cámara: FRENTE, IZQUIERDA, DERECHA, ARRIBA, ABAJO; modelo local en todas (la referencia de suelo solo vale en FRENTE) y API en FRENTE + la más sospechosa (`--vistas-api todas` para las 5). Carrusel por examen en el panel. Al acabar la cámara vuelve SIEMPRE al frente antes de que el robot pueda moverse; si no puede, parada `CAMERA_RETURN_FAILED`.
-1. **Banco, ruedas en el aire, mano en el interruptor.** `CAM="$CAM --examen-vistas"`. Pulsar «Fotos: Varias» y EXAMINAR: comprobar que IZQUIERDA es la izquierda del robot, sin topes ni tirones, que vuelve al frente y que las ruedas NO giran en ningún momento. Voz «Examino en varias direcciones» / «Examen terminado. Cámara al frente».
+1. **En el suelo (robot en la pista, ≥ 1,5 m libres delante, una persona con la mano en el interruptor y otra lista para cogerlo).** `CAM="$CAM --examen-vistas"`. Pulsar «Fotos: Varias» y EXAMINAR: comprobar que IZQUIERDA es la izquierda del robot, sin topes ni tirones, que vuelve al frente y que las ruedas NO giran en ningún momento. Voz «Examino en varias direcciones» / «Examen terminado. Cámara al frente».
 2. **PARADA, PAUSA y corte de wifi en la 2.ª vista:** las ruedas siguen quietas y la cámara vuelve al frente.
 3. **Tiempo real** del barrido con el modelo real (anotar, n ≥ 5; el plazo es 45 s). Si pasa de ~15 s, no usarlo ante obstáculos en el reto.
 4. Si algo falla (errores I2C, fotos `VIEW_ERROR`, la cámara no vuelve), **no se usa**: el panel sin la opción queda como siempre.
