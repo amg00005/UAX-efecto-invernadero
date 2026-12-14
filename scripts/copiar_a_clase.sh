@@ -1,12 +1,12 @@
 #!/bin/sh
-# Copia el código del robot al repositorio de clase para la entrega de H3.
+# Copia el código del robot al repositorio de clase para la entrega (H3 y H4).
 #
 # Uso: sh scripts/copiar_a_clase.sh [--clase RUTA] [--simular]
 #   --clase RUTA  repositorio de clase destino (por defecto ../repo_new)
 #   --simular     solo lista lo que copiaría; no escribe nada
 #
 # No hace git add, commit ni push. Al final muestra el estado del repositorio
-# de clase y el commit del robot que hay que anotar en docs/hitos/H3.md.
+# de clase y el commit del robot que hay que anotar en docs/hitos/H4.md.
 set -eu
 
 ROBOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -106,6 +106,16 @@ anadir_archivo "pyproject.toml" "pyproject.toml"
 anadir_archivo "sesion.env.example" "sesion.env.example"
 anadir_archivo "SESION_ROBOT_H3.md" "docs/robot/SESION_ROBOT_H3.md"
 anadir_archivo "README.md" "docs/robot/README.md"
+# Guías y documentación del H4 (reto del 17-dic): el profesor no tiene acceso al repo del robot.
+for doc in SESION_ROBOT_H4.md GUIA_PRUEBAS_H4.md CHECKLIST_RETO_LINEA.md; do
+    [ -f "$ROBOT_DIR/$doc" ] && anadir_archivo "$doc" "docs/robot/$doc"
+done
+for doc in GUION_RETO_17DIC.md ARQUITECTURA_H4.md MODELO_V2.md PRUEBAS_AUTONOMIA_H4.md API_FALSA.md; do
+    [ -f "$ROBOT_DIR/docs/$doc" ] && anadir_archivo "docs/$doc" "docs/robot/$doc"
+done
+# sesiones/ se excluye (datos de sesión); de ahí solo se copia esta guía, que es documentación.
+[ -f "$ROBOT_DIR/sesiones/2026-12-15/GUIA_MARTES.md" ] && \
+    anadir "sesiones/2026-12-15/GUIA_MARTES.md" "docs/robot/GUIA_MARTES.md"
 
 TOTAL=$(wc -l < "$MANIFIESTO" | tr -d ' ')
 EXCL=$(wc -l < "$EXCLUIDOS" | tr -d ' ')
@@ -174,4 +184,4 @@ else
 fi
 
 COMMIT_ROBOT=$(git -C "$ROBOT_DIR" rev-parse --short HEAD 2>/dev/null || echo "POR_RELLENAR")
-echo "Commit del robot: $COMMIT_ROBOT (anótalo en docs/hitos/H3.md)"
+echo "Commit del robot: $COMMIT_ROBOT (anótalo en docs/hitos/H4.md)"
