@@ -7,12 +7,17 @@ Corrige la guía del 13-dic tras revisarla contra los scripts. Cambios: orden su
 reinicio y rearme del supervisor, línea completa de `SERVO_ARGS`, cámara en las misiones, `--api` en el
 previo 3, ensayo aparte para cronometrar el enlace, modos de `recoger_evidencias.sh` y criterio del panel.
 
-**Listo si:** ensayo simulado 21/21 PASAN en la Pi · banco de seguridad pasa · los 3 previos llegan a la bahía
+**Listo si:** ensayo simulado 39/39 PASAN en la Pi · banco de seguridad pasa · los 3 previos llegan a la bahía
 con la decisión correcta · `resumen_intervalos_panel.py` da PASA.
 **Siempre** una persona con la mano en el interruptor de la HAT mientras los motores puedan moverse.
 Si un paso no pasa, no se sigue.
 
 Todo en la Pi: `ssh admin@10.150.9.61`, carpeta `~/UAX-efecto-invernadero`.
+
+**Si no da tiempo a todo (orden de prioridad):** 1 supervisor y prueba de parada → 2 ensayo simulado 39/39 →
+3 calibración (dirección, cámara, grises) → 5 banco de seguridad → 6 referencia de suelo → 8 previos 1-3 →
+9c lo nuevo del panel → 4 peores casos → 7 sin Internet → 9b. SORTEAR, varias vistas y arranque sin terminal
+son **opcionales**: si no se prueban el martes, el jueves **no se usan** (sin la opción el robot se comporta como siempre).
 
 ## 0. Antes de llegar
 Batería + cargador · dos móviles cargados (pantalla sin bloqueo, sin ahorro de batería) · multímetro, cinta negra,
@@ -34,7 +39,7 @@ roles: interruptor, panel, terminal, anotar.
 5. `sh scripts/preparar_sesion.sh --sin-red --persona NOMBRE` debe indicar «Todo listo». Modelo congelado previsto: v1, SHA `1540eb0e…` (Release `modelo-v1`).
 
 ## 2. Ensayo simulado (5 min, sin motores)
-`sh scripts/ensayo_simulado.sh` → «RESULTADO: 21 de 21 puntos PASAN.»
+`sh scripts/ensayo_simulado.sh` → «RESULTADO: 39 de 39 puntos PASAN.» (21 del reto + 18 de lo añadido el 13-14 dic: pausa, examen, SEGUIR/SORTEAR, vistas, TERMINAR, robot fuera de la cinta, sin Internet, REARMAR)
 Si sale «SALTADA: falta numpy o Pillow», no se está usando el Python de la IA (`UAX_PYTHON` en `datos/sesion.env`).
 
 ## 3. Dirección, cámara y grises (25 min, en el suelo, robot sobre la pista y mano en el interruptor)
@@ -104,6 +109,25 @@ Lista completa en [CHECKLIST_RETO_LINEA.md](../../CHECKLIST_RETO_LINEA.md) («Ca
 - Panel: TERMINAR aparece solo con la misión terminada y cierra guardando evidencias; un INICIO tras el final se rechaza con `MISSION_ENDED`; INICIO con el robot fuera de la cinta se rechaza con `NO_LINE_UNDER_ROBOT`. Avisos de «PRUEBA PREVIA DE LA API FALLÓ» y «HORA DE LA PI DESAJUSTADA» (> 60 s).
 - En el suelo (robot en la pista, ≥ 1,5 m libres delante, una persona con la mano en el interruptor y otra lista para cogerlo), a la velocidad de la misión: `pkill -9 -f mission_cli` con el supervisor activo (debe cortar y enclavar; anotar cuántos cm avanza hasta parar) y `vcgencmd get_throttled`. El apagado brusco de la Pi NO se ensaya (en el suelo el robot seguiría con el último PWM): esa barrera es el interruptor antes y después (`throttled=0x0` esperado). Anotar lo observado; no dar por bueno lo que no se vea.
 - Recuperación sin portátil: SSH desde un móvil distinto del del panel y `tmux attach -t reto`.
+
+## 9c. Lo nuevo del panel con el robot de verdad (20 min, en el suelo)
+Robot en la pista, ≥ 1,5 m libres delante, una persona con la mano en el interruptor y otra lista para cogerlo.
+Hasta ahora esto **solo se ha probado en simulación** (ensayo simulado, puntos 22-39): aquí se comprueba en el robot.
+Lanzar como el previo 2 (`sh scripts/ensayo_mision.sh --linea --previo 2 --persona NOMBRE -- $CAM`) y anotar PASA/FALLA:
+1. **PAUSA en marcha:** las ruedas paran al instante, voz «En pausa», el supervisor NO enclava (no hace falta rearmar).
+   **REANUDAR:** «Reanudo la marcha» y vuelve a seguir la línea. Ojo: REANUDAR se acepta si la última lectura en marcha
+   veía la línea, aunque después se mueva el robot fuera de la cinta; en ese caso debe parar a ~1 s con «He perdido la línea».
+   Un INICIO (no REANUDAR) fuera de la cinta sí se rechaza con `NO_LINE_UNDER_ROBOT`.
+2. **PARADA durante la PAUSA:** termina la misión y el supervisor enclava (luego rearmar por terminal).
+3. **EXAMINAR:** en marcha se rechaza; parado o en pausa hace la foto con las ruedas quietas y sale LIMPIO/INCIDENCIA en el panel.
+4. **Obstáculo → examen → SEGUIR:** al parar ante la caja hace la foto sola (ruedas quietas aunque se quite la caja
+   durante la foto), pregunta SEGUIR/SORTEAR; SEGUIR solo quita la pregunta: el robot sigue parado hasta retirar la caja.
+5. **Sin conexión (con `--api`, previo 3):** `sh scripts/red_internet.sh cortar` → el panel pasa a «SIN INTERNET» en ≤ ~10 s
+   y la decisión local sigue; `restaurar` → vuelve a OK. Si quedan envíos pendientes, la siguiente misión con API los reenvía
+   (`datos/api_pendiente/` se vacía).
+6. **Sensores en vivo:** distancia y grises cambian al mover la mano / el robot, con el panel a ≤ 1 s.
+7. **TERMINAR** al final: guarda evidencias; un INICIO después → `MISSION_ENDED`.
+Si un punto falla, se anota y esa función **no se usa** el jueves (salvo PAUSA/PARADA: si fallan, no se sigue).
 
 ## 10. Cierre (10 min)
 `sh scripts/recoger_evidencias.sh sistema` y `sh scripts/recoger_evidencias.sh empaquetar` (los dos guardan el journal de `uax-supervisor`, `uax-mcu-hold` y `uax-h4` y `journalctl --list-boots`). Sin portátil, a un USB: `sh scripts/recoger_evidencias.sh empaquetar --salida /media/<usuario>/<USB>` y `sync`.

@@ -53,6 +53,24 @@ Reanudaciones limitadas|test_mission_runner.LinkResumeTests.test_resumes_are_bou
 No arranca sin enlace con el panel|test_mission_runner.MissionRunnerTests.test_start_rejected_without_panel_link
 Atasco: ruedas giran y no avanza → para|test_mission_runner.StallTests.test_constant_distance_while_driving_stops_with_stall
 Atasco: acercarse a la pared no es atasco|test_mission_runner.StallTests.test_approaching_wall_is_not_a_stall
+PAUSA manual: motores a 0 sin enclavar|test_mission_h4plus.ManualPauseTests.test_pause_stops_motors_without_latching_or_asking_supervisor
+REANUDAR tras PAUSA vuelve a conducir|test_mission_h4plus.ManualPauseTests.test_resume_with_reanudar_prefix_drives_again_and_clears_pause
+PARADA durante la PAUSA termina la misión|test_mission_h4plus.ManualPauseTests.test_panel_stop_during_pause_ends_mission_and_tells_supervisor
+EXAMINAR en marcha se rechaza|test_mission_h4plus.ExamTests.test_manual_exam_is_rejected_while_driving
+Examen: no se mueve aunque se despeje|test_mission_h4plus.ExamTests.test_robot_never_moves_while_exam_runs_even_if_path_clears
+SEGUIR solo quita la pregunta y espera vía libre|test_mission_h4plus.ExamTests.test_follow_only_clears_prompt_and_robot_waits_for_clear_path
+Examen colgado: para y no suelta el freno|test_mission_h4plus.ExamTests.test_hung_exam_times_out_stops_mission_and_never_releases_the_gate
+SORTEAR sin la opción se rechaza y no se mueve|test_mission_avoid.AvoidMissionTests.test_avoid_without_the_option_is_rejected_and_never_moves
+SORTEAR: PARADA en la maniobra para al instante|test_mission_avoid.AvoidMissionTests.test_stop_during_the_maneuver_stops_at_once_and_ends_the_mission
+SORTEAR: algo delante en la maniobra → AVOID_BLOCKED|test_mission_avoid.AvoidMissionTests.test_obstacle_during_the_maneuver_blocks_with_avoid_blocked
+SORTEAR: sin línea al volver → AVOID_LINE_NOT_FOUND|test_mission_avoid.AvoidMissionTests.test_no_line_found_blocks_with_avoid_line_not_found
+Examen en varias vistas: cámara vuelve al frente|test_mission_views.SweepTests.test_five_views_in_order_with_left_negative_pan_and_camera_back_at_base
+INICIO tras el final se rechaza (MISSION_ENDED)|test_casos_mision.MissionEndedTests.test_start_after_the_end_is_rejected_not_queued
+INICIO fuera de la cinta se rechaza|test_casos_mision.LineAtStartTests.test_start_rejected_without_line
+REANUDAR comprueba la línea antes de soltar la pausa|test_casos_mision.LineAtStartTests.test_resume_checks_the_line_before_releasing_the_pause
+Sin Internet: el panel lo marca y se recupera|test_mission_h4plus.OfflineTests.test_timeout_means_sin_internet_and_available_recovers
+Órdenes del panel exigen token|test_web_panel_h4plus.CommandRouteTests.test_commands_need_token
+REARMAR desde el panel exige casilla y nombre|test_web_panel_h4plus.RearmRouteTests.test_confirmation_is_required
 '
 
 sha=$(git rev-parse --short HEAD 2>/dev/null || echo "?")
