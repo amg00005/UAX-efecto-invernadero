@@ -19,6 +19,8 @@ Batería + cargador · dos móviles cargados (pantalla sin bloqueo, sin ahorro d
 papel, caja del obstáculo, residuo · agarre de ruedas (limpiar con alcohol) · libro plano · portátil con `git pull` ·
 roles: interruptor, panel, terminal, anotar.
 
+**El agarre de las ruedas se pone ANTES del paso 3** (gomas, silicona autosoldable o goma líquida ya seca): cambia la altura del robot, y con ella lo que leen los grises, el encuadre de la cámara y la velocidad real. Si se cambia después, repetir los pasos 3, 4 (velocidad) y 6.
+
 ## 1. Código y supervisor (15 min)
 1. `git pull`
 2. Instalar: `sudo sh scripts/install_services.sh --confirmo --grupo admin`. Arrancar para el banco:
@@ -36,7 +38,9 @@ roles: interruptor, panel, terminal, anotar.
 Si sale «SALTADA: falta numpy o Pillow», no se está usando el Python de la IA (`UAX_PYTHON` en `datos/sesion.env`).
 
 ## 3. Dirección, cámara y grises (25 min, en el suelo, robot sobre la pista y mano en el interruptor)
-- `sh scripts/check_steering.sh --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE` (interactivo).
+- `sh scripts/check_steering.sh --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE` (interactivo). Solo mueve el
+  servo de dirección, nunca los motores: levantar **solo el morro** con un libro bajo el chasis para que las ruedas delanteras
+  giren libres (apoyadas en la moqueta el servo se frena y el centrado sale mal). `--ruedas-elevadas` se refiere a eso.
   Si pasa, **sustituir** `SERVO_ARGS` en `datos/sesion.env` por la línea ENTERA que propone el script
   (`--servo-direccion P1 [--invertir-direccion] --offset-direccion X --servo-verificado`). Sin `--servo-verificado`
   la misión en línea no arranca.
@@ -48,7 +52,9 @@ Si sale «SALTADA: falta numpy o Pillow», no se está usando el Python de la IA
 ## 4. Banco de peores casos (25 min)
 `sh scripts/banco_peores_casos.sh` (no mueve motores; las misiones se lanzan en otra terminal con el comando que muestra).
 - Batería: placa vs multímetro, PASA si la diferencia es ≤ 0,2 V.
-- Robot levantado: para a los ~2 s y dice «No veo el suelo». Solo si los tres grises leen «línea» al levantarlo;
+- Robot levantado (la trampa «lo levantan»; única prueba con el robot en el aire, porque es lo que se prueba): una persona lo
+  sujeta con las dos manos ~5 cm sobre la pista, otra en el interruptor, velocidad de la misión.
+  Para a los ~2 s y dice «No veo el suelo». Solo si los tres grises leen «línea» al levantarlo;
   si no, a ~1 s dice «He perdido la línea» (también vale: para).
 - Ruedas bloqueadas con pared a 50, 100 y 140 cm: para a los ~3,5 s y dice «Estoy atascado» (necesita eco < 150 cm).
 - Velocidad real: recta hacia la caja a 120-150 cm (`tools/medir_velocidad.py`).

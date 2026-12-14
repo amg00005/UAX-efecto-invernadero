@@ -76,6 +76,19 @@ Hay que rellenar estos valores:
 - [ ] **Entre intentos:** TERMINAR en el panel (aparece solo con la misión terminada; pide confirmación; cierra y guarda evidencias como Ctrl+C, sin mover nada). Pérdida de enlace: **esperar y REANUDAR**, no Ctrl+C.
 - [ ] **Ensayos en el suelo (robot en la pista, ≥ 1,5 m libres delante, una persona con la mano en el interruptor y otra lista para cogerlo); anotar lo observado sin suponer:** (1) el apagado brusco de la Pi NO se ensaya: si la Pi se cuelga en marcha, interruptor; (2) `kill -9` de la misión con el supervisor activo (`pkill -9 -f mission_cli` desde otra terminal): el supervisor debe cortar y enclavar; (3) `vcgencmd get_throttled` antes y después de una misión (`throttled=0x0` = sin bajada de tensión ni temperatura; otro valor, anotarlo y revisar fuente y batería).
 
+## Imprevistos del aula (14-dic, revisión de Amaia)
+- [ ] **Otros robots cerca:** otro PiCar-X con el ultrasonido encendido usa la misma frecuencia y puede dar paradas fantasma u obstáculos que no se ven. No coincidir con otro grupo en la pista; si pasa, anotarlo y repetir.
+- [ ] **Marca de bahía fija:** el papel se arrastra o se arruga al pasar el robot. Pegarlo con celo por los bordes, sin tapar el centro, y llevar marcas de repuesto ya dobladas (3-4 capas).
+- [ ] **Cinta mate:** la cinta brillante refleja la luz del techo y los grises la ven más clara. Comprobar con la sonda bajo la luz del aula; si cambia mucho entre tramos, cambiar la cinta.
+- [ ] **Juntas y dos tonos de moqueta:** pasar la sonda por cada junta y cada cambio de tono del recorrido; calibrar el suelo en el tono dominante.
+- [ ] **Pelusas:** limpiar las ruedas entre intentos (pierden agarre tras varias pasadas por la moqueta).
+- [ ] **Móvil del panel en «No molestar»:** una llamada o un aviso a pantalla completa saca el navegador a segundo plano y el robot se pausa.
+- [ ] **Hotspot de reserva guardado en la Pi el martes:** la Pi solo se conecta a redes que ya conoce; sin dejarlo configurado antes, el jueves no sirve.
+- [ ] **Temperatura de la Pi** antes de cada intento: `vcgencmd measure_temp` (y `vcgencmd get_throttled` → `0x0`). Si pasa de ~75 °C, dejarla enfriar con la tapa abierta.
+- [ ] **Entre el intento 1 y el 2:** si cambia la luz (sol, persianas) repetir la referencia de suelo; revisar batería (≥ 7,6 V); rearmar si hubo PARADA; TERMINAR antes del siguiente. Cronometrar el martes cuánto se tarda en reiniciar.
+- [ ] **Decisión final con bahía limpia:** `referencia_suelo.sh --probar` solo mira el suelo; un residuo del modelo con confianza ≥ 0,90 se mantiene como INCIDENCIA. El caso P04L (bahía limpia sin Internet) es el que confirma que la decisión final sale OK.
+- [ ] **Agarre puesto antes de calibrar** (cambia la altura del robot): si se cambia después, repetir grises, velocidad y referencia de suelo.
+
 ## Referencia de suelo limpio (justo antes de los intentos, 2 min)
 El modelo v1 ha dado INCIDENCIA en suelo limpio. La referencia complementa el modelo. Un residuo con confianza ≥0,90 conserva INCIDENCIA y los fallos de inferencia o de puntuación impiden confirmar suelo limpio.
 - [ ] Bahía **limpia**, robot parado sobre la marca, misma luz que en el intento, nadie en el encuadre.

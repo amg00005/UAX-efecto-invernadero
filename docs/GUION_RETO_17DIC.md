@@ -43,7 +43,7 @@ Comandos comprobados contra el código el 10-dic (`scripts/ensayo_mision.sh`, `m
 |---|---|---|---|
 | 0:00 | Presentación y montaje | Robot en la marca de salida, centrado sobre la línea. Seguridad con la mano en el interruptor | «PiCar-X con grises, ultrasonido D2:D3 y cámara. Sigue la línea, para ante el bloque, inspecciona en la bahía con IA local y pide un informe a la API. El móvil solo pide INICIO y PARADA; nunca manda motores.» |
 | 1:30 | Comprobación de calibración (sin motores) | `sh scripts/probar_linea.sh --calibracion calibracion_grises.json --cableado-verificado --duracion-s 30` y mover el robot a mano: moqueta → línea → curva → marca | «Leemos los grises sin motores: SUELO, LINEA y MARCA se distinguen.» Si no se distinguen: ver «Fallos». |
-| 3:00 | Intento 1: lanzar y abrir el panel | `sh scripts/ensayo_mision.sh --linea --intento 1 --api --persona NOMBRE` → `s`. Abrir en el móvil la URL que imprime (`?clave=…`; no enseñarla en el vídeo) | «El panel muestra estado, hora, distancia con su hora y calidad, decisión local, resultado externo y conexión; se actualiza cada 0,5 s.» Esperar CONECTADO. |
+| 3:00 | Intento 1: lanzar y abrir el panel | `sh scripts/ensayo_mision.sh --linea --intento 1 --api --persona NOMBRE` → `s`. Abrir en el móvil la URL que imprime (`?clave=…`; no enseñarla en el vídeo) | «El panel muestra estado, hora, distancia con su hora y calidad, decisión local, resultado externo y conexión; se actualiza cada 0,3 s y avisa si un hueco pasa de 1 s.» Esperar CONECTADO. |
 | 4:00 | `INICIO` | Pulsar INICIO en el móvil | «Arranca solo tras ver la vía libre 2 s. A partir de aquí nadie lo teleopera.» |
 | 4:10 | Seguimiento y curva | — | «Control PD con los tres sensores; si pierde la línea más de 0,5 s se bloquea y no busca girando.» |
 | ≈4:30 | Bloque | El docente pone el bloque; el robot para; el docente lo retira | «Para por el ultrasonido (umbral de software 25 cm a 0,30). Reanuda tras 2 s de vía libre.» |
@@ -100,3 +100,25 @@ Solo si sobra tiempo, el docente lo pide y el banco 7.A de la [GUIA](../GUIA_PRU
 - `sh scripts/mediciones.sh resumen` y `sh scripts/recoger_evidencias.sh empaquetar --nombre reto-h4` (incluye el journal de `uax-supervisor`, `uax-mcu-hold` y `uax-h4` del arranque actual y `journalctl --list-boots`). Sin portátil, a un USB: `sh scripts/recoger_evidencias.sh empaquetar --nombre reto-h4 --salida /media/<usuario>/<USB>` y después `sync` antes de quitarlo.
 - Logs de los dos intentos: `datos/ensayos/ensayo_intento1_*.log` y `ensayo_intento2_*.log`; informe de cada misión en `datos/misiones/<id>/`.
 - Antes de compartir: `grep -rl "clave=" datos/` y redactar (SESION_ROBOT_H4 §6.1). No declarar superado nada que no se haya medido.
+
+## Hoja de minutos del vídeo (la rellena quien graba, en directo)
+
+La ficha H4 pide el minuto de cada requisito. Apuntarlo al momento evita volver a ver el vídeo entero (en H3 tuvimos que hacerlo después). Formato `mm:ss` desde el inicio de la grabación; si un requisito sale en los dos intentos, apuntar los dos. Si algo falla, se apunta igual con «FALLA: …»: los fallos también son evidencia.
+
+| Req. | Qué tiene que verse | Intento 1 | Intento 2 |
+|---|---|---|---|
+| M1 / IoT2 | INICIO desde el móvil (confirmación «zona despejada») | | |
+| M2 / P1 | Sigue la cinta y pasa la curva | | |
+| M2 / P2 / SEG1 | Se para antes del bloque sin tocarlo (voz «Obstáculo delante») | | |
+| M2 | El docente retira el bloque y reanuda solo (~2 s) | | |
+| M3 / P3 | Para en la bahía, foto + distancia del ultrasonido | | |
+| M4 / IA1 | Decisión local OK/INCIDENCIA sin Internet (y su latencia en el panel) | | |
+| M5 / API1 / API3 | Restaurar Internet → informe de la API con imagen y texto (y distancia medida) | | |
+| M6 / IoT1 / IoT3 | Panel: estado, hora, distancia, decisión local, resultado externo, «Intervalo recibido» sin «SUPERA 1 s» | | |
+| SEG2 | PARADA desde el panel (y el interruptor, si se enseña) | | |
+| SEG3 | Quitar el wifi del móvil → parada/pausa en ≤ 2 s | | |
+| SEG4 | API caída o tardía: el robot no se mueve y conserva la decisión local | | |
+| API2 / REP1 | Terminal: log de la API sin secretos; SHA congelado (`git rev-parse --short HEAD`) | | |
+
+Al acabar: pasar esta tabla a la ficha H4 (columna del minuto) junto con `linea_N.md` de `tools/linea_tiempo.py`.
+

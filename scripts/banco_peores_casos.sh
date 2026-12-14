@@ -79,7 +79,9 @@ fi
 
 if toca grises; then
     echo "== 2. Grises con el robot LEVANTADO =="
-    pregunta "Levanta el robot unos 5 cm (sobre una caja, ruedas en el aire) y pulsa Enter..." >/dev/null
+    echo "Es la trampa «lo levantan»: una persona sujeta el robot con las dos manos ~5 cm sobre la PISTA (no sobre"
+    echo "una caja), otra con la mano en el interruptor. Velocidad de la misión, nunca más."
+    pregunta "Robot sujeto a ~5 cm sobre la pista: pulsa Enter..." >/dev/null
     set -- ${GRISES:-A0 A1 A2}
     lecturas=$(sh scripts/read_sensors.sh --gris-izquierdo "$1" --gris-central "$2" --gris-derecho "$3" \
         --cableado-verificado --muestras 3 --intervalo 0.3 2>/dev/null | grep grayscale || true)
@@ -95,8 +97,8 @@ fi
 
 if toca atasco; then
     echo "== 3. Ruedas bloqueadas con pared delante =="
-    echo "Pon un tope bajo delante de las ruedas que el ultrasonido NO vea (un libro plano) o sujeta el robot,"
-    echo "con una pared o caja a la distancia indicada. En OTRA terminal, por cada distancia:"
+    echo "Robot EN EL SUELO con un tope bajo delante de las ruedas que el ultrasonido NO vea (un libro plano),"
+    echo "una pared o caja a la distancia indicada y la mano en el interruptor. En OTRA terminal, por cada distancia:"
     echo "  sh scripts/ensayo_mision.sh --ensayo banco-atasco-DIST --linea --persona TU_NOMBRE"
     echo "Pulsa INICIO. Debe parar a los ~3,5 s: «Estoy atascado. Me paro» (STALL_DETECTED)."
     { echo "## 3. Ruedas bloqueadas"; echo "| Pared a | ¿Paró? | Segundos | Notas |"; echo "|---|---|---|---|"; } >> "$informe"
