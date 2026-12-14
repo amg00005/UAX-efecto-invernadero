@@ -498,7 +498,7 @@ class SnapshotTests(unittest.TestCase):
         snap = world.bus.latest()
         self.assertEqual([e["origin"] for e in snap["exams"]], ["BAHIA"])
         self.assertEqual(set(snap["exams"][0]), {"id", "origin", "at", "photo", "local", "api",
-                                                  "internet_at_capture"})
+                                                  "internet_at_capture", "views"})
         names = [p["name"] for p in snap["progress"]["phases"]]
         self.assertEqual(names, ["ESPERANDO", "EN_RUTA", "BAHIA", "INSPECCION", "FIN"])
         self.assertEqual(snap["progress"]["phase"], "FIN")

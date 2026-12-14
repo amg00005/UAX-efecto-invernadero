@@ -960,6 +960,7 @@ def _build_hooks(args: argparse.Namespace, notifier: _SystemdNotifier) -> tuple[
         request_external_stop=external_stop_hook(run_dir),
         capture_photo=_photo_capturer(args.fotos_dir) if args.modelo_dir else None,
         classify=_classifier(args) if args.modelo_dir else None,
+        classify_model=_model_classifier(args) if args.modelo_dir else None,
         check_light=_light_checker(args) if args.modelo_dir else None,
         station_photos=args.fotos_estacion, min_confidence=_min_confidence(args), model_version=model_version(args.modelo_dir),
         station_id=args.estacion,
@@ -1305,13 +1306,19 @@ def _station_extras(args: argparse.Namespace, pose=None) -> dict:
     }
 
 
-def _classifier(args: argparse.Namespace):
+def _model_classifier(args: argparse.Namespace):
+    """Modelo local a secas (sin referencia de suelo): lo usan las vistas distintas de FRENTE."""
     from robotica.local_inference import classify_photo
 
     def model(photo):
         return classify_photo(args.modelo_dir, photo, min_confidence=_min_confidence(args),
                               dark_threshold=args.umbral_oscuridad)
 
+    return model
+
+
+def _classifier(args: argparse.Namespace):
+    model = _model_classifier(args)
     if not getattr(args, "referencia_suelo", None):
         return model
     from robotica.floor_reference import load_reference, score_image
@@ -1462,6 +1469,8 @@ def _effective_settings(args: argparse.Namespace, autonomy: AutonomyConfig, came
     settings.update(sortear_obstaculos=bool(getattr(args, "sortear_obstaculos", False)),
                     examen_obstaculo=args.modo == "linea", sensores_reposo_s=_idle_sensors_s(args))
     settings.update(_floor_reference_settings(args))
+    if getattr(args, "examen_vistas", False):  # apagada no se sella: la config_sha256 no cambia
+        settings.update(examen_vistas=True, vistas_api=getattr(args, "vistas_api", "frente_y_sospechosa"))
     if camera_aim is not None:
         settings["camara"] = dict(camera_aim)
     return settings
@@ -1746,6 +1755,17 @@ def _close_voice(voice: Any) -> None:
         _log(f"aviso: cierre de la voz ({type(error).__name__})")
 
 
+def _wire_views(args: argparse.Namespace, hooks: Any, camera_aim: dict | None, servo_out: list) -> None:
+    """``--examen-vistas``: el servo ya orientado (el MISMO de --camara-suelo) y su pose base pasan al runner."""
+    if not getattr(args, "examen_vistas", False):
+        return
+    if camera_aim is None or not servo_out:
+        raise CameraAimError("VIEWS_NEED_CAMERA_SERVO")
+    hooks.camera_servo = servo_out[0]
+    hooks.camera_base = (float(camera_aim["pan_deg"]), float(camera_aim["tilt_deg"]))
+    hooks.views_api = args.vistas_api
+
+
 def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     from robotica.web_panel import build_panel
 
@@ -1764,8 +1784,10 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     if odometry is not None:
         hooks.odometry = odometry
     floor = build_floor(args, sim_world, _log)
+    camera_servo: list = []
     try:
-        camera_aim = aim_camera(args, _log)  # solo servos de la cámara, parado y sin armar
+        camera_aim = aim_camera(args, _log, servo_out=camera_servo)  # solo servos de la cámara, parado y sin armar
+        _wire_views(args, hooks, camera_aim, camera_servo)
     except CameraAimError as error:
         _log(f"AVISO: no se pudo orientar la cámara al suelo ({error}); no se arranca la misión")
         print(json.dumps({"tool": "mission", "outcome": "ERROR", "reason": "CAMERA_AIM_FAILED"}))

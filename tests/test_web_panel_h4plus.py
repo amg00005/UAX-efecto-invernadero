@@ -71,7 +71,8 @@ class _Base(unittest.TestCase):
 class CommandRouteTests(_Base):
     def test_each_command_reaches_bus(self) -> None:
         for path, kind in (("/api/pausa", "PAUSA"), ("/api/examinar", "EXAMINAR"),
-                           ("/api/sortear", "SORTEAR"), ("/api/seguir", "SEGUIR")):
+                           ("/api/sortear", "SORTEAR"), ("/api/seguir", "SEGUIR"),
+                           ("/api/vistas_frente", "VISTAS_FRENTE"), ("/api/vistas_varias", "VISTAS_VARIAS")):
             status, data, _ = self.request("POST", path, body={"id": "x-" + kind}, client="m1")
             self.assertEqual(status, 200, path)
             self.assertEqual(json.loads(data), {"accepted": True, "reason": "COMMAND_QUEUED"})
@@ -86,7 +87,7 @@ class CommandRouteTests(_Base):
 
     def test_only_controller_may_examine_sort_follow_but_anyone_may_pause(self) -> None:
         self.assertEqual(self.request("POST", "/api/inicio", body={"id": "i1"}, client="dueno")[0], 200)
-        for path in ("/api/examinar", "/api/sortear", "/api/seguir"):
+        for path in ("/api/examinar", "/api/sortear", "/api/seguir", "/api/vistas_frente", "/api/vistas_varias"):
             status, data, _ = self.request("POST", path, body={"id": "o1"}, client="otro")
             self.assertEqual(status, 400)
             self.assertEqual(json.loads(data)["reason"], "OTHER_CONTROLLER")

@@ -108,6 +108,25 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 #patrulla_tabla td{padding:6px;border-top:1px solid #e4e4e0;word-break:break-word}
 #patrulla_tabla tr.p_ok td:nth-child(3){color:#0a6b2d;font-weight:700}
 #patrulla_tabla tr.p_inc td:nth-child(3){color:#b00020;font-weight:700}
+#vistas_caja{margin:4px 0 8px}
+#vistas_caja .conm{display:flex;gap:8px;margin:6px 0}
+#vistas_caja button{flex:1;min-height:48px;font-size:17px;font-weight:700;border:2px solid #1b3a8a;border-radius:12px;background:#fff;color:#1b3a8a}
+#vistas_caja button[aria-pressed="true"]{background:#1b3a8a;color:#fff}
+#vistas_caja button:disabled{border-color:#8a8a92;color:#4a4a52;background:#e4e4e0}
+#vistas_caja button[aria-pressed="true"]:disabled{background:#4a4a52;color:#fff}
+.car{clear:both;margin:8px 0 0;padding:8px;background:#f2f2f0;border-radius:12px}
+.car_cab{display:flex;align-items:center;gap:8px}
+.car_cab button{min-width:48px;min-height:48px;font-size:26px;font-weight:700;border:0;border-radius:12px;background:#1b1b1f;color:#fff}
+.car_pose{flex:1;text-align:center;font-weight:700;word-break:break-word}
+.car_foto{margin:6px 0;min-height:120px;border-radius:12px;background:#e4e4e0;touch-action:pan-y}
+.car_foto img{display:block;max-width:100%;height:auto;margin:0 auto;border-radius:12px}
+.car_ref{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:8px;background:#dfe6ff;color:#1b3a8a}
+.car_ref[hidden],.car_foto img[hidden]{display:none}
+.car_pts{display:flex;justify-content:center;gap:2px}
+.car_pts button{width:28px;height:28px;border:0;background:transparent;padding:0;position:relative}
+.car_pts button::after{content:"";position:absolute;left:8px;top:8px;width:12px;height:12px;border-radius:50%;background:#8a8a92}
+.car_pts button.actual::after{background:#1b3a8a;box-shadow:0 0 0 2px #fff,0 0 0 4px #1b3a8a}
+.car button:focus-visible{outline:3px solid #14141a;outline-offset:2px}
 #msg{min-height:1.4em;font-size:15px;color:#5c3d00;font-weight:600;margin:6px 4px}
 </style>
 </head>
@@ -146,7 +165,11 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div class="sens3" id="s_grises"><div id="s_g0">-</div><div id="s_g1">-</div><div id="s_g2">-</div></div>
 <div class="peq" id="s_bat"></div><div class="peq" id="s_vel"></div></div>
 <div class="caja" id="c_progreso"><h2>Progreso en la pista</h2><ol id="fases"></ol><div class="peq" id="prog_txt"></div></div>
-<div class="caja" id="c_examenes"><h2>Ex&aacute;menes</h2><ol id="lista_examenes"></ol><div class="peq" id="ex_txt">Sin ex&aacute;menes</div></div>
+<div class="caja" id="c_examenes"><h2>Ex&aacute;menes</h2>
+<div id="vistas_caja" role="group" aria-labelledby="vistas_tit" hidden><div class="peq" id="vistas_tit">Fotos por examen</div>
+<div class="conm"><button type="button" id="vistas_frente" aria-pressed="false" aria-label="Fotos: solo frente">Fotos: Frente</button><button type="button" id="vistas_varias" aria-pressed="false" aria-label="Fotos: varias direcciones">Fotos: Varias</button></div>
+<div class="peq" id="vistas_txt" aria-live="polite"></div></div>
+<ol id="lista_examenes"></ol><div class="peq" id="ex_txt">Sin ex&aacute;menes</div></div>
 <div class="caja" id="c_sello" hidden><h2>Sello de ejecuci&oacute;n</h2><div class="peq" id="sello_aviso" hidden></div><div class="peq" id="sello_txt"></div><div class="peq" id="sello_ensayo" hidden></div></div>
 <div id="revisada_caja" role="alert"><span id="revisada_titulo">INCIDENCIA ABIERTA: revisad la bah&iacute;a</span><div class="peq" id="revisada_hora"></div><button id="revisada" type="button">Incidencia revisada (no mueve el robot)</button><div class="peq" id="revisada_res" aria-live="polite"></div></div>
 <div id="rampa_caja" role="alert"><span id="rampa_titulo">Parado ante algo: &iquest;es la rampa?</span><div class="peq" id="rampa_txt"></div><button id="rampa" type="button">ES UNA RAMPA: SUBIR</button><div class="peq" id="rampa_res" aria-live="polite"></div></div>
@@ -493,7 +516,7 @@ var PHASE_TXT = { ESPERANDO: "Esperando", EN_RUTA: "En ruta", OBSTACULO: "Obst\u
 var INTERNET_TXT = { OK: "INTERNET OK", SIN_INTERNET: "SIN INTERNET", SIN_API: "SIN API (no configurada)", DESCONOCIDO: "INTERNET: sin datos" };
 var KIND_TXT = { INTERNET_PERDIDO: "Internet perdido", INTERNET_RECUPERADO: "Internet recuperado", API_INTENTO: "Intento de API", API_OK: "API respondi\u00f3", API_FALLO: "API fall\u00f3", ENLACE_PERDIDO: "Enlace con el m\u00f3vil perdido", ENLACE_PAUSA: "Robot en pausa por enlace", ENLACE_REANUDADO: "Misi\u00f3n reanudada", VEREDICTO_LOCAL: "Veredicto local" };
 var ORIGIN_TXT = { OBSTACULO: "Obst\u00e1culo", MANUAL: "Manual", BAHIA: "Bah\u00eda" };
-var CMD_HELP = { MUST_BE_STOPPED: "El robot debe estar parado para examinar.", AVOID_DISABLED: "Sortear est\u00e1 desactivado en esta misi\u00f3n.", OTHER_CONTROLLER: "Otra pesta\u00f1a tiene el mando.", COMMANDS_UNAVAILABLE: "El robot no admite esta orden ahora.", TOO_MANY_PENDING_COMMANDS: "Demasiadas \u00f3rdenes pendientes: espere un momento." };
+var CMD_HELP = { MUST_BE_STOPPED: "El robot debe estar parado para examinar.", AVOID_DISABLED: "Sortear est\u00e1 desactivado en esta misi\u00f3n.", OTHER_CONTROLLER: "Otra pesta\u00f1a tiene el mando.", VIEWS_UNAVAILABLE: "El examen con varias vistas no est\u00e1 activado en esta misi\u00f3n.", COMMANDS_UNAVAILABLE: "El robot no admite esta orden ahora.", TOO_MANY_PENDING_COMMANDS: "Demasiadas \u00f3rdenes pendientes: espere un momento." };
 var manualPaused = false, stoppedNow = false, runningNow = false, avoidOn = false, askOn = false, askExamId = "", lostSeenAt = 0, wasLost = false;
 var thumbs = {}, thumbOrder = [], thumbBusy = {}, examKey = null, offKey = null, progKey = null;
 
@@ -517,7 +540,7 @@ function setThumb(img, name) {
     delete thumbBusy[name];
     if (!b) { return; }
     thumbs[name] = URL.createObjectURL(b); thumbOrder.push(name);
-    if (thumbOrder.length > 24) { var old = thumbOrder.shift(); URL.revokeObjectURL(thumbs[old]); delete thumbs[old]; }
+    if (thumbOrder.length > 64) { var old = thumbOrder.shift(); URL.revokeObjectURL(thumbs[old]); delete thumbs[old]; }
     if (img.dataset.name === name) { img.src = thumbs[name]; img.hidden = false; }
   }).catch(function () { delete thumbBusy[name]; });
 }
@@ -645,24 +668,159 @@ function renderProgress(s) {
   put("prog_txt", phase ? "Fase actual: " + (PHASE_TXT[phase] || phase) + (el_s !== null ? " \u00b7 tiempo total " + fx(el_s, 1) + " s" : "") : "Sin datos de progreso");
 }
 
+var carIdx = {}, carData = {}, swipeX = null, swipeId = "";
+
+function carCount(id) { return arr(carData[id]).length; }
+
+function paintCar(box, id) {
+  var views = arr(carData[id]), n = views.length;
+  if (!n) { return; }
+  var i = carIdx[id];
+  if (typeof i !== "number" || i < 0 || i >= n) { i = 0; carIdx[id] = 0; }
+  var v = obj(views[i]) || {};
+  var pose = typeof v.pose === "string" && v.pose ? v.pose : "Vista " + (i + 1);
+  box.querySelector(".car_pose").textContent = pose + " (" + (i + 1) + "/" + n + ")";
+  var img = box.querySelector("img");
+  img.alt = "Foto de la vista " + pose;
+  setThumb(img, v.photo);
+  box.querySelector(".car_local").textContent = localText(v.local);
+  box.querySelector(".car_api").textContent = apiText(v.api);
+  box.querySelector(".car_ref").hidden = v.floor_reference !== true;
+  var pts = box.querySelectorAll(".car_pts button");
+  for (var k = 0; k < pts.length; k++) {
+    pts[k].className = k === i ? "actual" : "";
+    if (k === i) { pts[k].setAttribute("aria-current", "true"); } else { pts[k].removeAttribute("aria-current"); }
+  }
+}
+
+function buildCar(id, views) {
+  var box = el("div", "car"), cab = el("div", "car_cab");
+  box.setAttribute("role", "group"); box.setAttribute("aria-label", "Vistas del examen");
+  box.dataset.exam = id;
+  var prev = el("button", "car_prev", "\\u2039"), next = el("button", "car_next", "\\u203a");
+  prev.type = "button"; next.type = "button";
+  prev.setAttribute("aria-label", "Vista anterior"); next.setAttribute("aria-label", "Vista siguiente");
+  prev.dataset.dir = "-1"; next.dataset.dir = "1";
+  var pose = el("div", "car_pose"); pose.setAttribute("aria-live", "polite");
+  cab.appendChild(prev); cab.appendChild(pose); cab.appendChild(next);
+  box.appendChild(cab);
+  var foto = el("div", "car_foto"), img = document.createElement("img");
+  img.hidden = true; img.alt = "";
+  foto.appendChild(img); box.appendChild(foto);
+  var pts = el("div", "car_pts");
+  for (var k = 0; k < views.length; k++) {
+    var b = el("button", ""), vk = obj(views[k]) || {};
+    b.type = "button"; b.dataset.i = String(k);
+    b.setAttribute("aria-label", "Ver vista " + (k + 1) + ": " + (typeof vk.pose === "string" && vk.pose ? vk.pose : "sin nombre"));
+    pts.appendChild(b);
+  }
+  box.appendChild(pts);
+  box.appendChild(el("span", "car_ref", "ref. suelo"));
+  box.appendChild(el("div", "peq car_local"));
+  box.appendChild(el("div", "peq car_api"));
+  paintCar(box, id);
+  return box;
+}
+
+function stepCar(id, delta, absolute) {
+  var n = carCount(id);
+  if (!n) { return; }
+  var i = typeof carIdx[id] === "number" ? carIdx[id] : 0;
+  carIdx[id] = absolute ? Math.max(0, Math.min(n - 1, delta)) : (i + delta + n) % n;
+  var boxes = $("lista_examenes").querySelectorAll(".car");
+  for (var k = 0; k < boxes.length; k++) { if (boxes[k].dataset.exam === id) { paintCar(boxes[k], id); } }
+}
+
+function carBoxOf(node) { return node && node.closest ? node.closest(".car") : null; }
+
+$("lista_examenes").addEventListener("click", function (ev) {
+  var b = ev.target && ev.target.closest ? ev.target.closest("button") : null, box = carBoxOf(b);
+  if (!b || !box) { return; }
+  if (b.dataset.dir) { stepCar(box.dataset.exam, parseInt(b.dataset.dir, 10), false); }
+  else if (b.dataset.i) { stepCar(box.dataset.exam, parseInt(b.dataset.i, 10), true); }
+});
+$("lista_examenes").addEventListener("touchstart", function (ev) {
+  var box = carBoxOf(ev.target), t = ev.touches && ev.touches[0];
+  swipeX = box && t ? t.clientX : null; swipeId = box ? box.dataset.exam : "";
+}, { passive: true });
+$("lista_examenes").addEventListener("touchend", function (ev) {
+  var t = ev.changedTouches && ev.changedTouches[0];
+  if (swipeX === null || !t) { return; }
+  var dx = t.clientX - swipeX, id = swipeId;
+  swipeX = null;
+  if (Math.abs(dx) >= 40) { stepCar(id, dx < 0 ? 1 : -1, false); }
+}, { passive: true });
+
+function viewsControl() {
+  return !document.hidden && Date.now() - beatOkAt < LOST_MS;
+}
+
+function renderViewsMode(s) {
+  var vm = obj(s.views_mode), on = !!(vm && vm.available === true);
+  $("vistas_caja").hidden = !on;
+  if (!on) { return; }
+  var varias = vm.mode === "VARIAS", mando = viewsControl();
+  $("vistas_frente").setAttribute("aria-pressed", varias ? "false" : "true");
+  $("vistas_varias").setAttribute("aria-pressed", varias ? "true" : "false");
+  $("vistas_frente").disabled = !mando; $("vistas_varias").disabled = !mando;
+  var poses = arr(vm.poses).filter(function (p) { return typeof p === "string"; });
+  put("vistas_txt", "Modo actual: " + (varias ? "VARIAS" + (poses.length ? " (" + poses.join(", ") + ")" : "") : "FRENTE") +
+    ". Afecta al pr\\u00f3ximo examen." + (mando ? "" : " Solo la pesta\\u00f1a con el mando puede cambiarlo."));
+}
+
 function renderExams(s) {
-  var list = arr(s.exams), key = JSON.stringify(list);
-  if (key === examKey) { return; }
+  renderViewsMode(s);
+  var list = arr(s.exams), key = examStructKey(list);
+  if (key === examKey) { updateExamsInPlace(list); return; }
   examKey = key;
   var ol = $("lista_examenes");
   clear(ol);
+  carData = {}; examRefs = [];
   for (var i = 0; i < list.length; i++) {
-    var x = obj(list[i]); if (!x) { continue; }
-    var li = document.createElement("li"), img = el("img", "miniatura");
-    img.alt = "Foto del examen " + (x.id || ""); img.hidden = true;
-    li.appendChild(img); setThumb(img, x.photo);
+    var x = obj(list[i]); if (!x) { examRefs.push(null); continue; }
+    var views = arr(x.views), multi = views.length > 0, id = typeof x.id === "string" && x.id ? x.id : "anon" + (anonSeq++);
+    var li = document.createElement("li");
+    if (!multi) {
+      var img = el("img", "miniatura");
+      img.alt = "Foto del examen " + (x.id || ""); img.hidden = true;
+      li.appendChild(img); setThumb(img, x.photo);
+    }
     li.appendChild(el("div", "valor", (ORIGIN_TXT[x.origin] || x.origin || "-") + " \u00b7 " + hhmmss(x.at)));
-    li.appendChild(el("div", "peq", localText(x.local)));
-    li.appendChild(el("div", "peq", apiText(x.api)));
+    var locEl = el("div", "peq", (multi ? "Resultado global. " : "") + localText(x.local)), apiEl = el("div", "peq", apiText(x.api));
+    li.appendChild(locEl); li.appendChild(apiEl);
+    var box = null;
+    if (multi) { carData[id] = views; box = buildCar(id, views); li.appendChild(box); }
+    examRefs.push({ id: id, multi: multi, loc: locEl, api: apiEl, box: box });
     ol.appendChild(li);
   }
   put("ex_txt", list.length ? "" : "Sin ex\u00e1menes");
 }
+
+var examRefs = [], anonSeq = 0;
+
+// Solo cambia la estructura (ids, fotos, n\u00ba y nombres de vistas): ah\u00ed se reconstruye el DOM.
+function examStructKey(list) {
+  return JSON.stringify(list.map(function (e) {
+    var x = obj(e);
+    if (!x) { return null; }
+    return [x.id || "", x.origin || "", x.at || "", x.photo || "", arr(x.views).map(function (w) { var v = obj(w) || {}; return [v.pose || "", v.photo || ""]; })];
+  }));
+}
+
+// Mismos ejemplares: se actualizan los textos y la vista activa sin recrear botones.
+function updateExamsInPlace(list) {
+  for (var i = 0; i < list.length && i < examRefs.length; i++) {
+    var x = obj(list[i]), r = examRefs[i];
+    if (!x || !r) { continue; }
+    r.loc.textContent = (r.multi ? "Resultado global. " : "") + localText(x.local);
+    r.api.textContent = apiText(x.api);
+    if (r.box) { carData[r.id] = arr(x.views); paintCar(r.box, r.id); }
+  }
+}
+
+function sendViews(path, label) { sendCmd(path, label); }
+$("vistas_frente").addEventListener("click", function () { sendViews("/api/vistas_frente", "FOTOS FRENTE"); });
+$("vistas_varias").addEventListener("click", function () { sendViews("/api/vistas_varias", "FOTOS VARIAS"); });
 
 var REARM_HELP = {
   LATCH_NEEDS_CLI: "este bloqueo no se libera desde el panel; rearme por terminal con sudo --rearmar --confirmado-por NOMBRE.",

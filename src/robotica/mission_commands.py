@@ -9,6 +9,8 @@ tramo (``HELD``) y en pausa (``PAUSED``). Cada orden se acepta o se rechaza con 
 Motivos de rechazo: MUST_BE_STOPPED (EXAMINAR en marcha), NOT_RUNNING (PAUSA sin tramo en curso),
 ALREADY_PAUSED, STALE (orden con más de 3 s), PAUSE_UNAVAILABLE_IN_PATROL, EXAM_IN_PROGRESS, NO_OBSTACLE_PROMPT, AVOID_DISABLED y los
 NOT_RUNNING, AVOID_UNAVAILABLE_IN_PATROL y AVOID_NOT_IMPLEMENTED (sin política de maniobra).
+VISTAS_FRENTE y VISTAS_VARIAS (modo de fotos del PRÓXIMO examen) se aceptan en cualquier contexto
+(``COMMAND_ACCEPTED:VISTAS_<X>:<id>``) y se rechazan con VIEWS_UNAVAILABLE si no hay ``--examen-vistas``.
 
 La PAUSA manual NO enclava el árbitro ni toca el supervisor: el tramo termina con motores a 0 y el
 robot espera en ``_wait_pause_resume`` (ver mission_link_resume). Sin límite de pausas.
@@ -68,6 +70,8 @@ class CommandsMixin:
             reason = self._command_examine(command, context)
         elif kind == "SEGUIR":
             reason = self._command_follow(command.intent_id)
+        elif kind in ("VISTAS_FRENTE", "VISTAS_VARIAS"):
+            reason = self._command_views(kind, command.intent_id)  # válida en cualquier contexto
         elif kind == "SORTEAR":
             reason = self._command_avoid(command.intent_id, context)
             if reason is None:

@@ -47,6 +47,8 @@ _PREFIX: tuple[tuple[str, str], ...] = (
     ("PAUSE_RESUMED:", "REANUDA"),
     ("PAUSED:", "PAUSA"),
     ("EXAM_STARTED:", "EXAMINO"),
+    ("VIEWS_STARTED:", "VISTAS_INICIO"),
+    ("VIEWS_FINISHED:", "VISTAS_FIN"),
     ("OBSTACLE_ASK:", "OBSTACULO_PREGUNTA"),
     ("AVOID_STARTED:", "SORTEO"),
     ("REARM_NEEDED", "REARMAR_PANEL"),

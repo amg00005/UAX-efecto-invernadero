@@ -28,6 +28,7 @@ from robotica.telemetry import ApiReportState
 
 MAX_EXAMS = 10
 EXAM_TIMEOUT_S = 20.0  # plazo máximo de foto + modelo (la captura ya tiene su timeout en dataset_capture)
+EXAM_VIEWS_TIMEOUT_S = 45.0  # plazo del examen con varias vistas (5 fotos + 4 desplazamientos del servo)
 EXAM_TIMEOUT_REASON = "EXAM_TIMEOUT"
 EXAM_REASON = "EXAM_IN_PROGRESS"
 AVOID_NOT_IMPLEMENTED = "AVOID_NOT_IMPLEMENTED"
@@ -54,6 +55,7 @@ class ExamMixin:
         # toca la cámara compartida mientras ``_check_floor`` la usa).
         self._exam_floor_paused = False
         self._avoid_pending = False  # SORTEAR aceptado: el bucle cierra el tramo y abre el de maniobra
+        self._exam_multi_id: str | None = None  # id del examen en curso si es de varias vistas
 
     # --- instantánea -----------------------------------------------------------
     def exams_snapshot(self) -> list[dict[str, Any]]:
@@ -74,6 +76,7 @@ class ExamMixin:
         public = {key: exam[key] for key in ("id", "origin", "at", "photo", "internet_at_capture")}
         public["local"] = dict(exam["local"])
         public["api"] = self._exam_api_view(exam)
+        public["views"] = [self._public_view(view) for view in exam.get("views", ())]
         return public
 
     def _exam_api_view(self, exam: dict[str, Any]) -> dict[str, Any]:
@@ -112,7 +115,7 @@ class ExamMixin:
         """
         self._exam_check_timeout(stop_mission=True)
         self._exam_resume_floor()
-        if command.speed > 0 and self._exam_busy():
+        if command.speed != 0 and self._exam_busy():  # != 0: también marcha atrás (defensivo)
             return DriveCommand(0.0, 0.0, MotionState.HOLD, EXAM_REASON)
         return command
 
@@ -124,6 +127,9 @@ class ExamMixin:
         if self._floor_driving:
             self._floor_call("resume")
 
+    def _exam_timeout_s(self) -> float:
+        return EXAM_VIEWS_TIMEOUT_S if self._exam_multi_id is not None else EXAM_TIMEOUT_S
+
     def _exam_check_timeout(self, *, stop_mission: bool) -> None:
         """Si el examen supera EXAM_TIMEOUT_S: se publica como fallido y (en marcha) se pide parada.
 
@@ -133,7 +139,7 @@ class ExamMixin:
         with self._exam_lock:
             running = self._exam_running
             if (running is None or running["id"] in self._timed_out_ids
-                    or self._monotonic() - self._exam_started_at < EXAM_TIMEOUT_S):
+                    or self._monotonic() - self._exam_started_at < self._exam_timeout_s()):
                 return
             origin, exam_id = running["origin"], running["id"]
             self._timed_out_ids.add(exam_id)
@@ -180,6 +186,7 @@ class ExamMixin:
             if self._exam_running is not None:
                 return False
             self._exam_running = {"id": exam_id, "origin": origin}
+            self._exam_multi_id = exam_id if self._views_wanted() else None  # el modo se fija al empezar
             self._exam_started_at = self._monotonic()
         self._event(f"EXAM_STARTED:{origin}:{exam_id}")
         if self._floor_watch_on and self._hooks.capture_photo is not None:
@@ -191,6 +198,7 @@ class ExamMixin:
         except Exception as error:  # noqa: BLE001 - sin hilo no hay examen, pero los motores no se quedan bloqueados
             with self._exam_lock:
                 self._exam_running = None
+                self._exam_multi_id = None
             self._exam_resume_floor()
             self._hooks.log(f"examen no iniciado: {type(error).__name__}")
             self._event(f"EXAM_START_FAILED:{origin}:{exam_id}")
@@ -206,6 +214,9 @@ class ExamMixin:
                 thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
     def _exam_thread(self, origin: str, exam_id: str) -> None:
+        if self._exam_multi_id == exam_id:
+            self._exam_thread_views(origin, exam_id)  # mission_views: varias vistas, cámara siempre de vuelta a la base
+            return
         exam: dict[str, Any] | None = None
         requests: list[Any] = []
         try:
@@ -274,6 +285,7 @@ class ExamMixin:
                 self._exams.insert(0, exam)
                 del self._exams[MAX_EXAMS:]
             self._exam_running = None
+            self._exam_multi_id = None
             if (origin == "OBSTACULO" and self._prompt["exam_id"] == exam_id
                     and self._prompt["state"] == PROMPT_EXAMINING):
                 self._prompt = {"state": PROMPT_ASK, "exam_id": exam_id}
@@ -302,11 +314,14 @@ class ExamMixin:
             self._api_cancels.append(cancel)
         return cancel
 
-    def _exam_api_loop(self, entry: dict[str, Any], request: Any, cancel: threading.Event) -> None:
+    def _exam_api_loop(self, entry: dict[str, Any], request: Any, cancel: threading.Event,
+                       deadline: float | None = None) -> None:
+        """``deadline`` común (varias vistas): la ventana de reintentos es una sola para todas, no una por foto."""
         from robotica.mission_runner import _photo_fields
 
         interval = self._config.api_retry_s
-        deadline = time.monotonic() + self._config.api_retry_window_s
+        if deadline is None:
+            deadline = time.monotonic() + self._config.api_retry_window_s
         attempts = 0
         while True:
             attempts += 1
@@ -347,6 +362,7 @@ class ExamMixin:
         with self._exam_lock:
             self._exams.insert(0, exam)
             del self._exams[MAX_EXAMS:]
+        self._start_bay_views()  # tras la inspección oficial, sin tocar su foto ni su veredicto
 
     # --- comandos del obstáculo ------------------------------------------------------------
     def _prompt_state(self) -> str:

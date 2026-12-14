@@ -84,6 +84,8 @@ PHRASES: dict[str, str] = {
     "PAUSA": "En pausa",
     "REANUDA": "Reanudo la marcha",
     "EXAMINO": "Examino lo que tengo delante",
+    "VISTAS_INICIO": "Examino en varias direcciones",
+    "VISTAS_FIN": "Examen terminado. Cámara al frente",
     "EXAMEN_LIMPIO": "Examen: sin residuo",
     "EXAMEN_INCIDENCIA": "Examen: posible residuo",
     "OBSTACULO_PREGUNTA": "Obstáculo. ¿Sigo o lo sorteo?",

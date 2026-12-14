@@ -32,8 +32,13 @@ def _real_servo(args: argparse.Namespace) -> Any:
 
 
 def aim_camera(args: argparse.Namespace, log: Callable[[str], None], *,
-               servo_factory: Callable[[argparse.Namespace], Any] | None = None) -> dict[str, Any] | None:
-    """Fija pan y tilt; devuelve la orientación aplicada (para el log y el sello) o None si no se pidió."""
+               servo_factory: Callable[[argparse.Namespace], Any] | None = None,
+               servo_out: list[Any] | None = None) -> dict[str, Any] | None:
+    """Fija pan y tilt; devuelve la orientación aplicada (para el log y el sello) o None si no se pidió.
+
+    ``servo_out``: si se pasa una lista, se le añade el servo ya construido y orientado, para que el
+    examen con varias vistas lo reutilice (el servo se crea UNA sola vez).
+    """
     if not getattr(args, "camara_suelo", False):
         return None
     pan, tilt = float(args.pan_suelo), float(args.tilt_suelo)
@@ -48,5 +53,7 @@ def aim_camera(args: argparse.Namespace, log: Callable[[str], None], *,
         servo.set_tilt(tilt)
     except (CameraServoError, ValueError) as error:
         raise CameraAimError(f"{type(error).__name__}: {str(error)[:80]}") from error
+    if servo_out is not None:
+        servo_out.append(servo)
     log(f"cámara al suelo: pan {pan:g}°, tilt {tilt:g}° ({args.pan_pin}/{args.tilt_pin}); robot parado, sin armar")
     return {"pan_deg": pan, "tilt_deg": tilt, "pan_pin": args.pan_pin, "tilt_pin": args.tilt_pin}

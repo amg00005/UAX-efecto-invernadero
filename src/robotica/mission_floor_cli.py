@@ -36,6 +36,8 @@ DEFAULT_GRACE_S = 2.0
 DEFAULT_RESIDUE_CONF = 0.75
 DEFAULT_CONFIRMATIONS = 2
 MAX_REASON_CHARS = 120
+VIEWS_API_MODES = ("frente_y_sospechosa", "todas")
+VIEWS_API_DEFAULT = "frente_y_sospechosa"
 NO_PROTECTION_NOTE = "la cámara no protege ante bordes ni agua; solo los grises (precipicio) paran"
 
 
@@ -76,6 +78,13 @@ def add_floor_options(p: argparse.ArgumentParser, bounded: Callable[[float, floa
     g.add_argument("--tilt-suelo", type=bounded(*TILT_RANGE_DEG), default=DEFAULT_TILT_DEG, metavar="GRADOS",
                    help=f"inclinación de la cámara hacia el suelo ({TILT_RANGE_DEG[0]:g} a {TILT_RANGE_DEG[1]:g}; "
                         f"por defecto {DEFAULT_TILT_DEG:g}); también con --camara-suelo")
+    g.add_argument("--examen-vistas", action="store_true",
+                   help="hace DISPONIBLE el examen con varias vistas (frente, izquierda, derecha, arriba, abajo; solo se "
+                        "mueven los servos de la cámara, con el robot parado; el panel elige Frente/Varias, por defecto "
+                        "Frente); exige --camara-suelo y --vigilancia-camara off")
+    g.add_argument("--vistas-api", choices=VIEWS_API_MODES, default=VIEWS_API_DEFAULT,
+                   help="qué vistas se envían a la API: frente_y_sospechosa (la de frente y la más sospechosa, máx. 2; "
+                        "por defecto) o todas")
     g.add_argument("--barrido-pan", type=bounded(0, MAX_PAN_SWEEP_DEG), default=DEFAULT_PAN_SWEEP_DEG,
                    metavar="GRADOS", help="amplitud del barrido lateral (0 = fija al frente; por defecto 30)")
     g.add_argument("--umbral-residuo-ruta", type=bounded(0.5, 0.99), default=DEFAULT_RESIDUE_CONF, metavar="CONF",
@@ -106,8 +115,22 @@ def add_floor_sim_options(g: Any, bounded: Callable[[float, float], Callable[[st
                    help="la cámara del suelo simulada deja de dar imagen S s después de la primera captura")
 
 
+def check_views(args: argparse.Namespace) -> str | None:
+    """``--examen-vistas`` usa el servo de ``--camara-suelo``: no puede convivir con la vigilancia por cámara."""
+    if not getattr(args, "examen_vistas", False):
+        return None
+    if getattr(args, "vigilancia_camara", "off") != "off":
+        return "VIEWS_REQUIRE_FLOOR_WATCH_OFF"
+    if not getattr(args, "camara_suelo", False):
+        return "VIEWS_REQUIRE_CAMERA_AIM"
+    return None
+
+
 def check_floor(args: argparse.Namespace) -> str | None:
     """Motivo (código) si las opciones de vigilancia no son válidas; None si lo son."""
+    problem = check_views(args)
+    if problem:
+        return problem
     pins = [pin for pin in (args.pan_pin, args.tilt_pin) if pin is not None]
     mode = args.vigilancia_camara
     aim = bool(getattr(args, "camara_suelo", False))

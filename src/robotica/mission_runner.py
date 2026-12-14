@@ -49,6 +49,7 @@ from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.control_bus import ControlBus
 from robotica.mission_commands import CommandsMixin
 from robotica.mission_exam import EXAM_REASON, ExamMixin
+from robotica.mission_views import ViewsMixin
 from robotica.mission_extras import ExtrasMixin
 from robotica.mission_floor import FloorConfig, FloorMixin
 from robotica.mission_link_resume import (
@@ -233,6 +234,12 @@ class MissionHooks:
     model_version: str | None = None
     station_id: str = "BAHIA-1"
     log_incident: Callable[..., Any] | None = None
+    # Examen con varias vistas (--examen-vistas): servo de la cámara (set_pan/set_tilt) ya orientado, su pose base
+    # (pan, tilt) y el clasificador SIN referencia de suelo para las poses distintas de FRENTE. Sin servo no hay opción.
+    camera_servo: Any = None
+    camera_base: tuple[float, float] | None = None
+    classify_model: Callable[[Path], Any] | None = None
+    views_api: str = "frente_y_sospechosa"
     prepare_report: Callable[..., Any] | None = None
     # Envío del informe a la API externa (en segundo plano, con el robot parado):
     # recibe la ExternalReportRequest y devuelve un objeto tipo ApiCallResult.
@@ -303,7 +310,7 @@ class _Live:
     inspection: _Inspection = field(default_factory=_Inspection)
 
 
-class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, ExamMixin, ExtrasMixin):
+class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, ExamMixin, ViewsMixin, ExtrasMixin):
     def __init__(
         self,
         *,
@@ -389,6 +396,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         self._odometry_failed = False
         self._commands_init()
         self._exam_init()
+        self._views_init()
         self._extras_init()
         self._waiting_announced = False
 
@@ -439,7 +447,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             return self._run_rounds()
         finally:
             self._offline.stop()
-            self.join_exams(1.0)
+            self._views_close_wait()  # un barrido en curso devuelve la cámara a la base (con latido del watchdog)
             self._floor_stop()  # la cámara nunca sobrevive a la misión
             # Si una ronda quedó a medias por una excepción inesperada, cerrar su registro.
             with self._api_lock:
@@ -1090,8 +1098,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
     # --- aviso de poca luz (antes de la inspección) ------------------------
     def _start_light_check(self) -> None:
         """Lanza la foto de prueba en segundo plano, solo con el robot parado esperando INICIO."""
-        if self._hooks.check_light is None:
-            return
+        if self._hooks.check_light is None or self._exam_busy():
+            return  # un examen usa la cámara (rpicam no admite dos capturas a la vez)
         self._light_checked_at = self._monotonic()
         thread = self._light_thread
         if thread is not None and thread.is_alive():
@@ -1669,6 +1677,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         data.update(line_snapshot_fields(live.line))
         data.update(self._distance_fields(status, now))
         data.update(self._extra_snapshot(data))
+        data["views_mode"] = self.views_mode_snapshot()
         if self._run_stamp is not None:
             data["sello"] = dict(self._run_stamp)
         floor = self._floor_snapshot()

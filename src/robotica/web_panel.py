@@ -45,7 +45,7 @@ MAX_DRAIN_BYTES = 65536
 TOKEN_HEADER = "X-Panel-Token"
 _POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada", "/api/rampa", "/api/mapa/estado",
                 "/api/panel-intervalos", "/api/pausa", "/api/examinar", "/api/sortear", "/api/seguir",
-                "/api/rearmar")
+                "/api/vistas_frente", "/api/vistas_varias", "/api/rearmar")
 _GET_ROUTES = ("/", "/api/estado", "/api/foto", "/api/incidencias", "/mapa", "/api/mapa",
                "/api/mapa/incidencias", "/api/mapa/foto", "/api/mapa/exportar.csv",
                "/api/mapa/exportar.geojson", "/api/misiones")
@@ -67,7 +67,9 @@ _NAMED_PHOTO_SUFFIXES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "i
 _PHOTO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 # Orden de panel -> clase de mando del bus. PAUSA la puede dar cualquier pestaña con token (como PARADA).
 _COMMAND_ROUTES = {"/api/pausa": ("PAUSA", False), "/api/examinar": ("EXAMINAR", True),
-                   "/api/sortear": ("SORTEAR", True), "/api/seguir": ("SEGUIR", True)}
+                   "/api/sortear": ("SORTEAR", True), "/api/seguir": ("SEGUIR", True),
+                   # Modo de fotos del examen (una o varias vistas): solo el mando; no mueve nada al pulsar.
+                   "/api/vistas_frente": ("VISTAS_FRENTE", True), "/api/vistas_varias": ("VISTAS_VARIAS", True)}
 # Nombre de rearme: un único criterio (rearm_request.valid_name, el mismo del supervisor).
 valid_rearm_name = _valid_rearm_name
 _MISSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
