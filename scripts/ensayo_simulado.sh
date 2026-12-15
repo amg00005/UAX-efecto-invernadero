@@ -35,6 +35,8 @@ PUNTOS='
 Línea con curva: llega a la bahía y espera la vía libre|test_line_e2e_sim_revision.RealMissionConfigTrackTests.test_curved_track_with_block_reaches_the_bay_and_waits_clear_confirm_s
 Bahía en cruce: banda negra de 2 cm tras la curva (STATION_REACHED_CROSS)|test_bahia_cruce.SimulatedTrackTests.test_curved_track_with_black_band_ends_in_station_cross
 Bahía en cruce: arrancar encima de la banda no cuenta|test_bahia_cruce.CrossPolicyTests.test_starting_on_the_band_is_not_the_station
+Curva cerrada (radio 20 cm): giro a tope al salirse por un lado y llega a la bahía|test_curva_cerrada.SimulatedTightCurveTests.test_tight_curve_reaches_the_bay_with_the_maneuver_and_not_without
+Curva cerrada: sin línea más del tiempo máximo, para igual|test_curva_cerrada.PolicyTests.test_still_stops_after_max_lost_s
 Obstáculo: para antes del bloque y sigue al quitarlo|test_line_e2e_sim.LineModeEndToEndTests.test_stops_before_the_block_without_touching_it_and_resumes_when_removed
 Obstáculo: no se mueve mientras sigue el bloque|test_line_e2e_sim.LineModeEndToEndTests.test_never_moves_while_the_block_is_still_there
 Obstáculo nunca retirado: no vuelve a moverse|test_line_e2e_sim_revision.RealMissionConfigTrackTests.test_block_never_removed_never_moves_again

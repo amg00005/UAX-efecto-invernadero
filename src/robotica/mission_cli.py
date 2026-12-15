@@ -224,6 +224,8 @@ LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("reanudar_tras_enlace", "--reanudar-tras-enlace"),
                        ("bahia_min_marcha_s", "--bahia-min-marcha-s"),
                        ("bahia_modo", "--bahia-modo"), ("bahia_confirmacion_s", "--bahia-confirmacion-s"),
+                       ("linea_maniobra_curva", "--linea-maniobra-curva"),
+                       ("linea_factor_curva", "--linea-factor-curva"),
                        ("sortear_lado", "--sortear-lado"), ("sortear_giro_grados", "--sortear-giro-grados"),
                        ("sortear_tiempos", "--sortear-tiempos"))
 DEFAULT_RECOVER_LINE_S = 1.5
@@ -243,6 +245,9 @@ DEFAULT_LINE_LOST_MAX_S = 1.0
 DEFAULT_STATION_MODE = "marca"
 STATION_MODES = {"marca": "MARK", "cruce": "CROSS"}
 DEFAULT_STATION_CONFIRM_S = 0.3
+# Curvas cerradas (15-12): al perder la línea por un lateral (|error| >= 0,5) gira a tope hacia ese
+# lado durante --linea-perdida-max-s. Simulación, arco de 75°: radio 20 cm pasa de 0/4 a 4/4 a 0,3-0,4.
+DEFAULT_CURVE_LOCK_ERROR = 0.5
 DEFAULT_MAX_OBSTACLE_HOLD_S = 120.0
 
 
@@ -297,6 +302,14 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                    help=f"tiempo seguido sobre la bahía antes de darla por alcanzada (0,05-1; por defecto "
                         f"{DEFAULT_STATION_CONFIRM_S:g}); recto y despacio mientras confirma. Con una banda "
                         f"de ~2 cm a ~8 cm/s, unos 0,1")
+    g.add_argument("--linea-maniobra-curva", type=_bounded(0, 1), default=None, metavar="ERROR",
+                   help=f"curvas cerradas: si la línea se pierde con el error lateral >= ERROR (salió por un "
+                        f"lado), gira a tope hacia ese lado mientras dura --linea-perdida-max-s en vez de "
+                        f"mantener el último giro (0-1; por defecto {DEFAULT_CURVE_LOCK_ERROR:g}; 0 desactiva). "
+                        f"Nunca marcha atrás; pasado el tiempo sin línea, para igual")
+    g.add_argument("--linea-factor-curva", type=_bounded(0.5, 1), default=None, metavar="F",
+                   help="fracción de la velocidad con la dirección al máximo (0,5-1; por defecto 0,7): más bajo "
+                        "frena más en las curvas. Nunca baja de la velocidad mínima de los motores (0,20)")
     g.add_argument("--recuperar-linea", action="store_true",
                    help="al perder la línea, avanzar despacio girando hacia el último lado en que se vio (solo con "
                         "ultrasonido válido y libre) antes de bloquear; nunca marcha atrás; desactivada por defecto; "
@@ -759,6 +772,11 @@ def _line_follow_config(args: argparse.Namespace):
     all_line = getattr(args, "linea_tres_max_s", None)
     if all_line is not None:
         changes["max_all_line_s"] = all_line
+    lock = getattr(args, "linea_maniobra_curva", None)
+    changes["curve_lock_error"] = DEFAULT_CURVE_LOCK_ERROR if lock is None else lock
+    curve_factor = getattr(args, "linea_factor_curva", None)
+    if curve_factor is not None:
+        changes["min_speed_factor"] = curve_factor
     changes["station_mode"] = StationMode(STATION_MODES[_station_mode_name(args)])
     changes["station_confirm_s"] = _station_confirm_s(args)
     return replace(LineFollowConfig(), **changes)
@@ -1500,6 +1518,7 @@ def _effective_settings(args: argparse.Namespace, autonomy: AutonomyConfig, came
         settings.update(kp_deg=line.kp_deg, kd_deg_s=line.kd_deg_s,
                         bahia_min_marcha_s=getattr(args, "bahia_min_marcha_s", None) or 0.0,
                         bahia_modo=_station_mode_name(args), bahia_confirmacion_s=line.station_confirm_s,
+                        linea_maniobra_curva=line.curve_lock_error, linea_factor_curva=line.min_speed_factor,
                         calibracion_grises_sha256=file_sha256(args.calibracion_grises),
                         reanudar_tras_enlace=int(_line_option(args, "reanudar_tras_enlace",
                                                               DEFAULT_LINE_LINK_RESUMES, 0)))

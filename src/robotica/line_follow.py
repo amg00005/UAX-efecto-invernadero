@@ -123,6 +123,10 @@ class LineFollowConfig:
     # Tope de los tres canales en LÍNEA seguidos (salvo CROSS). Robot levantado, sombra o
     # moqueta oscura dan 3×LÍNEA: error 0 y recto a ciegas. Pasado el tope, LINE_LOST enclavado.
     max_all_line_s: float = DEFAULT_MAX_ALL_LINE_S
+    # Curvas cerradas: si la línea se pierde con |error| >= curve_lock_error (salió por un lateral),
+    # gira a tope hacia ese lado mientras dura max_lost_s en vez de mantener el último giro.
+    # 0 = desactivado (comportamiento anterior).
+    curve_lock_error: float = 0.0
 
     def __post_init__(self) -> None:
         if not isinstance(self.station_mode, StationMode):
@@ -142,6 +146,8 @@ class LineFollowConfig:
             raise ValueError("max_lost_s debe estar en (0, 1]")
         if not _in_range(self.station_confirm_s, 0.0, 5.0, low_open=True):
             raise ValueError("station_confirm_s debe estar en (0, 5]")
+        if not _in_range(self.curve_lock_error, 0.0, 1.0):
+            raise ValueError("curve_lock_error debe estar en [0, 1]")
         if not _in_range(self.max_all_line_s, 0.0, MAX_ALL_LINE_LIMIT_S, low_open=True):
             raise ValueError(f"max_all_line_s debe estar en (0, {MAX_ALL_LINE_LIMIT_S:g}]")
 
@@ -201,6 +207,7 @@ class LineFollowPolicy:
         self._prev_error: float | None = None
         self._deriv = 0.0
         self._last_steer = 0.0
+        self._last_error = 0.0
         self._lost_since_s: float | None = None
         self._blind_extra_s = 0.0
         if not keep_station:
@@ -398,6 +405,9 @@ class LineFollowPolicy:
         if now_s - self._lost_since_s > config.max_lost_s + self._blind_extra_s:
             self._latched = _stop(LineState.LINE_LOST, "LINE_LOST_TIMEOUT")
             return self._latched
+        if config.curve_lock_error > 0 and abs(self._last_error) >= config.curve_lock_error:
+            steer = config.max_steer_deg if self._last_error > 0 else -config.max_steer_deg
+            return LineCommand(steer, config.lost_speed_factor, LineState.LINE_LOST, "LINE_LOST_CURVE_LOCK")
         return LineCommand(self._last_steer, config.lost_speed_factor, LineState.LINE_LOST,
                            "LINE_LOST_HOLDING_STEER")
 
@@ -414,6 +424,7 @@ class LineFollowPolicy:
         steer = config.kp_deg * error + config.kd_deg_s * self._deriv
         steer = max(-config.max_steer_deg, min(config.max_steer_deg, steer))
         self._last_steer = steer
+        self._last_error = error
         factor = 1.0 - (1.0 - config.min_speed_factor) * abs(steer) / config.max_steer_deg
         reason = GATE_BLIND_REASON if blind else "LINE_TRACKED"
         return LineCommand(steer, factor, LineState.FOLLOWING, reason, error)

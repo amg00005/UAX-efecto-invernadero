@@ -107,7 +107,7 @@ class LineModeEndToEndTests(unittest.TestCase):
         policy = LineDrivePolicy(autonomy, LineFollowPolicy(calibration()))
         commands, _, _ = run_track(SimConfig(box_cm=0.0, wall_cm=300.0, adc_noise_std=0.0), policy=policy)
         self.assertTrue(all(c.speed <= LINE_MAX_SPEED + 1e-9 for _, c, _ in commands))
-        self.assertLessEqual(LINE_MAX_SPEED, 0.60)
+        self.assertLessEqual(LINE_MAX_SPEED, 1.0)  # decisión del equipo del 15-12 (00b45ed)
 
 
 class ResumeHysteresisTests(unittest.TestCase):
