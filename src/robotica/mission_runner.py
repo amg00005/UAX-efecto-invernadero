@@ -225,7 +225,7 @@ class MissionHooks:
     """Piezas de hardware y sistema; todas sustituibles en pruebas."""
 
     read_distance: Callable[[], SensorObservation]
-    drive: Any  # drive_forward(speed) y stop()
+    drive: Any  # drive_forward(speed), drive_backward(speed) opcional y stop()
     steering: Any  # set_steering(deg) y center()
     beat_control: Callable[[], bool] = lambda: True
     set_armed: Callable[[bool], None] = lambda armed: None
@@ -849,7 +849,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             self._apply(command)
             self._obstacle_exam_tick(command)
             self._check_stall(command, distance)
-            self._odometry_call("update", command.speed, command.steer_deg, True)
+            self._odometry_call("update", command.speed, command.steer_deg, True,
+                                reverse=bool(getattr(command, "reverse", False)))
             self._offer_ramp(policy)
             if command.state is MotionState.STATION:
                 self._publish()
@@ -1006,8 +1007,19 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         previous = self._live.command
         self._live.command = command
         self._note_motion(command)
-        if command.speed <= 0:
+        reverse = bool(getattr(command, "reverse", False))
+        reason = str(command.reason)
+        settle_hold_steer = (command.speed <= 0 and not reverse
+                             and (reason.startswith("LINE_RECOVERY") or reason == "LINE_FOUND_REVERSING"))
+        if command.speed <= 0 and not reverse:
             self._hooks.drive.stop()
+            if settle_hold_steer:
+                # Asentamiento / hallazgo en marcha atrás: mantiene el ángulo (no centra).
+                if self._arbiter():
+                    return
+                self._hooks.steering.set_steering(command.steer_deg)
+                self._last_steer_at = self._monotonic()
+                return
             if previous is None or previous.steer_deg != 0.0:
                 self._hooks.steering.center()
             return
@@ -1021,7 +1033,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             self._last_steer_at = now
         if self._arbiter():  # la parada pudo llegar durante la orden de dirección
             return
-        if command.reverse:
+        if reverse:
             backward = getattr(self._hooks.drive, "drive_backward", None)
             if not callable(backward):  # motor sin marcha atrás: nunca se avanza en su lugar
                 self._hooks.drive.stop()
@@ -1030,13 +1042,13 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             return
         self._hooks.drive.drive_forward(command.speed)
 
-    def _odometry_call(self, method: str, *args: Any) -> None:
+    def _odometry_call(self, method: str, *args: Any, **kwargs: Any) -> None:
         """Odometría estimada (opcional): nunca puede parar ni retrasar la marcha."""
         tracker = self._hooks.odometry
         if tracker is None or self._odometry_failed:
             return
         try:
-            getattr(tracker, method)(*args)
+            getattr(tracker, method)(*args, **kwargs)
         except Exception as error:  # noqa: BLE001 - solo informa
             self._odometry_failed = True
             self._hooks.log(f"odometría desactivada tras un fallo: {type(error).__name__}")

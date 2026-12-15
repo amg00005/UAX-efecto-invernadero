@@ -281,6 +281,8 @@ Flujo del reto (pista de 2–2,5 m con curva, bloque en la pista, bahía marcada
 
 **Recuperación de línea (`--recuperar-linea`, experimental, desactivada por defecto):** al perder la línea avanza a velocidad mínima girando hacia el último lado visto, como mucho `--recuperar-linea-s` (máx. 3 s), solo con el ultrasonido válido y libre, con tres recuperaciones como máximo y un tope total de tiempo sin línea; si no la recupera, bloqueo enclavado. **No usar en pista hasta medir la velocidad al 20 %, el radio de giro y la frenada, y con al menos 1 m libre a los lados** (revisión de seguridad física).
 
+**Marcha atrás / K-turn (`--linea-marcha-atras`, desactivada por defecto):** al perder la línea no enclava: asentamiento (`--linea-settle-s`, 0,15 s por defecto) → marcha atrás a velocidad mínima con dirección opuesta al último lado (Ackermann) → asentamiento → avance con confirmación, como mucho `--linea-marcha-atras-s` (1,5 s) por fase y 3 ciclos por recorrido. Con `--linea-settle-s 0` queda la búsqueda corta original. Marcha atrás sin ultrasonido trasero: mano en el interruptor de la HAT.
+
 ### Scripts de la sesión
 
 | Script | Qué hace |

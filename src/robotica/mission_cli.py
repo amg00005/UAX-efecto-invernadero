@@ -233,10 +233,12 @@ LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("linea_solo_negro", "--linea-solo-negro"),
                        ("linea_marcha_atras", "--linea-marcha-atras"),
                        ("linea_marcha_atras_s", "--linea-marcha-atras-s"),
+                       ("linea_settle_s", "--linea-settle-s"),
                        ("sortear_lado", "--sortear-lado"), ("sortear_giro_grados", "--sortear-giro-grados"),
                        ("sortear_tiempos", "--sortear-tiempos"))
 DEFAULT_RECOVER_LINE_S = 1.5
 DEFAULT_REVERSE_SEARCH_S = 1.5
+DEFAULT_REVERSE_SETTLE_S = 0.15  # asentamiento en pista real con --linea-marcha-atras
 DEFAULT_LINE_STALL_S = 2.5
 DEFAULT_LINE_LINK_RESUMES = 3
 MAX_RECOVER_LINE_ARG_S = 3.0
@@ -334,11 +336,16 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                         "El umbral pasa de la mitad (0,5) a esta fracción del camino cinta→suelo calibrado; "
                         "0,25 recomendado. Calibrar el suelo sobre su parte más clara")
     g.add_argument("--linea-marcha-atras", action="store_true",
-                   help="al perder la línea NO se para: retrocede despacio (velocidad mínima) girando hacia donde "
-                        "la vio por última vez hasta encontrarla (como mucho --linea-marcha-atras-s y 3 veces por "
-                        "recorrido). Marcha atrás no hay ultrasonido: mano en el interruptor de la HAT")
+                   help="al perder la línea NO se para: K-turn conservador (asentamiento → marcha atrás con dirección "
+                        "opuesta al último lado → asentamiento → avance) hasta verla de nuevo (como mucho "
+                        "--linea-marcha-atras-s por fase y 3 ciclos por recorrido). Marcha atrás no hay ultrasonido: "
+                        "mano en el interruptor de la HAT")
     g.add_argument("--linea-marcha-atras-s", type=_bounded(0.3, 3), default=None, metavar="S",
-                   help="tiempo máximo de cada búsqueda marcha atrás (0,3-3; por defecto 1,5)")
+                   help="tiempo máximo de cada fase marcha atrás / avance del K-turn (0,3-3; por defecto 1,5)")
+    g.add_argument("--linea-settle-s", type=_bounded(0, 0.5), default=None, metavar="S",
+                   help=f"pausa de asentamiento (tracción 0, sin centrar el servo) antes/después de la marcha atrás "
+                        f"(0-0,5; por defecto {DEFAULT_REVERSE_SETTLE_S:g} con --linea-marcha-atras; 0 = búsqueda "
+                        f"corta sin K-turn encadenado). Exige --linea-marcha-atras")
     g.add_argument("--linea-perdida-max-s", type=_bounded(0.1, 1), default=None, metavar="S",
                    help=f"tiempo máximo con la línea perdida antes del bloqueo (0,1-1; por defecto "
                         f"{DEFAULT_LINE_LOST_MAX_S:g})")
@@ -433,6 +440,12 @@ def _check_line_tuning(args: argparse.Namespace) -> str | None:
     if args.recuperar_linea_s is not None and not args.recuperar_linea:
         print("--recuperar-linea-s exige --recuperar-linea", file=sys.stderr, flush=True)
         return "RECOVER_LINE_S_REQUIRES_RECOVER_LINE"
+    if getattr(args, "linea_settle_s", None) is not None and not getattr(args, "linea_marcha_atras", False):
+        print("--linea-settle-s exige --linea-marcha-atras", file=sys.stderr, flush=True)
+        return "LINEA_SETTLE_REQUIRES_MARCHA_ATRAS"
+    if getattr(args, "linea_marcha_atras_s", None) is not None and not getattr(args, "linea_marcha_atras", False):
+        print("--linea-marcha-atras-s exige --linea-marcha-atras", file=sys.stderr, flush=True)
+        return "LINEA_MARCHA_ATRAS_S_REQUIRES_FLAG"
     if args.recuperar_linea and args.duracion_s > MAX_DURATION_S:
         print(f"--recuperar-linea no admite --duracion-s > {MAX_DURATION_S:g}", file=sys.stderr, flush=True)
         return f"RECOVER_LINE_MAX_DURATION_{MAX_DURATION_S:g}_S"
@@ -755,10 +768,13 @@ def _line_policy_factory(args: argparse.Namespace):
     config = _line_follow_config(args)
     recover_s = (args.recuperar_linea_s or DEFAULT_RECOVER_LINE_S) if args.recuperar_linea else 0.0
     minimum = getattr(args, "bahia_min_marcha_s", None) or 0.0
-    reverse_s = (getattr(args, "linea_marcha_atras_s", None) or DEFAULT_REVERSE_SEARCH_S) \
-        if getattr(args, "linea_marcha_atras", False) else 0.0
+    marcha_atras = bool(getattr(args, "linea_marcha_atras", False))
+    reverse_s = (getattr(args, "linea_marcha_atras_s", None) or DEFAULT_REVERSE_SEARCH_S) if marcha_atras else 0.0
+    settle_arg = getattr(args, "linea_settle_s", None)
+    reverse_settle = (DEFAULT_REVERSE_SETTLE_S if settle_arg is None else float(settle_arg)) if marcha_atras else 0.0
     return lambda: LineDrivePolicy(autonomy, LineFollowPolicy(calibration, config), recover_s,
-                                   min_station_drive_s=minimum, reverse_search_s=reverse_s)
+                                   min_station_drive_s=minimum, reverse_search_s=reverse_s,
+                                   reverse_settle_s=reverse_settle)
 
 
 def _avoid_config(args: argparse.Namespace):
@@ -1544,13 +1560,20 @@ def _effective_settings(args: argparse.Namespace, autonomy: AutonomyConfig, came
     }
     if args.modo == "linea":
         line = _line_follow_config(args)
+        marcha_atras = bool(getattr(args, "linea_marcha_atras", False))
+        settle_arg = getattr(args, "linea_settle_s", None)
         settings.update(kp_deg=line.kp_deg, kd_deg_s=line.kd_deg_s,
                         bahia_min_marcha_s=getattr(args, "bahia_min_marcha_s", None) or 0.0,
                         bahia_modo=_station_mode_name(args), bahia_confirmacion_s=line.station_confirm_s,
                         linea_maniobra_curva=line.curve_lock_error, linea_factor_curva=line.min_speed_factor,
                         calibracion_grises_sha256=file_sha256(args.calibracion_grises),
                         reanudar_tras_enlace=int(_line_option(args, "reanudar_tras_enlace",
-                                                              DEFAULT_LINE_LINK_RESUMES, 0)))
+                                                              DEFAULT_LINE_LINK_RESUMES, 0)),
+                        linea_marcha_atras=marcha_atras,
+                        linea_marcha_atras_s=((getattr(args, "linea_marcha_atras_s", None)
+                                               or DEFAULT_REVERSE_SEARCH_S) if marcha_atras else 0.0),
+                        linea_settle_s=((DEFAULT_REVERSE_SETTLE_S if settle_arg is None else float(settle_arg))
+                                        if marcha_atras else 0.0))
     if getattr(args, "sortear_obstaculos", False) and args.modo == "linea":
         avoid = _avoid_config(args)
         settings.update(sortear_lado=avoid.side, sortear_giro_grados=avoid.steer_deg,

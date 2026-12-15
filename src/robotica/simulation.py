@@ -1,7 +1,7 @@
 """Mundo simulado de la misión H3 para ensayar sin robot (portátil, sin robot_hat).
 
 Un mundo 2D sencillo y determinista (semilla) en el que el robot se mueve a partir
-de las órdenes REALES que da la misión (``drive_forward``, ``stop``,
+de las órdenes REALES que da la misión (``drive_forward``, ``drive_backward``, ``stop``,
 ``set_steering``, ``center``): no se salta ninguna política. Incluye:
 
 * Cinemática de bicicleta (distancia entre ejes 9,5 cm, servo de primer orden):
@@ -271,13 +271,20 @@ class SimWorld:
 
     # --- órdenes (mismo contrato que RobotHatV4MotionBackend / steering) -------
     def drive_forward(self, speed_fraction: float) -> None:
+        self._set_speed("DRIVE", speed_fraction, 1.0)
+
+    def drive_backward(self, speed_fraction: float) -> None:
+        """Marcha atrás: misma fracción positiva; la cinemática usa velocidad con signo."""
+        self._set_speed("BACK", speed_fraction, -1.0)
+
+    def _set_speed(self, kind: str, speed_fraction: float, sign: float) -> None:
         if (isinstance(speed_fraction, bool) or not isinstance(speed_fraction, (int, float))
                 or not math.isfinite(speed_fraction) or not 0 < speed_fraction <= 1):
             raise ValueError("speed_fraction debe estar en (0, 1]")
         with self._lock:
             self.update()
-            self._speed_cmd = float(speed_fraction)
-            self._log("DRIVE", float(speed_fraction))
+            self._speed_cmd = sign * float(speed_fraction)
+            self._log(kind, float(speed_fraction))
 
     def stop(self) -> None:
         with self._lock:
@@ -342,7 +349,7 @@ class SimWorld:
     def _step(self, dt: float) -> None:
         self._steer_actual += (1.0 - math.exp(-dt / SERVO_TAU_S)) * (self._steer_cmd - self._steer_actual)
         speed = self.speed_cm_s
-        if speed <= 0:
+        if speed == 0:
             return
         before_x = self._sensor_point(0.0)[0]
         self._theta -= speed / WHEELBASE_CM * math.tan(math.radians(self._steer_actual)) * dt
@@ -350,11 +357,12 @@ class SimWorld:
         self._rear_y += speed * math.sin(self._theta) * dt
         foot = self.config.ramp_cm
         after_x = self._sensor_point(0.0)[0]
-        if foot > 0 and self._speed_cmd < RAMP_MIN_SPEED and before_x <= foot < after_x:
+        # El pie de rampa solo aplica en avance: en marcha atrás no se bloquea el eje.
+        if foot > 0 and speed > 0 and self._speed_cmd < RAMP_MIN_SPEED and before_x <= foot < after_x:
             # Sin potencia suficiente las ruedas patinan al pie de la rampa.
             self._rear_x -= after_x - foot
             return
-        self.travelled_cm += speed * dt
+        self.travelled_cm += abs(speed) * dt
 
     @property
     def distance_travelled_cm(self) -> float:

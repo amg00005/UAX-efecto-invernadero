@@ -32,8 +32,22 @@ def args_for(*extra):
 
 
 def mission_policy(args):
-    return LineDrivePolicy(mission_cli._autonomy(args), LineFollowPolicy(calibration(), mission_cli._line_follow_config(args)),
-                           min_station_drive_s=args.bahia_min_marcha_s or 0.0)
+    marcha = bool(getattr(args, "linea_marcha_atras", False))
+    reverse_s = ((getattr(args, "linea_marcha_atras_s", None) or mission_cli.DEFAULT_REVERSE_SEARCH_S)
+                 if marcha else 0.0)
+    settle_arg = getattr(args, "linea_settle_s", None)
+    settle_s = ((mission_cli.DEFAULT_REVERSE_SETTLE_S if settle_arg is None else float(settle_arg))
+                if marcha else 0.0)
+    recover_s = ((args.recuperar_linea_s or mission_cli.DEFAULT_RECOVER_LINE_S)
+                 if args.recuperar_linea else 0.0)
+    return LineDrivePolicy(
+        mission_cli._autonomy(args),
+        LineFollowPolicy(calibration(), mission_cli._line_follow_config(args)),
+        recover_s,
+        min_station_drive_s=args.bahia_min_marcha_s or 0.0,
+        reverse_search_s=reverse_s,
+        reverse_settle_s=settle_s,
+    )
 
 
 def run_mission_track(config, track, args=None, distance_filter=None, gray_filter=None):
@@ -57,9 +71,14 @@ def run_mission_track(config, track, args=None, distance_filter=None, gray_filte
             break
         if command.speed > 0:
             world.set_steering(command.steer_deg)
-            world.drive_forward(command.speed)
+            if command.reverse:
+                world.drive_backward(command.speed)
+            else:
+                world.drive_forward(command.speed)
         else:
             world.stop()
+            if str(command.reason).startswith("LINE_RECOVERY") or command.reason == "LINE_FOUND_REVERSING":
+                world.set_steering(command.steer_deg)
         now[0] += TICK_S
         elapsed = round(elapsed + TICK_S, 6)
     return commands, world, removed_at
