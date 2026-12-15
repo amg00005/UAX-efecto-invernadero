@@ -229,7 +229,7 @@ Ante una lectura inválida, antigua o congelada, dos laterales bloqueados o una 
 2. **Conduce de forma autónoma** durante `--duracion-s` segundos (máximo 30; a ~7 cm/s son unos 2 m, que deben caber en la zona despejada) con `autonomy.py`, leyendo el ultrasonido en cada ciclo de 0,1 s. **Arranca parado** y solo se mueve tras ver la vía libre (más de `--umbral-libre-cm`) durante 2 s.
    - `--modo esperar` (lo que pide el reto): avanza recto y se detiene a `--umbral-parada-cm`. Es una **espera por obstáculo**: reanuda automáticamente cuando el obstáculo se retira y la vía sigue libre 2 s. Quien retire el bloque debe hacerlo de lado y apartarse al menos 60 cm.
    - `--modo sortear` (experimental; **no** para la demostración del reto): al acercarse a `--umbral-esquiva-cm` gira la dirección hacia `--lado-esquiva` hasta ver la vía libre y después contragira el mismo tiempo. El ultrasonido es frontal y fijo: **no ve los laterales**, así que el costado puede rozar el obstáculo. Si llega a la distancia de parada, espera como en `esperar`. Tras 4 s en un intento, 8 s de esquiva acumulada o 3 intentos, **se bloquea y la misión enclava la parada** (no reanuda).
-   - Sin marcha atrás. Si el ultrasonido da una lectura no válida, para en el mismo ciclo (sin tolerancia a ciegas; reanuda solo con vía libre válida confirmada). Si la lectura del ultrasonido o de los grises no responde en 0,3 s (hilo con tope), parada enclavada `SENSOR_TIMEOUT`.
+   - Sin marcha atrás en `--modo esperar` / `--modo sortear`. En `--modo linea`, la marcha atrás es **opt-in** (`--linea-marcha-atras`; ver [H4](#h4-reto-final-con-seguimiento-de-línea)). Si el ultrasonido da una lectura no válida, para en el mismo ciclo (sin tolerancia a ciegas; reanuda solo con vía libre válida confirmada). Si la lectura del ultrasonido o de los grises no responde en 0,3 s (hilo con tope), parada enclavada `SENSOR_TIMEOUT`.
 3. Al terminar el recorrido (o al llegar a la bahía en `--modo linea`) **se detiene** e inspecciona con la **IA local** (`--modelo-dir`, que se carga y comprueba antes de arrancar): toma `--fotos-estacion` fotos (3 por defecto) y vota de forma conservadora (ver [inspección en la bahía](#inspección-en-la-bahía)). La decisión `OK`/`INCIDENCIA` se muestra en el panel y el robot sigue parado.
 4. **Paradas enclavadas:** `PARADA` del panel, **pérdida del latido del móvil durante más de 0,5 s**, Ctrl+C/SIGTERM/SIGHUP en la Pi, **tecla espacio/P/S** en la terminal, **botón USR de la HAT** (opcional), supervisor no listo (se comprueba en cada ciclo), esquiva bloqueada o error interno. Todas detienen los motores, centran la dirección, se piden también al supervisor externo (`ctl/stop.request`) y dejan `SAFE_STOPPED`. **Una parada enclavada nunca se reanuda sola**: para otra misión se rearma el supervisor a mano y se vuelve a lanzar el programa. La única reanudación automática es la espera por obstáculo o por sensor del punto 2 (en `--modo linea`, también una lectura de grises inválida aislada: para ese ciclo y sigue; si dura más de 0,5 s, se bloquea).
 
@@ -279,9 +279,27 @@ Flujo del reto (pista de 2–2,5 m con curva, bloque en la pista, bahía marcada
 
 **Duración:** máximo 30 s en recta; hasta 60 s solo en `--modo linea` (la línea acota el recorrido: sin línea más de 0,5 s, el robot se bloquea).
 
-**Recuperación de línea (`--recuperar-linea`, experimental, desactivada por defecto):** al perder la línea avanza a velocidad mínima girando hacia el último lado visto, como mucho `--recuperar-linea-s` (máx. 3 s), solo con el ultrasonido válido y libre, con tres recuperaciones como máximo y un tope total de tiempo sin línea; si no la recupera, bloqueo enclavado. **No usar en pista hasta medir la velocidad al 20 %, el radio de giro y la frenada, y con al menos 1 m libre a los lados** (revisión de seguridad física).
+**Recuperación de línea hacia delante (`--recuperar-linea`, experimental, desactivada por defecto):** al perder la línea avanza a velocidad mínima girando hacia el último lado visto, como mucho `--recuperar-linea-s` (máx. 3 s), solo con el ultrasonido válido y libre, con tres recuperaciones como máximo y un tope total de tiempo sin línea; si no la recupera, bloqueo enclavado. **No usar en pista hasta medir la velocidad al 20 %, el radio de giro y la frenada, y con al menos 1 m libre a los lados** (revisión de seguridad física).
 
-**Marcha atrás / K-turn (`--linea-marcha-atras`, desactivada por defecto):** al perder la línea no enclava: asentamiento (`--linea-settle-s`, 0,15 s por defecto) → marcha atrás a velocidad mínima con dirección opuesta al último lado (Ackermann) → asentamiento → avance con confirmación, como mucho `--linea-marcha-atras-s` (1,5 s) por fase y 3 ciclos por recorrido. Con `--linea-settle-s 0` queda la búsqueda corta original. Marcha atrás sin ultrasonido trasero: mano en el interruptor de la HAT.
+**Marcha atrás / K-turn (`--linea-marcha-atras`, desactivada por defecto):** al perder la línea **no** enclava de inmediato. Secuencia conservadora (toda la tracción pasa por `stop_arbiter` / `MissionRunner._apply`):
+
+1. Asentamiento (`--linea-settle-s`, **0,15 s** por defecto con el flag; tracción 0 **sin** centrar el servo).
+2. Marcha atrás a velocidad mínima con dirección **opuesta** al último lado visto (Ackermann: `steer_back = -last_side * max_steer`).
+3. Asentamiento otra vez.
+4. Avance con confirmación de línea (0,2 s continuos).
+
+Tope por fase: `--linea-marcha-atras-s` (1,5 s por defecto; 0,3–3). Como mucho **3** ciclos por recorrido; si no recupera → `LINE_REVERSE_EXHAUSTED`. Con `--linea-settle-s 0` se comporta como la búsqueda corta original de `f8b59be` (sin asentamiento ni avance encadenado). La bahía no se evalúa durante la maniobra (`station_allowed=False`) y ni la marcha atrás ni el asentamiento suman a `--bahia-min-marcha-s`. **No exige** `--recuperar-linea`. Marcha atrás **sin** ultrasonido trasero: mano en el interruptor de la HAT.
+
+```sh
+# Pista con curvas ≥ 90° / zigzags (ensayo; mano en el interruptor)
+sh scripts/ensayo_mision.sh --linea --previo N --persona NOMBRE -- --linea-marcha-atras
+# Búsqueda corta sin K-turn (como antes de la unificación)
+sh scripts/mission.sh --modo linea --simulado --linea-marcha-atras --linea-settle-s 0
+# Simulación de portátil
+sh scripts/simular_mision.sh --linea -- --linea-marcha-atras --linea-settle-s 0.15
+```
+
+Código: `line_drive.py` (`reverse_search_s` / `reverse_settle_s`), `simulation.py` (`drive_backward`). Pruebas: `tests/test_linea_marcha_atras.py` (API corta, settle 0) y `tests/test_line_recovery_kturn.py` (FSM, signos, bahía, hairpin). Checklist: [CHECKLIST_RETO_LINEA.md](CHECKLIST_RETO_LINEA.md). Guía de flags: [GUIA_PRUEBAS_H4.md §14](GUIA_PRUEBAS_H4.md#14-calibración-y-sonda-en-moqueta).
 
 ### Scripts de la sesión
 

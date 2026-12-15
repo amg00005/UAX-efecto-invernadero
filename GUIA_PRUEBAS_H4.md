@@ -1311,6 +1311,9 @@ Comando (pregunta en orden SUELO, LÍNEA y MARCA, con el robot detenido):
 | `--via-libre-s` (de §13) | 2,0 (0,3–5) | Vía libre que exige para reanudar tras retirar el bloque |
 | `--max-ciego-s` | 0,5 (0–1) | Tolera una lectura suelta sin eco del ultrasonido; dos seguidas paran |
 | `--linea-perdida-max-s` | 1,0 (0,1–1) | Tiempo sin ver línea antes de `BLOCKED` (un hueco de ~4 cm ya no bloquea) |
+| `--linea-marcha-atras` | off | Opt-in: al perder la línea, K-turn (asentamiento → marcha atrás Ackermann → asentamiento → avance) en vez de enclavar; máx. 3 ciclos. Sin ultrasonido trasero: mano en el interruptor. No exige `--recuperar-linea`. Detalle: [README · Marcha atrás / K-turn](README.md#h4-reto-final-con-seguimiento-de-línea) |
+| `--linea-marcha-atras-s` | 1,5 (0,3–3) | Tope de cada fase atrás / avance del K-turn; exige `--linea-marcha-atras` |
+| `--linea-settle-s` | 0,15 (0–0,5) con el flag | Pausa de asentamiento (tracción 0, sin centrar el servo). `0` = búsqueda corta original. Exige `--linea-marcha-atras` |
 
 Rellenad (valores de `describe` al terminar la calibración):
 

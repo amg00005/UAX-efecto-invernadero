@@ -12,7 +12,8 @@ aplica. Dos modos:
   para volver a la trayectoria y sigue recto. Si se acerca a la distancia de
   parada, se detiene como en ``ESPERAR``.
 
-Sin marcha atrás. Ante una lectura inválida repetida durante más de
+Sin marcha atrás en los modos de ``AutonomyPolicy`` (esperar / sortear). La marcha atrás
+opt-in del modo línea vive en ``line_drive`` (``DriveCommand.reverse``). Ante una lectura inválida repetida durante más de
 ``max_blind_s`` se detiene (0 = sin tolerancia: para en el mismo ciclo). Todos los umbrales son de software y no sustituyen
 una distancia de frenado medida.
 """

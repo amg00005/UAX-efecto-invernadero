@@ -56,7 +56,7 @@ Hay que rellenar estos valores:
 | Ruedas bloqueadas, empujando algo o levantado ante una pared (< 150 cm) | Parada `STALL_DETECTED` a los ~3,5 s con eco (los -1 sueltos de hasta 0,6 s no reinician la cuenta) («Estoy atascado. Me paro»). Con el fondo a más de 150 cm o sin eco **no lo detecta**. `--atasco-s 0` lo desactiva |
 | Quitar la wifi/Internet del móvil o cerrar el panel | Para en 0,5 s y queda en **pausa de enlace**, desarmado («Se perdió el enlace con el móvil. Cuando vuelva, pulsad INICIO para seguir»). Al volver la wifi, **la misma pestaña se reconecta sola**; tras 1 s de latido estable el botón dice **REANUDAR** y sigue la misma ronda («Enlace recuperado. Sigo»). Sin sudo ni terminal. Hasta 3 veces por ronda (`--reanudar-tras-enlace N`; 0 = como antes). PARADA durante la pausa termina la misión |
 | INICIO dos veces, o PARADA y luego INICIO | Rechazado; hay que rearmar y relanzar |
-| Curva cerrada, hueco o empujón | Bloqueo por línea perdida («He perdido la línea. Me paro») |
+| Curva cerrada, hueco o empujón | Sin flags: bloqueo por línea perdida («He perdido la línea. Me paro»). Con `--linea-marcha-atras` (opt-in): K-turn (asentamiento → atrás Ackermann → asentamiento → avance), hasta 3 ciclos; si falla → `LINE_REVERSE_EXHAUSTED`. **Mano en el interruptor** (no hay ultrasonido trasero) |
 | Papel blanco en otro sitio | Lo toma por la bahía: inspecciona ahí (seguro, pero falla la misión) |
 | Rampa de subida | La ve como obstáculo y espera (`--max-espera-obstaculo-s 30` acorta la espera) |
 | Objeto bajo que el ultrasonido no ve, o mano en ángulo sin eco | **No lo detecta:** PARADA o interruptor |
@@ -123,7 +123,7 @@ El modelo v1 ha dado INCIDENCIA en suelo limpio. La referencia complementa el mo
 | Problema | Qué hacer |
 |---|---|
 | No llega a la bahía en 60 s (60 s es el máximo del código) | retirar el bloque antes, bajar `--via-libre-s` (p. ej. 1.0) o subir `--linea-velocidad` hasta 0,30, solo con lo probado en los previos |
-| Pierde la línea en la curva | bajar `--linea-velocidad` (0,20) o subir `--linea-kp`, según lo probado en los previos |
+| Pierde la línea en la curva | bajar `--linea-velocidad` (0,20) o subir `--linea-kp`, según lo probado en los previos. Si la curva es ≥ 90° / zigzag y en previos falló el bloqueo: probar `-- --linea-marcha-atras` (settle 0,15 s por defecto; `--linea-settle-s 0` = búsqueda corta). Validar en suelo con interruptor antes del reto; ver README «Marcha atrás / K-turn» y `tests/test_line_recovery_kturn.py` |
 | No hay Internet | La decisión local sigue funcionando. Mantener la misión abierta y usar `red_internet.sh estado` para comprobar rutas. Tras restaurar, comprobar que llega una respuesta HTTPS real. El reintento cubre red, timeout, 429 y 5xx dentro de su ventana. |
 | El supervisor falla en §11 | Conservar el registro, diagnosticar en banco y repetir antes de ir a pista. Si persiste, avisar al docente. Último recurso, solo con su visto bueno: desinstalar (GUIA §11 «Revertir») y trabajar con `--sin-supervisor-autorizado-por NOMBRE` y la mano en el interruptor |
 | La voz dice «No arranco. Rearmad el supervisor» | Rearmar (comando de arriba) y volver a pulsar INICIO |

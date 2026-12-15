@@ -59,12 +59,20 @@ Si la bahía es una cinta negra que cruza la línea (no papel claro), la calibra
 
 ### Curvas cerradas (15 dic)
 Activado por defecto: si la línea se sale **por un lado** (error lateral ≥ 0,5), el robot gira **a tope hacia ese lado**
-durante el tiempo máximo sin línea (1 s) en vez de mantener el último giro; pasado ese tiempo para igual (nunca marcha atrás).
-Simulación (arco de 75°): radio 20 cm pasa de 0/4 a 4/4 a velocidad 0,3-0,4. **Por debajo de ~20 cm de radio no hay
+durante el tiempo máximo sin línea (1 s) en vez de mantener el último giro; pasado ese tiempo, sin flags extra, para
+igual. Simulación (arco de 75°): radio 20 cm pasa de 0/4 a 4/4 a velocidad 0,3-0,4. **Por debajo de ~20 cm de radio no hay
 maniobra posible** (25° de dirección y 9,5 cm entre ejes): si la curva de la pista es más cerrada, hay que abrirla.
 - Desactivar: `-- --linea-maniobra-curva 0`. Más prudente (solo si se sale del todo por el lado): `--linea-maniobra-curva 0.7`.
 - Frenar más en las curvas: `-- --linea-factor-curva 0.6` (por defecto 0,7; nunca baja de 0,20, la mínima de los motores).
   Ojo: el equipo vio que con poca potencia gira peor; probarlo en el suelo antes de usarlo en el reto.
+
+### Marcha atrás / K-turn (15 dic, unificado en `--linea-marcha-atras`)
+Opt-in para curvas ≥ 90° y zigzags cuando la maniobra a tope no basta: asentamiento (0,15 s) → marcha atrás con dirección
+opuesta al último lado (Ackermann) → asentamiento → avance con confirmación; máx. 3 ciclos; tope por fase 1,5 s
+(`--linea-marcha-atras-s`). Con `--linea-settle-s 0` queda la búsqueda corta. **No** hace falta `--recuperar-linea`.
+- Ensayo: `sh scripts/ensayo_mision.sh --linea --previo N --persona NOMBRE -- --linea-marcha-atras`
+- Simulación: `sh scripts/simular_mision.sh --linea -- --linea-marcha-atras`
+- **Siempre** mano en el interruptor (no hay ultrasonido trasero). Detalle y pruebas: [README](../../README.md#h4-reto-final-con-seguimiento-de-línea), `tests/test_line_recovery_kturn.py`, `tests/test_linea_marcha_atras.py`.
 
 ## 3. Dirección, cámara y grises (25 min, en el suelo, robot sobre la pista y mano en el interruptor)
 - `sh scripts/check_steering.sh --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE` (interactivo). Solo mueve el

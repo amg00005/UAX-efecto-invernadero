@@ -11,6 +11,8 @@
 #                 --patrulla-max-s; --duracion-s pasa a ser el límite de cada tramo)
 #   odometría     sh scripts/simular_mision.sh --linea --patrulla 3 --odometria   (distancia/posición ESTIMADAS
 #                 en cada bahía y tarjeta «Odometría» en el panel; la velocidad sale de --sim-cm-s)
+#   K-turn        sh scripts/simular_mision.sh --linea -- --linea-marcha-atras
+#                 (asentamiento + marcha atrás Ackermann + avance; --linea-settle-s / --linea-marcha-atras-s)
 # Los args extra van al final y mandan sobre los valores de ensayo; ejemplos:
 #   --sim-retirar-caja-s 5   --sim-acelerar 3   --sim-ia incidencia   --rondas 1
 #   --sim-fotos DIR (subcarpetas limpio/ y residuo/ con JPEG)   --modelo-dir models/actual
