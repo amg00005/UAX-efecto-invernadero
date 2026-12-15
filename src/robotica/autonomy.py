@@ -100,6 +100,7 @@ class DriveCommand:
     steer_deg: float  # positivo = derecha, negativo = izquierda
     state: MotionState
     reason: str
+    reverse: bool = False  # True: marcha atrás a ``speed`` (solo la búsqueda de línea de line_drive)
 
 
 @dataclass(frozen=True)

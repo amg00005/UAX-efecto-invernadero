@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 import math
@@ -316,6 +316,29 @@ def save_calibration(path: str | os.PathLike[str], calibration: GrayscaleCalibra
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
+
+
+BLACK_FRACTION_RANGE = (0.1, 0.5)
+
+
+def focus_on_black(calibration: GrayscaleCalibration, fraction: float) -> GrayscaleCalibration:
+    """Copia en la que solo cuenta como LÍNEA lo muy parecido al negro de la cinta (suelos de varios colores).
+
+    El suelo efectivo de cada canal se acerca a la línea: ``línea + (suelo - línea)·2·fraction``. Con
+    ``fraction`` 0,5 no cambia nada; con 0,25 el umbral queda a un cuarto del camino entre la cinta y el
+    suelo calibrado, y cualquier suelo más claro que ese umbral (gris, madera...) cuenta como SUELO.
+    No modifica ``calibration``.
+    """
+    low, high = BLACK_FRACTION_RANGE
+    if isinstance(fraction, bool) or not _is_number(fraction) or not low <= fraction <= high:
+        raise CalibrationError(f"la fracción de negro debe estar entre {low:g} y {high:g}")
+
+    def channel(ch: ChannelCalibration) -> ChannelCalibration:
+        mean = ch.line.mean + (ch.floor.mean - ch.line.mean) * 2.0 * fraction
+        floor = replace(ch.floor, mean=mean, minimum=min(ch.floor.minimum, mean), maximum=max(ch.floor.maximum, mean))
+        return replace(ch, floor=floor)
+
+    return GrayscaleCalibration(channel(calibration.left), channel(calibration.center), channel(calibration.right))
 
 
 def load_calibration(path: str | os.PathLike[str]) -> GrayscaleCalibration:

@@ -230,9 +230,13 @@ LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("bahia_modo", "--bahia-modo"), ("bahia_confirmacion_s", "--bahia-confirmacion-s"),
                        ("linea_maniobra_curva", "--linea-maniobra-curva"),
                        ("linea_factor_curva", "--linea-factor-curva"),
+                       ("linea_solo_negro", "--linea-solo-negro"),
+                       ("linea_marcha_atras", "--linea-marcha-atras"),
+                       ("linea_marcha_atras_s", "--linea-marcha-atras-s"),
                        ("sortear_lado", "--sortear-lado"), ("sortear_giro_grados", "--sortear-giro-grados"),
                        ("sortear_tiempos", "--sortear-tiempos"))
 DEFAULT_RECOVER_LINE_S = 1.5
+DEFAULT_REVERSE_SEARCH_S = 1.5
 DEFAULT_LINE_STALL_S = 2.5
 DEFAULT_LINE_LINK_RESUMES = 3
 MAX_RECOVER_LINE_ARG_S = 3.0
@@ -325,6 +329,16 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--max-ciego-s", type=_bounded(0, 1), default=None, metavar="S",
                    help=f"hueco máximo tolerado sin lectura válida del ultrasonido (lecturas -1 sueltas) "
                         f"antes de parar (0-1; por defecto {DEFAULT_LINE_MAX_BLIND_S:g}; 0 = para en el mismo ciclo)")
+    g.add_argument("--linea-solo-negro", type=_bounded(0.1, 0.5), default=None, metavar="FRACCION",
+                   help="suelo de varios colores: solo cuenta como línea lo muy parecido al negro de la cinta. "
+                        "El umbral pasa de la mitad (0,5) a esta fracción del camino cinta→suelo calibrado; "
+                        "0,25 recomendado. Calibrar el suelo sobre su parte más clara")
+    g.add_argument("--linea-marcha-atras", action="store_true",
+                   help="al perder la línea NO se para: retrocede despacio (velocidad mínima) girando hacia donde "
+                        "la vio por última vez hasta encontrarla (como mucho --linea-marcha-atras-s y 3 veces por "
+                        "recorrido). Marcha atrás no hay ultrasonido: mano en el interruptor de la HAT")
+    g.add_argument("--linea-marcha-atras-s", type=_bounded(0.3, 3), default=None, metavar="S",
+                   help="tiempo máximo de cada búsqueda marcha atrás (0,3-3; por defecto 1,5)")
     g.add_argument("--linea-perdida-max-s", type=_bounded(0.1, 1), default=None, metavar="S",
                    help=f"tiempo máximo con la línea perdida antes del bloqueo (0,1-1; por defecto "
                         f"{DEFAULT_LINE_LOST_MAX_S:g})")
@@ -701,7 +715,7 @@ def _check_line_setup(args: argparse.Namespace) -> str | None:
     except ValueError:
         return "INVALID_GRAYSCALE_CHANNELS"
     try:
-        calibration = load_calibration(args.calibracion_grises)
+        calibration = _line_calibration(args, load_calibration)
     except Exception as error:
         return f"GRAYSCALE_CALIBRATION_INVALID:{type(error).__name__}"
     try:
@@ -722,18 +736,29 @@ def _check_line_setup(args: argparse.Namespace) -> str | None:
     return None
 
 
+def _line_calibration(args: argparse.Namespace, load_calibration):
+    """Calibración de grises de la misión; con --linea-solo-negro, centrada en el negro de la cinta."""
+    from robotica.grayscale_calibration import focus_on_black
+
+    calibration = load_calibration(args.calibracion_grises)
+    fraction = getattr(args, "linea_solo_negro", None)
+    return focus_on_black(calibration, fraction) if fraction is not None else calibration
+
+
 def _line_policy_factory(args: argparse.Namespace):
     from robotica.grayscale_calibration import load_calibration
     from robotica.line_drive import LineDrivePolicy
     from robotica.line_follow import LineFollowPolicy
 
-    calibration = load_calibration(args.calibracion_grises)
+    calibration = _line_calibration(args, load_calibration)
     autonomy = _autonomy(args)
     config = _line_follow_config(args)
     recover_s = (args.recuperar_linea_s or DEFAULT_RECOVER_LINE_S) if args.recuperar_linea else 0.0
     minimum = getattr(args, "bahia_min_marcha_s", None) or 0.0
+    reverse_s = (getattr(args, "linea_marcha_atras_s", None) or DEFAULT_REVERSE_SEARCH_S) \
+        if getattr(args, "linea_marcha_atras", False) else 0.0
     return lambda: LineDrivePolicy(autonomy, LineFollowPolicy(calibration, config), recover_s,
-                                   min_station_drive_s=minimum)
+                                   min_station_drive_s=minimum, reverse_search_s=reverse_s)
 
 
 def _avoid_config(args: argparse.Namespace):
@@ -758,7 +783,7 @@ def _avoid_policy_factory(args: argparse.Namespace):
     autonomy = _autonomy(args)
     config = _avoid_config(args)
     # Misma clasificación suelo/línea/marca que el seguimiento (la política solo la consulta, no la mueve).
-    classifier = LineDrivePolicy(autonomy, LineFollowPolicy(load_calibration(args.calibracion_grises),
+    classifier = LineDrivePolicy(autonomy, LineFollowPolicy(_line_calibration(args, load_calibration),
                                                             _line_follow_config(args))).classify_gray
     return lambda: AvoidManeuverPolicy(config, stop_cm=autonomy.stop_cm, avoid_speed=autonomy.avoid_speed,
                                        classify_gray=classifier)

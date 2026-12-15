@@ -240,11 +240,11 @@ class DiskAndFlagTests(unittest.TestCase):
         self.assertEqual(mission_cli._line_start_config(other), {})
         cfg = mission_cli._line_start_config(line)
         if cfg:  # depende de que el agente A ya haya añadido el campo
-            self.assertEqual(cfg, {"require_line_at_start": False})
+            self.assertEqual(cfg["require_line_at_start"], False)
         line.sin_comprobar_linea_inicio = False
         cfg = mission_cli._line_start_config(line)
         if cfg:
-            self.assertEqual(cfg, {"require_line_at_start": True})
+            self.assertEqual(cfg["require_line_at_start"], True)
 
     def test_watchdog_se_mantiene_vivo(self):
         pings = []

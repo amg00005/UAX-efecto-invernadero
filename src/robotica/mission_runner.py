@@ -1021,6 +1021,13 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             self._last_steer_at = now
         if self._arbiter():  # la parada pudo llegar durante la orden de dirección
             return
+        if command.reverse:
+            backward = getattr(self._hooks.drive, "drive_backward", None)
+            if not callable(backward):  # motor sin marcha atrás: nunca se avanza en su lugar
+                self._hooks.drive.stop()
+                return
+            backward(command.speed)
+            return
         self._hooks.drive.drive_forward(command.speed)
 
     def _odometry_call(self, method: str, *args: Any) -> None:

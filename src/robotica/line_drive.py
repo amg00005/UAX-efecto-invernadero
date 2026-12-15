@@ -60,6 +60,11 @@ MAX_RECOVER_LINE_S = 3.0
 MAX_RECOVERIES = 3  # recuperaciones por recorrido: evita un bucle perder/recuperar sin fin
 RECOVERY_CONFIRM_S = 0.2  # seguimiento continuo exigido para dar por recuperada la línea
 MAX_BLIND_S = 4.0  # tope acumulado por recorrido de tiempo sin línea real (con recuperación activa)
+MAX_REVERSE_S = 3.0  # tope de cada búsqueda marcha atrás
+MAX_REVERSES = 3  # búsquedas marcha atrás por recorrido; después, bloqueo como siempre
+# Bloqueos por línea perdida que, con la búsqueda marcha atrás activada, se cambian por esa búsqueda.
+REVERSIBLE_REASONS = frozenset({"LINE_NOT_SEEN_TIMEOUT", "LINE_LOST_TIMEOUT", "LINE_LOST_CURVE_LOCK",
+                                "LINE_RECOVERY_EXHAUSTED", "LINE_LOST", "LINE_LOST_HOLDING_STEER"})
 SIDE_MIN_ERROR = 0.1  # |error| mínimo para recordar el lado en que se veía la línea
 NEAR_OBSTACLE_SPAN = 2.0  # la reducción por obstáculo empieza a NEAR_OBSTACLE_SPAN * avoid_cm
 _GRAY_CLASS_NAMES = {SURFACE_LINE: "LINE", SURFACE_FLOOR: "FLOOR", SURFACE_MARK: "MARK"}
@@ -67,7 +72,8 @@ _GRAY_CLASS_NAMES = {SURFACE_LINE: "LINE", SURFACE_FLOOR: "FLOOR", SURFACE_MARK:
 
 class LineDrivePolicy:
     def __init__(self, autonomy: AutonomyConfig, line: LineFollowPolicy, recover_line_s: float = 0.0,
-                 blind_budget_s: float = MAX_BLIND_S, *, min_station_drive_s: float = 0.0) -> None:
+                 blind_budget_s: float = MAX_BLIND_S, *, min_station_drive_s: float = 0.0,
+                 reverse_search_s: float = 0.0) -> None:
         if not isinstance(autonomy, AutonomyConfig):
             raise ValueError("autonomy debe ser AutonomyConfig")
         if not isinstance(line, LineFollowPolicy):
@@ -81,6 +87,9 @@ class LineDrivePolicy:
         if (isinstance(blind_budget_s, bool) or not isinstance(blind_budget_s, (int, float))
                 or not 0.0 < blind_budget_s <= MAX_BLIND_S):
             raise ValueError(f"blind_budget_s debe estar en (0, {MAX_BLIND_S:g}]")
+        if (isinstance(reverse_search_s, bool) or not isinstance(reverse_search_s, (int, float))
+                or not 0.0 <= reverse_search_s <= MAX_REVERSE_S):
+            raise ValueError(f"reverse_search_s debe estar en [0, {MAX_REVERSE_S:g}] (0 = desactivada)")
         # La espera ante obstáculo usa siempre ESPERAR: en la pista no se esquiva.
         # Tope del reto: nunca por encima de LINE_MAX_SPEED, pida lo que pida la configuración.
         autonomy = replace(autonomy, cruise_speed=min(autonomy.cruise_speed, LINE_MAX_SPEED),
@@ -101,6 +110,13 @@ class LineDrivePolicy:
         self._blind_budget_s = float(blind_budget_s)
         self._blind_total_s = 0.0
         self._last_now_s: float | None = None
+        # Búsqueda marcha atrás (decisión del equipo 15-12): al perder la línea, en vez de bloquear,
+        # retrocede a MIN_SPEED con la dirección contraria al último lado visto (el morro vuelve hacia
+        # la línea) hasta verla o agotar reverse_search_s; como mucho MAX_REVERSES veces por recorrido.
+        self._reverse_s = float(reverse_search_s)
+        self._reverse_since_s: float | None = None
+        self._reverses = 0
+        self._now_s: float | None = None
         self._follow_since_s: float | None = None  # inicio del seguimiento continuo durante la recuperación
         self._last_side = 0  # +1 línea vista a la derecha, -1 a la izquierda, 0 desconocido
         self._stopped_since_s: float | None = None  # inicio de la espera por obstáculo en curso
@@ -159,6 +175,7 @@ class LineDrivePolicy:
             return DriveCommand(0.0, 0.0, MotionState.BLOCKED, self._blocked_reason)
         if self._station_reason is not None:
             return DriveCommand(0.0, 0.0, MotionState.STATION, self._station_reason)
+        self._now_s = now_s
         obstacle = self._obstacle.step(distance_cm, now_s)
         if obstacle.speed <= 0:
             self._was_stopped = True
@@ -166,6 +183,8 @@ class LineDrivePolicy:
             if self._stopped_since_s is None:
                 self._stopped_since_s = now_s
             return DriveCommand(0.0, 0.0, obstacle.state, obstacle.reason)
+        if self._reverse_since_s is not None:
+            return self._reverse_step(gray, now_s)
         if self._was_stopped:
             self._line.reset()
             self._was_stopped = False
@@ -207,8 +226,40 @@ class LineDrivePolicy:
             self._last_side = 1 if line.error > 0 else -1
 
     def _block(self, reason: str | None, line) -> DriveCommand:
-        self._blocked_reason = reason or line.reason or "LINE_LOST"
+        final = reason or line.reason or "LINE_LOST"
+        if (self._reverse_s > 0 and final in REVERSIBLE_REASONS and self._reverses < MAX_REVERSES
+                and self._now_s is not None):
+            return self._start_reverse(self._now_s)
+        self._blocked_reason = final
         return DriveCommand(0.0, 0.0, MotionState.BLOCKED, self._blocked_reason)
+
+    def _start_reverse(self, now_s: float) -> DriveCommand:
+        self._reverses += 1
+        self._reverse_since_s = now_s
+        self._recover_since_s = self._follow_since_s = self._unseen_since_s = None
+        self._line.reset()
+        return self._reverse_command()
+
+    def _reverse_command(self) -> DriveCommand:
+        steer = -self._last_side * self._line.config.max_steer_deg
+        return DriveCommand(MIN_SPEED, steer, MotionState.CRUISE, "LINE_REVERSING", reverse=True)
+
+    def _reverse_step(self, gray: GrayReadings | None, now_s: float) -> DriveCommand:
+        left, center, right = gray if gray is not None else (None, None, None)
+        self._line.reset()
+        line = self._line.step(left, center, right, now_s, station_allowed=False)
+        if line.state is LineState.FOLLOWING:
+            # Vista otra vez: un ciclo parado y el seguimiento normal sigue hacia delante.
+            self._reverse_since_s = self._unseen_since_s = None
+            self._line.reset()
+            return DriveCommand(0.0, 0.0, MotionState.HOLD, "LINE_FOUND_REVERSING")
+        if now_s - self._reverse_since_s > self._reverse_s:
+            self._reverse_since_s = None
+            self._blocked_reason = "LINE_REVERSE_EXHAUSTED"
+            return DriveCommand(0.0, 0.0, MotionState.BLOCKED, self._blocked_reason)
+        if line.state is LineState.SENSOR_INVALID:
+            return DriveCommand(0.0, 0.0, MotionState.HOLD, line.reason or "GRAYSCALE_INVALID")
+        return self._reverse_command()
 
     def _is_free(self, distance_cm: float | None) -> bool:
         return (isinstance(distance_cm, (int, float)) and not isinstance(distance_cm, bool)
