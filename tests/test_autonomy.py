@@ -34,7 +34,7 @@ def started(cfg=None):
 class AutonomyConfigTests(unittest.TestCase):
     def test_rejects_unsafe_or_incoherent_values(self):
         for overrides in (
-            {"stop_cm": 5.0}, {"stop_cm": 50.0}, {"clear_cm": 30.0}, {"cruise_speed": 0.8},
+            {"stop_cm": 5.0}, {"stop_cm": 50.0}, {"clear_cm": 30.0}, {"cruise_speed": 1.1},
             {"avoid_speed": 0.1}, {"avoid_side": "UP"}, {"avoid_steer_deg": 40.0},
             {"max_blind_s": 2.0}, {"max_avoid_s": 0.0}, {"clear_cm": float("nan")},
             {"max_avoid_total_s": 30.0}, {"max_avoid_attempts": 0}, {"max_avoid_attempts": True},

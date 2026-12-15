@@ -105,7 +105,8 @@ case $DURACION_LINEA_S in ''|*[!0-9]*) echo "Error: DURACION_LINEA_S inválida."
 set -f
 # shellcheck disable=SC2086
 set -- --ultrasonido D2:D3 --modo linea --calibracion-grises "$CALIBRACION_JSON" --grises A0,A1,A2 \
-    --duracion-s "$DURACION_LINEA_S" --exigir-estacion --modelo-dir "$MODELO_DIR" \
+    --duracion-s "$DURACION_LINEA_S" --exigir-estacion --linea-velocidad "${VELOCIDAD_LINEA:-0.4}" \
+    --modelo-dir "$MODELO_DIR" \
     --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado \
     $SERVO_ARGS $BOTON_ARGS $CAMARA_ARGS $referencia_arg $api_arg --panel-puerto "$PUERTO_PANEL"
 set +f

@@ -279,8 +279,9 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                    help="ganancia proporcional de la dirección (1-100; por defecto la de LineFollowConfig)")
     g.add_argument("--linea-kd", type=_bounded(0, 20), default=None, metavar="GRADOS_S",
                    help="ganancia derivativa de la dirección (0-20; por defecto la de LineFollowConfig)")
-    g.add_argument("--linea-velocidad", type=_bounded(MIN_SPEED, DEFAULT_SPEED), default=None, metavar="FRACCION",
-                   help=f"velocidad de crucero en la línea ({MIN_SPEED:g}-{DEFAULT_SPEED:g}); sustituye a --velocidad")
+    g.add_argument("--linea-velocidad", type=_bounded(MIN_SPEED, MAX_SPEED), default=None, metavar="FRACCION",
+                   help=f"velocidad de crucero en la línea ({MIN_SPEED:g}-{MAX_SPEED:g}); sustituye a --velocidad. "
+                        "Sin --umbral-parada-cm, el umbral de parada sube solo con la velocidad")
     g.add_argument("--bahia-min-marcha-s", type=_bounded(0, MAX_DURATION_LINE_S), default=None, metavar="S",
                    help="bloquea al confirmar una marca demasiado pronto (s de marcha mandada, sin espera ante el "
                         "bloque; 0 desactiva). Elegir en los previos. Se reinicia si se reanuda el tramo")

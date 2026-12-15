@@ -95,7 +95,7 @@ class MissionCliValidationTests(unittest.TestCase):
         self.assertEqual((code, json.loads(out)["reason"]), (2, "INCOHERENT_THRESHOLDS"))
 
     def test_out_of_range_values_rejected_by_parser(self):
-        for extra in (["--velocidad", "0.8"], ["--duracion-s", "120"], ["--angulo-esquiva", "40"],
+        for extra in (["--velocidad", "1.1"], ["--duracion-s", "120"], ["--angulo-esquiva", "40"],
                       ["--ultrasonido", "D9:D3"]):
             with self.subTest(extra=extra), self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
                 with patch("sys.stderr", io.StringIO()):
@@ -686,7 +686,7 @@ class SimulatedModeTests(unittest.TestCase):
 
     def test_line_tuning_ranges_are_validated(self):
         for extra in (["--linea-kp", "0"], ["--linea-kp", "101"], ["--linea-kd", "-1"], ["--linea-kd", "21"],
-                      ["--linea-velocidad", "0.1"], ["--linea-velocidad", "0.5"], ["--linea-kp", "nan"],
+                      ["--linea-velocidad", "0.1"], ["--linea-velocidad", "1.1"], ["--linea-kp", "nan"],
                       ["--recuperar-linea-s", "3.1"], ["--recuperar-linea-s", "0"]):
             with self.subTest(extra=extra), self.assertRaises(SystemExit), patch("sys.stderr", io.StringIO()):
                 mission_cli.main(["--simulado", "--modo", "linea", *extra])
@@ -1075,7 +1075,7 @@ class SpeedAndStopDistanceTests(unittest.TestCase):
         args = mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.6", "--umbral-parada-cm", "40"])
         self.assertEqual(mission_cli._autonomy(args).stop_cm, 40.0)
         with self.assertRaises(SystemExit), patch("sys.stderr"):
-            mission_cli._parser().parse_args(["--simulado", "--velocidad", "0.8"])
+            mission_cli._parser().parse_args(["--simulado", "--velocidad", "1.1"])
 
 
 

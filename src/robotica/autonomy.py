@@ -42,9 +42,10 @@ class MotionState(str, Enum):
 
 MAX_STEER_DEG = 25.0
 MIN_SPEED = 0.20
-# Límite de la misión: 0,70 (se pidió más velocidad en moqueta el 30-11-2026; al 100 %
-# el robot se desviaba). Por defecto se sigue usando DEFAULT_SPEED.
-MAX_SPEED = 0.70
+# Límite de la misión: 1,0 (decisión del equipo el 15-12-2026: con menos potencia no gira bien en la
+# pista del H4). Por defecto se sigue usando DEFAULT_SPEED; el umbral de parada sube solo con la
+# velocidad (mission_cli.stop_distance_cm).
+MAX_SPEED = 1.0
 DEFAULT_SPEED = 0.30
 
 

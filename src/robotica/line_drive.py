@@ -55,7 +55,7 @@ from robotica.line_follow import (
 
 GrayReadings = tuple[float | None, float | None, float | None]
 
-LINE_MAX_SPEED = 0.60  # tope del reto en el modo línea
+LINE_MAX_SPEED = 1.0  # tope del modo línea (15-12-2026: el equipo pide 100 % para que gire en la pista)
 MAX_RECOVER_LINE_S = 3.0
 MAX_RECOVERIES = 3  # recuperaciones por recorrido: evita un bucle perder/recuperar sin fin
 RECOVERY_CONFIRM_S = 0.2  # seguimiento continuo exigido para dar por recuperada la línea

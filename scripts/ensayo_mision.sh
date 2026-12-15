@@ -295,7 +295,8 @@ api_arg=""
 velocidad_arg=""
 [ "$api" -eq 1 ] && api_arg="--api-externa"
 case $tipo in
-    linea) duracion="--duracion-s $DURACION_LINEA_S --exigir-estacion"; sim_caja=0 ;;
+    linea) duracion="--duracion-s $DURACION_LINEA_S --exigir-estacion"; sim_caja=0
+           velocidad_arg="--linea-velocidad ${VELOCIDAD_LINEA:-0.4}" ;;
     suelo) duracion="--duracion-s 20 --estacion-por-obstaculo 3"; sim_caja=100
            velocidad_arg="--velocidad ${VELOCIDAD:-0.6}" ;;
     *) duracion="--duracion-s 8"; sim_caja=75 ;;
