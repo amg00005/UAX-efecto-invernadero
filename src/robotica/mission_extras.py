@@ -17,7 +17,9 @@ SUPERVISOR_STATE_PERIOD_S = 3.0
 SPEED_REASONS = frozenset({"PARADO", "CRUCERO", "CURVA", "OBSTACULO_CERCA", "BAHIA", "RECUPERACION"})
 # Con CONFIRMING_PATH_CLEAR (vía libre por confirmar) ya no hay obstáculo delante; EXAM_IN_PROGRESS sí lo mantiene.
 _OBSTACLE_PRESENT_REASONS = frozenset({"OBSTACLE_STOP_DISTANCE", "WAITING_OBSTACLE_REMOVAL", "EXAM_IN_PROGRESS"})
-_NO_SUPERVISOR = {"armed": None, "latched": None, "latch_reason": None, "rearm_pending": False}
+# Claves que llegan al panel; panel_rearm_allowed muestra el botón REARMAR (sin ella el panel nunca lo enseña).
+_NO_SUPERVISOR = {"armed": None, "latched": None, "latch_reason": None, "rearm_pending": False,
+                  "panel_rearm_allowed": False}
 
 
 class ExtrasMixin:

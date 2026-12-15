@@ -485,7 +485,7 @@ class SnapshotTests(unittest.TestCase):
                                                 "speed", "speed_reason"})
         self.assertEqual(set(snap["offline"]), {"internet", "since", "last_photo_before_loss", "events"})
         self.assertEqual(set(snap["obstacle_prompt"]), {"state", "exam_id", "avoid_enabled"})
-        self.assertEqual(set(snap["supervisor"]), {"armed", "latched", "latch_reason", "rearm_pending"})
+        self.assertEqual(set(snap["supervisor"]), {"armed", "latched", "latch_reason", "rearm_pending", "panel_rearm_allowed"})
         self.assertEqual(set(snap["progress"]), {"phase", "phases", "elapsed_s"})
         self.assertEqual(snap["offline"]["internet"], "SIN_API")
 
@@ -552,6 +552,17 @@ class SnapshotTests(unittest.TestCase):
                          (False, True, "BOOT", True))
         self.assertLessEqual(len(calls), 2)  # caché de ~1 s
 
+    def test_panel_rearm_allowed_reaches_panel(self):
+        """Sin esta clave en la instantánea el panel nunca enseña el botón REARMAR."""
+        world = World()
+        runner = build(world, drive_s=5.0)
+        runner._hooks.supervisor_state = lambda: {
+            "armed": False, "latched": True, "latch_reason": "PARADA_CONFIRMADA:PANEL",
+            "rearm_pending": False, "panel_rearm_allowed": True}
+        world.exit_at = 0.5
+        runner.run()
+        self.assertIs(world.bus.latest()["supervisor"]["panel_rearm_allowed"], True)
+
     def test_failing_supervisor_state_gives_empty_values(self):
         world = World()
         runner = build(world, drive_s=5.0)
@@ -563,7 +574,8 @@ class SnapshotTests(unittest.TestCase):
         world.exit_at = 0.3
         runner.run()
         self.assertEqual(world.bus.latest()["supervisor"],
-                         {"armed": None, "latched": None, "latch_reason": None, "rearm_pending": False})
+                         {"armed": None, "latched": None, "latch_reason": None, "rearm_pending": False,
+                          "panel_rearm_allowed": False})
 
 
 class IdleHeartbeatTests(unittest.TestCase):
