@@ -68,7 +68,7 @@ press_enter() {
 
 safety_checks() {
     say '--- Comprobaciones previas de seguridad ---'
-    confirm 'Las ruedas están ELEVADAS (robot sin tocar el suelo)'
+    confirm 'Robot EN EL SUELO de la pista con al menos 1,5 m libres delante y otra persona lista para cogerlo (no con las ruedas en el aire)'
     confirm 'Hay una persona con la mano en el interruptor de la HAT'
     confirm 'Entiende que el reset del MCU puede mover servos o dejarlos en posición indeterminada'
 }
