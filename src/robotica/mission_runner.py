@@ -99,6 +99,7 @@ RETRYABLE_REASONS = ("TIMEOUT", "NETWORK_ERROR", "HTTP_429", "INVALID_RESPONSE")
 MAX_INVALID_RETRIES = 2  # INVALID_RESPONSE se reintenta como mucho 2 veces más (no infinito)
 CANCELLED_AT_EXIT = "CANCELLED_AT_EXIT"  # reintento cancelado al cerrar la misión (no es un fallo final)
 STEER_REFRESH_S = 0.2  # la dirección se reenvía al menos cada tanto aunque no cambie
+NO_ECHO_CLEAR_CM = 400.0  # distancia que se supone sin eco con --sin-eco-es-libre (fuera de todo umbral)
 FINAL_CLEAN = "BAHIA_LIMPIA"
 FINAL_OPEN = "INCIDENCIA_ABIERTA"
 FINAL_REVIEWED = "INCIDENCIA_REVISADA"
@@ -152,8 +153,15 @@ class MissionConfig:
     idle_sensors_s: float = 0.0
     # Modo línea (con read_grayscale): INICIO y REANUDAR se rechazan (NO_LINE_UNDER_ROBOT) si ningún canal ve LÍNEA.
     require_line_at_start: bool = True
+    # Decisión del equipo (15-12-2026): con --sin-eco-es-libre una lectura del ultrasonido SIN eco
+    # (calidad no válida) cuenta como vía libre a NO_ECHO_CLEAR_CM en vez de dejar el robot parado.
+    # Una lectura válida cercana (mano, caja) sigue parando igual; un fallo/excepción o una lectura
+    # caducada siguen parando. Riesgo aceptado: con el sensor suelto el robot no ve obstáculos.
+    no_echo_is_clear: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.no_echo_is_clear, bool):
+            raise ValueError("no_echo_is_clear debe ser booleano")
         if not isinstance(self.obstacle_exam, bool) or not isinstance(self.avoid_enabled, bool):
             raise ValueError("obstacle_exam y avoid_enabled deben ser booleanos")
         if not isinstance(self.require_line_at_start, bool):
@@ -1098,6 +1106,9 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         if observation.quality is ObservationQuality.VALID and observation.value is not None:
             self._live.last_valid_observation = observation
         if observation.quality is not ObservationQuality.VALID or observation.value is None:
+            if self._config.no_echo_is_clear:
+                self._sensor_recovered()
+                return NO_ECHO_CLEAR_CM
             self._sensor_unavailable(f"calidad {observation.quality.value}")
             return None
         max_age_s = MAX_DISTANCE_AGE.total_seconds()

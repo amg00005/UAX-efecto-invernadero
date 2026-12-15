@@ -177,6 +177,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--sin-comprobar-linea-inicio", action="store_true",
                    help="modo línea: NO exige ver la cinta bajo el robot para aceptar INICIO/REANUDAR "
                         "(por defecto se rechaza con NO_LINE_UNDER_ROBOT si ningún canal ve la línea)")
+    p.add_argument("--sin-eco-es-libre", action="store_true",
+                   help="modo línea: una lectura del ultrasonido SIN eco cuenta como vía libre y el robot avanza "
+                        "(por defecto espera parado). Una lectura válida cercana sigue parando. OJO: con el "
+                        "sensor suelto el robot no verá obstáculos")
     p.add_argument("--registro-api", type=Path, default=Path("datos/informes_api.jsonl"),
                    help="registro de informes de la API (JSON Lines; datos/ no se sube a Git)")
     p.add_argument("--api-reintento-s", type=_bounded(5, 120), default=15.0, metavar="5-120",
@@ -1680,7 +1684,8 @@ def _line_start_config(args: argparse.Namespace) -> dict:
     """``require_line_at_start`` solo en modo línea y solo si MissionConfig ya lo tiene (hasta entonces, nada)."""
     if args.modo != "linea" or "require_line_at_start" not in getattr(MissionConfig, "__dataclass_fields__", {}):
         return {}
-    return {"require_line_at_start": not getattr(args, "sin_comprobar_linea_inicio", False)}
+    return {"require_line_at_start": not getattr(args, "sin_comprobar_linea_inicio", False),
+            "no_echo_is_clear": bool(getattr(args, "sin_eco_es_libre", False))}
 
 
 def _stamp_extras(args: argparse.Namespace) -> dict:
