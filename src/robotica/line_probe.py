@@ -228,7 +228,28 @@ def summarize(records: Sequence[Mapping[str, object]]) -> dict[str, object]:
         "saturation_pct": 100.0 * saturated / len(steers) if steers else 0.0,
         "sign_change_pct": _sign_change_pct(steers),
         "sensors": per_sensor, "warnings": warnings,
+        **_all_line_runs(records),
     }
+
+
+def _all_line_runs(records: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    """Veces (tramos seguidos) con los tres sensores en LÍNEA y el tramo más largo en segundos.
+
+    Es lo que dispara la bahía en modo cruce: fuera de la banda (curva, sombra) no debería salir.
+    """
+    runs, longest, start, last = 0, 0.0, None, None
+    for r in records:
+        t = float(r["t"])  # type: ignore[arg-type]
+        classes = r.get("classes")
+        on = isinstance(classes, (list, tuple)) and len(classes) == 3 and all(k == SURFACE_LINE for k in classes)
+        if on and start is None:
+            runs, start = runs + 1, t
+        elif not on and start is not None:
+            longest, start = max(longest, (last if last is not None else t) - start), None
+        last = t
+    if start is not None and last is not None:
+        longest = max(longest, last - start)
+    return {"all_line_runs": runs, "all_line_max_s": longest}
 
 
 def _sensor_warnings(name: str, by_class: Mapping[str, Sequence[float]], margin: float | None) -> list[str]:
@@ -251,7 +272,9 @@ def format_summary(summary: Mapping[str, object]) -> list[str]:
     lines = [f"Muestras: {summary['samples']} ({summary['duration_s']:.1f} s)",
              f"Tiempo sobre la línea (FOLLOWING): {summary['on_line_pct']:.1f} % de las muestras",
              f"Pérdidas de línea: {summary['line_losses']}",
-             f"Detecciones de bahía: {summary['stations']}"]
+             f"Detecciones de bahía: {summary['stations']}",
+             f"Tres sensores en LÍNEA a la vez (bahía en cruce): {summary.get('all_line_runs', 0)} veces, "
+             f"máx. {summary.get('all_line_max_s', 0.0):.2f} s seguidos"]
     for s in summary["sensors"]:  # type: ignore[union-attr]
         parts = [f"{SURFACE_LABELS.get(k, k)} {lo:.0f}-{hi:.0f}" for k, (lo, hi, _n) in sorted(s["by_class"].items())]
         margin = "" if s["margin"] is None else f" margen {s['margin']:.1f}σ"

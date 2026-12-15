@@ -167,6 +167,15 @@ class Track:
     # del centro de cada marca. Vacío = una sola banda al final (comportamiento original).
     mark_along_cm: tuple[float, ...] = ()
     mark_half_depth_cm: float = 6.0
+    # Bahía en «cruce»: la banda es cinta NEGRA (los tres sensores leen LÍNEA), no una marca clara.
+    band_dark: bool = False
+
+    @classmethod
+    def cross_band(cls, width_cm: float = 2.0) -> Track:
+        """Pista de siempre con la bahía como banda negra transversal de ``width_cm`` (≈ cinta de 2 cm)."""
+        if not (math.isfinite(width_cm) and 0 < width_cm <= 30):
+            raise ValueError("width_cm debe estar en (0, 30]")
+        return cls(band_depth_cm=width_cm / 2.0, band_dark=True)
 
     @classmethod
     def patrol(cls, bays: int, *, with_exit: bool = False, spacing_cm: float = 80.0,
@@ -439,7 +448,7 @@ class SimWorld:
                 if hole:
                     base = HOLE_LEVEL
                 elif self.track.in_bay(x, y):
-                    base = GRAY_MARK[index]
+                    base = GRAY_LINE[index] if self.track.band_dark else GRAY_MARK[index]
                 else:
                     z = (self.track.distance(x, y) - LINE_HALF_WIDTH_CM) / SENSOR_BLUR_CM
                     coverage = 0.0 if z > 40 else 1.0 / (1.0 + math.exp(z))

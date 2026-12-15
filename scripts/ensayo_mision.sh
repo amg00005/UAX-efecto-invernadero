@@ -9,7 +9,7 @@
 # ensayos previos: --intento 1 -> intento1, --previo 2 -> previo2 (log datos/ensayos/ensayo_intento1_*.log
 # y columna «ensayo» del CSV); --ensayo N usa N tal cual.
 # Con --simulado la misión se lanza con --simulado (ensayo de la guía en el portátil, sin robot).
-# Lee datos/sesion.env (UAX_PANEL_TOKEN, UAX_PYTHON, SERVO_ARGS, BOTON_ARGS, UAX_API_*).
+# Lee datos/sesion.env (UAX_PANEL_TOKEN, UAX_PYTHON, SERVO_ARGS, BOTON_ARGS, BAHIA_MODO, BAHIA_CONFIRMACION_S, UAX_API_*).
 # Ctrl+C detiene la misión; el log no se pierde (tee -i) y el ensayo se anota igualmente.
 # Antes de lanzar exige escribir `s` en la terminal tras una lista de comprobación de seguridad.
 # Variables inyectables (pruebas): DATE_CMD, MISSION_SH, RESUMEN_PY, PYTHON_BIN, SESION_ENV, HOSTNAME_CMD,
@@ -41,6 +41,7 @@ Uso: sh scripts/ensayo_mision.sh (--ensayo N | --intento N | --previo N) [--banc
   --suelo   salida a 100 cm de la caja con pared detrás, 20 s, estación de 3 s ante la caja
   --linea   modo línea del reto (H4): sigue la línea con los grises, 60 s (DURACION_LINEA_S), exige llegar a la bahía.
             Necesita calibracion_grises.json y SERVO_ARGS en datos/sesion.env
+            Bahía: BAHIA_MODO=marca|cruce y BAHIA_CONFIRMACION_S=0.1 en datos/sesion.env (o -- --bahia-modo cruce)
   --intento N  intento del reto: el ensayo se llama intentoN (log ensayo_intentoN_*.log)
   --previo N   ensayo previo al reto: se llama previoN (log ensayo_previoN_*.log)
   --ensayo N   nombre libre (letras, cifras, - y _), sin prefijo
@@ -197,7 +198,7 @@ fi
 CALIBRACION_JSON=${CALIBRACION_JSON:-calibracion_grises.json}
 if [ "$tipo" = linea ] && [ "$simulado" -ne 1 ]; then
     if [ ! -f "$CALIBRACION_JSON" ]; then
-        echo "Error: falta $CALIBRACION_JSON. Calibra primero: sh scripts/calibrate_grayscale.sh … --con-marca --sobrescribir" >&2
+        echo "Error: falta $CALIBRACION_JSON. Calibra primero: sh scripts/calibrate_grayscale.sh … --sobrescribir (con --con-marca si BAHIA_MODO=marca)" >&2
         exit 1
     fi
     if [ -z "${SERVO_ARGS:-}" ]; then
@@ -309,19 +310,35 @@ else
     modo_args="--modo esperar"; linea_hw=""; servo_ok=""
 fi
 [ "$simulado" -eq 1 ] && notas="[SIMULADO] $notas"
-# SERVO_ARGS, BOTON_ARGS, $duracion y $velocidad_arg se separan en palabras a propósito.
+# Bahía: BAHIA_MODO (marca|cruce) y BAHIA_CONFIRMACION_S (0,05-1) de datos/sesion.env; los args tras --
+# mandan sobre ellos. Vacíos: la misión usa sus valores por defecto (marca, 0,3 s).
+bahia_args=""
+if [ "$tipo" = linea ]; then
+    case ${BAHIA_MODO:-} in
+        '') ;;
+        marca|cruce) bahia_args="--bahia-modo $BAHIA_MODO" ;;
+        *) echo "Error: BAHIA_MODO debe ser marca o cruce (está «$BAHIA_MODO»)." >&2; exit 2 ;;
+    esac
+    case ${BAHIA_CONFIRMACION_S:-} in
+        '') ;;
+        *[!0-9.]*|.|*.*.*) echo "Error: BAHIA_CONFIRMACION_S debe ser un número (p. ej. 0.1)." >&2; exit 2 ;;
+        *) bahia_args="$bahia_args --bahia-confirmacion-s $BAHIA_CONFIRMACION_S" ;;
+    esac
+    [ -n "$bahia_args" ] && echo "Bahía:$bahia_args (de $SESION_ENV)" >&2
+fi
+# SERVO_ARGS, BOTON_ARGS, $bahia_args, $duracion y $velocidad_arg se separan en palabras a propósito.
 # shellcheck disable=SC2086
 {
     if [ "$simulado" -eq 1 ]; then
         # Sin hardware: ni ultrasonido, ni servo, ni botón, ni confirmaciones físicas.
         sh "$MISSION_SH" --simulado $modo_args $servo_ok $duracion $velocidad_arg --sim-caja-cm "$sim_caja" \
-            ${rondas:+--rondas "$rondas"} $api_arg "$@" --panel-puerto "$PUERTO_PANEL" \
+            ${rondas:+--rondas "$rondas"} $api_arg $bahia_args "$@" --panel-puerto "$PUERTO_PANEL" \
             && echo 0 > "$estado" || echo $? > "$estado"
     else
         sh "$MISSION_SH" --ultrasonido D2:D3 $modo_args $linea_hw $duracion $velocidad_arg --modelo-dir "$MODELO_DIR" \
             --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible \
             --avance-fisico-supervisado ${SERVO_ARGS:-} ${BOTON_ARGS:-} \
-            ${rondas:+--rondas "$rondas"} $api_arg "$@" --panel-puerto "$PUERTO_PANEL" \
+            ${rondas:+--rondas "$rondas"} $api_arg $bahia_args "$@" --panel-puerto "$PUERTO_PANEL" \
             && echo 0 > "$estado" || echo $? > "$estado"
     fi
 } 2>&1 | tee -i "$log"

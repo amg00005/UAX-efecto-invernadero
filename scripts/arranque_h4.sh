@@ -4,6 +4,7 @@
 # `scripts/ensayo_mision.sh --linea` real, sin la confirmación por teclado.
 # Lee de datos/sesion.env SOLO estas variables, con sed y sin ejecutar el fichero:
 #   SERVO_ARGS (debe incluir --servo-verificado), BOTON_ARGS, UAX_PYTHON, PUERTO_PANEL, CAMARA_ARGS,
+#   BAHIA_MODO (marca|cruce), BAHIA_CONFIRMACION_S,
 #   UAX_PANEL_TOKEN y UAX_API_PROVIDER/MODEL/KEY/URL. Los secretos solo se exportan a la misión;
 #   nunca se imprimen. Con --api-externa si hay proveedor, modelo y clave.
 # Las banderas de seguridad física (zona despejada, interruptor HAT accesible, avance supervisado) las
@@ -66,6 +67,8 @@ valor_env() {
 SERVO_ARGS=$(valor_env SERVO_ARGS)
 BOTON_ARGS=$(valor_env BOTON_ARGS)
 CAMARA_ARGS=$(valor_env CAMARA_ARGS)
+BAHIA_MODO=$(valor_env BAHIA_MODO)
+BAHIA_CONFIRMACION_S=$(valor_env BAHIA_CONFIRMACION_S)
 UAX_PYTHON=$(valor_env UAX_PYTHON)
 puerto=$(valor_env PUERTO_PANEL)
 PUERTO_PANEL=${puerto:-${PUERTO_PANEL:-8080}}
@@ -96,6 +99,17 @@ verificado=0
 for arg in $SERVO_ARGS; do [ "$arg" = --servo-verificado ] && verificado=1; done
 [ "$verificado" -eq 1 ] || { echo "Error: falta --servo-verificado en SERVO_ARGS." >&2; exit 1; }
 [ -n "$BOTON_ARGS" ] || echo "AVISO: BOTÓN USR DESACTIVADO (BOTON_ARGS vacío): sin parada por botón." >&2
+bahia_args=""
+case $BAHIA_MODO in
+    '') ;;
+    marca|cruce) bahia_args="--bahia-modo $BAHIA_MODO" ;;
+    *) echo "Error: BAHIA_MODO debe ser marca o cruce." >&2; exit 2 ;;
+esac
+case $BAHIA_CONFIRMACION_S in
+    '') ;;
+    *[!0-9.]*|.|*.*.*) echo "Error: BAHIA_CONFIRMACION_S debe ser un número (p. ej. 0.1)." >&2; exit 2 ;;
+    *) bahia_args="$bahia_args --bahia-confirmacion-s $BAHIA_CONFIRMACION_S" ;;
+esac
 referencia_arg=""
 [ -f "$REFERENCIA_DIR/referencia.json" ] && referencia_arg="--referencia-suelo $REFERENCIA_DIR"
 case $DURACION_LINEA_S in ''|*[!0-9]*) echo "Error: DURACION_LINEA_S inválida." >&2; exit 2 ;; esac
@@ -108,7 +122,7 @@ set -- --ultrasonido D2:D3 --modo linea --calibracion-grises "$CALIBRACION_JSON"
     --duracion-s "$DURACION_LINEA_S" --exigir-estacion --linea-velocidad "${VELOCIDAD_LINEA:-0.4}" \
     --modelo-dir "$MODELO_DIR" \
     --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado \
-    $SERVO_ARGS $BOTON_ARGS $CAMARA_ARGS $referencia_arg $api_arg --panel-puerto "$PUERTO_PANEL"
+    $SERVO_ARGS $BOTON_ARGS $CAMARA_ARGS $bahia_args $referencia_arg $api_arg --panel-puerto "$PUERTO_PANEL"
 set +f
 
 # Antes de redirigir al log: el error DISK_FULL queda también en el journal del servicio.

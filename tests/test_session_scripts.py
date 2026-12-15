@@ -87,6 +87,32 @@ class ScriptsConFalsosTests(unittest.TestCase):
         return escribir_ejecutable(
             self.fakes / "mission.sh", f"echo \"ARGS: $*\"\necho '{MISSION_JSON}'\nexit {codigo}\n")
 
+    def test_bahia_de_sesion_env_llega_a_la_mision_y_los_args_extra_mandan(self):
+        sesion = self.repo / "datos" / "sesion.env"
+        sesion.write_text(sesion.read_text(encoding="utf-8") + "BAHIA_MODO=cruce\nBAHIA_CONFIRMACION_S=0.1\n",
+                          encoding="utf-8")
+        mision = escribir_ejecutable(self.fakes / "bahia.sh", f"printf 'ARG:%s\\n' \"$@\"\necho '{MISSION_JSON}'\n")
+        res = self.ejecutar("ensayo_mision", "--previo", "1", "--linea", "--simulado", "--persona", "Ana",
+                            "--", "--bahia-confirmacion-s", "0.2",
+                            MISSION_SH=mision, HOSTNAME_CMD="echo 10.0.0.9", ENTRADA_CONFIRMACION=self.si)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        argv = [l[4:] for l in res.stdout.splitlines() if l.startswith("ARG:")]
+        self.assertEqual(argv[argv.index("--bahia-modo") + 1], "cruce")
+        posiciones = [i for i, a in enumerate(argv) if a == "--bahia-confirmacion-s"]
+        self.assertEqual([argv[i + 1] for i in posiciones], ["0.1", "0.2"])  # el último (args tras --) manda
+
+    def test_bahia_invalida_en_sesion_env_aborta(self):
+        sesion = self.repo / "datos" / "sesion.env"
+        base = sesion.read_text(encoding="utf-8")
+        mision = self.mision_falsa()
+        for extra in ("BAHIA_MODO=banda\n", "BAHIA_CONFIRMACION_S=0,1\n", "BAHIA_CONFIRMACION_S=1.2.3\n"):
+            with self.subTest(extra=extra):
+                sesion.write_text(base + extra, encoding="utf-8")
+                res = self.ejecutar("ensayo_mision", "--previo", "1", "--linea", "--simulado", "--persona", "Ana",
+                                    MISSION_SH=mision, HOSTNAME_CMD="echo 10.0.0.9", ENTRADA_CONFIRMACION=self.si)
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertNotIn("ARGS:", res.stdout)
+
     def test_puerto_coincide_en_url_y_argv_real_o_simulado(self):
         casos = [
             ("", (), (), "8080"),
@@ -324,7 +350,8 @@ class ScriptsConFalsosTests(unittest.TestCase):
                             MISSION_SH=mision, ENTRADA_CONFIRMACION=self.si)
         self.assertEqual(res.returncode, 1)
         self.assertIn("Calibra primero: sh scripts/calibrate_grayscale.sh", res.stderr)
-        self.assertIn("--con-marca --sobrescribir", res.stderr)
+        self.assertIn("calibrate_grayscale.sh", res.stderr)
+        self.assertIn("--con-marca si BAHIA_MODO=marca", res.stderr)
         (self.repo / "calibracion_grises.json").write_text("{}", encoding="utf-8")
         (self.repo / "datos" / "sesion.env").write_text("UAX_PANEL_TOKEN=tok\nBOTON_ARGS=x\nSERVO_ARGS=\n",
                                                         encoding="utf-8")

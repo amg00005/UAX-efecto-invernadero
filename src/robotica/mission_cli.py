@@ -223,6 +223,7 @@ LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("linea_tres_max_s", "--linea-tres-max-s"), ("atasco_s", "--atasco-s"),
                        ("reanudar_tras_enlace", "--reanudar-tras-enlace"),
                        ("bahia_min_marcha_s", "--bahia-min-marcha-s"),
+                       ("bahia_modo", "--bahia-modo"), ("bahia_confirmacion_s", "--bahia-confirmacion-s"),
                        ("sortear_lado", "--sortear-lado"), ("sortear_giro_grados", "--sortear-giro-grados"),
                        ("sortear_tiempos", "--sortear-tiempos"))
 DEFAULT_RECOVER_LINE_S = 1.5
@@ -239,6 +240,9 @@ DEFAULT_LINE_MAX_BLIND_S = 0.5
 # de 4 cm (a 0,21 de potencia, ~5 cm/s, son ~0,8 s); 1,0 s son ~5 cm a ciegas manteniendo la
 # dirección, con el ultrasonido vigilando cada ciclo.
 DEFAULT_LINE_LOST_MAX_S = 1.0
+DEFAULT_STATION_MODE = "marca"
+STATION_MODES = {"marca": "MARK", "cruce": "CROSS"}
+DEFAULT_STATION_CONFIRM_S = 0.3
 DEFAULT_MAX_OBSTACLE_HOLD_S = 120.0
 
 
@@ -285,6 +289,14 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--bahia-min-marcha-s", type=_bounded(0, MAX_DURATION_LINE_S), default=None, metavar="S",
                    help="bloquea al confirmar una marca demasiado pronto (s de marcha mandada, sin espera ante el "
                         "bloque; 0 desactiva). Elegir en los previos. Se reinicia si se reanuda el tramo")
+    g.add_argument("--bahia-modo", choices=tuple(STATION_MODES), default=None,
+                   help="cómo se reconoce la bahía: marca (por defecto; marca de otro color, exige calibrar con "
+                        "--con-marca) o cruce (banda negra transversal: los tres grises en LÍNEA; calibración "
+                        "sin --con-marca). En cruce la bahía solo cuenta tras haber visto la línea normal")
+    g.add_argument("--bahia-confirmacion-s", type=_bounded(0.05, 1), default=None, metavar="S",
+                   help=f"tiempo seguido sobre la bahía antes de darla por alcanzada (0,05-1; por defecto "
+                        f"{DEFAULT_STATION_CONFIRM_S:g}); recto y despacio mientras confirma. Con una banda "
+                        f"de ~2 cm a ~8 cm/s, unos 0,1")
     g.add_argument("--recuperar-linea", action="store_true",
                    help="al perder la línea, avanzar despacio girando hacia el último lado en que se vio (solo con "
                         "ultrasonido válido y libre) antes de bloquear; nunca marcha atrás; desactivada por defecto; "
@@ -398,6 +410,9 @@ def _check_line_tuning(args: argparse.Namespace) -> str | None:
         print("--bahia-min-marcha-s debe ser menor que --duracion-s y se usa en línea sin patrulla",
               file=sys.stderr, flush=True)
         return "STATION_MIN_DRIVE_INVALID"
+    if getattr(args, "bahia_modo", None) == "cruce" and getattr(args, "patrulla", None) is not None:
+        print("--bahia-modo cruce no se admite con --patrulla (la patrulla usa marcas)", file=sys.stderr, flush=True)
+        return "STATION_CROSS_NOT_WITH_PATROL"
     return None
 
 
@@ -670,8 +685,15 @@ def _check_line_setup(args: argparse.Namespace) -> str | None:
         return "INVALID_GRAYSCALE_CHANNELS"
     try:
         calibration = load_calibration(args.calibracion_grises)
-        LineFollowPolicy(calibration)
     except Exception as error:
+        return f"GRAYSCALE_CALIBRATION_INVALID:{type(error).__name__}"
+    try:
+        LineFollowPolicy(calibration, _line_follow_config(args))
+    except ValueError as error:
+        if _station_mode_name(args) == "marca" and not calibration.has_mark:
+            print("--bahia-modo marca necesita calibrar con --con-marca; con una banda negra transversal "
+                  "usa --bahia-modo cruce", file=sys.stderr, flush=True)
+            return "STATION_MARK_REQUIRES_MARK_CALIBRATION"
         return f"GRAYSCALE_CALIBRATION_INVALID:{type(error).__name__}"
     # Calibrar con unos canales y leer otros invertiría la dirección.
     if tuple(c.channel.upper() for c in calibration.channels) != _gray_channels(args):
@@ -728,7 +750,7 @@ def _avoid_policy_factory(args: argparse.Namespace):
 def _line_follow_config(args: argparse.Namespace):
     from dataclasses import replace
 
-    from robotica.line_follow import LineFollowConfig
+    from robotica.line_follow import LineFollowConfig, StationMode
 
     changes = {name: value for name, value in (("kp_deg", args.linea_kp), ("kd_deg_s", args.linea_kd))
                if value is not None}
@@ -737,7 +759,18 @@ def _line_follow_config(args: argparse.Namespace):
     all_line = getattr(args, "linea_tres_max_s", None)
     if all_line is not None:
         changes["max_all_line_s"] = all_line
+    changes["station_mode"] = StationMode(STATION_MODES[_station_mode_name(args)])
+    changes["station_confirm_s"] = _station_confirm_s(args)
     return replace(LineFollowConfig(), **changes)
+
+
+def _station_mode_name(args: argparse.Namespace) -> str:
+    return getattr(args, "bahia_modo", None) or DEFAULT_STATION_MODE
+
+
+def _station_confirm_s(args: argparse.Namespace) -> float:
+    value = getattr(args, "bahia_confirmacion_s", None)
+    return DEFAULT_STATION_CONFIRM_S if value is None else value
 
 
 def _gray_reader(args: argparse.Namespace):
@@ -1031,8 +1064,11 @@ SIM_MAX_WALL_CM = 395.0
 
 
 def _sim_track(args: argparse.Namespace) -> Any:
-    """Pista simulada: None (la de siempre) o, en patrulla, recta con una marca por bahía (+ salida)."""
+    """Pista simulada: None (la de siempre), banda negra estrecha en cruce o, en patrulla, recta con marcas."""
     if not getattr(args, "patrulla", None):
+        if getattr(args, "modo", None) == "linea" and _station_mode_name(args) == "cruce":
+            from robotica.simulation import Track
+            return Track.cross_band()
         return None
     from robotica.simulation import Track
     from dataclasses import replace
@@ -1045,7 +1081,7 @@ def _sim_wall_cm(args: argparse.Namespace, track: Any) -> float:
     """Pared simulada: la indicada; si no, detrás del final de la pista de patrulla, o 250 cm."""
     if args.sim_pared_cm is not None:
         return args.sim_pared_cm
-    if track is None:
+    if track is None or not track.mark_along_cm:
         return DEFAULT_SIM_WALL_CM
     return min(SIM_MAX_WALL_CM, track.lead_cm + track.tail_cm + SIM_PATROL_WALL_GAP_CM)
 
@@ -1463,6 +1499,7 @@ def _effective_settings(args: argparse.Namespace, autonomy: AutonomyConfig, came
         line = _line_follow_config(args)
         settings.update(kp_deg=line.kp_deg, kd_deg_s=line.kd_deg_s,
                         bahia_min_marcha_s=getattr(args, "bahia_min_marcha_s", None) or 0.0,
+                        bahia_modo=_station_mode_name(args), bahia_confirmacion_s=line.station_confirm_s,
                         calibracion_grises_sha256=file_sha256(args.calibracion_grises),
                         reanudar_tras_enlace=int(_line_option(args, "reanudar_tras_enlace",
                                                               DEFAULT_LINE_LINK_RESUMES, 0)))

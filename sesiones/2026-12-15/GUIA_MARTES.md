@@ -7,14 +7,14 @@ Corrige la guía del 13-dic tras revisarla contra los scripts. Cambios: orden su
 reinicio y rearme del supervisor, línea completa de `SERVO_ARGS`, cámara en las misiones, `--api` en el
 previo 3, ensayo aparte para cronometrar el enlace, modos de `recoger_evidencias.sh` y criterio del panel.
 
-**Listo si:** ensayo simulado 39/39 PASAN en la Pi · banco de seguridad pasa · los 3 previos llegan a la bahía
+**Listo si:** ensayo simulado 41/41 PASAN en la Pi · banco de seguridad pasa · los 3 previos llegan a la bahía
 con la decisión correcta · `resumen_intervalos_panel.py` da PASA.
 **Siempre** una persona con la mano en el interruptor de la HAT mientras los motores puedan moverse.
 Si un paso no pasa, no se sigue.
 
 Todo en la Pi: `ssh admin@10.150.9.61`, carpeta `~/UAX-efecto-invernadero`.
 
-**Si no da tiempo a todo (orden de prioridad):** 1 supervisor y prueba de parada → 2 ensayo simulado 39/39 →
+**Si no da tiempo a todo (orden de prioridad):** 1 supervisor y prueba de parada → 2 ensayo simulado 41/41 →
 3 calibración (dirección, cámara, grises) → 5 banco de seguridad → 6 referencia de suelo → 8 previos 1-3 →
 9c lo nuevo del panel → 4 peores casos → 7 sin Internet → 9b. SORTEAR, varias vistas y arranque sin terminal
 son **opcionales**: si no se prueban el martes, el jueves **no se usan** (sin la opción el robot se comporta como siempre).
@@ -39,8 +39,23 @@ roles: interruptor, panel, terminal, anotar.
 5. `sh scripts/preparar_sesion.sh --sin-red --persona NOMBRE` debe indicar «Todo listo». Modelo congelado previsto: v1, SHA `1540eb0e…` (Release `modelo-v1`).
 
 ## 2. Ensayo simulado (5 min, sin motores)
-`sh scripts/ensayo_simulado.sh` → «RESULTADO: 39 de 39 puntos PASAN.» (21 del reto + 18 de lo añadido el 13-14 dic: pausa, examen, SEGUIR/SORTEAR, vistas, TERMINAR, robot fuera de la cinta, sin Internet, REARMAR)
+`sh scripts/ensayo_simulado.sh` → «RESULTADO: 41 de 41 puntos PASAN.» (21 del reto + 18 de lo añadido el 13-14 dic + 2 de la bahía en cruce: pausa, examen, SEGUIR/SORTEAR, vistas, TERMINAR, robot fuera de la cinta, sin Internet, REARMAR)
 Si sale «SALTADA: falta numpy o Pillow», no se está usando el Python de la IA (`UAX_PYTHON` en `datos/sesion.env`).
+
+### Bahía con banda NEGRA transversal (modo cruce, 15 dic)
+Si la bahía es una cinta negra que cruza la línea (no papel claro), la calibración con `--con-marca` se rechaza
+(«la marca no se distingue de la línea»). Entonces:
+- Calibrar **sin** marca: `sh scripts/calibrate_grayscale.sh --izquierdo A0 --central A1 --derecho A2 --muestras 20 --cableado-verificado --sobrescribir`
+  (cinta estrecha: añadir `--linea-barrido --barrido-s 8`).
+- En `datos/sesion.env` (con `nano datos/sesion.env`): `BAHIA_MODO=cruce` y `BAHIA_CONFIRMACION_S=0.1`.
+  Simulación: con una banda de 2 cm, 0,1 s llega 5/5; 0,3 s se pasa la bahía 2 de 5 (para por seguridad sin inspeccionar).
+  Con 1 cm falla también: mejor cinta de 2-3 cm.
+- Sonda en la curva y por la banda: `sh scripts/probar_linea.sh --calibracion calibracion_grises.json --cableado-verificado --registro datos/linea/sonda_cruce.jsonl`
+  y `python3 tools/analizar_linea.py datos/linea/sonda_cruce.jsonl`. Debe salir «Tres sensores en LÍNEA a la vez: 1 veces»
+  por cada paso por la banda y **ninguna** en la curva; si sale en la curva, usar `--bahia-min-marcha-s` (segundos de marcha hasta la banda).
+- El tramo más largo «tres en LÍNEA» que da el análisis debe ser mayor que `BAHIA_CONFIRMACION_S` (p. ej. el doble).
+- Previo 1 con la bahía en cruce: tiene que terminar en `STATION_REACHED_CROSS` y `ROUTE_COMPLETED`.
+- Arrancar con el robot encima de la banda NO cuenta como bahía (solo vale tras ver la línea normal).
 
 ## 3. Dirección, cámara y grises (25 min, en el suelo, robot sobre la pista y mano en el interruptor)
 - `sh scripts/check_steering.sh --ruedas-elevadas --interruptor-hat-accesible --persona NOMBRE` (interactivo). Solo mueve el

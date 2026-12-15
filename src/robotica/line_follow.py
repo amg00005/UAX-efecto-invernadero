@@ -34,6 +34,9 @@ Estados (``LineState``):
   ``CROSS``: los tres ven línea (cruce perpendicular) durante
   ``station_confirm_s``; sirve si la bahía se marca con una banda transversal,
   pero una línea muy ancha o un cruce intermedio también lo dispararían.
+  En CROSS la bahía solo cuenta tras ver alguna lectura válida que NO sea «tres en
+  línea» (``cross_armed``): si el robot arranca encima de la banda no la da por
+  alcanzada al salir. Mientras no está armado sigue activo el tope ``ALL_LINE_TIMEOUT``.
   ``OFF``: nunca se declara estación.
 - ``SENSOR_INVALID``: lectura ausente, no finita, fuera de 0..4095 o tiempo que
   retrocede -> parada inmediata (recupera cuando vuelven lecturas válidas).
@@ -175,11 +178,18 @@ class LineFollowPolicy:
         self._gate_clear_since_s: float | None = None
         self._gate_max_mark_s = DEFAULT_MAX_MARK_S
         self._gate_mark_since_s: float | None = None
+        # CROSS: la banda solo cuenta tras ver algo que no sea «tres en LÍNEA» (sobrevive a reset()).
+        self._cross_armed = False
         self.reset()
 
     @property
     def config(self) -> LineFollowConfig:
         return self._config
+
+    @property
+    def cross_armed(self) -> bool:
+        """CROSS: True tras la primera lectura válida que no es «tres en LÍNEA»."""
+        return self._cross_armed
 
     def reset(self) -> None:
         """Rearma la política (libera STATION y la parada por línea perdida)."""
@@ -276,6 +286,8 @@ class LineFollowPolicy:
             return _stop(LineState.SENSOR_INVALID, "SENSOR_READING_INVALID")
         values = tuple(float(v) for v in raw)  # type: ignore[arg-type]
         classes = tuple(c.classify(v, self._uses_mark()) for c, v in zip(self._cal.channels, values))
+        if not all(k == SURFACE_LINE for k in classes):
+            self._cross_armed = True
         if self._gate_closed:
             self._update_gate(classes, now_s)
             if self._latched is not None:
@@ -309,8 +321,9 @@ class LineFollowPolicy:
         return self._follow(positions, dt, all(k == SURFACE_MARK for k in classes))
 
     def _all_line_too_long(self, classes: tuple[str, ...], now_s: float) -> bool:
-        """Tres canales en LÍNEA más de ``max_all_line_s`` (no en CROSS): enclava LINE_LOST."""
-        if self._config.station_mode is StationMode.CROSS or not all(k == SURFACE_LINE for k in classes):
+        """Tres canales en LÍNEA más de ``max_all_line_s`` (en CROSS solo antes de armarse): enclava LINE_LOST."""
+        cross_armed = self._config.station_mode is StationMode.CROSS and self._cross_armed
+        if cross_armed or not all(k == SURFACE_LINE for k in classes):
             self._all_line_since_s = None
             return False
         if self._all_line_since_s is None:
@@ -330,13 +343,13 @@ class LineFollowPolicy:
         o más oscuro que el suelo >= k·s_suelo (el papel sobre la cinta oscurece el
         central: ~600 medido). Dos en MARCA y uno en suelo NO es bahía: dos manchas
         claras de moqueta podrían dar eso con la línea perdida (y entonces se para).
-        CROSS: los tres en LÍNEA. OFF: nunca.
+        CROSS: los tres en LÍNEA, y solo con ``cross_armed``. OFF: nunca.
         """
         mode = self._config.station_mode
         if mode is StationMode.OFF:
             return False
         if mode is StationMode.CROSS:
-            return all(k == SURFACE_LINE for k in classes)
+            return self._cross_armed and all(k == SURFACE_LINE for k in classes)
         others = [(c, v, k) for c, v, k in zip(self._cal.channels, values, classes) if k != SURFACE_MARK]
         if not others:
             return True
@@ -359,7 +372,9 @@ class LineFollowPolicy:
         if self._station_since_s is None or (invalid_since is not None and now_s - invalid_since > STATION_GAP_S):
             self._station_since_s = now_s
             self._station_started_early = not station_allowed
-        if now_s - self._station_since_s >= config.station_confirm_s:
+        # Tolerancia de 1 µs: con ciclos de 0,1 s, 0,6-0,5 da 0,0999…; sin ella una banda estrecha
+        # necesitaría una lectura más (ver --bahia-confirmacion-s).
+        if now_s - self._station_since_s >= config.station_confirm_s - _TIME_EPS_S:
             self._latched = (_stop(LineState.LINE_LOST, EARLY_STATION_REASON) if self._station_started_early
                              else _stop(LineState.STATION, f"STATION_REACHED_{config.station_mode.value}"))
             return self._latched
@@ -402,6 +417,9 @@ class LineFollowPolicy:
         factor = 1.0 - (1.0 - config.min_speed_factor) * abs(steer) / config.max_steer_deg
         reason = GATE_BLIND_REASON if blind else "LINE_TRACKED"
         return LineCommand(steer, factor, LineState.FOLLOWING, reason, error)
+
+
+_TIME_EPS_S = 1e-6
 
 
 def _stop(state: LineState, reason: str) -> LineCommand:

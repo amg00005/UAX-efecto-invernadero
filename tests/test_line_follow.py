@@ -205,8 +205,9 @@ class StationTests(unittest.TestCase):
     def test_cross_mode_three_on_line(self):
         p = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.CROSS,
                                                                    station_confirm_s=0.2))
-        self.assertEqual(p.step(*readings(1, 1, 1), 0.0).state, LineState.FOLLOWING)
-        self.assertEqual(p.step(*readings(1, 1, 1), 0.25).state, LineState.STATION)
+        p.step(*readings(0, 1, 0), 0.0)  # la banda solo cuenta tras ver la línea normal (test_bahia_cruce)
+        self.assertEqual(p.step(*readings(1, 1, 1), 0.1).state, LineState.FOLLOWING)
+        self.assertEqual(p.step(*readings(1, 1, 1), 0.35).state, LineState.STATION)
 
     def test_off_mode_never_declares_station(self):
         p = policy()
@@ -253,8 +254,9 @@ class AllLineBoundTests(unittest.TestCase):
     def test_cross_mode_is_not_affected(self):
         p = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.CROSS,
                                                                    station_confirm_s=0.2, max_all_line_s=0.1))
-        p.step(*readings(1, 1, 1), 0.0)
-        self.assertEqual(p.step(*readings(1, 1, 1), 0.25).state, LineState.STATION)
+        p.step(*readings(0, 1, 0), 0.0)  # ya armado: vio la línea normal antes de la banda
+        p.step(*readings(1, 1, 1), 0.1)
+        self.assertEqual(p.step(*readings(1, 1, 1), 0.35).state, LineState.STATION)
 
     def test_max_all_line_s_is_validated(self):
         for bad in (0, -1, 11, float("nan"), True):

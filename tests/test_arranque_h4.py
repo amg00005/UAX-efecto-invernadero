@@ -79,6 +79,21 @@ class ArranqueTests(unittest.TestCase):
         return subprocess.run(["sh", str(ARRANQUE), *args], env=env, capture_output=True,
                               text=True, timeout=30, cwd=self.tmp)
 
+    def test_bahia_de_sesion_env_llega_al_comando(self):
+        self.sesion.write_text(SESION + "BAHIA_MODO=cruce\nBAHIA_CONFIRMACION_S=0.1\n")
+        result = self.run_h4("--simular")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--bahia-modo cruce --bahia-confirmacion-s 0.1", result.stdout)
+
+    def test_bahia_invalida_aborta(self):
+        self.sesion.write_text(SESION + "BAHIA_MODO=banda\n")
+        self.assertEqual(self.run_h4("--simular").returncode, 2)
+
+    def test_sin_bahia_no_se_pasa_nada(self):
+        result = self.run_h4("--simular")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--bahia", result.stdout)
+
     def test_requires_confirmation(self):
         self.assertEqual(self.run_h4().returncode, 2)
 

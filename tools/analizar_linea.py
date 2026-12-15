@@ -131,8 +131,17 @@ def recommendations(summary: dict) -> list[str]:
                     "ancho de cinta y altura de los sensores.")
     if summary["invalid_samples"]:
         tips.append("Hay lecturas inválidas: revisa cableado y --grises.")
-    if not summary["stations"]:
-        tips.append("No se detectó la bahía: pasa los tres sensores por la banda o recalibra con --con-marca.")
+    runs = summary.get("all_line_runs", 0)
+    if runs > 1:
+        tips.append(f"Los tres sensores vieron LÍNEA a la vez {runs} veces: con la bahía en cruce, cada vez que no "
+                    "sea la banda (curva, sombra, cruce) daría bahía. Si solo pasaste una vez por la banda, usa "
+                    "--bahia-min-marcha-s (s de marcha antes de la banda) o suaviza la curva.")
+    if runs:
+        tips.append(f"Banda en cruce: tramo más largo {summary.get('all_line_max_s', 0.0):.2f} s con los tres en "
+                    "LÍNEA; --bahia-confirmacion-s debe ser menor (p. ej. la mitad) para no pasarse la bahía.")
+    if not summary["stations"] and not runs:
+        tips.append("No se detectó la bahía: pasa los tres sensores por la banda (marca: recalibra con "
+                    "--con-marca; banda negra: modo cruce).")
     if not tips:
         tips.append("Sin incidencias en estos datos.")
     return tips
