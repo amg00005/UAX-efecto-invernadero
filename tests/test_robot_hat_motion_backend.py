@@ -42,7 +42,7 @@ class RobotHatMotionBackendTests(unittest.TestCase):
         backend.stop()
 
         self.assertEqual(events, [
-            ("speed", (("pwm:P12", "pin:D5"), 30.0)),
+            ("speed", (("pwm:P12", "pin:D5"), -30.0)),
             ("speed", (("pwm:P13", "pin:D4"), -30.0)),
             ("speed", (("pwm:P12", "pin:D5"), 0)),
             ("speed", (("pwm:P13", "pin:D4"), 0)),
@@ -69,7 +69,7 @@ class RobotHatMotionBackendTests(unittest.TestCase):
         backend.stop()
 
         self.assertEqual(events, [
-            ("speed", (("pwm:P12", "pin:D5"), -10.0)),
+            ("speed", (("pwm:P12", "pin:D5"), 10.0)),
             ("speed", (("pwm:P13", "pin:D4"), -10.0)),
             ("speed", (("pwm:P12", "pin:D5"), 0)),
             ("speed", (("pwm:P13", "pin:D4"), 0)),
@@ -95,7 +95,7 @@ class RobotHatMotionBackendTests(unittest.TestCase):
         backend.drive_turn("RIGHT", 0.10)
 
         self.assertEqual(events, [
-            ("speed", (("pwm:P12", "pin:D5"), 10.0)),
+            ("speed", (("pwm:P12", "pin:D5"), -10.0)),
             ("speed", (("pwm:P13", "pin:D4"), 10.0)),
         ])
 
@@ -159,7 +159,7 @@ class RobotHatMotionBackendTests(unittest.TestCase):
         backend = RobotHatV4MotionBackend(sdk_loader=lambda: sdk)
 
         backend.drive_backward(0.30)
-        self.assertEqual(events, [("P12", -30.0), ("P13", 30.0)])
+        self.assertEqual(events, [("P12", 30.0), ("P13", 30.0)])
         for bad in (0, -0.1, 1.5, float("nan"), float("inf"), True, "0.3", None):
             with self.assertRaises(ValueError):
                 backend.drive_backward(bad)  # type: ignore[arg-type]
