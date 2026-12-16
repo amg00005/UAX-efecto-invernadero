@@ -209,3 +209,21 @@ class SteeringBackendTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LineModeApproachTests(unittest.TestCase):
+    """Modo línea (16-dic): algo lejos (entre stop_cm y clear_cm) no lo deja parado sin preguntar."""
+
+    def test_far_object_approaches_until_stop_distance(self):
+        policy = AutonomyPolicy(config(DriveMode.LINEA))
+        commands = run(policy, [40] * 8)  # arranca con algo a 40 cm (stop 20, vía libre 60)
+        self.assertGreater(commands[-1].speed, 0)  # avanza hacia ello
+        stop = run(policy, [19], start=1.0)[0]
+        self.assertEqual((stop.speed, stop.reason), (0.0, "OBSTACLE_STOP_DISTANCE"))  # se para y pregunta
+        held = run(policy, [23] * 8, start=1.1)  # a menos de stop+5: sigue quieto
+        self.assertTrue(all(c.speed == 0 for c in held))
+
+    def test_other_modes_keep_clear_distance(self):
+        policy = AutonomyPolicy(config(DriveMode.ESPERAR))
+        commands = run(policy, [40] * 8)
+        self.assertTrue(all(c.speed == 0 for c in commands))

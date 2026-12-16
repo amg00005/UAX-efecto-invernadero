@@ -43,6 +43,7 @@ class MotionState(str, Enum):
 
 MAX_STEER_DEG = 25.0
 MIN_SPEED = 0.20
+LINE_RESUME_MARGIN_CM = 5.0  # modo línea: tras una parada reanuda con el obstáculo a > stop_cm + esto
 # Límite de la misión: 1,0 (decisión del equipo el 15-12-2026: con menos potencia no gira bien en la
 # pista del H4). Por defecto se sigue usando DEFAULT_SPEED; el umbral de parada sube solo con la
 # velocidad (mission_cli.stop_distance_cm).
@@ -215,7 +216,11 @@ class AutonomyPolicy:
 
     def _held(self, memory: _Memory, distance: float, now_s: float) -> tuple[DriveCommand, _Memory]:
         config = self._config
-        if distance <= config.clear_cm:
+        # Modo línea (16-dic): algo lejos no lo deja parado sin preguntar; avanza hasta la distancia de
+        # parada (ahí se para y el panel pregunta). Fuera de línea, la vía libre de siempre (clear_cm).
+        resume_cm = (min(config.clear_cm, config.stop_cm + LINE_RESUME_MARGIN_CM)
+                     if config.mode is DriveMode.LINEA else config.clear_cm)
+        if distance <= resume_cm:
             memory = replace(memory, clear_since_s=None)
             return self._stop_command(memory, "WAITING_OBSTACLE_REMOVAL"), memory
         clear_since = memory.clear_since_s if memory.clear_since_s is not None else now_s
