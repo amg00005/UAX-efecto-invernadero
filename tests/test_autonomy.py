@@ -227,3 +227,18 @@ class LineModeApproachTests(unittest.TestCase):
         policy = AutonomyPolicy(config(DriveMode.ESPERAR))
         commands = run(policy, [40] * 8)
         self.assertTrue(all(c.speed == 0 for c in commands))
+
+
+class ApproachFlagTests(unittest.TestCase):
+    def test_flag_applies_in_wait_mode_used_by_line_following(self):
+        policy = AutonomyPolicy(config(DriveMode.ESPERAR, approach_to_stop=True))
+        commands = run(policy, [40] * 8)
+        self.assertGreater(commands[-1].speed, 0)
+
+    def test_line_drive_obstacle_policy_approaches(self):
+        from robotica.line_drive import LineDrivePolicy
+        from test_line_follow import make_calibration
+        from robotica.line_follow import LineFollowConfig, LineFollowPolicy, StationMode
+        drive = LineDrivePolicy(config(DriveMode.LINEA), LineFollowPolicy(make_calibration(),
+                                LineFollowConfig(station_mode=StationMode.OFF)))
+        self.assertTrue(drive._obstacle._config.approach_to_stop)

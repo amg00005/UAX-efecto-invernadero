@@ -146,7 +146,7 @@ class LineDrivePolicy:
         # Tope del reto: nunca por encima de LINE_MAX_SPEED, pida lo que pida la configuración.
         autonomy = replace(autonomy, cruise_speed=min(autonomy.cruise_speed, LINE_MAX_SPEED),
                            avoid_speed=min(autonomy.avoid_speed, LINE_MAX_SPEED))
-        self._obstacle = AutonomyPolicy(replace(autonomy, mode=DriveMode.ESPERAR))
+        self._obstacle = AutonomyPolicy(replace(autonomy, mode=DriveMode.ESPERAR, approach_to_stop=True))
         self._line = line
         self._cruise = autonomy.cruise_speed
         self._was_stopped = True

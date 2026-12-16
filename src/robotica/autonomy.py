@@ -66,10 +66,15 @@ class AutonomyConfig:
     max_blind_s: float = 0.6
     max_avoid_total_s: float = 8.0
     max_avoid_attempts: int = 3
+    # 16-dic: parado, reanuda con el obstáculo a > stop_cm + LINE_RESUME_MARGIN_CM (avanza hasta la distancia
+    # de parada y ahí para y el panel pregunta) en vez de exigir vía libre a > clear_cm. Línea y RECTO.
+    approach_to_stop: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.mode, DriveMode):
             raise ValueError("mode debe ser DriveMode")
+        if not isinstance(self.approach_to_stop, bool):
+            raise ValueError("approach_to_stop debe ser booleano")
         numbers = (self.stop_cm, self.avoid_cm, self.clear_cm, self.cruise_speed, self.avoid_speed,
                    self.avoid_steer_deg, self.clear_confirm_s, self.max_avoid_s)
         if not all(_positive(value) for value in numbers):
@@ -219,7 +224,7 @@ class AutonomyPolicy:
         # Modo línea (16-dic): algo lejos no lo deja parado sin preguntar; avanza hasta la distancia de
         # parada (ahí se para y el panel pregunta). Fuera de línea, la vía libre de siempre (clear_cm).
         resume_cm = (min(config.clear_cm, config.stop_cm + LINE_RESUME_MARGIN_CM)
-                     if config.mode is DriveMode.LINEA else config.clear_cm)
+                     if config.approach_to_stop or config.mode is DriveMode.LINEA else config.clear_cm)
         if distance <= resume_cm:
             memory = replace(memory, clear_since_s=None)
             return self._stop_command(memory, "WAITING_OBSTACLE_REMOVAL"), memory

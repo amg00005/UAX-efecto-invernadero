@@ -846,7 +846,8 @@ def _recto_policy_factory(args: argparse.Namespace):
     """Modo RECTO: avanza recto y para ante obstáculos (política ESPERAR); la velocidad del panel cuenta."""
     from robotica.autonomy import AutonomyPolicy
 
-    return lambda speed=None: AutonomyPolicy(replace(_autonomy_for_speed(args, speed), mode=DriveMode.ESPERAR))
+    return lambda speed=None: AutonomyPolicy(replace(_autonomy_for_speed(args, speed), mode=DriveMode.ESPERAR,
+                                                     approach_to_stop=True))
 
 
 def _sortear_policy_factory(args: argparse.Namespace):
