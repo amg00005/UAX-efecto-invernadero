@@ -222,6 +222,25 @@ class MisionContinuaTests(unittest.TestCase):
 
 
 
+class DialogoAbiertoTests(unittest.TestCase):
+    """Un diálogo del navegador congela los latidos un momento: CONTINUAR justo después no se pierde."""
+
+    def test_continuar_tras_un_corte_breve_de_latidos_reanuda(self):
+        world = World()
+        runner = make(world)
+        seen = {}
+        start_at(world, 0.2)
+        at(world, 1.0, lambda: world.bus.submit_command("PAUSA", "p1"))
+        at(world, 2.0, lambda: setattr(world, "heartbeat", False))  # diálogo abierto
+        at(world, 2.8, lambda: setattr(world, "heartbeat", True))
+        at(world, 2.85, lambda: (seen.update(mark=len(world.events)), world.bus.submit_start("reanudar-1")))
+        world.exit_at = 6.0
+        runner.run()
+        log = runner.events_log()
+        self.assertFalse(any("LINK_NOT_STABLE" in e["event"] for e in log))
+        self.assertTrue(forwards_after(world, seen["mark"]))
+
+
 class CarreraParadaContinuarTests(unittest.TestCase):
     """R1: una PARADA que llega entre el latido de pausa y CONTINUAR nunca se libera."""
 

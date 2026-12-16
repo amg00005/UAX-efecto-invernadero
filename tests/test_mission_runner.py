@@ -973,16 +973,17 @@ class LinkResumeTests(unittest.TestCase):
         between = world.events[marks["a"]:marks["b"]]
         self.assertFalse([e for e in between if e[0] == "forward"])
 
-    def test_inicio_before_the_link_is_stable_is_rejected(self):
+    def test_inicio_before_the_link_is_stable_waits_for_it_instead_of_failing(self):
         world = World()
         runner = build(world, drive_s=3.0, link_resume_max=3)
         start_at(world, 0.2)
         self._drop_link(world, 1.0, 3.0)
-        start_at(world, 3.3, "reanudar-pronto")  # enlace vuelto hace 0,3 s
+        start_at(world, 3.3, "reanudar-pronto")  # enlace vuelto hace 0,3 s: espera a que sea estable
         world.exit_at = 6.0
-        self.assertEqual(runner.run(), "STOPPED:OPERATOR_SIGNAL")  # nadie reanudó y se cerró el proceso
-        self.assertTrue(any(e.startswith("START_REJECTED:reanudar-pronto:LINK_NOT_STABLE")
-                            for e in _events(world.bus.latest())))
+        runner.run()
+        events = _events(world.bus.latest())
+        self.assertIn("LINK_RESUMED:reanudar-pronto", events)
+        self.assertFalse(any(e.startswith("START_REJECTED:reanudar-pronto") for e in events))
 
     def test_panel_stop_while_paused_ends_the_mission(self):
         world = World()

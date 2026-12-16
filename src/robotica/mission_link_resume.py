@@ -39,6 +39,9 @@ from robotica.mission_state import MissionIntent, MissionIntentOperation, Superv
 from robotica.stop_arbiter import StopSource
 
 LINK_RESUME_STABLE_S = 1.0  # latido estable antes de aceptar el INICIO de reanudación
+# Un CONTINUAR que llega con el enlace aún sin estabilizar (p. ej. el móvil acaba de volver o tuvo un
+# diálogo abierto) espera hasta este tiempo a que se estabilice en vez de rechazarse al momento.
+RESUME_GRACE_S = 3.0
 LINK_LOST_OUTCOME = "STOPPED:LINK_LOST"
 # El panel marca así el INICIO pulsado mientras muestra la pausa (botón REANUDAR): un INICIO
 # de antes de la pérdida que llegue tarde (retransmisión) no reanuda.
@@ -168,7 +171,7 @@ class LinkResumeMixin:
             stable_since = (stable_since if stable_since is not None else now) if alive else None
             stable = stable_since is not None and now - stable_since >= LINK_RESUME_STABLE_S
             self._live.link_resume_ready = stable
-            for request in self._bus.take_start_requests():
+            for request in self._resume_ready(stable and self._link_alive_now(), now):
                 if self._try_link_resume(request, paused_at, stable and self._link_alive_now(), source):
                     return True
             self._handle_commands(CTX_PAUSED)
@@ -218,6 +221,23 @@ class LinkResumeMixin:
         if any(c in ("LINE", "MARK") for c in classes):
             return True
         return bool(resume and self._last_gray_seen_line)
+
+    def _resume_ready(self, stable: bool, now: float) -> list[Any]:
+        """Peticiones de INICIO a evaluar ya. Una de reanudar con el enlace VIVO pero aún sin estabilizar
+        espera (hasta RESUME_GRACE_S) a que se estabilice; sin enlace vivo se evalúa (y se rechaza) al momento."""
+        pending = getattr(self, "_resume_pending", [])
+        requests = pending + list(self._bus.take_start_requests())
+        if stable or not self._link_alive_now():
+            self._resume_pending = []
+            return requests
+        ready, waiting = [], []
+        for request in requests:
+            received = getattr(request, "received_monotonic", now)
+            young = isinstance(received, (int, float)) and now - received < RESUME_GRACE_S
+            resume = str(getattr(request, "intent_id", "")).startswith(RESUME_ID_PREFIX)
+            (waiting if resume and young else ready).append(request)
+        self._resume_pending = waiting
+        return ready
 
     def _link_alive_now(self) -> bool:
         age = self._bus.heartbeat_age()
@@ -538,7 +558,7 @@ class ContinuousMixin:
                 stable_since = (stable_since if stable_since is not None else now) if alive else None
                 stable = stable_since is not None and now - stable_since >= LINK_RESUME_STABLE_S
                 live.link_resume_ready = stable
-                for request in self._bus.take_start_requests():
+                for request in self._resume_ready(stable and alive, now):
                     if self._try_continue(request, paused_at, stable and alive, kind):
                         return "RESUME"
                 self._handle_commands(CTX_PAUSED)

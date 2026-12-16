@@ -108,8 +108,9 @@ class ManualPauseTests(unittest.TestCase):
         runner.run()
         log = events_of(runner)
         self.assertIn("START_REJECTED:reanudar-sin-enlace:LINK_NOT_STABLE", log)
-        self.assertIn("START_REJECTED:reanudar-pronto:LINK_NOT_STABLE", log)
-        self.assertIn("PAUSE_RESUMED:reanudar-bueno", log)
+        # Con el enlace ya vivo, el CONTINUAR temprano espera a que sea estable (no se pierde).
+        self.assertIn("PAUSE_RESUMED:reanudar-pronto", log)
+        self.assertNotIn("START_REJECTED:reanudar-pronto:LINK_NOT_STABLE", log)
         kinds = [e["kind"] for e in runner.snapshot()["offline"]["events"]]
         self.assertIn("ENLACE_PERDIDO", kinds)
         self.assertIn("ENLACE_PAUSA", kinds)
