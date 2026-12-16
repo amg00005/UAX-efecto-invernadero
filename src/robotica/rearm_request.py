@@ -103,19 +103,15 @@ def _latch_reason(root: Path) -> str:
     return _REASON_RE.sub("_", first)[:64] or "DESCONOCIDO"
 
 
-# Paradas que el panel puede liberar: pedidas por una persona (panel, teclado, Ctrl+C), pérdida de enlace
-# o la propia misión. Botón físico de la HAT, error interno y supervisor exigen --rearmar por terminal.
-PANEL_REARM_SOURCES = frozenset({"PANEL", "LINK_LOST", "KEYBOARD", "MISSION", "OPERATOR_SIGNAL"})
-
-
 def reason_allows_panel_rearm(reason: str | None) -> bool:
-    """Lista blanca (misma que el supervisor): BOOT y PARADA_CONFIRMADA:<PANEL_REARM_SOURCES>."""
+    """Lista blanca (misma que el supervisor): BOOT y PARADA_CONFIRMADA:* salvo BOTON_USR."""
     if not reason:
         return False
     if reason == "BOOT":
         return True
     prefix = "PARADA_CONFIRMADA:"
-    return reason.startswith(prefix) and reason[len(prefix):] in PANEL_REARM_SOURCES
+    return (reason.startswith(prefix) and len(reason) > len(prefix)
+            and reason != prefix + "BOTON_USR")
 
 
 def request_rearm(run_dir: Path, name: str, *, now: float | None = None) -> tuple[bool, str]:

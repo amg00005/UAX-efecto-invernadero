@@ -161,10 +161,6 @@ class AutonomyPolicy:
             return self._stop_command(memory, "AVOID_GIVE_UP"), memory
         blind_s = now_s - (memory.last_valid_s if memory.last_valid_s is not None else memory.since_s)
         if distance is None:
-            if memory.state is MotionState.HOLD and 0 < config.max_blind_s and blind_s <= config.max_blind_s:
-                # Parado esperando vía libre: un hueco corto sin lectura (sin eco suelto) NO reinicia la cuenta
-                # de clear_confirm_s (si no, con lecturas alternas nunca arranca), pero tampoco cuenta como libre.
-                return self._stop_command(memory, "SENSOR_INVALID"), memory
             if config.max_blind_s == 0 or blind_s > config.max_blind_s or memory.state is MotionState.HOLD:
                 return self._hold(memory, now_s, "SENSOR_INVALID")
             return self._keep_previous(memory, "SENSOR_GAP_TOLERATED")

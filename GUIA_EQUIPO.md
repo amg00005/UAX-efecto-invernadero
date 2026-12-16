@@ -99,6 +99,3 @@ Normas en el robot:
 - **«Otra pestaña tiene el mando»**: cerrad las otras pestañas del panel. A los 2 s la que queda recupera el mando.
 - **«INICIO RECHAZADO (...)»**: el motivo va entre paréntesis. `LINK_NOT_ALIVE` quiere decir que el panel no late (recargad la página). `SUPERVISOR_NOT_READY` quiere decir que hay que rearmar (comando del paso 5).
 - **`git pull` da conflicto**: no forcéis nada (`--force`, `reset --hard`). Preguntad al grupo.
-- **REARMAR no aparece en el panel tras pulsar el botón físico de la HAT** (o tras un error interno): es a propósito; esas paradas se rearman por terminal con el comando del paso 5.
-- **Panel «ULTRASONIDO SIN ECO: cuenta como vía libre»**: aviso normal con `--sin-eco-es-libre`. Esa opción solo trata como libre el «sin eco» real; si el sensor falla o acaba de ver algo cerca (bloque), el robot sigue parado.
-- **Tras cambiar `deploy/supervisor/`**: en la Pi hay que reinstalar el supervisor (`sudo sh scripts/install_services.sh --confirmo --grupo admin --habilitar` y `sudo systemctl restart uax-supervisor`).

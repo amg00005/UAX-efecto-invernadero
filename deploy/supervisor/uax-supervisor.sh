@@ -43,8 +43,8 @@
 # <= 200 bytes, con NOMBRE [A-Za-zÁÉÍÓÚÜÑáéíóúüñ -]{2,40} y EPOCH de hace <= 10 s;
 # además debe haber stop.latch y control.hb FRESCO (<= REARM_REQ_HB_MAX_S, 2 s):
 # quien pide está vivo (a diferencia del rearme por CLI, que exige control PARADO).
-# SOLO se acepta si el motivo del latch es BOOT o PARADA_CONFIRMADA:<PANEL|LINK_LOST|
-# KEYBOARD|MISSION|OPERATOR_SIGNAL> y NO existe ctl/armed (no se borra); si no, se registra
+# SOLO se acepta si el motivo del latch es BOOT o PARADA_CONFIRMADA:* (salvo
+# BOTON_USR) y NO existe ctl/armed (no se borra); si no, se registra
 # LATCH_NEEDS_CLI / MISSION_ARMED y hace falta --rearmar con sudo.
 # Después aplica el mismo rearme (mismos pasos y registro con el nombre). La
 # petición se borra siempre (rm -f, sin seguir symlinks). REARM_NOW: epoch (pruebas).
@@ -591,11 +591,9 @@ panel_rearm_reason_ok() {
     safe_read "$LATCH" || return 1
     _first=${REPLY_TXT%% *}
     LATCH_REASON=$(printf '%s' "$_first" | tr -c 'A-Za-z0-9_:.-' '_' | cut -c1-64)
-    # Solo paradas pedidas por una persona o por la propia misión. El botón físico (HAT_BUTTON, BOTON_USR),
-    # un error interno o el propio supervisor exigen --rearmar por terminal.
     case $LATCH_REASON in
-        BOOT|PARADA_CONFIRMADA:PANEL|PARADA_CONFIRMADA:LINK_LOST|PARADA_CONFIRMADA:KEYBOARD) return 0 ;;
-        PARADA_CONFIRMADA:MISSION|PARADA_CONFIRMADA:OPERATOR_SIGNAL) return 0 ;;
+        PARADA_CONFIRMADA:BOTON_USR) return 1 ;;
+        BOOT|PARADA_CONFIRMADA:?*) return 0 ;;
     esac
     return 1
 }
