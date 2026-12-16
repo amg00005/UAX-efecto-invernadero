@@ -269,8 +269,10 @@ DEFAULT_LINE_MAX_BLIND_S = 0.5
 # de 4 cm (a 0,21 de potencia, ~5 cm/s, son ~0,8 s); 1,0 s son ~5 cm a ciegas manteniendo la
 # dirección, con el ultrasonido vigilando cada ciclo.
 DEFAULT_LINE_LOST_MAX_S = 1.0
-# 16-dic: con 0,5 s (dos latidos de 250 ms) un bache normal del wifi del móvil paraba el robot.
-LINK_TIMEOUT_S = 1.0
+# 16-dic: con 0,5 s (dos latidos de 250 ms) un bache normal del wifi del móvil paraba el robot. Pero
+# NO 1,0: el supervisor externo dispara a PANEL_MAX_AGE (1,0 s) con el robot armado; la misión debe
+# parar y DESARMAR antes (pausa de enlace reanudable) o el supervisor enclava y el rearme se complica.
+LINK_TIMEOUT_S = 0.6
 # --linea-guia (guía de clase, robot.py): sleep(0.02) por vuelta, marcha atrás hasta ver la línea.
 GUIDE_TICK_S = 0.02
 GUIDE_LOST_S = 0.1

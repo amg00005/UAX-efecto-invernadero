@@ -301,11 +301,11 @@ button small{font-weight:500;opacity:.85}
 <div class="valor" id="s_dist">-</div><div id="barra_obst"><div id="barra_obst_in"></div></div><div class="peq">Obst&aacute;culo: <span id="obst_si_no">-</span></div>
 <div class="sens3" id="s_grises"><div id="s_g0">-</div><div id="s_g1">-</div><div id="s_g2">-</div></div>
 <div class="peq" id="s_bat"></div><div class="peq" id="s_vel"></div></div>
-<div class="caja" id="c_examenes"><h2>Ex&aacute;menes</h2>
+<div class="caja" id="c_examenes"><h2>FOTOS CON WIFI &middot; Ex&aacute;menes</h2>
 <div id="vistas_caja" role="group" aria-labelledby="vistas_tit" hidden><div class="peq" id="vistas_tit">Fotos por examen</div>
 <div class="conm"><button type="button" id="vistas_frente" aria-pressed="false" aria-label="Fotos: solo frente">Fotos: Frente</button><button type="button" id="vistas_varias" aria-pressed="false" aria-label="Fotos: varias direcciones">Fotos: Varias</button></div>
 <div class="peq" id="vistas_txt" aria-live="polite"></div></div>
-<ol id="lista_examenes"></ol><div class="peq" id="ex_txt">Sin ex&aacute;menes</div></div>
+<ol id="lista_examenes"></ol><div class="peq" id="ex_txt">Sin ex&aacute;menes con wifi</div><div class="peq">Las fotos sin wifi (al perderse el enlace o sin Internet) est&aacute;n abajo, en FOTOS SIN WIFI.</div></div>
 <section id="c_offline" aria-labelledby="off_titulo"><h2 id="off_titulo">SIN CONEXI&Oacute;N &middot; Internet</h2>
 <div id="off_estado" role="status" aria-live="polite">-</div><div class="peq" id="off_desde"></div>
 <div id="off_enlace_banner" role="alert"><span id="off_enlace_txt"></span><ul id="lista_off_enlace"></ul></div>
@@ -705,7 +705,12 @@ var PHASES = ["ESPERANDO", "EN_RUTA", "OBSTACULO", "BAHIA", "INSPECCION", "FIN"]
 var PHASE_TXT = { ESPERANDO: "Esperando", EN_RUTA: "En ruta", OBSTACULO: "Obst\u00e1culo", BAHIA: "Bah\u00eda", INSPECCION: "Inspecci\u00f3n", FIN: "Fin" };
 var INTERNET_TXT = { OK: "INTERNET OK", SIN_INTERNET: "SIN INTERNET", SIN_API: "SIN API (no configurada)", DESCONOCIDO: "INTERNET: sin datos" };
 var KIND_TXT = { INTERNET_PERDIDO: "Internet perdido", INTERNET_RECUPERADO: "Internet recuperado", API_INTENTO: "Intento de API", API_OK: "API respondi\u00f3", API_FALLO: "API fall\u00f3", ENLACE_PERDIDO: "Enlace con el m\u00f3vil perdido", ENLACE_PAUSA: "Robot en pausa por enlace", ENLACE_REANUDADO: "Misi\u00f3n reanudada", VEREDICTO_LOCAL: "Veredicto local" };
-var ORIGIN_TXT = { OBSTACULO: "Obst\u00e1culo", MANUAL: "Manual", BAHIA: "Bah\u00eda" };
+var ORIGIN_TXT = { OBSTACULO: "Obst\u00e1culo", MANUAL: "Manual", BAHIA: "Bah\u00eda", ENLACE: "Al perder el wifi" };
+
+// Foto SIN WIFI: tomada al perder el enlace con el móvil (origen ENLACE) o con la Pi sin Internet.
+function isNoWifiExam(x) {
+  return !!x && (x.origin === "ENLACE" || x.internet_at_capture === "SIN_INTERNET");
+}
 var CMD_HELP = { MUST_BE_STOPPED: "El robot debe estar parado para examinar.", AVOID_DISABLED: "Sortear est\u00e1 desactivado en esta misi\u00f3n.", OTHER_CONTROLLER: "Otra pesta\u00f1a tiene el mando.", VIEWS_UNAVAILABLE: "El examen con varias vistas no est\u00e1 activado en esta misi\u00f3n.", COMMANDS_UNAVAILABLE: "El robot no admite esta orden ahora.", TOO_MANY_PENDING_COMMANDS: "Demasiadas \u00f3rdenes pendientes: espere un momento.", MISSION_NOT_FINISHED: "La misi\u00f3n a\u00fan no ha terminado: FIN DE PRUEBA solo sirve con el robot en reposo final. Para parar ahora use PARADA.", INVALID_COMMAND: "Este robot no admite esa orden (versi\u00f3n antigua del programa)." };
 var manualPaused = false, stoppedNow = false, runningNow = false, avoidOn = false, askOn = false, askExamId = "", lostSeenAt = 0, wasLost = false;
 var thumbs = {}, thumbOrder = [], thumbBusy = {}, examKey = null, offKey = null, progKey = null;
@@ -883,12 +888,12 @@ function offlineItems(s) {
     var x = obj(list[i]); if (!x) { continue; }
     var net = x.internet_at_capture, views = arr(x.views), base = (ORIGIN_TXT[x.origin] || x.origin || "Examen") + " " + hhmmss(x.at);
     if (!views.length) {
-      if (net === "SIN_INTERNET") { items.push({ pose: base, photo: x.photo, local: x.local, api: x.api, internet_at_capture: net }); }
+      if (isNoWifiExam(x)) { items.push({ pose: base, photo: x.photo, local: x.local, api: x.api, internet_at_capture: net }); }
       continue;
     }
     for (var j = 0; j < views.length; j++) {
       var v = obj(views[j]); if (!v) { continue; }
-      if (wifiOf(v, net) !== "SIN_INTERNET") { continue; }
+      if (x.origin !== "ENLACE" && wifiOf(v, net) !== "SIN_INTERNET") { continue; }
       items.push({ pose: base + " \u00b7 " + (typeof v.pose === "string" && v.pose ? v.pose : "Vista " + (j + 1)), photo: v.photo, local: v.local, api: v.api, floor_reference: v.floor_reference, internet_at_capture: "SIN_INTERNET" });
     }
   }
@@ -896,7 +901,7 @@ function offlineItems(s) {
 }
 
 function renderOffPhotos(s) {
-  var items = offlineItems(s), holder = $("off_fotos"), names = [];
+  var items = offlineItems(s).slice(0, PANEL_LIST_MAX), holder = $("off_fotos"), names = [];
   for (var i = 0; i < items.length; i++) { names.push([items[i].pose, items[i].photo || ""]); }
   var key = JSON.stringify(names);
   carData[OFF_CAR_ID] = items;
@@ -1085,7 +1090,8 @@ function renderViewsMode(s) {
 
 function renderExams(s) {
   renderViewsMode(s);
-  var list = arr(s.exams).slice(0, PANEL_LIST_MAX), key = examStructKey(list);
+  var list = arr(s.exams).filter(function (x) { return !isNoWifiExam(obj(x)); }).slice(0, PANEL_LIST_MAX),
+      key = examStructKey(list);
   if (key === examKey) { updateExamsInPlace(list); return; }
   examKey = key;
   var ol = $("lista_examenes");
@@ -1111,7 +1117,7 @@ function renderExams(s) {
     examRefs.push({ id: id, multi: multi, loc: locEl, api: apiEl, box: box });
     ol.appendChild(li);
   }
-  put("ex_txt", list.length ? "" : "Sin ex\u00e1menes");
+  put("ex_txt", list.length ? "" : "Sin ex\u00e1menes con wifi");
 }
 
 var examRefs = [], anonSeq = 0;

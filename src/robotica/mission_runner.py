@@ -800,6 +800,9 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, ContinuousMixin, C
                 try:
                     self._hooks.set_armed(False)
                     self._armed_unconfirmed_off = False
+                    if getattr(self, "_link_photo_pending", False):
+                        self._link_photo_pending = False
+                        self._start_exam("ENLACE", self._next_exam_id("enlace"))  # una foto por pérdida
                 except Exception as error:
                     self._hooks.log(f"no se pudo desarmar: {type(error).__name__}")
                     self._arbiter.request(StopSource.INTERNAL_ERROR, "DISARM_FAILED")
@@ -983,8 +986,9 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, ContinuousMixin, C
             event = self._arbiter.request(StopSource.LINK_LOST, f"PANEL_HEARTBEAT_AGE:{age}")
             if self._arbiter.latched is event:
                 self._live.link_lost_age_s = None if age is None else round(age, 2)
-                if self._config.link_lost_photo:
-                    self._start_exam("ENLACE", self._next_exam_id("enlace"))  # una foto por pérdida
+                # La foto se hace DESPUÉS de parar y desarmar (cierre del tramo): antes retrasaba el
+                # desarme y el supervisor externo (1,0 s) enclavaba primero.
+                self._link_photo_pending = bool(self._config.link_lost_photo)
             self._state.set_link_connected(False)
         if self._config.require_supervisor:
             ready, reason = self._safe_supervisor()
