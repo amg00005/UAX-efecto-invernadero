@@ -34,6 +34,8 @@ button small{display:block;font-size:13px;line-height:1.2;letter-spacing:.02em;f
 .ok{background:#cdeedb;box-shadow:inset 0 0 0 2px #2e9b57}
 .aviso{background:#fff0b3;box-shadow:inset 0 0 0 2px #e69a00}
 .mal{background:#ffd9d2;box-shadow:inset 0 0 0 4px #d9352b}
+#fin_prueba{display:none;background:#141414;color:#fff;padding:16px;font-size:30px;font-weight:700;text-align:center;border-radius:24px;margin:12px 0}
+#fin_prueba .peq{color:#fff;font-size:16px;font-weight:400;margin-top:6px}
 #enlace{display:none;background:#b00020;color:#fff;padding:16px;font-size:26px;font-weight:700;text-align:center;border-radius:24px;margin:12px 0;text-transform:none}
 #enlace .peq{color:#fff}
 #cab{position:relative;margin:12px 0;padding:20px 22px;border-radius:28px;text-align:left;color:#141414;background:#b9a6ff}
@@ -185,6 +187,7 @@ button:focus-visible,input:focus-visible{outline:4px solid #141414;outline-offse
 <body>
 <h1>PICAR-X<small>panel de la prueba H4</small></h1>
 <div id="sim" role="status" hidden>SIMULACI&Oacute;N &mdash; no hay robot</div>
+<div id="fin_prueba" role="status">PRUEBA TERMINADA<div class="peq">El programa del robot se ha cerrado y ha guardado las evidencias. Para otra prueba, l&aacute;ncelo de nuevo en la terminal.</div></div>
 <div id="enlace" role="alert">ENLACE PERDIDO &mdash; la parada autom&aacute;tica est&aacute; prevista pero no confirmada. Use el interruptor de la HAT.<div class="peq" id="ultimo"></div></div>
 <div id="oculta" role="alert"></div>
 <div id="cab" role="status"><div class="et">Hora robot</div><div id="hora_g">-</div><div id="fase_g">-</div><div class="valor" id="ronda"></div><div class="peq" id="hora"></div><div class="peq" id="reloj_aviso" role="alert" hidden></div></div>
@@ -1206,6 +1209,7 @@ function sendCmd(path, label, extra, id) {
   call("POST", path, { id: id }).then(function (r) {
     var d = r.data || {}, reason = d.reason || r.status;
     var text = d.accepted === true ? label + " aceptado." : label + " rechazado (" + reason + "): " + (CMD_HELP[reason] || "reint\u00e9ntelo.");
+    if (d.accepted === true && path === "/api/terminar") { finishedOk = true; }
     put("msg", text);
     if (extra) { put(extra, text); }
   }, function () { put("msg", "No se pudo enviar " + label + "."); });
@@ -1490,10 +1494,12 @@ function onVisibility() {
   beat(); poll(); pollMissions(); updateStart();
 }
 
+var finishedOk = false;  // FIN DE PRUEBA aceptado: el programa se cierra; su silencio no es un corte de wifi
 function checkLink() {
   var gap = Date.now() - lastOk;
   lost = gap > LOST_MS;
-  $("enlace").style.display = lost ? "block" : "none";
+  $("enlace").style.display = lost && !finishedOk ? "block" : "none";
+  $("fin_prueba").style.display = lost && finishedOk ? "block" : "none";
   updateStart();
   renderLinkBanner();
   put("ultimo", "\\u00daltimo dato: " + lastDataTime);
