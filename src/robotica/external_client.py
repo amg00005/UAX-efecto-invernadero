@@ -71,7 +71,8 @@ DEFAULT_MAX_TOKENS = 2048
 REASONING_EFFORTS = ("none", "low", "medium", "high")
 TRUNCATED_MESSAGE = "respuesta cortada (max_tokens)"
 _ENV_NAMES = ("UAX_API_PROVIDER", "UAX_API_URL", "UAX_API_MODEL", "UAX_API_KEY", "UAX_API_TIMEOUT_S",
-              "UAX_API_MAX_TOKENS", "UAX_API_REASONING_EFFORT", "UAX_API_JSON_MODE", "UAX_API_MODEL_RESERVA")
+              "UAX_API_MAX_TOKENS", "UAX_API_REASONING_EFFORT", "UAX_API_JSON_MODE", "UAX_API_MODEL_RESERVA",
+              "UAX_API_KEY_RESERVA")
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,8 @@ class ApiConfig:
     # Modelo de reserva (UAX_API_MODEL_RESERVA): si el principal está saturado (HTTP 503/429) se reintenta
     # en el acto con este, dentro del mismo tope de tiempo. None = sin reserva.
     fallback_model: str | None = None
+    # Clave de reserva (UAX_API_KEY_RESERVA) para el intento de reserva (cuota/429 por clave). Nunca se imprime.
+    fallback_api_key: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -193,7 +196,8 @@ def load_api_config(environ: Mapping[str, str] = os.environ) -> ApiConfig | None
     return ApiConfig(provider=provider, base_url=base_url, model=values["UAX_API_MODEL"],
                      api_key=values["UAX_API_KEY"], timeout_s=timeout_s, max_tokens=max_tokens,
                      reasoning_effort=effort, json_mode=json_mode,
-                     fallback_model=values["UAX_API_MODEL_RESERVA"] or None)
+                     fallback_model=values["UAX_API_MODEL_RESERVA"] or None,
+                     fallback_api_key=values["UAX_API_KEY_RESERVA"] or None)
 
 
 def cap_mission_timeout(config: ApiConfig, log) -> ApiConfig:
@@ -346,13 +350,17 @@ def send_report(request: ExternalReportRequest, config: ApiConfig, *, opener=Non
     """Como ``_send_once``; si el modelo principal está saturado y hay reserva, la prueba en el acto
     con el tiempo que quede del tope (la latencia registrada es la total)."""
     first = _send_once(request, config, opener=opener, clock=clock, accept_any_text=accept_any_text)
-    fallback = config.fallback_model
-    if first.reason not in FALLBACK_REASONS or not fallback or fallback == config.model:
+    reserve_key = config.fallback_api_key
+    fallback = config.fallback_model or (config.model if reserve_key and reserve_key != config.api_key else None)
+    if first.reason not in FALLBACK_REASONS or not fallback:
+        return first
+    if fallback == config.model and not (reserve_key and reserve_key != config.api_key):
         return first
     remaining = config.timeout_s - first.latency_ms / 1000.0
     if remaining < MIN_FALLBACK_TIMEOUT_S:
         return first
-    second = _send_once(request, replace(config, model=fallback, timeout_s=remaining), opener=opener,
+    second = _send_once(request, replace(config, model=fallback, timeout_s=remaining,
+                                         api_key=reserve_key or config.api_key), opener=opener,
                         clock=clock, accept_any_text=accept_any_text)
     return replace(second, latency_ms=first.latency_ms + second.latency_ms, model_used=fallback)
 

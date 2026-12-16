@@ -338,6 +338,13 @@ class ClientTests(unittest.TestCase):
         self.assertEqual((result.state, result.reason, result.model_used), ("UNAVAILABLE", "HTTP_503", None))
         self.assertEqual(len(Handler.seen), 1)
 
+    def test_reserve_key_is_used_on_429_and_hidden(self):
+        Handler.mode = "busy_main"
+        result = send_report(self.request, self.config(fallback_model="modelo-reserva", fallback_api_key="clave-reserva-xyz"))
+        self.assertEqual(result.reason, "OK")
+        self.assertEqual(Handler.seen[-1]["headers"]["Authorization"], "Bearer clave-reserva-xyz")
+        self.assertNotIn("clave-reserva-xyz", repr(self.config(fallback_api_key="clave-reserva-xyz")))
+
     def test_repr_hides_key(self):
         self.assertNotIn(SECRET, repr(self.config()))
 
