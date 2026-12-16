@@ -214,5 +214,26 @@ class MisionContinuaTests(unittest.TestCase):
         self.assertIn("COMMAND_REJECTED:r1:CONTINUOUS_OFF", [e["event"] for e in runner.events_log()])
 
 
+
+
+class CarreraParadaContinuarTests(unittest.TestCase):
+    """R1: una PARADA que llega entre el latido de pausa y CONTINUAR nunca se libera."""
+
+    def test_parada_tras_el_latido_rechaza_el_continuar(self):
+        from types import SimpleNamespace
+        from robotica.mission_link_resume import ContinuousMixin
+        from robotica.stop_arbiter import StopArbiter, StopSource
+
+        arbiter = StopArbiter()
+        runner = SimpleNamespace(_arbiter=arbiter, _notified_stop=None, _pause_history_len=0,
+                                 rejected=[], _continue_problem=lambda *a: None)
+        runner._reject = lambda ident, why: runner.rejected.append(why) or False
+        arbiter.request(StopSource.PANEL, "PARADA")  # llega después del último latido
+        accepted = ContinuousMixin._try_continue(runner, SimpleNamespace(intent_id="reanudar-x"), 0.0, True, "MANUAL")
+        self.assertFalse(accepted)
+        self.assertEqual(runner.rejected, ["STOP_REQUESTED_DURING_PAUSE"])
+        self.assertIsNotNone(arbiter.latched)
+
+
 if __name__ == "__main__":
     unittest.main()

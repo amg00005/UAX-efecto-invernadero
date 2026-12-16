@@ -560,6 +560,8 @@ class ContinuousMixin:
                 self._hooks.beat_control()
             except Exception as error:  # noqa: BLE001
                 self._hooks.log(f"latido de control en pausa fallido: {type(error).__name__}")
+        # Historial visto en este latido: CONTINUAR solo libera si nada nuevo llegó después (R1).
+        self._pause_history_len = len(self._arbiter.history())
         latched = self._arbiter.latched
         kind = self._pause_reason or MOTIVE_STOP
         if latched is not None:
@@ -585,7 +587,12 @@ class ContinuousMixin:
         problem = self._continue_problem(request, paused_at, stable)
         if problem is not None:
             return self._reject(intent_id, problem)
-        observed = len(self._arbiter.history())
+        # R1: una PARADA llegada después del último latido de pausa (aún sin avisar al supervisor)
+        # nunca se libera con este CONTINUAR: hace falta otro latido (que la avisa) y su rearme.
+        latched = self._arbiter.latched
+        if latched is not None and kind != MOTIVE_LINK and (kind != MOTIVE_STOP or self._notified_stop is not latched):
+            return self._reject(intent_id, "STOP_REQUESTED_DURING_PAUSE")
+        observed = getattr(self, "_pause_history_len", len(self._arbiter.history()))
         if not self._release_stop(kind, observed, intent_id):
             return self._reject(intent_id, "STOP_REQUESTED_DURING_PAUSE")
         self._notified_stop = None
