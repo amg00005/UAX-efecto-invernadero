@@ -98,6 +98,17 @@ class StopArbiter:
             self._latched = None
             return True
 
+    def release_if_unchanged(self, events_seen: int, *, confirmed_by: str) -> bool:
+        """Rearma SOLO si no hubo ninguna petición nueva desde que se vieron ``events_seen``; comprobación y
+        liberación bajo el mismo cerrojo (una PARADA que llegue justo antes de soltar nunca se borra)."""
+        if not isinstance(confirmed_by, str) or not confirmed_by.strip():
+            return False
+        with self._lock:
+            if len(self._history) != events_seen:
+                return False
+            self._latched = None
+            return True
+
     def _safe_now(self) -> float:
         try:
             return float(self._monotonic())

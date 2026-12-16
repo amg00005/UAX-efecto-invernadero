@@ -14,7 +14,7 @@
 # servicio es la misión (Type=notify, watchdog) y su código de salida llega a systemd.
 # Uso: sh scripts/arranque_h4.sh --confirmo     (--simular imprime el comando sin ejecutarlo ni crear logs)
 # Inyectables (pruebas): SESION_ENV, MISSION_SH, CALIBRACION_JSON, REFERENCIA_DIR, MODELO_DIR,
-#   ENSAYOS_DIR, DURACION_LINEA_S (60), PUERTO_PANEL (si no está en sesion.env: 8080), DF_CMD (df).
+#   ENSAYOS_DIR, DURACION_LINEA_S (60), MISION_CONTINUA (1; 0 = misión corta sin --mision-continua), PUERTO_PANEL (si no está en sesion.env: 8080), DF_CMD (df).
 # Con < 100 MiB libres no lanza la misión (DISK_FULL); con < 300 MiB avisa.
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
@@ -25,6 +25,7 @@ REFERENCIA_DIR=${REFERENCIA_DIR:-datos/referencia_suelo}
 MODELO_DIR=${MODELO_DIR:-models/actual}
 ENSAYOS_DIR=${ENSAYOS_DIR:-datos/ensayos}
 DURACION_LINEA_S=${DURACION_LINEA_S:-60}
+MISION_CONTINUA=${MISION_CONTINUA:-1}
 
 confirmado=0; simular=0
 for arg in "$@"; do
@@ -115,10 +116,13 @@ referencia_arg=""
 case $DURACION_LINEA_S in ''|*[!0-9]*) echo "Error: DURACION_LINEA_S inválida." >&2; exit 2 ;; esac
 [ "$DURACION_LINEA_S" -le 60 ] || { echo "Error: DURACION_LINEA_S máx. 60 en modo línea." >&2; exit 2; }
 
+continua_arg=""
+[ "$MISION_CONTINUA" != 0 ] && continua_arg="--mision-continua"
+
 # Los argumentos de sesion.env se separan en palabras a propósito, sin expandir comodines.
 set -f
 # shellcheck disable=SC2086
-set -- --ultrasonido D2:D3 --modo linea --calibracion-grises "$CALIBRACION_JSON" --grises A0,A1,A2 \
+set -- --ultrasonido D2:D3 --modo linea $continua_arg --calibracion-grises "$CALIBRACION_JSON" --grises A0,A1,A2 \
     --duracion-s "$DURACION_LINEA_S" --exigir-estacion --linea-velocidad "${VELOCIDAD_LINEA:-0.4}" \
     --modelo-dir "$MODELO_DIR" \
     --cableado-verificado --zona-despejada-confirmada --interruptor-hat-accesible --avance-fisico-supervisado \

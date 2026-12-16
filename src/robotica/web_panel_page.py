@@ -56,6 +56,22 @@ h1{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12
 #reloj_aviso,#api_previa{font-weight:700;color:#8a0018}
 #botonera button:disabled{background:#d9d9d6;color:#4a4a52}
 #botonera_motivo{grid-column:1 / 3}
+#h4_caja{margin:10px 0}
+#pausa_motivo{font-size:22px;font-weight:800;padding:12px;border-radius:14px;background:#fff3cd;color:#5c3b00;border:3px solid #8a5a00;margin-bottom:10px;text-align:center}
+.h4_grupo{background:#fff;border-radius:16px;padding:10px;margin-bottom:10px}
+.h4_tit{font-size:15px;font-weight:800;color:#3d3d46;margin-bottom:6px;letter-spacing:.08em}
+.h4_fila{display:flex;gap:8px;align-items:stretch}
+.h4_fila button{flex:1;min-height:64px;font-size:20px;font-weight:800;border:3px solid #1b3a8a;border-radius:14px;background:#fff;color:#1b3a8a}
+.h4_fila button.sel{background:#1b3a8a;color:#fff}
+.h4_fila button:disabled{border-color:#8d8d93;color:#4a4a52;background:#e6e6e3}
+#vel_valor{flex:2;display:flex;align-items:center;justify-content:center;font-size:30px;font-weight:800;min-height:64px}
+#vel_rango{width:100%;min-height:48px;margin-top:6px}
+#vel_auto{margin-top:6px;padding:8px;border-radius:10px;background:#fff3cd;color:#5c3b00;font-weight:800}
+#vel_auto[hidden]{display:none}
+#reiniciar{display:block;width:100%;min-height:64px;font-size:20px;font-weight:800;border:0;border-radius:14px;background:#6b2d8a;color:#fff;margin-bottom:6px}
+#reiniciar[hidden],#pausa_motivo[hidden],.h4_grupo[hidden]{display:none}
+#reiniciar:disabled{background:#d9d9d6;color:#4a4a52}
+button:focus-visible,input:focus-visible{outline:4px solid #ffbf00;outline-offset:2px}
 #obst_caja{display:none;background:#fff4d6;border-radius:18px;padding:14px;margin:10px 0;box-shadow:inset 0 6px 0 #e69a00,0 6px 18px rgba(20,20,30,.08)}
 #obst_caja h2{font-size:15px;color:#6a4400}
 #obst_foto,.miniatura{display:block;max-width:100%;height:auto;border-radius:12px;background:#e4e4e0}
@@ -146,6 +162,18 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <button id="examinar" type="button" disabled>EXAMINAR</button>
 <button id="terminar" type="button" hidden>TERMINAR<br><small>cerrar y guardar evidencias</small></button>
 <div id="inicio_motivo" aria-live="polite">Esperando enlace con el robot...</div>
+</div>
+<div id="h4_caja" hidden>
+<div id="pausa_motivo" role="status" aria-live="polite" hidden></div>
+<div id="modo_caja" class="h4_grupo" role="group" aria-labelledby="modo_tit" hidden><div class="h4_tit" id="modo_tit">MODO</div>
+<div class="h4_fila"><button type="button" class="modo_btn" data-modo="LINEA" aria-pressed="false">L&Iacute;NEA</button><button type="button" class="modo_btn" data-modo="RAMPA" aria-pressed="false">RAMPA</button><button type="button" class="modo_btn" data-modo="RECTO" aria-pressed="false">RECTO</button></div>
+<div class="peq" id="modo_txt" aria-live="polite"></div></div>
+<div id="vel_caja" class="h4_grupo" role="group" aria-labelledby="vel_tit" hidden><div class="h4_tit" id="vel_tit">VELOCIDAD</div>
+<div class="h4_fila"><button type="button" id="vel_menos" aria-label="Bajar velocidad 0,05">&minus;</button><div id="vel_valor" aria-live="polite">-</div><button type="button" id="vel_mas" aria-label="Subir velocidad 0,05">+</button></div>
+<input type="range" id="vel_rango" min="0.2" max="1" step="0.05" value="0.4" aria-label="Velocidad">
+<div id="vel_auto" role="status" hidden>Buscando la l&iacute;nea (velocidad m&iacute;nima)</div></div>
+<button type="button" id="reiniciar" hidden>REINICIAR<br><small>misi&oacute;n nueva desde cero</small></button>
+<div class="peq" id="h4_res" aria-live="polite"></div>
 </div>
 <div id="obst_caja" role="group" aria-labelledby="obst_titulo"><h2 id="obst_titulo">Obst&aacute;culo delante</h2>
 <div aria-live="polite"><div class="valor" id="obst_estado">-</div></div>
@@ -268,14 +296,14 @@ function renderStop(s) {
   $("inicio").textContent = (linkPaused || manual) ? "REANUDAR" : "INICIO";
   if (manual && !linkPaused) {
     put("parada_estado", "PAUSA MANUAL");
-    put("parada_det", "Robot parado en pausa. Pulse REANUDAR para seguir. PARADA termina la misi\u00f3n.");
+    put("parada_det", "Robot parado en pausa. Pulse CONTINUAR para seguir. PARADA termina la misi\u00f3n.");
     mark("c_parada", "aviso");
     return;
   }
   if (linkPaused) {
     put("parada_estado", "PAUSA: SE PERDI\\u00d3 EL ENLACE");
-    put("parada_det", resumeReady ? "Enlace recuperado. Robot parado y desarmado: pulse REANUDAR para seguir la misma ronda."
-      : "Robot parado y desarmado. Cuando vuelva la wifi, espere 1 s y pulse REANUDAR. PARADA termina la misi\\u00f3n.");
+    put("parada_det", resumeReady ? "Enlace recuperado. Robot parado y desarmado: pulse CONTINUAR para seguir la misma ronda."
+      : "Robot parado y desarmado. Cuando vuelva la wifi, espere 1 s y pulse CONTINUAR. PARADA termina la misi\\u00f3n.");
     mark("c_parada", "aviso");
     return;
   }
@@ -672,7 +700,7 @@ function renderOffline(s) {
 
 function renderLinkBanner() {
   var b = $("off_enlace_banner"), now = Date.now();
-  if (lost) { wasLost = true; lostSeenAt = 0; b.className = ""; b.style.display = "block"; put("off_enlace_txt", "Sin enlace con el robot: est\u00e1 en PAUSA. Cuando vuelva la wifi pulse REANUDAR."); return; }
+  if (lost) { wasLost = true; lostSeenAt = 0; b.className = ""; b.style.display = "block"; put("off_enlace_txt", "Sin enlace con el robot: est\u00e1 en PAUSA. Cuando vuelva la wifi pulse CONTINUAR."); return; }
   if (wasLost) { wasLost = false; lostSeenAt = now; }
   if (lostSeenAt && now - lostSeenAt < 60000) { b.className = "vuelto"; b.style.display = "block"; put("off_enlace_txt", "Enlace recuperado. Esto fue lo que pas\u00f3:"); }
   else { b.style.display = "none"; }
@@ -898,8 +926,107 @@ function renderSupervisor(s) {
 
 function renderH4(s) {
   renderButtons(s); renderObstacle(s); renderOffline(s); renderLinkBanner();
-  renderSensors(s); renderProgress(s); renderExams(s); renderSupervisor(s);
+  renderSensors(s); renderProgress(s); renderExams(s); renderSupervisor(s); renderContinua(s);
 }
+
+// --- Misi\\u00f3n continua: CONTINUAR, modo, velocidad y reinicio (se ocultan si la misi\\u00f3n no env\\u00eda las claves) ---
+var puedeContinuar = false, velTarget = null, velTimer = null, velInfo = null, modoActual = "", VEL_STEP = 0.05, VEL_DEBOUNCE_MS = 500;
+var PAUSA_TXT = { LINEA_PERDIDA: "L\\u00ednea perdida", BAHIA: "En la bah\\u00eda", PARADA: "Parada: rearmar y continuar", ENLACE: "Enlace perdido: pausa",
+  MANUAL: "Pausa manual", CAMBIO_MODO: "Cambio de modo: pulse CONTINUAR" };
+var H4_HELP = { INVALID_MODE: "Modo no v\\u00e1lido.", INVALID_SPEED: "Velocidad fuera de rango.", UNAVAILABLE: "Esta misi\\u00f3n no admite ese mando.", OTHER_CONTROLLER: "Otra pesta\\u00f1a tiene el mando." };
+
+function fmtVel(v) { return v.toFixed(2).replace(".", ","); }
+
+function renderContinua(s) {
+  var modo = obj(s.modo), vel = obj(s.velocidad), tieneReinicio = typeof s.puede_reiniciar === "boolean";
+  puedeContinuar = s.puede_continuar === true;
+  if (puedeContinuar || linkPaused || manualPaused) { $("inicio").textContent = "CONTINUAR"; }
+  else if (s.ha_empezado === false) { $("inicio").textContent = "INICIO"; }
+  var motivo = typeof s.motivo_pausa === "string" && s.motivo_pausa !== "" ? s.motivo_pausa : "";
+  show("pausa_motivo", motivo !== "");
+  if (motivo) { put("pausa_motivo", PAUSA_TXT[motivo] || motivo); }
+  renderModo(modo); renderVel(vel);
+  show("reiniciar", tieneReinicio);
+  $("reiniciar").disabled = s.puede_reiniciar !== true || document.hidden;
+  show("h4_caja", !!(modo || vel || tieneReinicio || motivo));
+}
+
+function renderModo(modo) {
+  show("modo_caja", !!modo);
+  if (!modo) { modoActual = ""; return; }
+  modoActual = typeof modo.actual === "string" ? modo.actual : "";
+  var pend = typeof modo.pendiente === "string" ? modo.pendiente : "", btns = document.querySelectorAll(".modo_btn");
+  for (var i = 0; i < btns.length; i++) {
+    var m = btns[i].getAttribute("data-modo"), on = m === modoActual;
+    btns[i].className = "modo_btn" + (on ? " sel" : "");
+    btns[i].setAttribute("aria-pressed", on ? "true" : "false");
+    btns[i].disabled = document.hidden;
+  }
+  put("modo_txt", "Modo actual: " + (modoActual || "-") + (pend && pend !== modoActual ? " \\u00b7 pendiente: " + pend + " (vale al CONTINUAR)" : ""));
+}
+
+function renderVel(vel) {
+  show("vel_caja", !!vel);
+  if (!vel || typeof vel.actual !== "number") { velInfo = null; return; }
+  var mn = typeof vel.min === "number" ? vel.min : 0.2, mx = typeof vel.max === "number" ? vel.max : 1.0;
+  velInfo = { min: mn, max: mx };
+  var rango = $("vel_rango");
+  rango.min = String(mn); rango.max = String(mx);
+  if (velTimer === null) { velTarget = null; rango.value = String(vel.actual); }
+  put("vel_valor", fmtVel(velTarget === null ? vel.actual : velTarget));
+  show("vel_auto", vel.auto === "RECUPERACION");
+  var off = document.hidden;
+  $("vel_menos").disabled = off; $("vel_mas").disabled = off; rango.disabled = off;
+}
+
+function sendValue(path, label, key, value, prefix) {
+  var id = (prefix + "-" + randomId()).slice(0, 64), body = { id: id, intent_id: id };
+  body[key] = value;
+  rememberIntent(id, label);
+  put("h4_res", label + ": enviando...");
+  call("POST", path, body).then(function (r) {
+    var d = r.data || {}, reason = d.reason || r.status;
+    put("h4_res", d.accepted === true ? label + " aceptado." : label + " rechazado (" + reason + "): " + (H4_HELP[reason] || CMD_HELP[reason] || "reint\\u00e9ntelo."));
+  }, function () { put("h4_res", "No se pudo enviar " + label + "."); });
+}
+
+function setVelTarget(v) {
+  if (!velInfo || typeof v !== "number" || !isFinite(v)) { return; }
+  velTarget = Math.round(Math.min(velInfo.max, Math.max(velInfo.min, v)) * 100) / 100;
+  put("vel_valor", fmtVel(velTarget));
+  $("vel_rango").value = String(velTarget);
+  if (velTimer !== null) { clearTimeout(velTimer); }
+  velTimer = setTimeout(function () {
+    var v2 = velTarget; velTimer = null;
+    if (v2 !== null) { sendValue("/api/velocidad", "VELOCIDAD " + fmtVel(v2), "velocidad", v2, "vel"); }
+  }, VEL_DEBOUNCE_MS);
+}
+
+function velBase() { return velTarget !== null ? velTarget : parseFloat($("vel_rango").value); }
+$("vel_menos").addEventListener("click", function () { setVelTarget(velBase() - VEL_STEP); });
+$("vel_mas").addEventListener("click", function () { setVelTarget(velBase() + VEL_STEP); });
+$("vel_rango").addEventListener("input", function () { setVelTarget(parseFloat($("vel_rango").value)); });
+
+var modoBtns = document.querySelectorAll(".modo_btn");
+for (var mi = 0; mi < modoBtns.length; mi++) {
+  modoBtns[mi].addEventListener("click", function (ev) {
+    var m = ev.currentTarget.getAttribute("data-modo");
+    if (m === modoActual) { return; }
+    if (runningNow && !window.confirm("\\u00bfCambiar a " + m + "? El robot parar\\u00e1 y deber\\u00e1 pulsar CONTINUAR.")) { return; }
+    sendValue("/api/modo", "MODO " + m, "modo", m, "modo");
+  });
+}
+
+$("reiniciar").addEventListener("click", function () {
+  if (!window.confirm("\\u00bfReiniciar la misi\\u00f3n? El robot parar\\u00e1.")) { return; }
+  var id = ("reiniciar-" + randomId()).slice(0, 64);
+  rememberIntent(id, "REINICIAR");
+  put("h4_res", "REINICIAR: enviando...");
+  call("POST", "/api/reiniciar", { id: id }).then(function (r) {
+    var d = r.data || {}, reason = d.reason || r.status;
+    put("h4_res", d.accepted === true ? "REINICIAR aceptado: espere y pulse INICIO." : "REINICIAR rechazado (" + reason + "): " + (H4_HELP[reason] || CMD_HELP[reason] || "reint\\u00e9ntelo."));
+  }, function () { put("h4_res", "No se pudo enviar REINICIAR."); });
+});
 
 function sendCmd(path, label, extra, id) {
   put("msg", label + ": enviando...");
@@ -1152,8 +1279,8 @@ function startBlockReason() {
   if (document.hidden) { return "Pesta\\u00f1a en segundo plano: vuelva a esta pesta\\u00f1a."; }
   if (now - beatOkAt >= LOST_MS) { return "Sin latidos aceptados por el robot en el \\u00faltimo segundo."; }
   if (now - stateOkAt >= LOST_MS) { return "Sin estado reciente del robot (m\\u00e1s de 1 s)."; }
-  if (manualPaused && !linkPaused && !resumeReady) { return "Pausa: el robot a\u00fan se est\u00e1 deteniendo; espere para REANUDAR."; }
-  if (linkPaused && !resumeReady) { return "Enlace recuper\\u00e1ndose: espere 1 s de latido estable para REANUDAR."; }
+  if (manualPaused && !linkPaused && !resumeReady) { return "Pausa: el robot a\u00fan se est\u00e1 deteniendo; espere para CONTINUAR."; }
+  if (linkPaused && !resumeReady) { return "Enlace recuper\\u00e1ndose: espere 1 s de latido estable para CONTINUAR."; }
   return "";
 }
 
@@ -1164,7 +1291,7 @@ function updateStart() {
 }
 
 var REJECT_HELP = {
-  LINK_NOT_STABLE: "El enlace acaba de volver. Espere un segundo con esta pesta\\u00f1a visible y pulse REANUDAR otra vez.",
+  LINK_NOT_STABLE: "El enlace acaba de volver. Espere un segundo con esta pesta\\u00f1a visible y pulse CONTINUAR otra vez.",
   LINK_NOT_ALIVE: "El robot no ve latidos recientes de esta pesta\\u00f1a. Mantenga esta pesta\\u00f1a visible, espere a que el enlace est\\u00e9 vivo y pulse INICIO otra vez.",
   STOP_LATCHED: "Hay una parada enclavada. Rev\\u00edsela y rearme antes de iniciar.",
   MISSION_ENDED: "La misi\\u00f3n ya termin\\u00f3: no se puede iniciar otra ronda. Pulse TERMINAR para cerrar y guardar las evidencias y lance una misi\\u00f3n nueva.",
@@ -1277,7 +1404,7 @@ $("revisada").addEventListener("click", function () {
 
 $("inicio").addEventListener("click", function () {
   if (!window.confirm("\\u00bfZona despejada y persona junto al robot?")) { return; }
-  var startId = (((linkPaused || manualPaused) ? "reanudar-" : "") + randomId()).slice(0, 64);
+  var startId = (((linkPaused || manualPaused || puedeContinuar) ? "reanudar-" : "") + randomId()).slice(0, 64);
   rememberIntent(startId, "INICIO");
   call("POST", "/api/inicio", { id: startId }).then(function (r) {
     var ok = r.data && r.data.accepted === true, reason = (r.data && r.data.reason) || r.status;

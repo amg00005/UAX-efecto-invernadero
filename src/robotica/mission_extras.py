@@ -79,6 +79,7 @@ class ExtrasMixin:
             "offline": self._offline.snapshot(),
             "progress": self._progress.snapshot(),
             "supervisor": self._supervisor_view(),
+            **self._continuous_snapshot(),
         }
 
     def _sensors_view(self, data: dict[str, Any]) -> dict[str, Any]:

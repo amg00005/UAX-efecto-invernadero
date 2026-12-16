@@ -251,7 +251,7 @@ class PageH4PlusTests(unittest.TestCase):
     def test_page_uses_new_endpoints_and_resume_on_pause(self) -> None:
         for path in ("/api/pausa", "/api/examinar", "/api/seguir", "/api/sortear", "/api/rearmar", "/api/foto?nombre="):
             self.assertIn(path, PAGE_HTML)
-        self.assertIn('(linkPaused || manualPaused) ? "reanudar-"', PAGE_HTML)
+        self.assertIn('(linkPaused || manualPaused || puedeContinuar) ? "reanudar-"', PAGE_HTML)
 
     def test_no_external_resources_and_old_features_kept(self) -> None:
         self.assertNotRegex(PAGE_HTML, r"(src|href)=\"https?://")

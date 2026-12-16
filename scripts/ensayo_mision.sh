@@ -40,6 +40,8 @@ Uso: sh scripts/ensayo_mision.sh (--ensayo N | --intento N | --previo N) [--banc
   --banco   ruedas elevadas, caja a ~75 cm, 8 s, sin estación (por defecto)
   --suelo   salida a 100 cm de la caja con pared detrás, 20 s, estación de 3 s ante la caja
   --linea   modo línea del reto (H4): sigue la línea con los grises, 60 s (DURACION_LINEA_S), exige llegar a la bahía.
+            Misión continua por defecto (--mision-continua: solo termina con TERMINAR o Ctrl+C; el panel puede
+            CONTINUAR, REINICIAR y cambiar MODO y VELOCIDAD); MISION_CONTINUA=0 la desactiva (con --rondas K>1 tampoco)
             Necesita calibracion_grises.json y SERVO_ARGS en datos/sesion.env
             Bahía: BAHIA_MODO=marca|cruce y BAHIA_CONFIRMACION_S=0.1 en datos/sesion.env (o -- --bahia-modo cruce)
   --intento N  intento del reto: el ensayo se llama intentoN (log ensayo_intentoN_*.log)
@@ -306,6 +308,8 @@ if [ "$tipo" = linea ]; then
     modo_args="--modo linea"
     linea_hw="--calibracion-grises $CALIBRACION_JSON --grises A0,A1,A2"
     servo_ok="--servo-verificado"
+    # Misión continua por defecto en modo línea; MISION_CONTINUA=0 (o varias rondas) vuelve a la misión corta.
+    if [ "${MISION_CONTINUA:-1}" != 0 ] && [ "${rondas:-1}" = 1 ]; then modo_args="$modo_args --mision-continua"; fi
 else
     modo_args="--modo esperar"; linea_hw=""; servo_ok=""
 fi

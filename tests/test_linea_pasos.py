@@ -1,0 +1,123 @@
+"""Modo «a pasos» (avanza, para a comprobar la línea) y velocidad de crucero en caliente."""
+
+from __future__ import annotations
+
+import unittest
+
+from unittest import mock
+
+import test_line_e2e_sim_revision as rev
+from test_line_drive import CENTERED, LOST, RIGHT_LINE, drive_policy, run, run_until, started
+from test_line_e2e_sim_revision import args_for, mission_policy, run_mission_track
+from test_line_follow import make_calibration
+
+from robotica import mission_cli
+from robotica.autonomy import MIN_SPEED, AutonomyConfig, DriveMode, MotionState
+from robotica.line_drive import HOLD_STEER_REASONS, LINE_MAX_SPEED, LineDrivePolicy
+from robotica.line_follow import LineFollowConfig, LineFollowPolicy, StationMode
+from robotica.simulation import SimConfig, Track
+
+DT = 0.05
+
+
+def step_policy(move_s=0.3, check_s=0.2, **line_config):
+    line_config.setdefault("station_mode", StationMode.MARK)
+    autonomy = AutonomyConfig(mode=DriveMode.LINEA, stop_cm=20, avoid_cm=40, clear_cm=60, clear_confirm_s=0.3)
+    line = LineFollowPolicy(make_calibration(), LineFollowConfig(**line_config))
+    return LineDrivePolicy(autonomy, line, step_move_s=move_s, step_check_s=check_s)
+
+
+class StepModeTests(unittest.TestCase):
+    def test_validation(self):
+        for bad in (-0.1, 2.5, True, float("nan"), "1"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                step_policy(move_s=bad)
+            with self.subTest(check=bad), self.assertRaises(ValueError):
+                step_policy(check_s=bad)
+
+    def test_default_is_continuous(self):
+        policy = drive_policy()
+        t = started(policy)
+        commands = run(policy, [(150, RIGHT_LINE)] * 60, start=t)
+        self.assertTrue(all(c.reason != "LINE_STEP_CHECK" for c in commands))
+        zero = step_policy(move_s=0.3, check_s=0.0)
+        t = started(zero)
+        self.assertTrue(all(c.reason != "LINE_STEP_CHECK" for c in run(zero, [(150, RIGHT_LINE)] * 60, start=t)))
+
+    def test_moves_then_checks_holding_steer_then_moves_again(self):
+        policy = step_policy()
+        t = started(policy)
+        commands = run(policy, [(150, RIGHT_LINE)] * 40, start=t)
+        checks = [c for c in commands if c.reason == "LINE_STEP_CHECK"]
+        self.assertTrue(checks)
+        self.assertIn("LINE_STEP_CHECK", HOLD_STEER_REASONS)
+        self.assertTrue(all(c.speed == 0 and c.state is MotionState.HOLD and c.steer_deg != 0 for c in checks))
+        reasons = [c.reason == "LINE_STEP_CHECK" for c in commands]
+        first = reasons.index(True)
+        self.assertGreater(commands[first - 1].speed, 0)
+        self.assertGreater(commands[first + reasons[first:].index(False)].speed, 0)
+        self.assertGreaterEqual(sum(1 for a, b in zip(reasons, reasons[1:]) if not a and b), 2)
+
+    def test_checks_do_not_count_as_time_without_line(self):
+        policy = step_policy(move_s=0.2, check_s=1.5, max_lost_s=0.3)
+        t = started(policy)
+        commands = run(policy, [(150, RIGHT_LINE)] * 100, start=t)
+        self.assertTrue(all(c.state is not MotionState.BLOCKED for c in commands))
+
+    def test_line_lost_after_check_enters_normal_handling(self):
+        policy = step_policy(move_s=0.2, check_s=0.2, max_lost_s=0.3)
+        t = started(policy)
+        t = run_until(policy, [(150, RIGHT_LINE)] * 6, t)
+        commands = run(policy, [(150, LOST)] * 40, start=t)
+        self.assertEqual(commands[-1].state, MotionState.BLOCKED)
+
+
+class CruiseSpeedTests(unittest.TestCase):
+    def test_set_cruise_speed_clamps_and_returns_applied(self):
+        policy = drive_policy()
+        self.assertEqual(policy.set_cruise_speed(0.5), 0.5)
+        self.assertEqual(policy.cruise_speed, 0.5)
+        self.assertEqual(policy.set_cruise_speed(0.01), MIN_SPEED)
+        self.assertEqual(policy.set_cruise_speed(5.0), LINE_MAX_SPEED)
+        for bad in (True, float("nan"), float("inf"), "0.5"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                policy.set_cruise_speed(bad)
+
+    def test_new_speed_applies_to_following_and_search_stays_at_min(self):
+        policy = drive_policy(max_lost_s=0.3)
+        policy.set_cruise_speed(0.4)
+        t = started(policy)
+        follow = run(policy, [(150, CENTERED)] * 20, start=t)
+        self.assertLessEqual(max(c.speed for c in follow), 0.4 + 1e-9)
+        policy.set_cruise_speed(0.7)
+        later = run(policy, [(150, CENTERED)] * 20, start=t + 1.0)
+        self.assertGreater(max(c.speed for c in later), 0.4)
+
+
+class StepModeSimulationTest(unittest.TestCase):
+    def test_step_mode_reaches_the_bay_on_the_curve(self):
+        args = args_for("--linea-velocidad", "0.4")
+        sim = SimConfig(box_cm=0.0, wall_cm=300.0, adc_noise_std=0.0)
+        track = Track(lead_cm=60.0, radius_cm=80.0, arc_deg=60.0, tail_cm=90.0)
+        stepped = LineDrivePolicy(mission_cli._autonomy(args),  # noqa: SLF001
+                                  mission_policy(args)._line,  # noqa: SLF001
+                                  step_move_s=0.4, step_check_s=0.2)
+        with mock.patch.object(rev, "mission_policy", return_value=stepped):
+            commands = run_mission_track(sim, track, None, distance_filter=lambda t, d: 150.0)[0]
+        self.assertEqual(commands[-1][1].reason, "STATION_REACHED_MARK")
+        self.assertTrue(any(c.reason == "LINE_STEP_CHECK" for _, c in commands))
+
+
+
+
+class CliPasosTests(unittest.TestCase):
+    def test_flags_llegan_a_la_politica(self):
+        from robotica import mission_cli
+        args = mission_cli._parser().parse_args(["--modo", "linea", "--linea-pasos", "0.4"])
+        self.assertEqual((args.linea_pasos, args.linea_pasos_check_s), (0.4, None))
+        bad = mission_cli._parser().parse_args(["--modo", "linea", "--linea-pasos-check-s", "0.2"])
+        self.assertEqual(mission_cli._check_line_tuning(bad), "LINEA_PASOS_CHECK_REQUIRES_PASOS")
+
+
+if __name__ == "__main__":
+    unittest.main()

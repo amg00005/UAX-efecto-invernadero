@@ -45,7 +45,8 @@ MAX_DRAIN_BYTES = 65536
 TOKEN_HEADER = "X-Panel-Token"
 _POST_ROUTES = ("/api/inicio", "/api/parada", "/api/latido", "/api/revisada", "/api/rampa", "/api/mapa/estado",
                 "/api/panel-intervalos", "/api/pausa", "/api/examinar", "/api/sortear", "/api/seguir",
-                "/api/vistas_frente", "/api/vistas_varias", "/api/rearmar", "/api/terminar")
+                "/api/vistas_frente", "/api/vistas_varias", "/api/rearmar", "/api/terminar",
+                "/api/reiniciar", "/api/modo", "/api/velocidad")
 _GET_ROUTES = ("/", "/api/estado", "/api/foto", "/api/incidencias", "/mapa", "/api/mapa",
                "/api/mapa/incidencias", "/api/mapa/foto", "/api/mapa/exportar.csv",
                "/api/mapa/exportar.geojson", "/api/misiones")
@@ -72,7 +73,12 @@ _COMMAND_ROUTES = {"/api/pausa": ("PAUSA", False), "/api/examinar": ("EXAMINAR",
                    "/api/vistas_frente": ("VISTAS_FRENTE", True), "/api/vistas_varias": ("VISTAS_VARIAS", True),
                    # Cierre ordenado tras el final de la misión: solo el mando; la misión decide si lo acepta
                    # (MISSION_NOT_FINISHED si aún no ha terminado). No mueve nada.
-                   "/api/terminar": ("TERMINAR", True)}
+                   "/api/terminar": ("TERMINAR", True),
+                   # Misión continua: vuelve a esperar INICIO como misión nueva (la misión para antes si se mueve).
+                   "/api/reiniciar": ("REINICIAR", True)}
+# Mandos con valor (modo, velocidad): ruta -> (método del bus, clave del cuerpo, motivo si el tipo no vale).
+_VALUE_ROUTES = {"/api/modo": ("submit_mode", "modo", "INVALID_MODE"),
+                 "/api/velocidad": ("submit_speed", "velocidad", "INVALID_SPEED")}
 # Nombre de rearme: un único criterio (rearm_request.valid_name, el mismo del supervisor).
 valid_rearm_name = _valid_rearm_name
 _MISSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -400,6 +406,25 @@ class WebPanelServer:
                 reply = submit(kind, intent_id)
         else:
             reply = submit(kind, intent_id)
+        return (200 if reply.accepted else 400), reply
+
+    def handle_value_command(self, path: str, body: Any, client: str) -> tuple[int, BusReply]:
+        """MODO/VELOCIDAD: valida el tipo y delega el rango en el bus; sin método del bus, 503 UNAVAILABLE."""
+        method, key, invalid = _VALUE_ROUTES[path]
+        submit = getattr(self._bus, method, None)
+        if not callable(submit):
+            return 503, BusReply(False, "UNAVAILABLE")
+        if not isinstance(body, dict):
+            return 400, BusReply(False, invalid)
+        value = body.get(key)
+        numeric = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if not (isinstance(value, str) if key == "modo" else numeric):
+            return 400, BusReply(False, invalid)
+        intent_id = body.get("intent_id", body.get("id"))
+        with self._client_lock:
+            if self._other_controller(client):
+                return 400, BusReply(False, "OTHER_CONTROLLER")
+            reply = submit(value, intent_id)
         return (200 if reply.accepted else 400), reply
 
     def handle_rearm(self, body: Any) -> tuple[int, BusReply]:
@@ -844,6 +869,13 @@ def _make_handler(panel: WebPanelServer) -> type[BaseHTTPRequestHandler]:
                     self._reply(status, False, reason)
                 else:
                     code, reply = panel.handle_command(kind, body, self._panel_client(), needs_control=needs_control)
+                    self._reply(code, reply.accepted, reply.reason)
+            elif path in _VALUE_ROUTES:
+                body, status, reason = self._read_json()
+                if status:
+                    self._reply(status, False, reason)
+                else:
+                    code, reply = panel.handle_value_command(path, body, self._panel_client())
                     self._reply(code, reply.accepted, reply.reason)
             elif path == "/api/rearmar":
                 body, status, reason = self._read_json()

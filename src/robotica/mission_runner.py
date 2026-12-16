@@ -54,7 +54,7 @@ from robotica.mission_views import ViewsMixin
 from robotica.mission_extras import ExtrasMixin
 from robotica.mission_floor import FloorConfig, FloorMixin
 from robotica.mission_link_resume import (
-    AVOID_FINISHED_OUTCOME, AVOID_REQUESTED_OUTCOME, MANUAL_PAUSE_OUTCOME, LinkResumeMixin,
+    AVOID_FINISHED_OUTCOME, AVOID_REQUESTED_OUTCOME, MANUAL_PAUSE_OUTCOME, ContinuousMixin, LinkResumeMixin,
 )
 from robotica.mission_offline import link_events_for
 from robotica.mission_patrol import PatrolMixin
@@ -159,8 +159,15 @@ class MissionConfig:
     # Una lectura válida cercana (mano, caja) sigue parando igual; un fallo/excepción o una lectura
     # caducada siguen parando. Riesgo aceptado: con el sensor suelto el robot no ve obstáculos.
     no_echo_is_clear: bool = False
+    # Misión continua (--mision-continua): solo termina con TERMINAR o Ctrl+C; línea perdida, atasco, tope de tramo,
+    # bahía, pérdida de enlace y PARADA dejan una pausa reanudable con CONTINUAR (ver mission_link_resume).
+    continuous: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.continuous, bool):
+            raise ValueError("continuous debe ser booleano")
+        if self.continuous and self.patrol is not None:
+            raise ValueError("la misión continua no admite patrulla")
         if not isinstance(self.no_echo_is_clear, bool):
             raise ValueError("no_echo_is_clear debe ser booleano")
         if not isinstance(self.obstacle_exam, bool) or not isinstance(self.avoid_enabled, bool):
@@ -329,7 +336,7 @@ class _Live:
     inspection: _Inspection = field(default_factory=_Inspection)
 
 
-class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, ExamMixin, ViewsMixin, ExtrasMixin):
+class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, ContinuousMixin, CommandsMixin, ExamMixin, ViewsMixin, ExtrasMixin):
     def __init__(
         self,
         *,
@@ -347,6 +354,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         on_round_end: Callable[[int, str, dict[str, Any]], None] | None = None,
         recorder: Any | None = None,
         mission_id: str | None = None,
+        mode_policy_factories: dict[str, Callable[[float | None], Any]] | None = None,
+        initial_mode: str | None = None,
     ) -> None:
         self._config = config
         # Identificador de la misión (el mismo stamp que la telemetría); va al registro de la API.
@@ -361,6 +370,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         self._wait = wait
         self._should_exit = should_exit
         self._policy_factory = policy_factory or self._default_policy_factory(config, autonomy)
+        self._line_factory_given = policy_factory is not None
         self._avoid_policy_factory = avoid_policy_factory  # maniobra de sorteo (modo línea, --sortear-obstaculos)
         self._avoid_phase_seen: str | None = None
         self._state = SupervisedMissionState(clock=wall_clock)
@@ -423,6 +433,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         self._exam_init()
         self._views_init()
         self._extras_init()
+        self._continuous_init(mode_policy_factories, initial_mode)
         self._waiting_announced = False
 
     @staticmethod
@@ -469,7 +480,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         self._mission_thread = threading.get_ident()
         self._offline.start()
         try:
-            return self._run_rounds()
+            return self._run_continuous() if self._config.continuous else self._run_rounds()
         except Exception:
             try:
                 self._stop_motion()  # antes de nada: motores a 0
@@ -740,8 +751,9 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
 
         ``policy`` (maniobra de sorteo) sustituye a la política de línea solo en ESTE tramo.
         """
-        policy = policy if policy is not None else self._policy_factory()
+        policy = policy if policy is not None else self._make_policy()
         self._last_policy = policy
+        self._leg_exit = None
         outcome = "INTERNAL_ERROR"
         try:
             leave_station = getattr(policy, "leave_station", None)
@@ -807,16 +819,21 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             if self._arbiter():
                 continue
             if self._drive_commands():  # PAUSA manual o SORTEAR aceptado: se cierra el tramo, motores a 0
+                if self._leg_exit is not None:  # misión continua: TERMINAR, REINICIAR o cambio de modo
+                    return self._consume_leg_exit()
                 if self._avoid_pending:
                     self._carried_drive_s = self._drive_budget_used()  # la maniobra suma al presupuesto drive_s
                     return AVOID_REQUESTED_OUTCOME
                 return MANUAL_PAUSE_OUTCOME
-            if self._config.require_station and self._live.obstacle_hold_s > self._config.max_obstacle_hold_s:
+            if self._leg_exit is not None:  # tope de tramo, atasco, examen... (misión continua)
+                return self._consume_leg_exit()
+            if (self._config.require_station and not self._config.continuous
+                    and self._live.obstacle_hold_s > self._config.max_obstacle_hold_s):
                 self._arbiter.request(StopSource.MISSION, "OBSTACLE_HOLD_TIMEOUT")
                 continue
             if self._drive_budget_used() >= self._config.drive_s:
-                if self._config.require_station:
-                    self._arbiter.request(StopSource.MISSION, "STATION_NOT_REACHED")
+                if self._config.require_station or self._config.continuous:
+                    self._mission_stop("STATION_NOT_REACHED")
                     continue
                 return "ROUTE_COMPLETED"
             distance = self._read_distance_cm()
@@ -827,7 +844,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
                 continue
             elapsed = self._monotonic() - (self._live.drive_started or 0.0)
             self._take_ramp_request(policy, elapsed)
-            if self._hooks.read_grayscale is not None:
+            if self._policy_uses_gray(policy):
                 gray = self._policy_grayscale()
                 self._last_gray = tuple(gray) if gray is not None else None
                 self._note_gray_seen(policy, gray)
@@ -842,7 +859,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
             command = self._exam_gate(self._floor_limit(command))
             self._track_obstacle_hold(command)
             if command.state is MotionState.BLOCKED:
-                self._arbiter.request(StopSource.MISSION, command.reason)
+                self._mission_stop(command.reason)
             # La lectura de grises también tarda: no mandar avance si entretanto
             # llegó una parada (teclado, botón, panel).
             if command.speed > 0 and self._arbiter():
@@ -881,7 +898,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         if detector.update(driving=command.speed > 0, distance_cm=distance):
             detector.reset()
             self._event("STALL_DETECTED")
-            self._arbiter.request(StopSource.MISSION, "STALL_DETECTED")
+            self._mission_stop("STALL_DETECTED")
 
     def _drive_budget_used(self) -> float:
         """Tiempo del tramo que cuenta para drive_s; con require_station no cuenta la espera ante el obstáculo."""

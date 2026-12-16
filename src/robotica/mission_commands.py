@@ -12,6 +12,10 @@ NOT_RUNNING, AVOID_UNAVAILABLE_IN_PATROL y AVOID_NOT_IMPLEMENTED (sin política 
 VISTAS_FRENTE y VISTAS_VARIAS (modo de fotos del PRÓXIMO examen) se aceptan en cualquier contexto
 (``COMMAND_ACCEPTED:VISTAS_<X>:<id>``) y se rechazan con VIEWS_UNAVAILABLE si no hay ``--examen-vistas``.
 
+Misión continua (``MissionConfig.continuous``): además REINICIAR, MODO (LINEA/RAMPA/RECTO) y VELOCIDAD, con los
+eventos ``RESTARTED``, ``MODE_CHANGED:<modo>``, ``SPEED_CHANGED:<v>``; TERMINAR vale en cualquier estado. Fuera de ese
+modo se rechazan con CONTINUOUS_OFF. Las órdenes que cierran el tramo en marcha dejan en ``_leg_exit`` el motivo.
+
 La PAUSA manual NO enclava el árbitro ni toca el supervisor: el tramo termina con motores a 0 y el
 robot espera en ``_wait_pause_resume`` (ver mission_link_resume). Sin límite de pausas.
 """
@@ -25,6 +29,10 @@ CTX_HELD = "HELD"
 CTX_PAUSED = "PAUSED"
 CTX_IDLE = "IDLE"
 MAX_DEFERRED_COMMANDS = 16
+LEG_PAUSE_PREFIX = "PAUSE:"  # resultado de un tramo que termina en pausa reanudable (PAUSE:<MOTIVO>)
+FINISH_REQUEST = "FINISH:REQUESTED"
+RESTART_REQUEST = "RESTART:REQUESTED"
+MODE_PAUSE_MOTIVE = "CAMBIO_MODO"
 COMMAND_MAX_AGE_S = 3.0  # una orden más vieja ya no refleja lo que el operador ve: se descarta
 
 
@@ -36,6 +44,7 @@ class CommandsMixin:
         self._ended = False  # reposo final: la misión ya terminó (solo queda salir)
         self._finish_requested = False  # TERMINAR aceptada: salida ordenada
         self._carried_drive_s = 0.0  # tiempo de marcha ya gastado antes de una pausa manual
+        self._leg_exit: str | None = None  # misión continua: motivo por el que el tramo en curso debe cerrarse
 
     def _take_commands(self) -> list[Any]:
         take = getattr(self._bus, "take_commands", None)
@@ -75,7 +84,13 @@ class CommandsMixin:
         elif kind in ("VISTAS_FRENTE", "VISTAS_VARIAS"):
             reason = self._command_views(kind, command.intent_id)  # válida en cualquier contexto
         elif kind == "TERMINAR":
-            reason = self._command_finish(command.intent_id)
+            reason = self._command_finish(command.intent_id, context)
+            if reason is None and self._leg_exit == FINISH_REQUEST:
+                return True  # en marcha: el bucle cierra el tramo
+        elif kind in ("REINICIAR", "MODO", "VELOCIDAD"):
+            reason = self._command_continuous(command, context)
+            if reason is None and self._leg_exit is not None and context in (CTX_RUN, CTX_HELD):
+                return True
         elif kind == "SORTEAR":
             reason = self._command_avoid(command.intent_id, context)
             if reason is None:
@@ -110,18 +125,65 @@ class CommandsMixin:
             return "EXAM_IN_PROGRESS"
         return None
 
-    def _command_finish(self, intent_id: str) -> str | None:
-        """TERMINAR: solo con la misión ya terminada (reposo final); pide la salida ordenada sin enclavar parada."""
-        if not self._ended:
+    def _command_finish(self, intent_id: str, context: str = CTX_IDLE) -> str | None:
+        """TERMINAR: con la misión ya terminada (reposo final) o, en misión continua, en cualquier estado.
+
+        Pide la salida ordenada sin enclavar parada. En marcha (continua) el tramo se cierra con motores a 0.
+        """
+        running = self._config.continuous and context in (CTX_RUN, CTX_HELD)
+        if not self._ended and not self._config.continuous:
             return "MISSION_NOT_FINISHED"
-        if self._motors_not_confirmed_stopped():
+        if not running and self._motors_not_confirmed_stopped():
             return "MOTORS_NOT_CONFIRMED_STOPPED"  # que el supervisor dispare; no se sale como si nada
+        if running and not self._finish_requested:
+            self._leg_exit = FINISH_REQUEST
         if not self._finish_requested:
             self._finish_requested = True
             latched = self._arbiter.latched
             if latched is not None:  # PARADA en reposo: el supervisor enclava stop.latch como en marcha
                 self._safe_external_stop(latched.source.value, confirmada=True)
             self._event(f"COMMAND_ACCEPTED:TERMINAR:{intent_id}")
+        return None
+
+    def _command_continuous(self, command: Any, context: str) -> str | None:
+        """REINICIAR, MODO y VELOCIDAD (solo misión continua); None si se aceptó."""
+        if not self._config.continuous:
+            return "CONTINUOUS_OFF"
+        if command.kind == "REINICIAR":
+            return self._command_restart(command.intent_id)
+        if command.kind == "MODO":
+            return self._command_mode(command, context)
+        return self._command_speed(command)
+
+    def _command_restart(self, intent_id: str) -> str | None:
+        """REINICIAR: cierra la ronda y deja la misión esperando un INICIO nuevo (si se mueve, para antes)."""
+        if not self._started_once:
+            return "NOT_STARTED"
+        self._leg_exit = RESTART_REQUEST
+        self._event(f"COMMAND_ACCEPTED:REINICIAR:{intent_id}")
+        return None
+
+    def _command_mode(self, command: Any, context: str) -> str | None:
+        """MODO: el modo nuevo manda desde el tramo siguiente; en marcha, el tramo se corta (pausa CAMBIO_MODO)."""
+        mode = command.value
+        if mode not in self._mode_factories:
+            return "MODE_UNAVAILABLE"
+        if mode == self._mode:
+            self._event(f"COMMAND_ACCEPTED:MODO:{command.intent_id}")
+            return None
+        self._mode = mode
+        self._event(f"MODE_CHANGED:{mode}")
+        if context in (CTX_RUN, CTX_HELD):
+            self._carried_drive_s = self._drive_budget_used()  # el tramo cortado no consume más presupuesto
+            self._leg_exit = f"{LEG_PAUSE_PREFIX}{MODE_PAUSE_MOTIVE}"
+        return None
+
+    def _command_speed(self, command: Any) -> str | None:
+        """VELOCIDAD en caliente: política activa (si sabe) y todas las siguientes."""
+        applied = self._set_cruise_speed(command.value)
+        if applied is None:
+            return "INVALID_SPEED"
+        self._event(f"SPEED_CHANGED:{applied:g}")
         return None
 
     def _drive_commands(self) -> bool:

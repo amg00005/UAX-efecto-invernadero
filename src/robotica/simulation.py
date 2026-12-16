@@ -421,7 +421,7 @@ class SimWorld:
         if not self._box_present or self.config.remove_box_s is None:
             return
         box_distance = self._ray_distance([(self.config.box_cm, BOX_HALF_WIDTH_CM)])
-        if self._speed_cmd > 0 or box_distance is None or box_distance > BOX_NEAR_CM:
+        if self._speed_cmd != 0 or box_distance is None or box_distance > BOX_NEAR_CM:
             self._box_stopped_since = None
             return
         if self._box_stopped_since is None:

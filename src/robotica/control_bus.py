@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+import math
 import re
 import threading
 import time
@@ -23,8 +24,13 @@ from robotica.stop_arbiter import StopArbiter, StopSource
 _ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MAX_PENDING_STARTS = 4
 MAX_PENDING_COMMANDS = 8
+# Mandos con valor (misión continua): modo y velocidad; solo cuenta el último pendiente de cada clase.
+MODES = ("LINEA", "RAMPA", "RECTO")
+MIN_PANEL_SPEED = 0.20
+MAX_PANEL_SPEED = 1.0
 # Órdenes del panel que NO mueven nada: la misión decide si las acepta según su estado.
-COMMAND_KINDS = frozenset({"PAUSA", "EXAMINAR", "SORTEAR", "SEGUIR", "VISTAS_FRENTE", "VISTAS_VARIAS", "TERMINAR"})
+COMMAND_KINDS = frozenset({"PAUSA", "EXAMINAR", "SORTEAR", "SEGUIR", "VISTAS_FRENTE", "VISTAS_VARIAS", "TERMINAR",
+                          "REINICIAR"})
 
 
 @dataclass(frozen=True)
@@ -38,6 +44,7 @@ class Command:
     kind: str
     intent_id: str
     received_monotonic: float
+    value: Any = None  # MODO: el modo; VELOCIDAD: la fracción de potencia
 
 
 @dataclass(frozen=True)
@@ -81,6 +88,29 @@ class ControlBus:
             if len(self._pending_commands) >= MAX_PENDING_COMMANDS:
                 return BusReply(False, "TOO_MANY_PENDING_COMMANDS")
             self._pending_commands.append(Command(kind, intent_id, self._monotonic()))
+        return BusReply(True, "COMMAND_QUEUED")
+
+    def submit_mode(self, mode: str, intent_id: str) -> BusReply:
+        """Cambio de modo (LINEA, RAMPA o RECTO); la misión decide si procede."""
+        if not isinstance(mode, str) or mode not in MODES:
+            return BusReply(False, "INVALID_MODE")
+        return self._submit_valued("MODO", mode, intent_id)
+
+    def submit_speed(self, speed: float, intent_id: str) -> BusReply:
+        """Velocidad en caliente (0,20-1,00); la misión la aplica a la política activa y a las siguientes."""
+        valid = (isinstance(speed, (int, float)) and not isinstance(speed, bool) and math.isfinite(speed)
+                 and MIN_PANEL_SPEED <= speed <= MAX_PANEL_SPEED)
+        if not valid:
+            return BusReply(False, "INVALID_SPEED")
+        return self._submit_valued("VELOCIDAD", float(speed), intent_id)
+
+    def _submit_valued(self, kind: str, value: Any, intent_id: str) -> BusReply:
+        if not isinstance(intent_id, str) or not _ID_PATTERN.fullmatch(intent_id):
+            return BusReply(False, "INVALID_INTENT_ID")
+        with self._lock:
+            # El último valor manda: un deslizador no debe llenar la cola.
+            self._pending_commands = [c for c in self._pending_commands if c.kind != kind]
+            self._pending_commands.append(Command(kind, intent_id, self._monotonic(), value))
         return BusReply(True, "COMMAND_QUEUED")
 
     def submit_stop(self, intent_id: str) -> BusReply:

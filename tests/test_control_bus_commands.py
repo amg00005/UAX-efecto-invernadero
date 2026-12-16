@@ -47,7 +47,7 @@ class ControlBusCommandTests(unittest.TestCase):
 
     def test_command_kinds_contract(self):
         self.assertEqual(COMMAND_KINDS, frozenset({"PAUSA", "EXAMINAR", "SORTEAR", "SEGUIR", "VISTAS_FRENTE", "VISTAS_VARIAS",
-                                                "TERMINAR"}))
+                                                "TERMINAR", "REINICIAR"}))
 
     def test_commands_never_touch_the_stop_arbiter(self):
         arbiter = StopArbiter()

@@ -11,9 +11,12 @@ from test_line_follow import make_calibration, mark_readings, readings
 from test_mission_runner import World, build
 
 from robotica.autonomy import MIN_SPEED, AutonomyConfig, DriveCommand, DriveMode, MotionState
-from robotica.line_drive import DEFAULT_REVERSE_SETTLE_S, LineDrivePolicy
+from robotica import line_drive
+from robotica.line_drive import (
+    DEFAULT_REVERSE_SETTLE_S, HOLD_STEER_REASONS, SEARCH_STEER_FRACTION, LineDrivePolicy,
+)
 from robotica.line_follow import LineFollowConfig, LineFollowPolicy, StationMode
-from robotica.simulation import SimConfig, Track
+from robotica.simulation import SimConfig, SimWorld, Track
 from robotica.stop_arbiter import StopSource
 
 LEFT_LINE = readings(1.0, 0.3, 0.0)
@@ -186,6 +189,90 @@ class SimulatedHairpinTests(unittest.TestCase):
         off = run_mission_track(SimConfig(box_cm=0.0, wall_cm=300.0, adc_noise_std=0.0), HAIRPIN,
                                 args, distance_filter=FREE)[0][-1][1]
         self.assertNotEqual(off.reason, "STATION_REACHED_MARK")
+
+
+class KTurnFixesTests(unittest.TestCase):
+    def _lost_policy(self, **kwargs):
+        policy = kturn_policy(**kwargs)
+        t = started(policy)
+        return policy, run_until(policy, [(150, RIGHT_LINE)] * 4, t)
+
+    def test_forward_search_uses_a_fraction_of_max_steer(self):
+        policy, t = self._lost_policy(reverse_settle_s=0.05, reverse_search_s=0.3)
+        commands = run(policy, [(150, LOST)] * 40, start=t, dt=0.05)
+        forward = [c for c in commands if c.reason == "LINE_RECOVERING"]
+        self.assertTrue(forward)
+        limit = policy._line.config.max_steer_deg  # noqa: SLF001
+        self.assertTrue(all(0 < c.steer_deg <= limit * SEARCH_STEER_FRACTION + 1e-9 for c in forward))
+
+    def test_total_maneuver_time_is_bounded(self):
+        policy, t = self._lost_policy(reverse_settle_s=0.05, reverse_search_s=1.0)
+        with mock.patch.object(line_drive, "MAX_MANEUVER_S", 0.6):
+            commands = run(policy, [(150, LOST)] * 80, start=t, dt=0.05)
+        self.assertEqual(commands[-1].state, MotionState.BLOCKED)
+        self.assertEqual(commands[-1].reason, "LINE_SEARCH_BUDGET_EXHAUSTED")
+
+    def test_holds_inside_the_maneuver_keep_the_steer_reason(self):
+        policy, t = self._lost_policy(reverse_settle_s=0.05, reverse_search_s=1.0)
+        commands = run(policy, [(150, LOST)] * 40, start=t, dt=0.05)
+        index = next(i for i, c in enumerate(commands) if c.reason == "LINE_REVERSING")
+        invalid = policy.step(150, t + (index + 1) * 0.05, (None, None, None))
+        self.assertEqual(invalid.reason, "LINE_RECOVERY_SETTLE")
+        self.assertIn(invalid.reason, HOLD_STEER_REASONS)
+        self.assertNotEqual(invalid.steer_deg, 0.0)
+
+    def test_ultrasound_wait_in_forward_phase_keeps_the_steer_reason(self):
+        policy, t = self._lost_policy(reverse_settle_s=0.05, reverse_search_s=0.2)
+        now = t
+        while policy.step(150, now, LOST).reason != "LINE_RECOVERING":
+            now = round(now + 0.05, 6)
+            self.assertLess(now, t + 5.0)
+        waiting = policy.step(30, round(now + 0.05, 6), LOST)  # entre stop_cm y avoid_cm: no libre
+        self.assertEqual(waiting.reason, "LINE_RECOVERY_SETTLE")
+        self.assertNotEqual(waiting.steer_deg, 0.0)
+
+
+class SimulatedReverseTests(unittest.TestCase):
+    def _reach(self, track, **config):
+        args = args_for("--linea-velocidad", "0.3", "--linea-marcha-atras",
+                        "--linea-settle-s", "0.05", "--linea-marcha-atras-s", "0.8",
+                        "--linea-perdida-max-s", "0.6")
+        sim = SimConfig(box_cm=0.0, wall_cm=300.0, adc_noise_std=0.0, **config)
+        return run_mission_track(sim, track, args, distance_filter=FREE)[0][-1][1].reason
+
+    def test_world_reverse_moves_backwards(self):
+        now = [0.0]
+        world = SimWorld(SimConfig(box_cm=0.0, wall_cm=300.0), clock=lambda: now[0])
+        world.drive_backward(0.5)
+        self.assertLess(world.speed_cm_s, 0)
+        now[0] += 0.5
+        self.assertLess(world.sensor_xy()[0], 0.0)
+
+    def test_box_is_not_removed_while_reversing_but_is_when_stopped(self):
+        now = [0.0]
+        config = SimConfig(box_cm=30.0, wall_cm=300.0, remove_box_s=1.0)
+        world = SimWorld(config, clock=lambda: now[0])
+        world.drive_backward(0.1)
+        for _ in range(30):
+            now[0] += 0.1
+            world.update()
+        self.assertTrue(world.box_present or world.sensor_xy()[0] < 0)
+        world.stop()
+        for _ in range(30):
+            now[0] += 0.1
+            world.update()
+        self.assertFalse(world.box_present)
+
+    def test_sharp_curve_over_90_degrees_is_recovered(self):
+        self.assertEqual(self._reach(Track(lead_cm=40.0, radius_cm=20.0, arc_deg=110.0, tail_cm=70.0)),
+                         "STATION_REACHED_MARK")
+
+    def test_zigzag_entry_with_lateral_offset_is_recovered(self):
+        track = Track(lead_cm=40.0, radius_cm=22.0, arc_deg=95.0, tail_cm=70.0)
+        for lateral in (-2.0, 2.0):
+            with self.subTest(lateral=lateral):
+                self.assertEqual(self._reach(track, start_lateral_cm=lateral),
+                                 "STATION_REACHED_MARK")
 
 
 class CliKTurnFlagTests(unittest.TestCase):

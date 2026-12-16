@@ -152,9 +152,7 @@ class ExamMixin:
                 self._prompt = {"state": PROMPT_NONE, "exam_id": None}
         self._record(f"EXAM_RESULT:{origin}:{exam_id}:{EXAM_TIMEOUT_REASON}")
         if stop_mission:
-            from robotica.stop_arbiter import StopSource
-
-            self._arbiter.request(StopSource.MISSION, EXAM_TIMEOUT_REASON)
+            self._mission_stop(EXAM_TIMEOUT_REASON)
         self._safe_publish()
 
     def _obstacle_exam_tick(self, command: DriveCommand) -> None:

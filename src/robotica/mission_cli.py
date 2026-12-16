@@ -16,6 +16,7 @@ supervisor externo y la física es el interruptor de la HAT.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 from datetime import datetime, timezone
 import json
 import os
@@ -152,6 +153,10 @@ def _parser() -> argparse.ArgumentParser:
                            "--potencia-rampa (obligatorio en el robot real)")
     ramp.add_argument("--rampa-parada-cm", type=_bounded(8, 25), default=10.0, metavar="8-25",
                       help="durante la subida, parar si el ultrasonido ve algo a esta distancia o menos")
+    p.add_argument("--mision-continua", action="store_true", default=False,
+                   help="misión continua (modos linea y esperar): solo termina con TERMINAR o Ctrl+C; línea perdida, "
+                        "atasco, tope de tramo, bahía, enlace y PARADA dejan una pausa que se reanuda con CONTINUAR; "
+                        "el panel puede REINICIAR, cambiar de MODO (LINEA/RAMPA/RECTO) y de VELOCIDAD en caliente")
     p.add_argument("--umbral-oscuridad", type=_bounded(0, 128), default=35.0, metavar="0-128",
                    help="brillo medio (0-255) por debajo del cual la foto es IMAGEN_OSCURA y el "
                         "panel avisa de poca luz antes de inspeccionar (35 por defecto; 0 lo desactiva)")
@@ -234,9 +239,11 @@ LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("linea_marcha_atras", "--linea-marcha-atras"),
                        ("linea_marcha_atras_s", "--linea-marcha-atras-s"),
                        ("linea_settle_s", "--linea-settle-s"),
+                       ("linea_pasos", "--linea-pasos"), ("linea_pasos_check_s", "--linea-pasos-check-s"),
                        ("sortear_lado", "--sortear-lado"), ("sortear_giro_grados", "--sortear-giro-grados"),
                        ("sortear_tiempos", "--sortear-tiempos"))
 DEFAULT_RECOVER_LINE_S = 1.5
+DEFAULT_STEP_CHECK_S = 0.3  # parada de comprobación del modo a pasos
 DEFAULT_REVERSE_SEARCH_S = 1.5
 DEFAULT_REVERSE_SETTLE_S = 0.15  # asentamiento en pista real con --linea-marcha-atras
 DEFAULT_LINE_STALL_S = 2.5
@@ -340,6 +347,11 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                         "opuesta al último lado → asentamiento → avance) hasta verla de nuevo (como mucho "
                         "--linea-marcha-atras-s por fase y 3 ciclos por recorrido). Marcha atrás no hay ultrasonido: "
                         "mano en el interruptor de la HAT")
+    g.add_argument("--linea-pasos", type=_bounded(0.05, 2), default=None, metavar="MOVER_S",
+                   help="modo a pasos: avanza MOVER_S, para a comprobar con los grises que sigue sobre la línea "
+                        "(--linea-pasos-check-s, 0,3 por defecto) y sigue solo si la ve; si no, la busca")
+    g.add_argument("--linea-pasos-check-s", type=_bounded(0.05, 2), default=None, metavar="S",
+                   help="duración de cada parada de comprobación del modo a pasos (exige --linea-pasos)")
     g.add_argument("--linea-marcha-atras-s", type=_bounded(0.3, 3), default=None, metavar="S",
                    help="tiempo máximo de cada fase marcha atrás / avance del K-turn (0,3-3; por defecto 1,5)")
     g.add_argument("--linea-settle-s", type=_bounded(0, 0.5), default=None, metavar="S",
@@ -443,6 +455,9 @@ def _check_line_tuning(args: argparse.Namespace) -> str | None:
     if getattr(args, "linea_settle_s", None) is not None and not getattr(args, "linea_marcha_atras", False):
         print("--linea-settle-s exige --linea-marcha-atras", file=sys.stderr, flush=True)
         return "LINEA_SETTLE_REQUIRES_MARCHA_ATRAS"
+    if getattr(args, "linea_pasos_check_s", None) is not None and getattr(args, "linea_pasos", None) is None:
+        print("--linea-pasos-check-s exige --linea-pasos", file=sys.stderr, flush=True)
+        return "LINEA_PASOS_CHECK_REQUIRES_PASOS"
     if getattr(args, "linea_marcha_atras_s", None) is not None and not getattr(args, "linea_marcha_atras", False):
         print("--linea-marcha-atras-s exige --linea-marcha-atras", file=sys.stderr, flush=True)
         return "LINEA_MARCHA_ATRAS_S_REQUIRES_FLAG"
@@ -598,7 +613,7 @@ def _validate(args: argparse.Namespace) -> str | None:
         return "AVOID_OPTIONS_REQUIRE_AVOID_OBSTACLES"
     if args.exigir_estacion and args.estacion_por_obstaculo is None and args.modo != "linea":
         return "REQUIRE_STATION_NEEDS_STATION_SOURCE"
-    problem = _check_ramp(args)
+    problem = _check_ramp(args) or _check_continuous(args)
     if problem:
         return problem
     if args.rondas > 1 and not args.parada_teclado:
@@ -764,7 +779,6 @@ def _line_policy_factory(args: argparse.Namespace):
     from robotica.line_follow import LineFollowPolicy
 
     calibration = _line_calibration(args, load_calibration)
-    autonomy = _autonomy(args)
     config = _line_follow_config(args)
     recover_s = (args.recuperar_linea_s or DEFAULT_RECOVER_LINE_S) if args.recuperar_linea else 0.0
     minimum = getattr(args, "bahia_min_marcha_s", None) or 0.0
@@ -772,9 +786,41 @@ def _line_policy_factory(args: argparse.Namespace):
     reverse_s = (getattr(args, "linea_marcha_atras_s", None) or DEFAULT_REVERSE_SEARCH_S) if marcha_atras else 0.0
     settle_arg = getattr(args, "linea_settle_s", None)
     reverse_settle = (DEFAULT_REVERSE_SETTLE_S if settle_arg is None else float(settle_arg)) if marcha_atras else 0.0
-    return lambda: LineDrivePolicy(autonomy, LineFollowPolicy(calibration, config), recover_s,
-                                   min_station_drive_s=minimum, reverse_search_s=reverse_s,
-                                   reverse_settle_s=reverse_settle)
+    step_move = float(getattr(args, "linea_pasos", None) or 0.0)
+    step_check = float(getattr(args, "linea_pasos_check_s", None) or DEFAULT_STEP_CHECK_S) if step_move else 0.0
+    return lambda speed=None: LineDrivePolicy(
+        _autonomy_for_speed(args, speed), LineFollowPolicy(calibration, config), recover_s,
+        min_station_drive_s=minimum, reverse_search_s=reverse_s, reverse_settle_s=reverse_settle,
+        step_move_s=step_move, step_check_s=step_check)
+
+
+def _recto_policy_factory(args: argparse.Namespace):
+    """Modo RECTO: avanza recto y para ante obstáculos (política ESPERAR); la velocidad del panel cuenta."""
+    from robotica.autonomy import AutonomyPolicy
+
+    return lambda speed=None: AutonomyPolicy(replace(_autonomy_for_speed(args, speed), mode=DriveMode.ESPERAR))
+
+
+def _ramp_policy_factory(args: argparse.Namespace, ramp: Any):
+    from robotica.autonomy import AutonomyPolicy
+    from robotica.ramp import RampAssist
+
+    return lambda speed=None: RampAssist(
+        AutonomyPolicy(replace(_autonomy_for_speed(args, speed), mode=DriveMode.ESPERAR)), ramp)
+
+
+def _mode_policy_factories(args: argparse.Namespace, ramp: Any) -> dict[str, Any]:
+    """Fábricas de los modos de la misión continua; LINEA solo si hay calibración y dirección verificada."""
+    factories: dict[str, Any] = {"RECTO": _recto_policy_factory(args)}
+    if ramp is not None:
+        factories["RAMPA"] = _ramp_policy_factory(args, ramp)
+    if args.modo == "linea":
+        factories["LINEA"] = _line_policy_factory(args)
+    elif args.servo_verificado and _check_line_setup(args) is None:
+        factories["LINEA"] = _line_policy_factory(args)
+    else:
+        _log("AVISO: modo LINEA no disponible en el panel (sin --servo-verificado o calibración de grises válida)")
+    return factories
 
 
 def _avoid_config(args: argparse.Namespace):
@@ -886,12 +932,38 @@ def _check_ramp(args: argparse.Namespace) -> str | None:
     return None
 
 
+def _check_continuous(args: argparse.Namespace) -> str | None:
+    if not getattr(args, "mision_continua", False):
+        return None
+    if args.modo not in ("linea", "esperar"):
+        return "CONTINUOUS_REQUIRES_LINE_OR_WAIT_MODE"
+    if getattr(args, "patrulla", None) is not None:
+        return "CONTINUOUS_INCOMPATIBLE_WITH_PATROL"
+    if args.rondas > 1:
+        return "CONTINUOUS_INCOMPATIBLE_WITH_ROUNDS"  # REINICIAR hace de ronda nueva
+    return None
+
+
 def _ramp_config(args: argparse.Namespace):
     if not getattr(args, "rampa", False):
         return None
     from robotica.ramp import RampConfig
 
     return RampConfig(speed=args.rampa_potencia, max_s=args.rampa_max_s, stop_cm=args.rampa_parada_cm)
+
+
+def _mode_ramp_config(args: argparse.Namespace):
+    """Rampa del modo RAMPA de la misión continua: la de --rampa o, probada en banco (o simulada), la de por defecto."""
+    if not getattr(args, "mision_continua", False):
+        return _ramp_config(args)
+    station = getattr(args, "estacion_por_obstaculo", None)
+    if station is not None and station < 10 and not getattr(args, "rampa", False):
+        return None  # la rampa exige >= 10 s de espera ante algo para confirmarla
+    if getattr(args, "rampa", False) or args.simulado or getattr(args, "rampa_probada_en_banco", False):
+        from robotica.ramp import RampConfig
+
+        return RampConfig(speed=args.rampa_potencia, max_s=args.rampa_max_s, stop_cm=args.rampa_parada_cm)
+    return None
 
 
 BASE_STOP_CM = 25.0
@@ -910,9 +982,18 @@ def _min_confidence(args: argparse.Namespace) -> float:
     return resolve_min_confidence(args.confianza_minima, args.modelo_dir)[0]
 
 
-def _autonomy(args: argparse.Namespace) -> AutonomyConfig:
+def _autonomy_for_speed(args: argparse.Namespace, speed: float | None) -> AutonomyConfig:
+    """Configuración para una velocidad del panel: el umbral de parada sube con ella y NUNCA baja del de arranque."""
+    base = _autonomy(args)
+    if speed is None:
+        return base
+    faster = _autonomy(args, cruise_override=speed)
+    return faster if faster.stop_cm > base.stop_cm else replace(base, cruise_speed=speed)
+
+
+def _autonomy(args: argparse.Namespace, cruise_override: float | None = None) -> AutonomyConfig:
     line_speed = getattr(args, "linea_velocidad", None) if args.modo == "linea" else None
-    cruise = line_speed if line_speed is not None else args.velocidad
+    cruise = cruise_override or (line_speed if line_speed is not None else args.velocidad)
     stop_cm = stop_distance_cm(cruise, args.umbral_parada_cm)
     # La vía libre debe quedar por encima del umbral de parada y del de esquiva.
     # Solo se ajustan solos si el umbral de parada es automático; uno explícito incoherente se rechaza.
@@ -2120,16 +2201,22 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
              f"es el límite de cada tramo y el total máximo es {patrol.max_total_s:g} s")
     # Hasta que MissionConfig tenga ``patrol`` solo se pasa cuando hay patrulla.
     extra_config = {"patrol": patrol} if patrol is not None else {}
+    continuous = bool(getattr(args, "mision_continua", False))
+    ramp = _mode_ramp_config(args)
+    mode_args = ({"mode_policy_factories": _mode_policy_factories(args, ramp),
+                  "initial_mode": "LINEA" if args.modo == "linea" else ("RAMPA" if args.rampa else "RECTO")}
+                 if continuous else {})
     runner = MissionRunner(
         config=MissionConfig(drive_s=args.duracion_s, require_supervisor=not _without_supervisor(args),
-                             require_station=args.modo == "linea" or args.exigir_estacion or patrol is not None,
+                             require_station=args.modo == "linea" or args.exigir_estacion or patrol is not None or continuous,
+                             continuous=continuous,
                              **extra_config,
                              station_by_obstacle_s=args.estacion_por_obstaculo, rounds=args.rondas,
                              api_retry_s=args.api_reintento_s,
                              api_retry_window_s=args.api_reintentos_min * 60.0,
                              battery_low_v=args.bateria_baja_v,
                              reject_start_on_low_battery=not getattr(args, "permitir_bateria_baja", False),
-                             ramp=_ramp_config(args), floor=floor.config,
+                             ramp=ramp, floor=floor.config,
                              max_obstacle_hold_s=_max_obstacle_hold_s(args),
                              obstacle_exam=args.modo == "linea",
                              avoid_enabled=bool(getattr(args, "sortear_obstaculos", False)),
@@ -2140,7 +2227,7 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
                              **_line_start_config(args)),
         autonomy=_autonomy(args), hooks=hooks, bus=bus, arbiter=arbiter,
         policy_factory=_line_policy_factory(args) if args.modo == "linea" else None,
-        avoid_policy_factory=_avoid_policy_factory(args),
+        avoid_policy_factory=_avoid_policy_factory(args), **mode_args,
         monotonic=time.monotonic, wait=time.sleep, should_exit=lambda: exit_flag["exit"],
         on_round_end=lambda number, result, snap: _print_round(number, args.rondas, result, snap),
         recorder=recorder, mission_id=mission_id,
