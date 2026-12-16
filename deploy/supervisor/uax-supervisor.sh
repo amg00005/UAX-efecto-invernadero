@@ -264,6 +264,16 @@ safe_motor_dir_pins() {
     done
 }
 
+# Rearme: los pines de dirección vuelven a ser SALIDAS (en bajo). Sin esto quedaban como
+# entrada con pull-down tras cualquier parada y la placa ignoraba el sentido que manda la
+# misión: cada rueda giraba hacia su lado (16-dic, en el robot).
+restore_motor_dir_pins() {
+    for _p in $MOTOR_DIR_PINS; do
+        case $_p in ''|*[!0-9]*) continue ;; esac
+        "$PINCTRL" set "$_p" op dl >/dev/null 2>&1             || log "aviso: pinctrl no pudo devolver GPIO$_p a salida"
+    done
+}
+
 # pulse_sleep_s -> REPLY_S (segundos con 3 decimales; 10 ms si el valor no es válido).
 pulse_sleep_s() {
     case $RESET_PULSE_MS in
@@ -553,6 +563,7 @@ rearm_release() {
         rearm_fail 4 "pinctrl no pudo liberar GPIO$RESET_PIN; se restablece el latch"; return 1
     fi
     "$PINCTRL" set "$LED_PIN" op dl >/dev/null 2>&1 || true
+    restore_motor_dir_pins
     log "GPIO$RESET_PIN liberado (salida en alto); latch y armed borrados"
 }
 

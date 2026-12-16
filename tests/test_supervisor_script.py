@@ -452,6 +452,9 @@ class SupervisorScriptTests(unittest.TestCase):
         for name in ("armed", "panel.hb"):
             self.assertFalse((self.ctl / name).exists(), name)
         self.assertIn("pinctrl set 5 op dh", self.calls_text().splitlines())
+        # 16-dic: D4/D5 vuelven a ser salidas; si no, la placa ignora el sentido de los motores.
+        for pin in ("23", "24"):
+            self.assertIn(f"pinctrl set {pin} op dl", self.calls_text().splitlines())
         self.assertIn("Ana", result.stderr)
 
     def test_rearm_refused_while_control_is_active(self):
