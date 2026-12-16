@@ -210,7 +210,7 @@ def cap_mission_timeout(config: ApiConfig, log) -> ApiConfig:
 
 
 def _build_http_request(request: ExternalReportRequest, config: ApiConfig) -> urllib.request.Request:
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": USER_AGENT}
     if config.provider == "openai":
         url = f"{config.base_url}/chat/completions"
         headers["Authorization"] = f"Bearer {config.api_key}"
@@ -340,6 +340,8 @@ def _fetch_with_deadline(open_url, http_request, timeout_s: float) -> bytes:
     return outcome["raw"]  # type: ignore[return-value]
 
 
+# Cloudflare (p. ej. Groq) bloquea el User-Agent por defecto de urllib (error 1010): nombre de cliente genérico.
+USER_AGENT = "uax-robot/1.0"
 FALLBACK_REASONS = ("HTTP_503", "HTTP_429")  # modelo saturado / límite: probar el de reserva
 MIN_FALLBACK_TIMEOUT_S = 1.0
 
@@ -503,7 +505,7 @@ def forced_failure_sender(kind: str, *, timeout_s: float = DEFAULT_TIMEOUT_S,
 
 
 def _models_request(config: ApiConfig) -> urllib.request.Request:
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if config.provider == "openai":
         headers["Authorization"] = f"Bearer {config.api_key}"
     else:
