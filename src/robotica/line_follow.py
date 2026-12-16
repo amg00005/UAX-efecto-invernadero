@@ -426,11 +426,12 @@ class LineFollowPolicy:
         if now_s - self._lost_since_s > config.max_lost_s + self._blind_extra_s:
             self._latched = _stop(LineState.LINE_LOST, "LINE_LOST_TIMEOUT")
             return self._latched
-        if config.lost_sweep:
-            return self._sweep((now_s - self._lost_since_s) / (config.max_lost_s + self._blind_extra_s))
         if config.curve_lock_error > 0 and abs(self._last_error) >= config.curve_lock_error:
+            # Salió por un lateral (curva): a tope hacia ese lado todo el tiempo, también con barrido.
             steer = config.max_steer_deg if self._last_error > 0 else -config.max_steer_deg
             return LineCommand(steer, config.lost_speed_factor, LineState.LINE_LOST, "LINE_LOST_CURVE_LOCK")
+        if config.lost_sweep:
+            return self._sweep((now_s - self._lost_since_s) / (config.max_lost_s + self._blind_extra_s))
         return LineCommand(self._last_steer, config.lost_speed_factor, LineState.LINE_LOST,
                            "LINE_LOST_HOLDING_STEER")
 

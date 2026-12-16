@@ -147,6 +147,14 @@ class LostSweepTests(unittest.TestCase):
         self.assertTrue(all(s > 0 for s in steers[:first_left]))
         self.assertTrue(all(c.speed > 0 and not c.reverse for c in lost if c.reason == "LINE_LOST_SWEEP"))
 
+    def test_curve_exit_keeps_full_lock_to_that_side_even_with_sweep(self):
+        policy = step_policy(move_s=0.0, check_s=0.0, max_lost_s=1.0, lost_sweep=True, curve_lock_error=0.5)
+        t = started(policy)
+        t = run_until(policy, [(150, RIGHT_LINE)] * 4, t)
+        lost = [c for c in run(policy, [(150, LOST)] * 18, start=t) if c.speed > 0 and not c.reverse]
+        self.assertTrue(lost)
+        self.assertTrue(all(c.steer_deg > 0 and c.reason == "LINE_LOST_CURVE_LOCK" for c in lost))
+
     def test_sweep_off_by_default_and_validated(self):
         self.assertFalse(LineFollowConfig().lost_sweep)
         with self.assertRaises(ValueError):
