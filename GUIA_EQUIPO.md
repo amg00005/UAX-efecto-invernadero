@@ -84,7 +84,7 @@ systemctl is-active uax-h4   # debe decir inactive
 sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por VUESTRO_NOMBRE
 VELOCIDAD_LINEA=0.5 sh scripts/ensayo_mision.sh --linea --previo 1 --persona VUESTRO_NOMBRE -- --sin-eco-es-libre --linea-kp 14 --offset-direccion -3 --linea-marcha-atras --linea-solo-negro 0.25 --linea-pasos 0.3
 ```
-El script imprime la URL del panel, en el puerto 8080, para abrirla en el móvil. La API va incluida por defecto. Si sale el aviso de que la prueba de la API falló, la misión arranca igual con la decisión local.
+Al arrancar, con el robot parado, la cámara se centra mirando al frente (P0 y P2 a 0°); si el servo falla solo avisa y la misión sigue (`CAMARA_FRENTE=0` lo desactiva). El script imprime la URL del panel, en el puerto 8080, para abrirla en el móvil. La API va incluida por defecto. Si sale el aviso de que la prueba de la API falló, la misión arranca igual con la decisión local.
 
 Normas en el robot:
 - Robot **en el suelo**, nunca con las ruedas en el aire.

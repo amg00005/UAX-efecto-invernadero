@@ -33,7 +33,7 @@ from typing import Any, Sequence
 
 from robotica.autonomy import DEFAULT_SPEED, AutonomyConfig, DriveMode, MAX_SPEED, MIN_SPEED
 from robotica.control_bus import ControlBus
-from robotica.mission_camera_aim import CameraAimError, aim_camera
+from robotica.mission_camera_aim import CameraAimError, aim_camera, aim_front
 from robotica.mission_floor_cli import add_floor_options, add_floor_sim_options, build_floor, check_floor
 from robotica.mission_model import model_version, resolve_min_confidence
 from robotica.mission_runner import MissionConfig, MissionHooks, MissionRunner
@@ -129,6 +129,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--servo-verificado", action="store_true",
                    help="declara que canal, signo y centrado del servo de dirección se midieron en banco; "
                         "sin esta opción la dirección no se usa y solo se admite --modo esperar")
+    p.add_argument("--camara-frente", action="store_true",
+                   help="al empezar, con el robot parado y antes de armar, centra la cámara mirando al frente "
+                        "(P0 y P2 a 0°, o --pan-pin/--tilt-pin); si falla solo avisa. --camara-suelo la sustituye")
     p.add_argument("--panel-host", default="0.0.0.0")
     p.add_argument("--panel-puerto", type=int, default=8080)
     p.add_argument("--modelo-dir", type=Path, help="carpeta con model.tflite y labels.txt")
@@ -2169,6 +2172,7 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     camera_servo: list = []
     try:
         camera_aim = aim_camera(args, _log, servo_out=camera_servo)  # solo servos de la cámara, parado y sin armar
+        aim_front(args, _log)  # --camara-frente: centrar al frente; nunca impide la misión
         _wire_views(args, hooks, camera_aim, camera_servo)
     except CameraAimError as error:
         _log(f"AVISO: no se pudo orientar la cámara al suelo ({error}); no se arranca la misión")

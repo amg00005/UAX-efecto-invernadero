@@ -31,6 +31,38 @@ def _real_servo(args: argparse.Namespace) -> Any:
         raise CameraAimError(str(getattr(error, "code", error))) from error
 
 
+FRONT_PAN_PIN, FRONT_TILT_PIN = "P0", "P2"  # medido el 24-nov: P0 y P2 mueven la cámara (P1 es la dirección)
+
+
+def aim_front(args: argparse.Namespace, log: Callable[[str], None], *,
+              servo_factory: Callable[[argparse.Namespace], Any] | None = None) -> dict[str, Any] | None:
+    """``--camara-frente``: al empezar, parado y sin armar, centra los dos servos de la cámara (mirando al frente).
+
+    Ángulo 0 en ambos canales = centro mecánico, sea cual sea el eje o el signo: no hace falta la
+    verificación en banco. Si falla, solo avisa: la misión sigue (la cámara se queda donde esté).
+    """
+    if not getattr(args, "camara_frente", False) or getattr(args, "camara_suelo", False):
+        return None
+    pan_pin = getattr(args, "pan_pin", None) or FRONT_PAN_PIN
+    tilt_pin = getattr(args, "tilt_pin", None) or FRONT_TILT_PIN
+    try:
+        if servo_factory is not None:
+            servo = servo_factory(args)
+        elif args.simulado:
+            servo = NullCameraServo()
+        else:
+            from robotica.camera_servo import RobotHatCameraServo
+            servo = RobotHatCameraServo(pan_pin, tilt_pin, steering_channel=args.servo_direccion)
+        servo.set_pan(0.0)
+        servo.set_tilt(0.0)
+    except Exception as error:  # noqa: BLE001 - nunca impide la misión
+        log(f"AVISO: no se pudo centrar la cámara al frente ({type(error).__name__}: {str(error)[:80]}); "
+            "la misión sigue con la cámara donde esté")
+        return None
+    log(f"cámara al frente: {pan_pin} y {tilt_pin} a 0° (centro); robot parado, sin armar")
+    return {"pan_deg": 0.0, "tilt_deg": 0.0, "pan_pin": pan_pin, "tilt_pin": tilt_pin}
+
+
 def aim_camera(args: argparse.Namespace, log: Callable[[str], None], *,
                servo_factory: Callable[[argparse.Namespace], Any] | None = None,
                servo_out: list[Any] | None = None) -> dict[str, Any] | None:

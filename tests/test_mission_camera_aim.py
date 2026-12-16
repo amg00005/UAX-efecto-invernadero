@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from robotica import mission_cli
-from robotica.mission_camera_aim import aim_camera
+from robotica.mission_camera_aim import aim_camera, aim_front
 from robotica.mission_floor_cli import check_floor
 
 from test_mission_cli import CONFIRMED
@@ -112,3 +112,31 @@ class AimBehaviourTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CamaraFrenteTests(unittest.TestCase):
+    """--camara-frente: centra la cámara al empezar y nunca impide la misión."""
+
+    def test_sin_la_opcion_no_se_toca_la_camara(self):
+        self.assertIsNone(aim_front(parse(CONFIRMED), lambda t: None, servo_factory=lambda a: self.fail("no")))
+
+    def test_centra_los_dos_servos_al_frente_y_se_acepta_sin_pines(self):
+        args = parse([*CONFIRMED, "--camara-frente"])
+        self.assertIsNone(validate([*CONFIRMED, "--camara-frente"]))
+        servo, logs = FakeServo(), []
+        aimed = aim_front(args, logs.append, servo_factory=lambda a: servo)
+        self.assertEqual(servo.calls, [("pan", 0.0), ("tilt", 0.0)])
+        self.assertEqual((aimed["pan_pin"], aimed["tilt_pin"]), ("P0", "P2"))
+        self.assertIn("al frente", logs[0])
+
+    def test_si_el_servo_falla_solo_avisa_y_sigue(self):
+        def broken(args):
+            raise OSError("sin HAT")
+        logs = []
+        self.assertIsNone(aim_front(parse([*CONFIRMED, "--camara-frente"]), logs.append, servo_factory=broken))
+        self.assertIn("AVISO", logs[0])
+
+    def test_camara_suelo_tiene_prioridad(self):
+        args = parse([*CONFIRMED, "--camara-frente", *AIM])
+        self.assertIsNone(aim_front(args, lambda t: None, servo_factory=lambda a: self.fail("no")))
+
