@@ -104,14 +104,9 @@ def _latch_reason(root: Path) -> str:
 
 
 def reason_allows_panel_rearm(reason: str | None) -> bool:
-    """Lista blanca (misma que el supervisor): BOOT y PARADA_CONFIRMADA:* salvo BOTON_USR."""
-    if not reason:
-        return False
-    if reason == "BOOT":
-        return True
-    prefix = "PARADA_CONFIRMADA:"
-    return (reason.startswith(prefix) and len(reason) > len(prefix)
-            and reason != prefix + "BOTON_USR")
+    """Cualquier motivo se puede rearmar desde el panel (decisión del equipo, 16-dic; mismo criterio que el
+    supervisor). Siguen haciendo falta nombre, casilla, misión sin armar y latido de control fresco."""
+    return bool(reason)
 
 
 def request_rearm(run_dir: Path, name: str, *, now: float | None = None) -> tuple[bool, str]:

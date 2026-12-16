@@ -76,19 +76,20 @@ class RearmRequestTests(unittest.TestCase):
         self.assertFalse(valid_name("Zoë"))
         self.assertFalse(valid_name("Łukasz"))
 
-    def test_whitelist_allows_boot_and_confirmed_stops_except_usr_button(self):
+    def test_any_latch_reason_can_be_rearmed_from_the_panel(self):
         for text, allowed in (("BOOT x", True), ("PARADA_CONFIRMADA:PANEL x", True),
-                              ("PARADA_CONFIRMADA:BOTON_USR x", False), ("PARADA_CONFIRMADA: x", False),
-                              ("PANEL_SIN_LATIDO edad_ms=3000", False), ("CONTROL_SIN_LATIDO", False),
-                              ("ARMED_ANOMALO", False), ("CONTROL_EXIT", False), ("BOTON_USR", False)):
+                              ("PARADA_CONFIRMADA:BOTON_USR x", True), ("PARADA_CONFIRMADA: x", True),
+                              ("PANEL_SIN_LATIDO edad_ms=3000", True), ("CONTROL_SIN_LATIDO", True),
+                              ("ARMED_ANOMALO", True), ("CONTROL_EXIT", True), ("BOTON_USR", True)):
             with self.subTest(text=text):
                 self.latch(text)
                 self.assertIs(supervisor_state(self.run_dir)["panel_rearm_allowed"], allowed)
                 (self.run_dir / "stop.latch").unlink()
 
-    def test_request_refused_when_latch_needs_cli_or_mission_armed(self):
+    def test_request_accepted_for_link_loss_but_refused_with_mission_armed(self):
         self.latch("PANEL_SIN_LATIDO edad_ms=3000\n")
-        self.assertEqual(request_rearm(self.run_dir, "Ana", now=NOW), (False, "LATCH_NEEDS_CLI"))
+        self.assertEqual(request_rearm(self.run_dir, "Ana", now=NOW)[0], True)
+        (self.run_dir / "ctl" / "rearm.request").unlink()
         self.latch()
         (self.run_dir / "ctl" / "armed").write_text("control 1.0\n")
         self.assertEqual(request_rearm(self.run_dir, "Ana", now=NOW), (False, "MISSION_ARMED"))
@@ -200,16 +201,15 @@ class SupervisorAttendsRequestTests(unittest.TestCase):
         self.assertTrue(self.rearmed(), result.stderr)
         self.assertIn("confirmado por", result.stderr)
 
-    def test_anomalous_or_button_latches_need_cli(self):
+    def test_anomalous_or_button_latches_also_rearm_from_the_panel(self):
         for reason in ("PANEL_SIN_LATIDO", "CONTROL_SIN_LATIDO", "ARMED_ANOMALO", "CONTROL_EXIT",
                        "BOTON_USR", "PARADA_CONFIRMADA:BOTON_USR"):
             with self.subTest(reason=reason):
                 (self.run_dir / "stop.latch").write_text(f"{reason} 2026\n")
+                (self.ctl / "control.hb").write_text("999.500\n")  # el rearme anterior lo consume
                 self.put(f"Ana\n{NOW}\n")
                 result = self.lap()
-                self.assertFalse(self.rearmed())
-                self.assertIn("LATCH_NEEDS_CLI", result.stderr)
-                self.assertIn(reason, result.stderr)
+                self.assertTrue(self.rearmed(), result.stderr)
                 self.assertFalse((self.ctl / "rearm.request").exists())
 
     def test_armed_present_rejects_and_keeps_armed(self):

@@ -578,12 +578,10 @@ rearm() {
 REARM_NAME_RE='^([A-Za-z -]|Á|É|Í|Ó|Ú|Ü|Ñ|á|é|í|ó|ú|ü|ñ){2,40}$'
 _rearm_anom_logged=0
 
-# Lista blanca de motivos de stop.latch que el panel puede liberar: BOOT (latch
-# de arranque, uax-mcu-hold) y PARADA_CONFIRMADA:* (parada pedida por una persona
-# desde el panel/control: el STOP ya se confirmó), salvo PARADA_CONFIRMADA:BOTON_USR
-# (botón físico). Todo lo demás (CONTROL_SIN_LATIDO, PANEL_SIN_LATIDO, ARMED_ANOMALO,
-# CONTROL_EXIT, BOTON_USR, PETICION_CONTROL*, LATCH_NO_VALIDO, REARME_FALLIDO...)
-# es una anomalía real y exige rearme por CLI con sudo.
+# Motivos de stop.latch que el panel puede liberar: TODOS (decisión del equipo, 16-dic:
+# rearmar siempre desde el móvil). Se mantienen las demás comprobaciones: latch propio
+# de root y no symlink, nombre válido, petición fresca, latido de control fresco y
+# misión sin armar (ctl/armed).
 # panel_rearm_reason_ok: deja LATCH_REASON (primer token, saneado) y devuelve 0 si permitido.
 panel_rearm_reason_ok() {
     LATCH_REASON=
@@ -591,11 +589,7 @@ panel_rearm_reason_ok() {
     safe_read "$LATCH" || return 1
     _first=${REPLY_TXT%% *}
     LATCH_REASON=$(printf '%s' "$_first" | tr -c 'A-Za-z0-9_:.-' '_' | cut -c1-64)
-    case $LATCH_REASON in
-        PARADA_CONFIRMADA:BOTON_USR) return 1 ;;
-        BOOT|PARADA_CONFIRMADA:?*) return 0 ;;
-    esac
-    return 1
+    [ -n "$LATCH_REASON" ]
 }
 
 # rearm_req_parse: lee la petición (<= 200 bytes, con timeout, sin eval) y deja
