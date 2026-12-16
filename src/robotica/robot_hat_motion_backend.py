@@ -13,12 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
 from math import isfinite
-from os import environ
 from typing import Any
-
-# 16-dic: en el robot cada rueda iba hacia un lado al avanzar: se invierte la derecha (antes -1).
-# En la Pi se puede cambiar sin tocar código: UAX_MOTOR_IZQ / UAX_MOTOR_DER = 1 o -1.
-LEFT_SIGN_ENV, RIGHT_SIGN_ENV = "UAX_MOTOR_IZQ", "UAX_MOTOR_DER"
 
 
 @dataclass(frozen=True)
@@ -28,24 +23,11 @@ class RobotHatV4MotionConfiguration:
     left_forward_sign: int = 1
     right_pwm: str = "P13"
     right_direction_pin: str = "D4"
-    right_forward_sign: int = 1
+    right_forward_sign: int = -1
 
     def __post_init__(self) -> None:
         if self.left_forward_sign not in {-1, 1} or self.right_forward_sign not in {-1, 1}:
             raise ValueError("las polaridades deben ser -1 o 1")
-
-
-def _sign_from_env(name: str, default: int) -> int:
-    value = environ.get(name, "").strip()
-    return int(value) if value in {"1", "-1"} else default
-
-
-def configuration_from_env() -> RobotHatV4MotionConfiguration:
-    """Configuración por defecto con los signos de UAX_MOTOR_IZQ / UAX_MOTOR_DER si están (1 o -1)."""
-    base = RobotHatV4MotionConfiguration()
-    return RobotHatV4MotionConfiguration(
-        left_forward_sign=_sign_from_env(LEFT_SIGN_ENV, base.left_forward_sign),
-        right_forward_sign=_sign_from_env(RIGHT_SIGN_ENV, base.right_forward_sign))
 
 
 class RobotHatV4MotionBackend:
@@ -58,7 +40,7 @@ class RobotHatV4MotionBackend:
         sdk_loader: Callable[[], Any] | None = None,
         on_motion: Callable[[bool], None] | None = None,
     ) -> None:
-        self.configuration = configuration or configuration_from_env()
+        self.configuration = configuration or RobotHatV4MotionConfiguration()
         self._sdk_loader = sdk_loader or (lambda: import_module("robot_hat"))
         self._left_motor: Any | None = None
         self._right_motor: Any | None = None
