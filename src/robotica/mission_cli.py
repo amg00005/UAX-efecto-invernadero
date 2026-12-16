@@ -33,7 +33,7 @@ from typing import Any, Sequence
 
 from robotica.autonomy import DEFAULT_SPEED, AutonomyConfig, DriveMode, MAX_SPEED, MIN_SPEED
 from robotica.control_bus import ControlBus
-from robotica.mission_camera_aim import CameraAimError, aim_camera, aim_front
+from robotica.mission_camera_aim import FRONT_TILT_DEG, CameraAimError, aim_camera, aim_front
 from robotica.mission_floor_cli import add_floor_options, add_floor_sim_options, build_floor, check_floor
 from robotica.mission_model import model_version, resolve_min_confidence
 from robotica.mission_runner import MissionConfig, MissionHooks, MissionRunner
@@ -134,8 +134,9 @@ def _parser() -> argparse.ArgumentParser:
                         "(P0 y P2 a los ángulos de abajo); si falla solo avisa. --camara-suelo la sustituye")
     p.add_argument("--camara-frente-p0", type=_bounded(-45, 45), default=0.0, metavar="GRADOS",
                    help="ángulo del servo P0 con --camara-frente (0 = centro; medir en la Pi)")
-    p.add_argument("--camara-frente-p2", type=_bounded(-45, 45), default=0.0, metavar="GRADOS",
-                   help="ángulo del servo P2 con --camara-frente (0 = centro; medir en la Pi)")
+    p.add_argument("--camara-frente-p2", type=_bounded(-45, 45), default=FRONT_TILT_DEG, metavar="GRADOS",
+                   help=f"ángulo del servo P2 (inclinación) con --camara-frente (por defecto {FRONT_TILT_DEG:g}: "
+                        "con 0 miraba al suelo y el signo va al revés, negativo = arriba)")
     p.add_argument("--panel-host", default="0.0.0.0")
     p.add_argument("--panel-puerto", type=int, default=8080)
     p.add_argument("--modelo-dir", type=Path, help="carpeta con model.tflite y labels.txt")

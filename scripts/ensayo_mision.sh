@@ -353,7 +353,7 @@ if [ "$tipo" = linea ]; then
         [ "${BATERIA_BLOQUEA:-0}" = 1 ] || modo_args="$modo_args --permitir-bateria-baja"
         # Cámara centrada al frente al arrancar (parado, sin armar); CAMARA_FRENTE=0 la deja donde esté.
         # CAMARA_P0 / CAMARA_P2: ángulo de cada servo de la cámara (0 = centro; medido en la Pi).
-        [ "${CAMARA_FRENTE:-1}" = 0 ] || modo_args="$modo_args --camara-frente --camara-frente-p0 ${CAMARA_P0:-0} --camara-frente-p2 ${CAMARA_P2:-0}"
+        [ "${CAMARA_FRENTE:-1}" = 0 ] || modo_args="$modo_args --camara-frente --camara-frente-p0 ${CAMARA_P0:-0} --camara-frente-p2 ${CAMARA_P2:--30}"
     fi
     # Fotos hechas sin wifi: la API las reintenta cada 15 s durante 30 min (veredicto al volver la wifi).
     [ "$api" -eq 1 ] && modo_args="$modo_args --api-reintentos-min ${API_REINTENTOS_MIN:-30}"

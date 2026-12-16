@@ -125,7 +125,7 @@ class CamaraFrenteTests(unittest.TestCase):
         self.assertIsNone(validate([*CONFIRMED, "--camara-frente"]))
         servo, logs = FakeServo(), []
         aimed = aim_front(args, logs.append, servo_factory=lambda a: servo)
-        self.assertEqual(servo.calls, [("pan", 0.0), ("tilt", 0.0)])
+        self.assertEqual(servo.calls, [("pan", 0.0), ("tilt", -30.0)])  # P2 hacia arriba en este robot
         self.assertEqual((aimed["pan_pin"], aimed["tilt_pin"]), ("P0", "P2"))
         self.assertIn("al frente", logs[0])
 

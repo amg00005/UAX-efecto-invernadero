@@ -32,6 +32,7 @@ def _real_servo(args: argparse.Namespace) -> Any:
 
 
 FRONT_PAN_PIN, FRONT_TILT_PIN = "P0", "P2"  # medido el 24-nov: P0 y P2 mueven la cámara (P1 es la dirección)
+FRONT_TILT_DEG = -30.0  # 16-dic: P2 (inclinación) a 0° miraba al suelo; en este robot negativo = hacia arriba
 FRONT_MAX_DEG = 45.0  # tope de --camara-frente-p0/-p2 (ángulo directo del servo, sin signo ni eje)
 
 
@@ -47,7 +48,7 @@ def aim_front(args: argparse.Namespace, log: Callable[[str], None], *,
         return None
     pan_pin, tilt_pin = FRONT_PAN_PIN, FRONT_TILT_PIN
     p0 = float(getattr(args, "camara_frente_p0", 0.0) or 0.0)
-    p2 = float(getattr(args, "camara_frente_p2", 0.0) or 0.0)
+    p2 = float(getattr(args, "camara_frente_p2", FRONT_TILT_DEG))
     wide = (-FRONT_MAX_DEG, FRONT_MAX_DEG)
     try:
         if servo_factory is not None:
