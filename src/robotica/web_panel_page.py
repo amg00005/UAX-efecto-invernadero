@@ -15,9 +15,12 @@ PAGE_HTML = """<!DOCTYPE html>
 <style>
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;padding:0 14px 176px;background:#f5f3ee;color:#141414;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:17px;line-height:1.35}
-h1,h2,.h4_tit,.sec_tit,#hora_g,#fase_g,#off_estado,#vel_valor,#pausa_motivo,#inicio,#parada,#botonera button,#rampa_caja,#revisada_caja,#enlace,#oculta,#sim,.et{font-family:"Bebas Neue","Oswald","Roboto Condensed","Arial Narrow",sans-serif-condensed,Impact,sans-serif;font-stretch:condensed;text-transform:uppercase}
-h1{font-size:30px;letter-spacing:.03em;font-weight:700;color:#141414;margin:16px 4px 6px}
+body{margin:0;padding:0 14px 210px;background:#f5f3ee;color:#141414;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:17px;line-height:1.35}
+h1,h2,.h4_tit,.sec_tit,#hora_g,#fase_g,#off_estado,#vel_valor,#pausa_motivo,#inicio,#parada,#botonera button,#reiniciar,#seguir,#sortear,#rearmar,.modo_btn,#rampa_caja,#revisada_caja,#enlace,#oculta,#sim,.et{font-family:"Bebas Neue","Oswald","Roboto Condensed","Arial Narrow",sans-serif-condensed,Impact,sans-serif;font-stretch:condensed;text-transform:uppercase}
+h1{font-size:68px;line-height:.9;letter-spacing:.01em;font-weight:900;color:#141414;margin:18px 4px 6px}
+h1 small{display:block;font-size:15px;line-height:1.2;letter-spacing:.16em;color:#55555c;font-weight:700;margin-top:8px}
+button small{display:block;font-size:13px;line-height:1.2;letter-spacing:.02em;font-weight:600;text-transform:none;margin-top:2px;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-stretch:normal}
+.mi{display:block;font-size:28px;line-height:1.1;margin-bottom:2px;text-transform:none}
 .sec_tit{font-size:20px;letter-spacing:.06em;font-weight:700;color:#55555c;margin:22px 4px 2px}
 .rejilla{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
 .caja{border-radius:24px;padding:16px 18px;margin:12px 0;background:#fff;min-width:0}
@@ -44,6 +47,7 @@ h1{font-size:30px;letter-spacing:.03em;font-weight:700;color:#141414;margin:16px
 #cab .valor{font-size:18px;font-weight:700}
 #cab .peq{color:#141414;margin-top:4px}
 #parada_barra{position:fixed;left:0;right:0;bottom:0;z-index:50;padding:8px 14px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(to top,#f5f3ee 80%,rgba(245,243,238,0))}
+#parada_ayuda{font-size:12px;font-weight:700;text-align:center;color:#55555c;margin-top:4px}
 #latido_fijo{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-weight:700;padding:5px 10px;margin-bottom:6px;border-radius:999px;text-align:center;background:#fff}
 #latido_fijo.ok{background:#cdeedb;color:#0a4d21;box-shadow:inset 0 0 0 2px #2e9b57}
 #latido_fijo.mal{background:#ffd9d2;color:#8a0018;box-shadow:inset 0 0 0 2px #d9352b}
@@ -52,7 +56,6 @@ h1{font-size:30px;letter-spacing:.03em;font-weight:700;color:#141414;margin:16px
 #inicio_motivo{min-height:1.4em;font-size:14px;color:#6a4400;margin:2px 4px;font-weight:600;text-transform:none}
 #botonera{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
 #botonera button{min-height:72px;font-size:26px;font-weight:700;border:0;border-radius:28px;letter-spacing:.05em}
-#botonera button small{font-size:13px;letter-spacing:.02em;font-weight:600;text-transform:none}
 #inicio{grid-column:1 / 3;min-height:92px;font-size:34px;border-radius:999px;background:#141414;color:#fff}
 #pausa{background:#ebe9e4;color:#141414}
 #examinar{background:#2f6bff;color:#fff}
@@ -71,13 +74,20 @@ h1{font-size:30px;letter-spacing:.03em;font-weight:700;color:#141414;margin:16px
 .h4_fila button{flex:1;min-height:64px;font-size:20px;font-weight:800;border:3px solid #141414;border-radius:20px;background:#fff;color:#141414}
 .h4_fila button.sel{background:#141414;color:#fff}
 #modo_caja .h4_fila{display:grid;grid-template-columns:1fr 1fr}
+#modo_caja .modo_btn{border-radius:24px;padding:10px 6px;border-width:0}
+#modo_caja .modo_btn[data-modo="LINEA"]{background:#8fd6a8}
+#modo_caja .modo_btn[data-modo="RAMPA"]{background:#ffd84d}
+#modo_caja .modo_btn[data-modo="RECTO"]{background:#ff9ad5}
+#modo_caja .modo_btn[data-modo="SORTEAR"]{background:#9db8ff}
+#modo_caja .modo_btn.sel{background:#141414;color:#fff;box-shadow:0 0 0 4px #fff}
+#modo_caja .modo_btn:disabled{opacity:.55}
 .h4_fila button:disabled{border-color:#8d8d93;color:#4a4a52;background:#ebe9e4}
 #vel_valor{flex:2;display:flex;align-items:center;justify-content:center;font-size:42px;font-weight:700;min-height:64px}
 #vel_rango{width:100%;min-height:48px;margin-top:6px;accent-color:#141414}
 #vel_auto{margin-top:6px;padding:8px;border-radius:14px;background:#fff;color:#141414;font-weight:800}
 #reiniciar{display:block;width:100%;min-height:64px;font-size:20px;font-weight:800;border:0;border-radius:999px;background:#ebe9e4;color:#141414}
-#reiniciar small{font-weight:600}
 #reiniciar:disabled{background:#e4e1da;color:#55555c}
+[data-armado]{background:#ffb000!important;color:#141414!important;box-shadow:0 0 0 4px #141414!important}
 button:focus-visible,input:focus-visible{outline:4px solid #141414;outline-offset:3px}
 #obst_caja{display:none;background:#ffd84d;border-radius:24px;padding:16px;margin:12px 0;box-shadow:inset 0 0 0 4px #141414}
 #obst_caja h2{font-size:24px;color:#141414}
@@ -87,6 +97,7 @@ button:focus-visible,input:focus-visible{outline:4px solid #141414;outline-offse
 #obst_botones button{min-height:72px;font-size:20px;font-weight:800;border:0;border-radius:999px;color:#fff}
 #seguir{background:#141414}
 #sortear{background:#2f6bff}
+#obst_botones button{padding:8px 6px}
 #c_offline{border-radius:24px;padding:16px 18px;margin:12px 0;background:#ebe9e4}
 #c_offline.ok{background:#cdeedb;box-shadow:inset 0 0 0 2px #2e9b57}
 #c_offline.mal{background:#ffd9d2;box-shadow:inset 0 0 0 4px #d9352b}
@@ -172,45 +183,45 @@ button:focus-visible,input:focus-visible{outline:4px solid #141414;outline-offse
 </style>
 </head>
 <body>
-<h1>Panel PiCar-X (H3)</h1>
+<h1>PICAR-X<small>panel de la prueba H4</small></h1>
 <div id="sim" role="status" hidden>SIMULACI&Oacute;N &mdash; no hay robot</div>
 <div id="enlace" role="alert">ENLACE PERDIDO &mdash; la parada autom&aacute;tica est&aacute; prevista pero no confirmada. Use el interruptor de la HAT.<div class="peq" id="ultimo"></div></div>
 <div id="oculta" role="alert"></div>
 <div id="cab" role="status"><div class="et">Hora robot</div><div id="hora_g">-</div><div id="fase_g">-</div><div class="valor" id="ronda"></div><div class="peq" id="hora"></div><div class="peq" id="reloj_aviso" role="alert" hidden></div></div>
 <div id="msg" aria-live="polite"></div>
 <div id="botonera">
-<button id="inicio" type="button" disabled>INICIO</button>
-<button id="pausa" type="button" disabled>PAUSA</button>
-<button id="examinar" type="button" disabled>EXAMINAR</button>
-<button id="terminar" type="button" hidden>TERMINAR<br><small>cerrar y guardar evidencias</small></button>
+<button id="inicio" type="button" disabled>INICIO<br><small>empezar la prueba</small></button>
+<button id="pausa" type="button" disabled>PAUSA<br><small>parar un momento; luego CONTINUAR</small></button>
+<button id="examinar" type="button" disabled>EXAMINAR<br><small>foto + veredicto ahora</small></button>
+<button id="terminar" type="button" hidden>FIN DE PRUEBA<br><small>parar todo, cerrar y guardar evidencias</small></button>
 <div id="inicio_motivo" aria-live="polite">Esperando enlace con el robot...</div>
 </div>
 <div id="h4_caja" hidden>
 <div id="pausa_motivo" role="status" aria-live="polite" hidden></div>
-<div id="modo_caja" class="h4_grupo" role="group" aria-labelledby="modo_tit" hidden><div class="h4_tit" id="modo_tit">MODO</div>
-<div class="h4_fila"><button type="button" class="modo_btn" data-modo="LINEA" aria-pressed="false">L&Iacute;NEA</button><button type="button" class="modo_btn" data-modo="RAMPA" aria-pressed="false">RAMPA</button><button type="button" class="modo_btn" data-modo="RECTO" aria-pressed="false">RECTO</button><button type="button" class="modo_btn" data-modo="SORTEAR" aria-pressed="false">SORTEAR</button></div>
+<div id="modo_caja" class="h4_grupo" role="group" aria-labelledby="modo_tit" hidden><div class="h4_tit" id="modo_tit"><span aria-hidden="true">🧭</span> MODO</div>
+<div class="h4_fila"><button type="button" class="modo_btn" data-modo="LINEA" aria-pressed="false"><span class="mi" aria-hidden="true">🛣️</span>L&Iacute;NEA<br><small>sigue la cinta negra</small></button><button type="button" class="modo_btn" data-modo="RAMPA" aria-pressed="false"><span class="mi" aria-hidden="true">⛰️</span>RAMPA<br><small>recto; SUBIR al llegar</small></button><button type="button" class="modo_btn" data-modo="RECTO" aria-pressed="false"><span class="mi" aria-hidden="true">➡️</span>RECTO<br><small>recto, para ante obst&aacute;culos</small></button><button type="button" class="modo_btn" data-modo="SORTEAR" aria-pressed="false"><span class="mi" aria-hidden="true">↪️</span>SORTEAR<br><small>recto, rodea obst&aacute;culos</small></button></div>
 <div class="peq" id="modo_txt" aria-live="polite"></div></div>
-<div id="vel_caja" class="h4_grupo" role="group" aria-labelledby="vel_tit" hidden><div class="h4_tit" id="vel_tit">VELOCIDAD</div>
+<div id="vel_caja" class="h4_grupo" role="group" aria-labelledby="vel_tit" hidden><div class="h4_tit" id="vel_tit"><span aria-hidden="true">⚡</span> VELOCIDAD</div>
 <div class="h4_fila"><button type="button" id="vel_menos" aria-label="Bajar velocidad 0,05">&minus;</button><div id="vel_valor" aria-live="polite">-</div><button type="button" id="vel_mas" aria-label="Subir velocidad 0,05">+</button></div>
 <input type="range" id="vel_rango" min="0.2" max="1" step="0.05" value="0.4" aria-label="Velocidad">
 <div id="vel_auto" role="status" hidden>Buscando la l&iacute;nea (velocidad m&iacute;nima)</div></div>
-<button type="button" id="reiniciar" hidden>REINICIAR<br><small>misi&oacute;n nueva desde cero</small></button>
+<button type="button" id="reiniciar" hidden>REINICIAR<br><small>empezar la misi&oacute;n de cero</small></button>
 <div class="peq" id="h4_res" aria-live="polite"></div>
 </div>
-<div id="rampa_caja" role="alert"><span id="rampa_titulo">Parado ante algo: &iquest;es la rampa?</span><div class="peq" id="rampa_txt"></div><button id="rampa" type="button">ES UNA RAMPA: SUBIR</button><div class="peq" id="rampa_res" aria-live="polite"></div></div>
-<div id="revisada_caja" role="alert"><span id="revisada_titulo">INCIDENCIA ABIERTA: revisad la bah&iacute;a</span><div class="peq" id="revisada_hora"></div><button id="revisada" type="button">Incidencia revisada (no mueve el robot)</button><div class="peq" id="revisada_res" aria-live="polite"></div></div>
+<div id="rampa_caja" role="alert"><span id="rampa_titulo">Parado ante algo: &iquest;es la rampa?</span><div class="peq" id="rampa_txt"></div><button id="rampa" type="button">ES UNA RAMPA: SUBIR<br><small>el robot sube recto con m&aacute;s potencia</small></button><div class="peq" id="rampa_res" aria-live="polite"></div></div>
+<div id="revisada_caja" role="alert"><span id="revisada_titulo">INCIDENCIA ABIERTA: revisad la bah&iacute;a</span><div class="peq" id="revisada_hora"></div><button id="revisada" type="button">Incidencia revisada<br><small>la bah&iacute;a ya se revis&oacute; (no mueve el robot)</small></button><div class="peq" id="revisada_res" aria-live="polite"></div></div>
 <div class="caja" id="c_parada"><h2>Estado de parada</h2><div class="valor" id="parada_estado">-</div><div class="peq" id="parada_det"></div></div>
 <div class="caja" id="c_stopinfo" hidden><h2>Parada aplicada</h2><div class="valor" id="stop_ms"></div><div class="peq" id="stop_enlace"></div></div>
 <div id="obst_caja" role="group" aria-labelledby="obst_titulo"><h2 id="obst_titulo">Obst&aacute;culo delante</h2>
 <div aria-live="polite"><div class="valor" id="obst_estado">-</div></div>
 <img id="obst_foto" alt="Foto del obst&aacute;culo" hidden>
 <div class="peq" id="obst_local"></div><div class="peq" id="obst_api"></div>
-<div id="obst_botones"><button id="seguir" type="button">SEGUIR<br><small>ya lo hemos retirado</small></button><button id="sortear" type="button" hidden>SORTEAR</button></div>
+<div id="obst_botones"><button id="seguir" type="button">SEGUIR<br><small>ya lo hemos retirado</small></button><button id="sortear" type="button" hidden>SORTEAR<br><small>rodear el obst&aacute;culo</small></button></div>
 <div class="peq" id="obst_res" aria-live="polite"></div></div>
 <div class="caja" id="c_supervisor"><h2>Supervisor sin armar</h2><div class="peq" id="sup_txt"></div>
 <div id="rearm_form"><label for="rearm_nombre" class="peq">Su nombre (2-40 letras)</label><input id="rearm_nombre" type="text" maxlength="40" autocomplete="off">
 <label class="peq" for="rearm_confirmo"><input id="rearm_confirmo" type="checkbox"> Zona despejada, interruptor de la HAT accesible y persona supervisando</label>
-<button id="rearmar" type="button">REARMAR</button></div><div class="peq" id="rearm_res" aria-live="polite"></div></div>
+<button id="rearmar" type="button">REARMAR<br><small>desbloquear tras la parada (no mueve el robot)</small></button></div><div class="peq" id="rearm_res" aria-live="polite"></div></div>
 <div class="caja" id="c_sensores"><h2>Sensores en vivo</h2>
 <div class="valor" id="s_dist">-</div><div id="barra_obst"><div id="barra_obst_in"></div></div><div class="peq">Obst&aacute;culo: <span id="obst_si_no">-</span></div>
 <div class="sens3" id="s_grises"><div id="s_g0">-</div><div id="s_g1">-</div><div id="s_g2">-</div></div>
@@ -250,7 +261,7 @@ button:focus-visible,input:focus-visible{outline:4px solid #141414;outline-offse
 <button type="button" id="mapa_copiar">Copiar enlace del mapa</button><span class="peq" id="mapa_copiado"></span></div>
 <div class="caja" id="c_misiones"><h2>Misiones anteriores</h2><ol id="lista_misiones"></ol><div class="peq" id="misiones_txt">Sin misiones anteriores</div></div>
 </div>
-<div id="parada_barra"><div id="latido_fijo" class="mal" role="status">Latido m&oacute;vil: esperando latidos...</div><button id="parada" type="button">PARADA</button></div>
+<div id="parada_barra"><div id="latido_fijo" class="mal" role="status">Latido m&oacute;vil: esperando latidos...</div><button id="parada" type="button">PARADA</button><div id="parada_ayuda">parar el robot YA (luego REARMAR y CONTINUAR)</div></div>
 <script>
 "use strict";
 // Sondeo cada 300 ms (antes 500): si una respuesta de la wifi se retrasa o se pierde, la siguiente
@@ -320,7 +331,8 @@ function renderStop(s) {
   var manual = s.paused === true;
   var stopNote = s.continua === true ? "PARADA exige rearmar antes de CONTINUAR." : "PARADA termina la misi\u00f3n.";
   resumeReady = linkPaused ? s.link_resume_ready === true : (manual && s.resume_ready !== false);
-  $("inicio").textContent = (linkPaused || manual) ? "REANUDAR" : "INICIO";
+  $("inicio").setAttribute("data-paso", (linkPaused || manual) ? "REANUDAR" : "INICIO");
+  paintInicio();
   if (manual && !linkPaused) {
     put("parada_estado", "PAUSA MANUAL");
     put("parada_det", "Robot parado en pausa. Pulse CONTINUAR para seguir. " + stopNote);
@@ -618,7 +630,7 @@ var PHASE_TXT = { ESPERANDO: "Esperando", EN_RUTA: "En ruta", OBSTACULO: "Obst\u
 var INTERNET_TXT = { OK: "INTERNET OK", SIN_INTERNET: "SIN INTERNET", SIN_API: "SIN API (no configurada)", DESCONOCIDO: "INTERNET: sin datos" };
 var KIND_TXT = { INTERNET_PERDIDO: "Internet perdido", INTERNET_RECUPERADO: "Internet recuperado", API_INTENTO: "Intento de API", API_OK: "API respondi\u00f3", API_FALLO: "API fall\u00f3", ENLACE_PERDIDO: "Enlace con el m\u00f3vil perdido", ENLACE_PAUSA: "Robot en pausa por enlace", ENLACE_REANUDADO: "Misi\u00f3n reanudada", VEREDICTO_LOCAL: "Veredicto local" };
 var ORIGIN_TXT = { OBSTACULO: "Obst\u00e1culo", MANUAL: "Manual", BAHIA: "Bah\u00eda" };
-var CMD_HELP = { MUST_BE_STOPPED: "El robot debe estar parado para examinar.", AVOID_DISABLED: "Sortear est\u00e1 desactivado en esta misi\u00f3n.", OTHER_CONTROLLER: "Otra pesta\u00f1a tiene el mando.", VIEWS_UNAVAILABLE: "El examen con varias vistas no est\u00e1 activado en esta misi\u00f3n.", COMMANDS_UNAVAILABLE: "El robot no admite esta orden ahora.", TOO_MANY_PENDING_COMMANDS: "Demasiadas \u00f3rdenes pendientes: espere un momento.", MISSION_NOT_FINISHED: "La misi\u00f3n a\u00fan no ha terminado: TERMINAR solo sirve con el robot en reposo final. Para parar ahora use PARADA.", INVALID_COMMAND: "Este robot no admite esa orden (versi\u00f3n antigua del programa)." };
+var CMD_HELP = { MUST_BE_STOPPED: "El robot debe estar parado para examinar.", AVOID_DISABLED: "Sortear est\u00e1 desactivado en esta misi\u00f3n.", OTHER_CONTROLLER: "Otra pesta\u00f1a tiene el mando.", VIEWS_UNAVAILABLE: "El examen con varias vistas no est\u00e1 activado en esta misi\u00f3n.", COMMANDS_UNAVAILABLE: "El robot no admite esta orden ahora.", TOO_MANY_PENDING_COMMANDS: "Demasiadas \u00f3rdenes pendientes: espere un momento.", MISSION_NOT_FINISHED: "La misi\u00f3n a\u00fan no ha terminado: FIN DE PRUEBA solo sirve con el robot en reposo final. Para parar ahora use PARADA.", INVALID_COMMAND: "Este robot no admite esa orden (versi\u00f3n antigua del programa)." };
 var manualPaused = false, stoppedNow = false, runningNow = false, avoidOn = false, askOn = false, askExamId = "", lostSeenAt = 0, wasLost = false;
 var thumbs = {}, thumbOrder = [], thumbBusy = {}, examKey = null, offKey = null, progKey = null;
 
@@ -627,6 +639,68 @@ function obj(v) { return (v && typeof v === "object" && !Array.isArray(v)) ? v :
 function arr(v) { return Array.isArray(v) ? v : []; }
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) { e.className = cls; } if (text !== undefined) { e.textContent = text; } return e; }
 function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+
+// --- Confirmaci\u00f3n NO bloqueante: 1.er toque = bot\u00f3n "armado" 4 s; 2.\u00ba toque = ejecuta. Sin di\u00e1logos nativos:
+// un di\u00e1logo nativo congela el JS y con \u00e9l los latidos (el robot vería el enlace ca\u00eddo). ---
+var ARM_MS = 4000, armedEl = null, armTimer = null, armQ = "";
+
+function paintBtn(b) {
+  var armed = armedEl === b;
+  var main = armed ? "\u00bfSEGURO? TOCA OTRA VEZ" : b._main, sub = armed ? armQ : b._sub, ico = b._ico || "";
+  var key = ico + "|" + main + "|" + sub;
+  if (b._key === key) { return; }
+  b._key = key; clear(b);
+  if (ico) { var i = el("span", "mi", ico); i.setAttribute("aria-hidden", "true"); b.appendChild(i); }
+  b.appendChild(document.createTextNode(main));
+  if (sub) { b.appendChild(document.createElement("br")); b.appendChild(el("small", "", sub)); }
+}
+
+function setLabel(b, main, sub, ico) {
+  b._main = main; b._sub = sub || ""; if (ico !== undefined) { b._ico = ico; }
+  paintBtn(b);
+}
+
+function disarm() {
+  var old = armedEl;
+  armedEl = null; armQ = "";
+  if (armTimer !== null) { clearTimeout(armTimer); armTimer = null; }
+  if (old) { old.removeAttribute("data-armado"); paintBtn(old); }
+}
+
+function confirmTap(b, question, action) {
+  if (armedEl === b) { disarm(); action(); return; }
+  disarm();
+  armedEl = b; armQ = question;
+  b.setAttribute("data-armado", "1");
+  paintBtn(b);
+  put("msg", question + " (toque otra vez en 4 s para confirmar)");
+  armTimer = setTimeout(disarm, ARM_MS);
+}
+
+function paintInicio() {
+  var cont = linkPaused || manualPaused || puedeContinuar;
+  setLabel($("inicio"), cont ? "CONTINUAR" : "INICIO", cont ? "seguir tras la pausa" : "empezar la prueba");
+}
+
+var MODO_INFO = { LINEA: ["L\u00cdNEA", "sigue la cinta negra", "\\ud83d\\udee3\\ufe0f"], RAMPA: ["RAMPA", "recto; SUBIR al llegar", "\u26f0\ufe0f"],
+  RECTO: ["RECTO", "recto, para ante obst\u00e1culos", "\u27a1\ufe0f"], SORTEAR: ["SORTEAR", "recto, rodea obst\u00e1culos", "\u21aa\ufe0f"] };
+
+function initLabels() {
+  setLabel($("pausa"), "PAUSA", "parar un momento; luego CONTINUAR");
+  setLabel($("examinar"), "EXAMINAR", "foto + veredicto ahora");
+  setLabel($("terminar"), "FIN DE PRUEBA", "parar todo, cerrar y guardar evidencias");
+  setLabel($("reiniciar"), "REINICIAR", "empezar la misi\u00f3n de cero");
+  setLabel($("seguir"), "SEGUIR", "ya lo hemos retirado");
+  setLabel($("sortear"), "SORTEAR", "rodear el obst\u00e1culo");
+  setLabel($("rampa"), "ES UNA RAMPA: SUBIR", "el robot sube recto con m\u00e1s potencia");
+  setLabel($("revisada"), "Incidencia revisada", "la bah\u00eda ya se revis\u00f3 (no mueve el robot)");
+  var btns = document.querySelectorAll(".modo_btn");
+  for (var k = 0; k < btns.length; k++) {
+    var inf = MODO_INFO[btns[k].getAttribute("data-modo")];
+    if (inf) { setLabel(btns[k], inf[0], inf[1], inf[2]); }
+  }
+  paintInicio();
+}
 
 function setThumb(img, name) {
   if (typeof name !== "string" || !/^[A-Za-z0-9_.-]{1,80}$/.test(name)) { img.hidden = true; img.removeAttribute("src"); img.dataset.name = ""; return; }
@@ -674,8 +748,8 @@ function renderButtons(s) {
   runningNow = !manualPaused && s.stop_latched !== true && phase !== "" && phase !== "ESPERANDO" && phase !== "FIN" && !speedZero;
   $("pausa").disabled = !runningNow || document.hidden;
   $("examinar").disabled = !stoppedNow || examining || document.hidden;
-  $("examinar").textContent = examining ? "EXAMINANDO..." : "EXAMINAR";
-  $("pausa").textContent = manualPaused ? "EN PAUSA" : "PAUSA";
+  setLabel($("examinar"), examining ? "EXAMINANDO..." : "EXAMINAR", "foto + veredicto ahora");
+  setLabel($("pausa"), manualPaused ? "EN PAUSA" : "PAUSA", manualPaused ? "pulse CONTINUAR para seguir" : "parar un momento; luego CONTINUAR");
   // TERMINAR solo aparece cuando la misión dice que ya puede cerrarse (reposo final).
   $("terminar").hidden = s.can_finish !== true;
   $("terminar").disabled = s.can_finish !== true || document.hidden;
@@ -1031,8 +1105,8 @@ function fmtVel(v) { return v.toFixed(2).replace(".", ","); }
 function renderContinua(s) {
   var modo = obj(s.modo), vel = obj(s.velocidad), tieneReinicio = typeof s.puede_reiniciar === "boolean";
   puedeContinuar = s.puede_continuar === true;
-  if (puedeContinuar || linkPaused || manualPaused) { $("inicio").textContent = "CONTINUAR"; }
-  else if (s.ha_empezado === false) { $("inicio").textContent = "INICIO"; }
+  $("inicio").setAttribute("data-empezado", s.ha_empezado === false ? "no" : "si");
+  paintInicio();
   var motivo = typeof s.motivo_pausa === "string" && s.motivo_pausa !== "" ? s.motivo_pausa : "";
   show("pausa_motivo", motivo !== "");
   if (motivo) { put("pausa_motivo", PAUSA_TXT[motivo] || motivo); }
@@ -1103,13 +1177,17 @@ for (var mi = 0; mi < modoBtns.length; mi++) {
   modoBtns[mi].addEventListener("click", function (ev) {
     var m = ev.currentTarget.getAttribute("data-modo");
     if (m === modoActual) { return; }
-    if (runningNow && !window.confirm("\\u00bfCambiar a " + m + "? El robot parar\\u00e1 y deber\\u00e1 pulsar CONTINUAR.")) { return; }
-    sendValue("/api/modo", "MODO " + m, "modo", m, "modo");
+    var go = function () { sendValue("/api/modo", "MODO " + m, "modo", m, "modo"); };
+    if (!runningNow) { disarm(); go(); return; }
+    confirmTap(ev.currentTarget, "Cambiar a " + m + ": el robot parar\\u00e1 y habr\\u00e1 que pulsar CONTINUAR", go);
   });
 }
 
 $("reiniciar").addEventListener("click", function () {
-  if (!window.confirm("\\u00bfReiniciar la misi\\u00f3n? El robot parar\\u00e1.")) { return; }
+  confirmTap($("reiniciar"), "\\u00bfReiniciar la misi\\u00f3n? El robot parar\\u00e1.", doReiniciar);
+});
+
+function doReiniciar() {
   var id = ("reiniciar-" + randomId()).slice(0, 64);
   rememberIntent(id, "REINICIAR");
   put("h4_res", "REINICIAR: enviando...");
@@ -1117,7 +1195,7 @@ $("reiniciar").addEventListener("click", function () {
     var d = r.data || {}, reason = d.reason || r.status;
     put("h4_res", d.accepted === true ? "REINICIAR aceptado: espere y pulse INICIO." : "REINICIAR rechazado (" + reason + "): " + (H4_HELP[reason] || CMD_HELP[reason] || "reint\\u00e9ntelo."));
   }, function () { put("h4_res", "No se pudo enviar REINICIAR."); });
-});
+}
 
 function sendCmd(path, label, extra, id) {
   put("msg", label + ": enviando...");
@@ -1134,17 +1212,20 @@ function sendCmd(path, label, extra, id) {
 $("pausa").addEventListener("click", function () { sendCmd("/api/pausa", "PAUSA"); });
 $("examinar").addEventListener("click", function () { sendCmd("/api/examinar", "EXAMINAR"); });
 $("terminar").addEventListener("click", function () {
-  if (!window.confirm("\u00bfTerminar la misi\u00f3n? El programa se cerrar\u00e1 y guardar\u00e1 las evidencias. El robot no se mover\u00e1.")) { return; }
-  sendCmd("/api/terminar", "TERMINAR", undefined, ("terminar-" + randomId()).slice(0, 64));
+  confirmTap($("terminar"), "\u00bfFIN DE PRUEBA? Se parar\u00e1 todo y se guardar\u00e1n las evidencias", function () {
+    sendCmd("/api/terminar", "FIN DE PRUEBA", undefined, ("terminar-" + randomId()).slice(0, 64));
+  });
 });
 $("seguir").addEventListener("click", function () {
-  if (!window.confirm("\u00bfEl obst\u00e1culo ya est\u00e1 retirado de delante del robot?")) { return; }
-  sendCmd("/api/seguir", "SEGUIR", "obst_res");
+  confirmTap($("seguir"), "\u00bfEl obst\u00e1culo ya est\u00e1 retirado de delante del robot?", function () {
+    sendCmd("/api/seguir", "SEGUIR", "obst_res");
+  });
 });
 $("sortear").addEventListener("click", function () {
-  if (!window.confirm("\u00bfSortear el obst\u00e1culo? Compruebe que hay espacio alrededor.")) { return; }
-  if (!askExamId || !/^[A-Za-z0-9_-]{1,40}$/.test(askExamId)) { put("obst_res", "Espere a la pregunta del obst\u00e1culo."); return; }
-  sendCmd("/api/sortear", "SORTEAR", "obst_res", ("sortear-" + askExamId + "-" + randomId()).slice(0, 64));
+  confirmTap($("sortear"), "\u00bfSortear el obst\u00e1culo? Compruebe que hay espacio alrededor", function () {
+    if (!askExamId || !/^[A-Za-z0-9_-]{1,40}$/.test(askExamId)) { put("obst_res", "Espere a la pregunta del obst\u00e1culo."); return; }
+    sendCmd("/api/sortear", "SORTEAR", "obst_res", ("sortear-" + askExamId + "-" + randomId()).slice(0, 64));
+  });
 });
 $("rearmar").addEventListener("click", function () {
   var name = $("rearm_nombre").value.trim();
@@ -1387,7 +1468,7 @@ var REJECT_HELP = {
   LINK_NOT_STABLE: "El enlace acaba de volver. Espere un segundo con esta pesta\\u00f1a visible y pulse CONTINUAR otra vez.",
   LINK_NOT_ALIVE: "El robot no ve latidos recientes de esta pesta\\u00f1a. Mantenga esta pesta\\u00f1a visible, espere a que el enlace est\\u00e9 vivo y pulse INICIO otra vez.",
   STOP_LATCHED: "Hay una parada enclavada. Rev\\u00edsela y rearme antes de iniciar.",
-  MISSION_ENDED: "La misi\\u00f3n ya termin\\u00f3: no se puede iniciar otra ronda. Pulse TERMINAR para cerrar y guardar las evidencias y lance una misi\\u00f3n nueva.",
+  MISSION_ENDED: "La misi\\u00f3n ya termin\\u00f3: no se puede iniciar otra ronda. Pulse FIN DE PRUEBA para cerrar y guardar las evidencias y lance una misi\\u00f3n nueva.",
   NO_LINE_UNDER_ROBOT: "El robot no ve la l\\u00ednea debajo. Col\\u00f3quelo sobre la cinta (los grises deben marcar L\\u00cdNEA) y pulse otra vez."
 };
 
@@ -1478,33 +1559,43 @@ $("parada").addEventListener("click", function () {
 });
 
 $("rampa").addEventListener("click", function () {
-  if (!window.confirm("\u00bfLo que hay delante es la RAMPA? El robot subir\u00e1 con m\u00e1s potencia. Si es una caja o una pared, cancele.")) { return; }
+  confirmTap($("rampa"), "\u00bfLo de delante es la RAMPA? Subir\u00e1 con m\u00e1s potencia; si es una caja o pared, espere", doRampa);
+});
+
+function doRampa() {
   put("rampa_res", "Enviando...");
   call("POST", "/api/rampa", {}).then(function (r) {
     var d = r.data || {};
     put("rampa_res", (d.accepted === true ? "Rampa confirmada: " : "No aceptada: ") + (d.reason || r.status));
   }, function () { put("rampa_res", "No se pudo enviar la confirmaci\u00f3n."); });
-});
+}
 
 $("revisada").addEventListener("click", function () {
-  if (!window.confirm("\\u00bfConfirma que la bah\\u00eda ha sido revisada? Esto no mueve el robot.")) { return; }
+  confirmTap($("revisada"), "\\u00bfLa bah\\u00eda ya ha sido revisada? Esto no mueve el robot", doRevisada);
+});
+
+function doRevisada() {
   put("revisada_res", "Enviando...");
   call("POST", "/api/revisada", {}).then(function (r) {
     var d = r.data || {};
     put("revisada_res", (d.accepted === true ? "Revisada: " : "No aceptada: ") + (d.reason || r.status));
   }, function () { put("revisada_res", "No se pudo enviar la confirmaci\\u00f3n."); });
-});
+}
 
 $("inicio").addEventListener("click", function () {
-  if (!window.confirm("\\u00bfZona despejada y persona junto al robot?")) { return; }
+  confirmTap($("inicio"), "\\u00bfZona despejada y persona junto al robot?", doInicio);
+});
+
+function doInicio() {
   var startId = (((linkPaused || manualPaused || puedeContinuar) ? "reanudar-" : "") + randomId()).slice(0, 64);
   rememberIntent(startId, "INICIO");
   call("POST", "/api/inicio", { id: startId }).then(function (r) {
     var ok = r.data && r.data.accepted === true, reason = (r.data && r.data.reason) || r.status;
     put("msg", ok ? "INICIO: " + reason : rejectText(reason));
   }, function () { put("msg", "No se pudo enviar INICIO."); });
-});
+}
 
+initLabels();
 document.addEventListener("visibilitychange", onVisibility);
 setInterval(beat, HEARTBEAT_MS);
 setInterval(poll, POLL_MS);

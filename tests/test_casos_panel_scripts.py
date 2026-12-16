@@ -110,9 +110,11 @@ class PaginaCasosTests(unittest.TestCase):
     def test_terminar_button_hidden_by_default_and_gated_by_can_finish(self) -> None:
         self.assertRegex(PAGE_HTML, r'<button id="terminar" type="button" hidden>')
         self.assertIn('s.can_finish !== true', PAGE_HTML)
-        self.assertIn('"/api/terminar", "TERMINAR"', PAGE_HTML)
+        self.assertIn('"/api/terminar", "FIN DE PRUEBA"', PAGE_HTML)
         terminar_click = PAGE_HTML[PAGE_HTML.index('$("terminar").addEventListener'):]
-        self.assertLess(terminar_click.index("window.confirm"), terminar_click.index("/api/terminar"))
+        # Confirmación de dos toques (no bloquea los latidos como window.confirm) antes de enviar.
+        self.assertLess(terminar_click.index("confirmTap"), terminar_click.index("/api/terminar"))
+        self.assertNotIn("window.confirm", PAGE_HTML)
 
     def test_rejection_texts_present(self) -> None:
         for reason in ("MISSION_NOT_FINISHED", "MISSION_ENDED", "NO_LINE_UNDER_ROBOT"):
@@ -184,6 +186,7 @@ class PaginaCasosNodeTests(unittest.TestCase):
         parts += [_js_var(script, n) for n in (
             "PREFLIGHT_HELP", "CLOCK_LIMIT_S", "myIntents", "CMD_HELP", "REJECT_HELP")]
         parts.append("var manualPaused = false, stoppedNow = false, runningNow = false;")
+        parts.append("function setLabel(b, main) { b.textContent = main; }")  # rótulo de botón (sin DOM real)
         code = HARNESS.replace("__FUNCS__", "\n".join(parts))
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "harness.js"
