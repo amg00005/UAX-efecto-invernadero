@@ -11,7 +11,7 @@ PAGE_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Panel PiCar-X</title>
+<title>Panel Von Doom - X</title>
 <style>
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -220,12 +220,39 @@ h1 small{font-size:12px;letter-spacing:.22em;margin-top:12px;padding-top:10px;bo
 .wifi,.car_ref{letter-spacing:.1em}
 #msg{border-left:3px solid #141414;padding-left:10px}
 #msg:empty{border-left-color:transparent}
+/* Paleta Von Doom (verde capa, acero de armadura, latón): los colores de estado (OK/aviso/fallo, PARADA, ENLACE) no cambian. */
+body{background:#e4e7e3;color:#141a16}
+h1{color:#1f4d2b;text-shadow:0 1px 0 #fff;white-space:nowrap;font-size:min(72px,11.5vw)}
+h1 small{color:#3a4047}
+#cab{background:#b4bbc2;box-shadow:inset 0 0 0 1px rgba(20,26,22,.15)}
+#parada_barra{background:linear-gradient(to top,#e4e7e3 80%,rgba(228,231,227,0))}
+#inicio{background:#1f4d2b;color:#fff}
+#examinar{background:#3a4047;color:#fff}
+#pausa,#terminar,#reiniciar{background:#cfd4d8;color:#141a16}
+#botonera button:disabled,#reiniciar:disabled,#rearmar:disabled{background:#d6dadd;color:#4a5057}
+#modo_caja{background:#1f4d2b}
+#modo_caja .h4_tit,#modo_caja .peq{color:#e9f0ea}
+#modo_caja .modo_btn[data-modo="LINEA"]{background:#8fc29c}
+#modo_caja .modo_btn[data-modo="RAMPA"]{background:#d9b860}
+#modo_caja .modo_btn[data-modo="RECTO"]{background:#c9ced3}
+#modo_caja .modo_btn[data-modo="SORTEAR"]{background:#a3acb5}
+#modo_caja .modo_btn.sel{background:#0e2415;color:#fff;box-shadow:0 0 0 4px #d9b860,0 0 0 6px #0e2415}
+#vel_caja{background:#b4bbc2}
+#vel_rango{accent-color:#1f4d2b}
+.t_lila{background:#c9ced3}
+.t_rosa{background:#8fc29c}
+#c_sensores{background:#a9c9b0}
+#fases li.actual{background:#1f4d2b;border-color:#1f4d2b}
+.car_ref{background:#1f4d2b}
+#sortear{background:#3a4047}
+#seguir,.btn_informe,.car_cab button{background:#1f4d2b}
+#c_offline{background:#d5dad6}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
-@media (max-width:360px){h1{font-size:60px}#hora_g{font-size:56px}}
+@media (max-width:360px){h1{font-size:11.5vw}#hora_g{font-size:56px}}
 </style>
 </head>
 <body>
-<h1>PICAR-X<small>panel de la prueba H4</small></h1>
+<h1>VON DOOM - X<small>panel de la prueba H4</small></h1>
 <div id="sim" role="status" hidden>SIMULACI&Oacute;N &mdash; no hay robot</div>
 <div id="fin_prueba" role="status">PRUEBA TERMINADA<div class="peq">El programa del robot se ha cerrado y ha guardado las evidencias. Para otra prueba, l&aacute;ncelo de nuevo en la terminal.</div></div>
 <div id="enlace" role="alert">ENLACE PERDIDO &mdash; la parada autom&aacute;tica est&aacute; prevista pero no confirmada. Use el interruptor de la HAT.<div class="peq" id="ultimo"></div></div>
