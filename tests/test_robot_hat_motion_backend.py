@@ -145,6 +145,16 @@ class RobotHatMotionBackendTests(unittest.TestCase):
             backend.drive_forward(0.30)
         self.assertEqual(events, [("left", 0)])
 
+    def test_wheel_signs_can_be_flipped_from_the_environment(self):
+        from unittest.mock import patch
+        from robotica.robot_hat_motion_backend import configuration_from_env
+        with patch.dict("os.environ", {"UAX_MOTOR_IZQ": "-1", "UAX_MOTOR_DER": "1"}):
+            config = configuration_from_env()
+        self.assertEqual((config.left_forward_sign, config.right_forward_sign), (-1, 1))
+        with patch.dict("os.environ", {"UAX_MOTOR_IZQ": "basura", "UAX_MOTOR_DER": ""}):
+            config = configuration_from_env()
+        self.assertEqual((config.left_forward_sign, config.right_forward_sign), (1, -1))  # signos medidos
+
     def test_backward_uses_opposite_polarities_and_validates(self):
         events: list[tuple[object, object]] = []
 

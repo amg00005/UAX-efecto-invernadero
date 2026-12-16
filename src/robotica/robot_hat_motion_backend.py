@@ -13,7 +13,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
 from math import isfinite
+from os import environ
 from typing import Any
+
+# Signos medidos el 17-11 (izquierda 1, derecha -1).
+# En la Pi se puede cambiar sin tocar código: UAX_MOTOR_IZQ / UAX_MOTOR_DER = 1 o -1.
+LEFT_SIGN_ENV, RIGHT_SIGN_ENV = "UAX_MOTOR_IZQ", "UAX_MOTOR_DER"
 
 
 @dataclass(frozen=True)
@@ -30,6 +35,19 @@ class RobotHatV4MotionConfiguration:
             raise ValueError("las polaridades deben ser -1 o 1")
 
 
+def _sign_from_env(name: str, default: int) -> int:
+    value = environ.get(name, "").strip()
+    return int(value) if value in {"1", "-1"} else default
+
+
+def configuration_from_env() -> RobotHatV4MotionConfiguration:
+    """Configuración por defecto con los signos de UAX_MOTOR_IZQ / UAX_MOTOR_DER si están (1 o -1)."""
+    base = RobotHatV4MotionConfiguration()
+    return RobotHatV4MotionConfiguration(
+        left_forward_sign=_sign_from_env(LEFT_SIGN_ENV, base.left_forward_sign),
+        right_forward_sign=_sign_from_env(RIGHT_SIGN_ENV, base.right_forward_sign))
+
+
 class RobotHatV4MotionBackend:
     """Backend directo para una sesión explícita; no sustituye D5."""
 
@@ -40,7 +58,7 @@ class RobotHatV4MotionBackend:
         sdk_loader: Callable[[], Any] | None = None,
         on_motion: Callable[[bool], None] | None = None,
     ) -> None:
-        self.configuration = configuration or RobotHatV4MotionConfiguration()
+        self.configuration = configuration or configuration_from_env()
         self._sdk_loader = sdk_loader or (lambda: import_module("robot_hat"))
         self._left_motor: Any | None = None
         self._right_motor: Any | None = None
