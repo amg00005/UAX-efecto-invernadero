@@ -14,7 +14,7 @@
 # servicio es la misión (Type=notify, watchdog) y su código de salida llega a systemd.
 # Uso: sh scripts/arranque_h4.sh --confirmo     (--simular imprime el comando sin ejecutarlo ni crear logs)
 # Inyectables (pruebas): SESION_ENV, MISSION_SH, CALIBRACION_JSON, REFERENCIA_DIR, MODELO_DIR,
-#   ENSAYOS_DIR, DURACION_LINEA_S (60), MISION_CONTINUA (1; 0 = misión corta sin --mision-continua), PUERTO_PANEL (si no está en sesion.env: 8080), DF_CMD (df).
+#   ENSAYOS_DIR, DURACION_LINEA_S (3600), MISION_CONTINUA (1; 0 = misión corta sin --mision-continua), PUERTO_PANEL (si no está en sesion.env: 8080), DF_CMD (df).
 # Con < 100 MiB libres no lanza la misión (DISK_FULL); con < 300 MiB avisa.
 set -eu
 project_dir=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
@@ -24,7 +24,7 @@ CALIBRACION_JSON=${CALIBRACION_JSON:-calibracion_grises.json}
 REFERENCIA_DIR=${REFERENCIA_DIR:-datos/referencia_suelo}
 MODELO_DIR=${MODELO_DIR:-models/actual}
 ENSAYOS_DIR=${ENSAYOS_DIR:-datos/ensayos}
-DURACION_LINEA_S=${DURACION_LINEA_S:-60}
+DURACION_LINEA_S=${DURACION_LINEA_S:-3600}
 MISION_CONTINUA=${MISION_CONTINUA:-1}
 
 confirmado=0; simular=0
@@ -116,7 +116,7 @@ esac
 referencia_arg=""
 [ -f "$REFERENCIA_DIR/referencia.json" ] && referencia_arg="--referencia-suelo $REFERENCIA_DIR"
 case $DURACION_LINEA_S in ''|*[!0-9]*) echo "Error: DURACION_LINEA_S inválida." >&2; exit 2 ;; esac
-[ "$DURACION_LINEA_S" -le 60 ] || { echo "Error: DURACION_LINEA_S máx. 60 en modo línea." >&2; exit 2; }
+[ "$DURACION_LINEA_S" -le 3600 ] || { echo "Error: DURACION_LINEA_S máx. 3600 en modo línea." >&2; exit 2; }
 
 continua_arg=""
 [ "$MISION_CONTINUA" != 0 ] && continua_arg="--mision-continua"

@@ -278,7 +278,7 @@ GUIDE_REVERSE_S = 1.5  # cada tramo (atrás / adelante) de un ciclo de búsqueda
 GUIDE_SEARCH_SETTLE_S = 0.15  # pausa entre tramos: activa los ciclos atrás-adelante (hasta MAX_REVERSES)
 GUIDE_REVERSE_SPEED = 0.4
 DEFAULT_STATION_MODE = "marca"
-STATION_MODES = {"marca": "MARK", "cruce": "CROSS"}
+STATION_MODES = {"marca": "MARK", "cruce": "CROSS", "ninguna": "OFF"}  # ninguna: sin bahía; se para desde el panel
 DEFAULT_STATION_CONFIRM_S = 0.3
 # Curvas cerradas (15-12): al perder la línea por un lateral (|error| >= 0,5) gira a tope hacia ese
 # lado durante --linea-perdida-max-s. Simulación, arco de 75°: radio 20 cm pasa de 0/4 a 4/4 a 0,3-0,4.
@@ -619,7 +619,7 @@ def _add_simulation_options(p: argparse.ArgumentParser) -> None:
 # (2–2,5 m con curva y paradas ante el bloque) necesita más, y la propia línea acota el
 # recorrido (sin línea >0,5 s el robot se bloquea).
 MAX_DURATION_S = 30.0
-MAX_DURATION_LINE_S = 60.0
+MAX_DURATION_LINE_S = 3600.0  # 16 dic: sin límite práctico; que tarde lo que tenga que tardar
 
 
 def _validate(args: argparse.Namespace) -> str | None:
@@ -833,7 +833,7 @@ def _line_policy_factory(args: argparse.Namespace):
     return lambda speed=None: LineDrivePolicy(
         _autonomy_for_speed(args, speed), LineFollowPolicy(calibration, config), recover_s,
         min_station_drive_s=minimum, reverse_search_s=reverse_s, reverse_settle_s=reverse_settle,
-        step_move_s=step_move, step_check_s=step_check, reverse_until_moved=guide, alternate_search_side=guide,
+        step_move_s=step_move, step_check_s=step_check, reverse_until_moved=guide, alternate_search_side=guide, unlimited_search=guide,
         reverse_speed=getattr(args, "linea_marcha_atras_vel", None) or (GUIDE_REVERSE_SPEED if guide else 0.2))
 
 

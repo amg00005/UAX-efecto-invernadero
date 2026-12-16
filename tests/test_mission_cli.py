@@ -95,7 +95,7 @@ class MissionCliValidationTests(unittest.TestCase):
         self.assertEqual((code, json.loads(out)["reason"]), (2, "INCOHERENT_THRESHOLDS"))
 
     def test_out_of_range_values_rejected_by_parser(self):
-        for extra in (["--velocidad", "1.1"], ["--duracion-s", "120"], ["--angulo-esquiva", "40"],
+        for extra in (["--velocidad", "1.1"], ["--duracion-s", "3601"], ["--angulo-esquiva", "40"],
                       ["--ultrasonido", "D9:D3"]):
             with self.subTest(extra=extra), self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
                 with patch("sys.stderr", io.StringIO()):
@@ -1053,7 +1053,7 @@ class DurationLimitTests(unittest.TestCase):
         self.assertNotEqual(mission_cli._validate(args), "DURATION_MAX_30_S_EXCEPT_LINE_MODE")
         with self.assertRaises(SystemExit):
             with patch("sys.stderr"):
-                parser.parse_args(["--simulado", "--duracion-s", "61"])
+                parser.parse_args(["--simulado", "--duracion-s", "3601"])
 
 
 

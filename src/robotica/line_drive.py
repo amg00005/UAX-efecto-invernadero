@@ -118,7 +118,7 @@ class LineDrivePolicy:
                  reverse_settle_s: float = DEFAULT_REVERSE_SETTLE_S,
                  step_move_s: float = 0.0, step_check_s: float = 0.0, pulse_search: bool = True,
                  reverse_until_moved: bool = False, reverse_speed: float = MIN_SPEED,
-                 alternate_search_side: bool = False) -> None:
+                 alternate_search_side: bool = False, unlimited_search: bool = False) -> None:
         if not isinstance(autonomy, AutonomyConfig):
             raise ValueError("autonomy debe ser AutonomyConfig")
         if not isinstance(line, LineFollowPolicy):
@@ -168,7 +168,9 @@ class LineDrivePolicy:
             raise ValueError(f"reverse_speed debe estar en [{MIN_SPEED:g}, {LINE_MAX_SPEED:g}]")
         self._reverse_speed = float(reverse_speed)  # con la dirección a tope, a MIN_SPEED casi no se mueve
         self._reverse_until_moved = bool(reverse_until_moved)
-        self._alternate_side = bool(alternate_search_side)  # cada nuevo ciclo busca hacia el otro lado  # modo guía: ver _reverse_found_line
+        self._alternate_side = bool(alternate_search_side)
+        # Sin topes de búsqueda (nº de ciclos, maniobra total, tiempo ciego): busca hasta encontrar la línea.
+        self._unlimited = bool(unlimited_search)  # cada nuevo ciclo busca hacia el otro lado  # modo guía: ver _reverse_found_line
         self._pulse_search = bool(pulse_search)  # False (modo guía): marcha atrás continua leyendo cada tick
         self._reverse_s = float(reverse_search_s)
         self._reverse_settle_s = float(reverse_settle_s)
@@ -307,7 +309,7 @@ class LineDrivePolicy:
         if line.reason in (GATE_STUCK_REASON, ALL_LINE_REASON, EARLY_STATION_REASON):
             # Una marca prematura confirmada queda bloqueada igual que las otras condiciones de parada.
             return self._block(line.reason, line)
-        if self._recover_s > 0 and self._blind_budget_exhausted(line, recovering, now_s):
+        if self._recover_s > 0 and self._blind_budget_exhausted(line, recovering, now_s) and not self._unlimited:
             return self._block("LINE_BLIND_BUDGET_EXHAUSTED", line)
         if recovering:
             return self._recovery_step(line, distance_cm, now_s)
@@ -372,7 +374,7 @@ class LineDrivePolicy:
 
     def _block(self, reason: str | None, line) -> DriveCommand:
         final = reason or line.reason or "LINE_LOST"
-        if (self._reverse_s > 0 and final in REVERSIBLE_REASONS and self._reverses < MAX_REVERSES
+        if (self._reverse_s > 0 and final in REVERSIBLE_REASONS and self._cycles_left()
                 and self._now_s is not None):
             return self._start_reverse(self._now_s)
         self._blocked_reason = final
@@ -443,11 +445,14 @@ class LineDrivePolicy:
             return self._settle_fwd_step(now_s)
         return self._forward_phase_step(line, distance_cm, now_s)
 
+    def _cycles_left(self) -> bool:
+        return self._unlimited or self._reverses < MAX_REVERSES
+
     def _maneuver_budget_exhausted(self, now_s: float) -> bool:
         previous, self._maneuver_last_s = self._maneuver_last_s, now_s
         if previous is not None and now_s > previous:
             self._maneuver_total_s += now_s - previous
-        return self._maneuver_total_s > MAX_MANEUVER_S
+        return not self._unlimited and self._maneuver_total_s > MAX_MANEUVER_S
 
     def _settle_back_step(self, now_s: float) -> DriveCommand:
         if self._phase_since_s is not None and now_s - self._phase_since_s >= self._reverse_settle_s:
@@ -507,7 +512,7 @@ class LineDrivePolicy:
             self._follow_since_s = None
         started = self._phase_since_s if self._phase_since_s is not None else now_s
         if now_s - started > self._reverse_s:
-            if self._reverses < MAX_REVERSES and self._is_free(distance_cm):
+            if self._cycles_left() and self._is_free(distance_cm):
                 return self._start_reverse(now_s)
             self._clear_reverse()
             self._blocked_reason = "LINE_REVERSE_EXHAUSTED"

@@ -13,7 +13,7 @@
 # Ctrl+C detiene la misión; el log no se pierde (tee -i) y el ensayo se anota igualmente.
 # Antes de lanzar exige escribir `s` en la terminal tras una lista de comprobación de seguridad.
 # Variables inyectables (pruebas): DATE_CMD, MISSION_SH, RESUMEN_PY, PYTHON_BIN, SESION_ENV, HOSTNAME_CMD,
-# DURACION_LINEA_S (60; tope 60 en modo línea), MODELO_DIR (models/actual), PUERTO_PANEL (8080),
+# DURACION_LINEA_S (3600; tope 3600 en modo línea), MODELO_DIR (models/actual), PUERTO_PANEL (8080),
 # ENTRADA_CONFIRMACION (fichero del que se lee la confirmación; por defecto /dev/tty), SYSTEMCTL_CMD (systemctl),
 # DF_CMD (df). No lanza si el servicio uax-h4 está activo ni si quedan < 100 MiB libres (DISK_FULL).
 set -eu
@@ -28,7 +28,7 @@ HOSTNAME_CMD=${HOSTNAME_CMD:-hostname}
 PUERTO_PANEL=${PUERTO_PANEL:-8080}
 ENTRADA_CONFIRMACION=${ENTRADA_CONFIRMACION:-/dev/tty}
 # Modo línea: 60 s = MAX_DURATION_LINE_S (incluye esperas ante el bloque y ralentización en curva).
-DURACION_LINEA_S=${DURACION_LINEA_S:-60}
+DURACION_LINEA_S=${DURACION_LINEA_S:-3600}
 MODELO_DIR=${MODELO_DIR:-models/actual}
 
 uso() {
@@ -39,7 +39,7 @@ Uso: sh scripts/ensayo_mision.sh (--ensayo N | --intento N | --previo N) [--banc
   --intervenciones N  número de intervenciones humanas en el intento: añade «intervenciones=N» a las notas
   --banco   ruedas elevadas, caja a ~75 cm, 8 s, sin estación (por defecto)
   --suelo   salida a 100 cm de la caja con pared detrás, 20 s, estación de 3 s ante la caja
-  --linea   modo línea del reto (H4): sigue la línea con los grises, 60 s (DURACION_LINEA_S), exige llegar a la bahía.
+  --linea   modo línea del reto (H4): sigue la línea con los grises, hasta 3600 s (DURACION_LINEA_S), exige llegar a la bahía.
             Misión continua por defecto (--mision-continua: solo termina con TERMINAR o Ctrl+C; el panel puede
             CONTINUAR, REINICIAR y cambiar MODO y VELOCIDAD); MISION_CONTINUA=0 la desactiva (con --rondas K>1 tampoco)
             Necesita calibracion_grises.json y SERVO_ARGS en datos/sesion.env
