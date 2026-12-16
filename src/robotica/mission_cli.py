@@ -268,6 +268,8 @@ DEFAULT_LINE_MAX_BLIND_S = 0.5
 # de 4 cm (a 0,21 de potencia, ~5 cm/s, son ~0,8 s); 1,0 s son ~5 cm a ciegas manteniendo la
 # dirección, con el ultrasonido vigilando cada ciclo.
 DEFAULT_LINE_LOST_MAX_S = 1.0
+# 16-dic: con 0,5 s (dos latidos de 250 ms) un bache normal del wifi del móvil paraba el robot.
+LINK_TIMEOUT_S = 1.0
 DEFAULT_STATION_MODE = "marca"
 STATION_MODES = {"marca": "MARK", "cruce": "CROSS"}
 DEFAULT_STATION_CONFIRM_S = 0.3
@@ -361,6 +363,11 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                         "opuesta al último lado → asentamiento → avance) hasta verla de nuevo (como mucho "
                         "--linea-marcha-atras-s por fase y 3 ciclos por recorrido). Marcha atrás no hay ultrasonido: "
                         "mano en el interruptor de la HAT")
+    g.add_argument("--foto-obstaculo", action="store_true",
+                   help="hace foto al parar ante un obstáculo (por defecto no: solo pregunta SEGUIR/SORTEAR; "
+                        "la foto se hace con EXAMINAR)")
+    g.add_argument("--sin-foto-enlace", action="store_true",
+                   help="no hace la foto automática al perderse el enlace con el móvil")
     g.add_argument("--tick-s", type=_bounded(0.02, 0.2), default=None, metavar="S",
                    help="cada cuánto lee los grises y decide el bucle de la misión (0,02-0,2; por defecto 0,1). "
                         "Más bajo = comprueba más a menudo dónde está la línea (el ejemplo oficial lee sin pausa)")
@@ -2248,6 +2255,9 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
                              ramp=ramp, floor=floor.config,
                              max_obstacle_hold_s=_max_obstacle_hold_s(args),
                              obstacle_exam=args.modo == "linea",
+                             obstacle_photo=bool(getattr(args, "foto_obstaculo", False)),
+                             link_lost_photo=not getattr(args, "sin_foto_enlace", False),
+                             link_timeout_s=LINK_TIMEOUT_S,
                              avoid_enabled=bool(getattr(args, "sortear_obstaculos", False)),
                              idle_sensors_s=_idle_sensors_s(args),
                              stall_window_s=_line_option(args, "atasco_s", DEFAULT_LINE_STALL_S, 0.0),

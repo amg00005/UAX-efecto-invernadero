@@ -150,6 +150,10 @@ class MissionConfig:
     # (--sortear-obstaculos; la maniobra la aporta ``_avoid_obstacle``); muestreo de sensores en reposo
     # cada idle_sensors_s segundos para el panel (0 = no se leen sensores en reposo).
     obstacle_exam: bool = False
+    # 16-dic: sin foto al parar ante el obstáculo (la mano delante no dispara cámara): solo pregunta SEGUIR/SORTEAR.
+    obstacle_photo: bool = True
+    # 16-dic: una foto (examen ENLACE) cada vez que se enclava la parada por enlace perdido.
+    link_lost_photo: bool = False
     avoid_enabled: bool = False
     idle_sensors_s: float = 0.0
     # Modo línea (con read_grayscale): INICIO y REANUDAR se rechazan (NO_LINE_UNDER_ROBOT) si ningún canal ve LÍNEA.
@@ -170,6 +174,8 @@ class MissionConfig:
             raise ValueError("la misión continua no admite patrulla")
         if not isinstance(self.no_echo_is_clear, bool):
             raise ValueError("no_echo_is_clear debe ser booleano")
+        if not isinstance(self.obstacle_photo, bool) or not isinstance(self.link_lost_photo, bool):
+            raise ValueError("obstacle_photo y link_lost_photo deben ser booleanos")
         if not isinstance(self.obstacle_exam, bool) or not isinstance(self.avoid_enabled, bool):
             raise ValueError("obstacle_exam y avoid_enabled deben ser booleanos")
         if not isinstance(self.require_line_at_start, bool):
@@ -977,6 +983,8 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, ContinuousMixin, C
             event = self._arbiter.request(StopSource.LINK_LOST, f"PANEL_HEARTBEAT_AGE:{age}")
             if self._arbiter.latched is event:
                 self._live.link_lost_age_s = None if age is None else round(age, 2)
+                if self._config.link_lost_photo:
+                    self._start_exam("ENLACE", self._next_exam_id("enlace"))  # una foto por pérdida
             self._state.set_link_connected(False)
         if self._config.require_supervisor:
             ready, reason = self._safe_supervisor()

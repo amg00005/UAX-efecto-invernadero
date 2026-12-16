@@ -272,6 +272,19 @@ class ExamTests(unittest.TestCase):
         self.assertEqual(sum(1 for e in events_of(runner) if e.startswith("EXAM_STARTED:OBSTACULO")), 1)
         self.assertEqual(runner.prompt_snapshot()["state"], "NONE")  # el obstáculo se retiró
 
+    def test_without_obstacle_photo_asks_without_taking_a_photo(self):
+        world = World()
+        shots = []
+        runner = self._obstacle_runner(world, lambda t: 15.0 if 1.0 <= t < 5.0 else 150.0,
+                                       capture=lambda: shots.append(1) or Path("obs.jpg"), obstacle_photo=False)
+        marks = {}
+        world.script.append((2.0, lambda: marks.update(asked=runner.prompt_snapshot()["state"])))
+        world.exit_at = 9.0
+        runner.run()
+        self.assertEqual(marks["asked"], "ASK")
+        self.assertEqual(shots, [])
+        self.assertFalse(any(e.startswith("EXAM_STARTED") for e in events_of(runner)))
+
     def test_hung_exam_times_out_stops_mission_and_never_releases_the_gate(self):
         world = World()
         release = threading.Event()

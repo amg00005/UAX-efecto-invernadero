@@ -169,6 +169,11 @@ class ExamMixin:
             return
         self._episode_examined = True
         exam_id = self._next_exam_id("obs")
+        if not self._config.obstacle_photo:
+            self._set_prompt(PROMPT_ASK, exam_id)  # sin foto: solo la pregunta SEGUIR/SORTEAR
+            self._record(f"OBSTACLE_ASK:{exam_id}")
+            self._safe_publish()
+            return
         self._set_prompt(PROMPT_EXAMINING, exam_id)  # antes del hilo: su resultado pasa a ASK
         if not self._start_exam("OBSTACULO", exam_id):
             self._set_prompt(PROMPT_NONE, None)
