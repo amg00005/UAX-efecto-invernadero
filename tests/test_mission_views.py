@@ -150,7 +150,9 @@ class SweepTests(ViewsTestCase):
         self.assertEqual(exam["photo"], exam["views"][0]["photo"])
         self.assertEqual(exam["photo"], "0_-30.jpg")
         self.assertEqual(exam["views"][1]["photo"], "-30_-30.jpg")
-        self.assertEqual(set(exam["views"][0]), {"pose", "pan_deg", "tilt_deg", "photo", "local", "api", "floor_reference"})
+        self.assertEqual(set(exam["views"][0]), {"pose", "pan_deg", "tilt_deg", "photo", "local", "api", "floor_reference",
+                                                   "internet_at_capture"})
+        self.assertIn(exam["views"][0]["internet_at_capture"], ("OK", "SIN_INTERNET", "SIN_API", "DESCONOCIDO"))
         self.assertEqual(exam["api"]["state"], "DISABLED")
 
     def test_aggregate_is_incidencia_with_most_suspicious_view(self):

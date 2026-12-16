@@ -220,7 +220,8 @@ class ViewsMixin:
         servo_failed = False
         view = {"pose": pose, "pan_deg": None, "tilt_deg": None, "photo": None, "floor_reference": False,
                 "local": _local("INCIDENCIA", None, 0.0, "VIEW_ERROR:NotTaken"),
-                "_entry": None, "api_reason": VIEW_NOT_SENT, "_request": None}
+                "_entry": None, "api_reason": VIEW_NOT_SENT, "_request": None,
+                "internet_at_capture": self._offline.state}  # con o sin wifi al hacer la foto (panel)
         try:
             if pose != VIEW_FRENTE:
                 try:
@@ -320,7 +321,8 @@ class ViewsMixin:
     def _public_view(self, view: dict[str, Any]) -> dict[str, Any]:
         return {"pose": view["pose"], "pan_deg": view["pan_deg"], "tilt_deg": view["tilt_deg"],
                 "photo": view["photo"], "local": dict(view["local"]), "api": self._exam_api_view(view),
-                "floor_reference": bool(view["floor_reference"])}
+                "floor_reference": bool(view["floor_reference"]),
+                "internet_at_capture": view.get("internet_at_capture")}
 
 
 def _most_suspicious(views: list[dict[str, Any]]) -> dict[str, Any] | None:

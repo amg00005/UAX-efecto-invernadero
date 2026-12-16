@@ -350,6 +350,8 @@ if [ "$tipo" = linea ]; then
     if [ "$simulado" -ne 1 ]; then
         modo_args="$modo_args --rampa-probada-en-banco --rampa-potencia ${RAMPA_POTENCIA:-0.60}"
     fi
+    # Fotos hechas sin wifi: la API las reintenta cada 15 s durante 30 min (veredicto al volver la wifi).
+    [ "$api" -eq 1 ] && modo_args="$modo_args --api-reintentos-min ${API_REINTENTOS_MIN:-30}"
 else
     modo_args="--modo esperar"; linea_hw=""; servo_ok=""
 fi
