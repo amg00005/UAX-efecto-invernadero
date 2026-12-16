@@ -117,7 +117,8 @@ class LineDrivePolicy:
                  reverse_search_s: float = 0.0,
                  reverse_settle_s: float = DEFAULT_REVERSE_SETTLE_S,
                  step_move_s: float = 0.0, step_check_s: float = 0.0, pulse_search: bool = True,
-                 reverse_until_moved: bool = False, reverse_speed: float = MIN_SPEED) -> None:
+                 reverse_until_moved: bool = False, reverse_speed: float = MIN_SPEED,
+                 alternate_search_side: bool = False) -> None:
         if not isinstance(autonomy, AutonomyConfig):
             raise ValueError("autonomy debe ser AutonomyConfig")
         if not isinstance(line, LineFollowPolicy):
@@ -166,7 +167,8 @@ class LineDrivePolicy:
                 or not MIN_SPEED <= reverse_speed <= LINE_MAX_SPEED):
             raise ValueError(f"reverse_speed debe estar en [{MIN_SPEED:g}, {LINE_MAX_SPEED:g}]")
         self._reverse_speed = float(reverse_speed)  # con la dirección a tope, a MIN_SPEED casi no se mueve
-        self._reverse_until_moved = bool(reverse_until_moved)  # modo guía: ver _reverse_found_line
+        self._reverse_until_moved = bool(reverse_until_moved)
+        self._alternate_side = bool(alternate_search_side)  # cada nuevo ciclo busca hacia el otro lado  # modo guía: ver _reverse_found_line
         self._pulse_search = bool(pulse_search)  # False (modo guía): marcha atrás continua leyendo cada tick
         self._reverse_s = float(reverse_search_s)
         self._reverse_settle_s = float(reverse_settle_s)
@@ -388,6 +390,8 @@ class LineDrivePolicy:
         return self._steer_forward() * SEARCH_STEER_FRACTION
 
     def _start_reverse(self, now_s: float) -> DriveCommand:
+        if self._alternate_side and self._reverses > 0 and self._reverse_phase is not None:
+            self._last_side = -self._last_side if self._last_side else 1  # ciclo siguiente: el otro lado
         self._reverses += 1
         self._reverse_since_s = now_s
         self._phase_since_s = now_s

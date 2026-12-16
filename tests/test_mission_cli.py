@@ -83,7 +83,7 @@ class MissionCliValidationTests(unittest.TestCase):
 
     def test_steering_defaults_p1_inverted(self):
         args = mission_cli._parser().parse_args(CONFIRMED)
-        self.assertEqual((args.servo_direccion, args.invertir_direccion, args.offset_direccion), ("P1", True, 0.0))
+        self.assertEqual((args.servo_direccion, args.invertir_direccion, args.offset_direccion), ("P1", False, 0.0))
         self.assertFalse(args.servo_verificado)
         args = mission_cli._parser().parse_args([*CONFIRMED, "--no-invertir-direccion"])
         self.assertFalse(args.invertir_direccion)

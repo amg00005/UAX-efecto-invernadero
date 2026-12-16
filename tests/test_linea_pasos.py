@@ -182,6 +182,19 @@ class GuideModeTests(unittest.TestCase):
         center = run(policy, [(150, CENTERED)] * 3, start=t + 1)
         self.assertTrue(all(c.steer_deg == 0 and c.speed > 0 for c in center))
 
+    def test_search_cycles_alternate_side_instead_of_stopping(self):
+        autonomy = AutonomyConfig(mode=DriveMode.LINEA, stop_cm=20, avoid_cm=40, clear_cm=60, clear_confirm_s=0.3)
+        line = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK, guide_steer=True,
+                                                                     max_lost_s=0.1))
+        policy = LineDrivePolicy(autonomy, line, reverse_search_s=1.0, reverse_settle_s=0.15, pulse_search=False,
+                                 reverse_until_moved=True, alternate_search_side=True)
+        t = started(policy)
+        t = run_until(policy, [(150, RIGHT_LINE)] * 3, t)
+        lost = run(policy, [(150, LOST)] * 120, start=t)
+        reverse_steers = {c.steer_deg > 0 for c in lost if c.reverse and c.speed > 0}
+        self.assertEqual(reverse_steers, {True, False})  # busca hacia los dos lados
+        self.assertFalse(any(c.state is MotionState.BLOCKED for c in lost[:60]))  # no se rinde enseguida
+
     def test_lost_line_reverses_continuously_with_opposite_steer_then_follows(self):
         policy = self._policy()
         t = started(policy)

@@ -122,10 +122,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--servo-direccion", default="P1",
                    help="canal del servo de dirección (medido el 24 nov: P1; P0 y P2 mueven la cámara)")
     p.add_argument("--offset-direccion", type=_bounded(-15, 15), default=0.0)
-    p.add_argument("--invertir-direccion", dest="invertir_direccion", action="store_true", default=True,
-                   help="dirección invertida (por defecto, medido en el robot); aceptado por compatibilidad")
+    p.add_argument("--invertir-direccion", dest="invertir_direccion", action="store_true", default=False,
+                   help="invierte la dirección (16 dic: en el robot va bien SIN invertir)")
     p.add_argument("--no-invertir-direccion", dest="invertir_direccion", action="store_false",
-                   help="desactiva la inversión de la dirección")
+                   help="dirección sin invertir (por defecto)")
     p.add_argument("--servo-verificado", action="store_true",
                    help="declara que canal, signo y centrado del servo de dirección se midieron en banco; "
                         "sin esta opción la dirección no se usa y solo se admite --modo esperar")
@@ -274,7 +274,8 @@ LINK_TIMEOUT_S = 1.0
 # --linea-guia (guía de clase, robot.py): sleep(0.02) por vuelta, marcha atrás hasta ver la línea.
 GUIDE_TICK_S = 0.02
 GUIDE_LOST_S = 0.1
-GUIDE_REVERSE_S = 3.0
+GUIDE_REVERSE_S = 1.5  # cada tramo (atrás / adelante) de un ciclo de búsqueda
+GUIDE_SEARCH_SETTLE_S = 0.15  # pausa entre tramos: activa los ciclos atrás-adelante (hasta MAX_REVERSES)
 GUIDE_REVERSE_SPEED = 0.4
 DEFAULT_STATION_MODE = "marca"
 STATION_MODES = {"marca": "MARK", "cruce": "CROSS"}
@@ -826,13 +827,13 @@ def _line_policy_factory(args: argparse.Namespace):
     guide = bool(getattr(args, "linea_guia", False))
     if guide:  # la guía: marcha atrás en cuanto la pierde (a pulsos, sin asentamientos) hasta verla en otro sensor
         reverse_s = getattr(args, "linea_marcha_atras_s", None) or GUIDE_REVERSE_S
-        reverse_settle = 0.0
+        reverse_settle = GUIDE_SEARCH_SETTLE_S
     step_move = float(getattr(args, "linea_pasos", None) or 0.0)
     step_check = float(getattr(args, "linea_pasos_check_s", None) or DEFAULT_STEP_CHECK_S) if step_move else 0.0
     return lambda speed=None: LineDrivePolicy(
         _autonomy_for_speed(args, speed), LineFollowPolicy(calibration, config), recover_s,
         min_station_drive_s=minimum, reverse_search_s=reverse_s, reverse_settle_s=reverse_settle,
-        step_move_s=step_move, step_check_s=step_check, reverse_until_moved=guide,
+        step_move_s=step_move, step_check_s=step_check, reverse_until_moved=guide, alternate_search_side=guide,
         reverse_speed=getattr(args, "linea_marcha_atras_vel", None) or (GUIDE_REVERSE_SPEED if guide else 0.2))
 
 
