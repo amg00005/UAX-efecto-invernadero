@@ -71,6 +71,8 @@ CAMARA_ARGS=$(valor_env CAMARA_ARGS)
 BAHIA_MODO=$(valor_env BAHIA_MODO)
 BAHIA_CONFIRMACION_S=$(valor_env BAHIA_CONFIRMACION_S)
 UAX_PYTHON=$(valor_env UAX_PYTHON)
+# «~/…» en sesion.env no lo expande nadie al leerlo con sed: se expande aquí (como haría el shell).
+case ${UAX_PYTHON:-} in '~/'*) UAX_PYTHON="$HOME/${UAX_PYTHON#??}" ;; '~') UAX_PYTHON=$HOME ;; esac
 puerto=$(valor_env PUERTO_PANEL)
 PUERTO_PANEL=${puerto:-${PUERTO_PANEL:-8080}}
 case $PUERTO_PANEL in

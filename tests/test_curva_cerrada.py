@@ -98,3 +98,20 @@ class SimulatedTightCurveTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InvalidReadingKeepsSideTests(unittest.TestCase):
+    def test_one_invalid_gray_reading_does_not_cancel_the_curve_maneuver(self):
+        p = policy(0.5)
+        p.step(*readings(1, 0.3, 0), 0.0)  # la línea se va por la izquierda
+        first = p.step(*readings(0, 0, 0), 0.1)
+        self.assertEqual(first.reason, "LINE_LOST_CURVE_LOCK")
+        self.assertEqual(p.step(None, None, None, 0.2).state, LineState.SENSOR_INVALID)
+        again = p.step(*readings(0, 0, 0), 0.3)
+        self.assertEqual((again.reason, again.steer_deg), ("LINE_LOST_CURVE_LOCK", first.steer_deg))
+
+    def test_full_reset_still_forgets_the_side(self):
+        p = policy(0.5)
+        p.step(*readings(1, 0.3, 0), 0.0)
+        p.reset()
+        self.assertEqual(p.step(*readings(0, 0, 0), 0.1).reason, "LINE_LOST_HOLDING_STEER")
