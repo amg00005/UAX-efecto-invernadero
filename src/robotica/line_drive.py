@@ -91,7 +91,7 @@ LINE_REGAINED_RESET_S = 1.5
 MAX_MANEUVER_S = 30.0  # tiempo TOTAL acumulado de maniobra (K-turn) por recorrido; después, bloqueo
 # Búsqueda a pulsos (con --linea-marcha-atras): mueve SEARCH_PULSE_MOVE_S, para SEARCH_PULSE_PAUSE_S
 # leyendo los grises y vuelve a decidir. Más lenta pero no se pasa de la línea.
-SEARCH_PULSE_MOVE_S = 0.35
+SEARCH_PULSE_MOVE_S = 0.45
 SEARCH_PULSE_PAUSE_S = 0.3
 SEARCH_REASONS = frozenset({"LINE_RECOVERING", "LINE_REVERSING"})
 MAX_STEP_S = 2.0  # tope de step_move_s / step_check_s (modo «a pasos»)
@@ -117,7 +117,7 @@ class LineDrivePolicy:
                  reverse_search_s: float = 0.0,
                  reverse_settle_s: float = DEFAULT_REVERSE_SETTLE_S,
                  step_move_s: float = 0.0, step_check_s: float = 0.0, pulse_search: bool = True,
-                 reverse_until_moved: bool = False) -> None:
+                 reverse_until_moved: bool = False, reverse_speed: float = MIN_SPEED) -> None:
         if not isinstance(autonomy, AutonomyConfig):
             raise ValueError("autonomy debe ser AutonomyConfig")
         if not isinstance(line, LineFollowPolicy):
@@ -162,6 +162,10 @@ class LineDrivePolicy:
         self._blind_total_s = 0.0
         self._last_now_s: float | None = None
         # Búsqueda marcha atrás / K-turn (CLI --linea-marcha-atras).
+        if (isinstance(reverse_speed, bool) or not isinstance(reverse_speed, (int, float))
+                or not MIN_SPEED <= reverse_speed <= LINE_MAX_SPEED):
+            raise ValueError(f"reverse_speed debe estar en [{MIN_SPEED:g}, {LINE_MAX_SPEED:g}]")
+        self._reverse_speed = float(reverse_speed)  # con la dirección a tope, a MIN_SPEED casi no se mueve
         self._reverse_until_moved = bool(reverse_until_moved)  # modo guía: ver _reverse_found_line
         self._pulse_search = bool(pulse_search)  # False (modo guía): marcha atrás continua leyendo cada tick
         self._reverse_s = float(reverse_search_s)
@@ -407,7 +411,8 @@ class LineDrivePolicy:
         self._follow_since_s = None
 
     def _reverse_command(self) -> DriveCommand:
-        return DriveCommand(MIN_SPEED, self._steer_back(), MotionState.CRUISE, "LINE_REVERSING", reverse=True)
+        return DriveCommand(self._reverse_speed, self._steer_back(), MotionState.CRUISE, "LINE_REVERSING",
+                            reverse=True)
 
     def _forward_search_command(self) -> DriveCommand:
         return DriveCommand(MIN_SPEED, self._search_steer(), MotionState.CRUISE, "LINE_RECOVERING")

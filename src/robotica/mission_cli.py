@@ -246,6 +246,7 @@ LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("linea_solo_negro", "--linea-solo-negro"),
                        ("linea_marcha_atras", "--linea-marcha-atras"),
                        ("linea_barrido", "--linea-barrido"), ("linea_guia", "--linea-guia"),
+                       ("linea_marcha_atras_vel", "--linea-marcha-atras-vel"),
                        ("linea_marcha_atras_s", "--linea-marcha-atras-s"),
                        ("linea_settle_s", "--linea-settle-s"),
                        ("linea_pasos", "--linea-pasos"), ("linea_pasos_check_s", "--linea-pasos-check-s"),
@@ -274,6 +275,7 @@ LINK_TIMEOUT_S = 1.0
 GUIDE_TICK_S = 0.02
 GUIDE_LOST_S = 0.1
 GUIDE_REVERSE_S = 3.0
+GUIDE_REVERSE_SPEED = 0.4
 DEFAULT_STATION_MODE = "marca"
 STATION_MODES = {"marca": "MARK", "cruce": "CROSS"}
 DEFAULT_STATION_CONFIRM_S = 0.3
@@ -343,6 +345,9 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                    help="seguimiento como la guía de clase: central -> recto, lateral -> giro a tope hacia él, "
                         "lectura cada 0,02 s; al perder la línea, marcha atrás continua con la dirección al lado "
                         "contrario hasta volver a verla y sigue (sin barrido ni K-turn)")
+    g.add_argument("--linea-marcha-atras-vel", type=_bounded(0.2, 1), default=None, metavar="V",
+                   help="velocidad de la marcha atrás al buscar la línea (0,2-1; por defecto 0,2, y 0,4 con "
+                        "--linea-guia): con la dirección a tope a 0,2 casi no se mueve")
     g.add_argument("--linea-barrido", action="store_true",
                    help="al dejar de ver el negro, mientras dura --linea-perdida-max-s y avanzando despacio, gira "
                         "primero hacia el lado en que lo vio por última vez y luego hacia el otro; en cuanto un "
@@ -827,7 +832,8 @@ def _line_policy_factory(args: argparse.Namespace):
     return lambda speed=None: LineDrivePolicy(
         _autonomy_for_speed(args, speed), LineFollowPolicy(calibration, config), recover_s,
         min_station_drive_s=minimum, reverse_search_s=reverse_s, reverse_settle_s=reverse_settle,
-        step_move_s=step_move, step_check_s=step_check, reverse_until_moved=guide)
+        step_move_s=step_move, step_check_s=step_check, reverse_until_moved=guide,
+        reverse_speed=getattr(args, "linea_marcha_atras_vel", None) or (GUIDE_REVERSE_SPEED if guide else 0.2))
 
 
 def _recto_policy_factory(args: argparse.Namespace):

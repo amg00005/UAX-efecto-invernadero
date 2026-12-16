@@ -60,13 +60,13 @@ class PolicyTests(unittest.TestCase):
     def test_marcha_atras_a_pulsos_para_y_mira_los_grises(self):
         p = policy()
         _, t = drive_until_reverse(p)
-        commands = [p.step(FREE, t + 0.05 * i, LOST) for i in range(1, 10)]
+        commands = [p.step(FREE, t + 0.05 * i, LOST) for i in range(1, 16)]
         moving = [c for c in commands if c.reverse and c.speed > 0]
         paused = [c for c in commands if c.speed == 0 and c.reason == "LINE_RECOVERY_SETTLE"]
         self.assertTrue(moving and paused)  # alterna mover y parar
         self.assertTrue(all(c.steer_deg < 0 for c in paused))  # en la pausa mantiene la dirección
         # Si en una pausa ve la línea, deja de retroceder.
-        found = p.step(FREE, t + 0.55, readings(0, 1, 0))
+        found = p.step(FREE, t + 0.85, readings(0, 1, 0))
         self.assertFalse(found.reverse)
 
     def test_si_no_la_encuentra_se_bloquea(self):
