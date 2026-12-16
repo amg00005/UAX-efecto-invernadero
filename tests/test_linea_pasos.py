@@ -133,3 +133,25 @@ class StepCheckKeepsCurveTests(unittest.TestCase):
         lost = commands[after_check:]
         self.assertTrue(lost)
         self.assertTrue(all(c.speed > 0 and not c.reverse and c.steer_deg > 0 for c in lost))
+
+
+class LostSweepTests(unittest.TestCase):
+    def test_sweep_turns_to_last_side_then_other_side_and_back_to_follow(self):
+        policy = step_policy(move_s=0.0, check_s=0.0, max_lost_s=1.0, lost_sweep=True)
+        t = started(policy)
+        t = run_until(policy, [(150, RIGHT_LINE)] * 4, t)
+        lost = run(policy, [(150, LOST)] * 18, start=t)
+        steers = [c.steer_deg for c in lost if c.reason == "LINE_LOST_SWEEP"]
+        self.assertTrue(steers and steers[0] > 0)
+        first_left = next(i for i, s in enumerate(steers) if s < 0)
+        self.assertTrue(all(s > 0 for s in steers[:first_left]))
+        self.assertTrue(all(c.speed > 0 and not c.reverse for c in lost if c.reason == "LINE_LOST_SWEEP"))
+
+    def test_sweep_off_by_default_and_validated(self):
+        self.assertFalse(LineFollowConfig().lost_sweep)
+        with self.assertRaises(ValueError):
+            LineFollowConfig(lost_sweep=1)
+
+    def test_cli_flag_enables_sweep(self):
+        args = mission_cli._parser().parse_args(["--modo", "linea", "--linea-barrido"])
+        self.assertTrue(mission_cli._line_follow_config(args).lost_sweep)

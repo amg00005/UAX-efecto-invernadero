@@ -245,6 +245,7 @@ LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("linea_factor_curva", "--linea-factor-curva"),
                        ("linea_solo_negro", "--linea-solo-negro"),
                        ("linea_marcha_atras", "--linea-marcha-atras"),
+                       ("linea_barrido", "--linea-barrido"),
                        ("linea_marcha_atras_s", "--linea-marcha-atras-s"),
                        ("linea_settle_s", "--linea-settle-s"),
                        ("linea_pasos", "--linea-pasos"), ("linea_pasos_check_s", "--linea-pasos-check-s"),
@@ -332,6 +333,11 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                         f"lado), gira a tope hacia ese lado mientras dura --linea-perdida-max-s en vez de "
                         f"mantener el último giro (0-1; por defecto {DEFAULT_CURVE_LOCK_ERROR:g}; 0 desactiva). "
                         f"Nunca marcha atrás; pasado el tiempo sin línea, para igual")
+    g.add_argument("--linea-barrido", action="store_true",
+                   help="al dejar de ver el negro, mientras dura --linea-perdida-max-s y avanzando despacio, gira "
+                        "primero hacia el lado en que lo vio por última vez y luego hacia el otro; en cuanto un "
+                        "gris ve negro sigue la línea normal. Si no la encuentra, sigue como siempre "
+                        "(--linea-marcha-atras o parada)")
     g.add_argument("--linea-factor-curva", type=_bounded(0.5, 1), default=None, metavar="F",
                    help="fracción de la velocidad con la dirección al máximo (0,5-1; por defecto 0,7): más bajo "
                         "frena más en las curvas. Nunca baja de la velocidad mínima de los motores (0,20)")
@@ -880,6 +886,8 @@ def _line_follow_config(args: argparse.Namespace):
         changes["max_all_line_s"] = all_line
     lock = getattr(args, "linea_maniobra_curva", None)
     changes["curve_lock_error"] = DEFAULT_CURVE_LOCK_ERROR if lock is None else lock
+    if getattr(args, "linea_barrido", False):
+        changes["lost_sweep"] = True
     curve_factor = getattr(args, "linea_factor_curva", None)
     if curve_factor is not None:
         changes["min_speed_factor"] = curve_factor

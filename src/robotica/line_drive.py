@@ -100,7 +100,8 @@ MAX_STEP_S = 2.0  # tope de step_move_s / step_check_s (modo «a pasos»)
 # centrarla. Contrato con MissionRunner._apply: solo estos motivos exactos.
 HOLD_STEER_REASONS = frozenset({"LINE_RECOVERY_SETTLE", "LINE_FOUND_REVERSING", "LINE_STEP_CHECK"})
 REVERSIBLE_REASONS = frozenset({"LINE_NOT_SEEN_TIMEOUT", "LINE_LOST_TIMEOUT", "LINE_LOST_CURVE_LOCK",
-                                "LINE_RECOVERY_EXHAUSTED", "LINE_LOST", "LINE_LOST_HOLDING_STEER"})
+                                "LINE_RECOVERY_EXHAUSTED", "LINE_LOST", "LINE_LOST_HOLDING_STEER",
+                                "LINE_LOST_SWEEP"})
 SIDE_MIN_ERROR = 0.1  # |error| mínimo para recordar el lado en que se veía la línea
 NEAR_OBSTACLE_SPAN = 2.0  # la reducción por obstáculo empieza a NEAR_OBSTACLE_SPAN * avoid_cm
 _PHASE_SETTLE_BACK = "SETTLE_BACK"

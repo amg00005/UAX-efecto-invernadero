@@ -97,6 +97,11 @@ class StationMode(str, Enum):
     OFF = "OFF"
 
 
+LOST_SWEEP_REASON = "LINE_LOST_SWEEP"
+SWEEP_OTHER_SIDE_FROM = 0.45  # fracción de max_lost_s: primero el lado de la última línea
+SWEEP_BACK_FROM = 0.85  # y al final otra vez hacia ese lado
+
+
 @dataclass(frozen=True)
 class LineFollowConfig:
     """Parámetros del seguimiento (todos validados).
@@ -127,6 +132,10 @@ class LineFollowConfig:
     # gira a tope hacia ese lado mientras dura max_lost_s en vez de mantener el último giro.
     # 0 = desactivado (comportamiento anterior).
     curve_lock_error: float = 0.0
+    # Barrido al perder la línea: en vez de mantener un giro fijo, mientras dura max_lost_s y avanzando
+    # despacio gira primero hacia el lado en que se vio el negro por última vez y luego hacia el otro;
+    # en cuanto un gris ve negro se vuelve al seguimiento normal. False = comportamiento anterior.
+    lost_sweep: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.station_mode, StationMode):
@@ -146,6 +155,8 @@ class LineFollowConfig:
             raise ValueError("max_lost_s debe estar en (0, 1]")
         if not _in_range(self.station_confirm_s, 0.0, 5.0, low_open=True):
             raise ValueError("station_confirm_s debe estar en (0, 5]")
+        if not isinstance(self.lost_sweep, bool):
+            raise ValueError("lost_sweep debe ser booleano")
         if not _in_range(self.curve_lock_error, 0.0, 1.0):
             raise ValueError("curve_lock_error debe estar en [0, 1]")
         if not _in_range(self.max_all_line_s, 0.0, MAX_ALL_LINE_LIMIT_S, low_open=True):
@@ -415,11 +426,23 @@ class LineFollowPolicy:
         if now_s - self._lost_since_s > config.max_lost_s + self._blind_extra_s:
             self._latched = _stop(LineState.LINE_LOST, "LINE_LOST_TIMEOUT")
             return self._latched
+        if config.lost_sweep:
+            return self._sweep((now_s - self._lost_since_s) / (config.max_lost_s + self._blind_extra_s))
         if config.curve_lock_error > 0 and abs(self._last_error) >= config.curve_lock_error:
             steer = config.max_steer_deg if self._last_error > 0 else -config.max_steer_deg
             return LineCommand(steer, config.lost_speed_factor, LineState.LINE_LOST, "LINE_LOST_CURVE_LOCK")
         return LineCommand(self._last_steer, config.lost_speed_factor, LineState.LINE_LOST,
                            "LINE_LOST_HOLDING_STEER")
+
+    def _sweep(self, progress: float) -> LineCommand:
+        """Barrido ordenado: lado de la última línea, luego el contrario y vuelta al primero."""
+        config = self._config
+        last = self._last_error if self._last_error != 0 else self._last_steer
+        side = -1.0 if last < 0 else 1.0
+        if SWEEP_OTHER_SIDE_FROM <= progress < SWEEP_BACK_FROM:
+            side = -side
+        return LineCommand(side * config.max_steer_deg, config.lost_speed_factor, LineState.LINE_LOST,
+                           LOST_SWEEP_REASON)
 
     def _follow(self, positions: tuple[float, ...], dt: float | None, blind: bool = False) -> LineCommand:
         config = self._config
