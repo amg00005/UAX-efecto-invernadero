@@ -157,6 +157,23 @@ class MisionContinuaTests(unittest.TestCase):
         self.assertIn("RESTARTED", [e["event"] for e in runner.events_log()])
         self.assertTrue(forwards_after(world, seen["mark"]))  # nueva ronda en marcha
 
+    def test_restart_with_latched_stop_starts_with_a_single_press(self):
+        world = World()
+        runner = make(world)
+        seen = {}
+        start_at(world, 0.2)
+        at(world, 1.0, lambda: world.bus.submit_stop("p1"))
+        at(world, 1.6, lambda: world.bus.submit_command("REINICIAR", "r1"))
+        at(world, 2.4, lambda: seen.update(before=world.bus.latest(), mark=len(world.events)))
+        at(world, 2.6, lambda: world.bus.submit_start("reanudar-unica"))
+        at(world, 3.6, lambda: seen.update(after=world.bus.latest()))
+        world.exit_at = 4.5
+        runner.run()
+        self.assertEqual((seen["before"]["ronda"], seen["before"]["ha_empezado"]), (2, False))
+        self.assertTrue(seen["after"]["ha_empezado"])  # una pulsación: rearma y arranca
+        self.assertTrue(forwards_after(world, seen["mark"]))
+        self.assertIn("START_ACCEPTED:reanudar-unica", [e["event"] for e in runner.events_log()])
+
     def test_mode_change_pauses_and_next_leg_uses_new_mode(self):
         world = World()
         line = Cruiser()

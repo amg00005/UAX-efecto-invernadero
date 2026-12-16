@@ -454,7 +454,8 @@ class ContinuousMixin:
                     return False
                 if self._wait_continue(MOTIVE_STOP) != "RESUME":
                     return False
-                continue
+                # Una sola pulsación: el CONTINUAR que rearma la parada también arranca la ronda.
+                return self._start_after_rearm()
             for request in self._bus.take_start_requests():
                 if self._try_start(request):
                     return True
@@ -463,6 +464,16 @@ class ContinuousMixin:
                 self._start_light_check()
             self._idle_tick()
         return False
+
+    def _start_after_rearm(self) -> bool:
+        """Arranca la ronda con el id del CONTINUAR que acaba de rearmar la parada previa al INICIO."""
+        intent_id = getattr(self, "_last_resume_id", None) or "reanudar-rearme"
+        self._state = SupervisedMissionState(clock=self._wall_clock)
+        self._state.submit(MissionIntent(intent_id, MissionIntentOperation.START, self._wall_clock(), _start_ttl()))
+        self._set_awaiting_confirmation(False)
+        self._event(f"START_ACCEPTED:{intent_id}")
+        self._progress.enter("EN_RUTA")
+        return True
 
     def _continuous_session(self) -> str:
         """Tramos y pausas hasta TERMINAR, REINICIAR, Ctrl+C o un fallo que no se puede reanudar."""
@@ -623,6 +634,7 @@ class ContinuousMixin:
             return self._reject(intent_id, "STOP_REQUESTED_DURING_PAUSE")
         self._notified_stop = None
         self._accepted_start_ids.add(intent_id)
+        self._last_resume_id = intent_id
         if self._started_once:
             self._state = SupervisedMissionState(clock=self._wall_clock)
             self._state.submit(MissionIntent(intent_id, MissionIntentOperation.START, self._wall_clock(),
