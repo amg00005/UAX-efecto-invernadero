@@ -129,6 +129,14 @@ class CamaraFrenteTests(unittest.TestCase):
         self.assertEqual((aimed["pan_pin"], aimed["tilt_pin"]), ("P0", "P2"))
         self.assertIn("al frente", logs[0])
 
+    def test_angulos_medidos_por_servo(self):
+        args = parse([*CONFIRMED, "--camara-frente", "--camara-frente-p0", "-5", "--camara-frente-p2", "25"])
+        servo = FakeServo()
+        aim_front(args, lambda t: None, servo_factory=lambda a: servo)
+        self.assertEqual(servo.calls, [("pan", -5.0), ("tilt", 25.0)])
+        with self.assertRaises(SystemExit):
+            parse([*CONFIRMED, "--camara-frente", "--camara-frente-p2", "60"])
+
     def test_si_el_servo_falla_solo_avisa_y_sigue(self):
         def broken(args):
             raise OSError("sin HAT")

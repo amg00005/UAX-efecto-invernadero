@@ -32,19 +32,23 @@ def _real_servo(args: argparse.Namespace) -> Any:
 
 
 FRONT_PAN_PIN, FRONT_TILT_PIN = "P0", "P2"  # medido el 24-nov: P0 y P2 mueven la cámara (P1 es la dirección)
+FRONT_MAX_DEG = 45.0  # tope de --camara-frente-p0/-p2 (ángulo directo del servo, sin signo ni eje)
 
 
 def aim_front(args: argparse.Namespace, log: Callable[[str], None], *,
               servo_factory: Callable[[argparse.Namespace], Any] | None = None) -> dict[str, Any] | None:
-    """``--camara-frente``: al empezar, parado y sin armar, centra los dos servos de la cámara (mirando al frente).
+    """``--camara-frente``: al empezar, parado y sin armar, pone la cámara mirando al frente.
 
-    Ángulo 0 en ambos canales = centro mecánico, sea cual sea el eje o el signo: no hace falta la
-    verificación en banco. Si falla, solo avisa: la misión sigue (la cámara se queda donde esté).
+    Ángulo directo de cada servo: P0 = ``--camara-frente-p0`` y P2 = ``--camara-frente-p2`` (0 = centro
+    mecánico; 16-dic: con 0 el robot miraba al suelo, así que el ángulo bueno se mide en la Pi). No hace
+    falta la verificación en banco. Si falla, solo avisa: la misión sigue (la cámara se queda donde esté).
     """
     if not getattr(args, "camara_frente", False) or getattr(args, "camara_suelo", False):
         return None
-    pan_pin = getattr(args, "pan_pin", None) or FRONT_PAN_PIN
-    tilt_pin = getattr(args, "tilt_pin", None) or FRONT_TILT_PIN
+    pan_pin, tilt_pin = FRONT_PAN_PIN, FRONT_TILT_PIN
+    p0 = float(getattr(args, "camara_frente_p0", 0.0) or 0.0)
+    p2 = float(getattr(args, "camara_frente_p2", 0.0) or 0.0)
+    wide = (-FRONT_MAX_DEG, FRONT_MAX_DEG)
     try:
         if servo_factory is not None:
             servo = servo_factory(args)
@@ -52,15 +56,16 @@ def aim_front(args: argparse.Namespace, log: Callable[[str], None], *,
             servo = NullCameraServo()
         else:
             from robotica.camera_servo import RobotHatCameraServo
-            servo = RobotHatCameraServo(pan_pin, tilt_pin, steering_channel=args.servo_direccion)
-        servo.set_pan(0.0)
-        servo.set_tilt(0.0)
+            servo = RobotHatCameraServo(pan_pin, tilt_pin, steering_channel=args.servo_direccion,
+                                        pan_limits=wide, tilt_limits=wide)
+        servo.set_pan(p0)
+        servo.set_tilt(p2)
     except Exception as error:  # noqa: BLE001 - nunca impide la misión
         log(f"AVISO: no se pudo centrar la cámara al frente ({type(error).__name__}: {str(error)[:80]}); "
             "la misión sigue con la cámara donde esté")
         return None
-    log(f"cámara al frente: {pan_pin} y {tilt_pin} a 0° (centro); robot parado, sin armar")
-    return {"pan_deg": 0.0, "tilt_deg": 0.0, "pan_pin": pan_pin, "tilt_pin": tilt_pin}
+    log(f"cámara al frente: {pan_pin} a {p0:g}° y {tilt_pin} a {p2:g}°; robot parado, sin armar")
+    return {"pan_deg": p0, "tilt_deg": p2, "pan_pin": pan_pin, "tilt_pin": tilt_pin}
 
 
 def aim_camera(args: argparse.Namespace, log: Callable[[str], None], *,

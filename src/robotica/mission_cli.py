@@ -131,7 +131,11 @@ def _parser() -> argparse.ArgumentParser:
                         "sin esta opción la dirección no se usa y solo se admite --modo esperar")
     p.add_argument("--camara-frente", action="store_true",
                    help="al empezar, con el robot parado y antes de armar, centra la cámara mirando al frente "
-                        "(P0 y P2 a 0°, o --pan-pin/--tilt-pin); si falla solo avisa. --camara-suelo la sustituye")
+                        "(P0 y P2 a los ángulos de abajo); si falla solo avisa. --camara-suelo la sustituye")
+    p.add_argument("--camara-frente-p0", type=_bounded(-45, 45), default=0.0, metavar="GRADOS",
+                   help="ángulo del servo P0 con --camara-frente (0 = centro; medir en la Pi)")
+    p.add_argument("--camara-frente-p2", type=_bounded(-45, 45), default=0.0, metavar="GRADOS",
+                   help="ángulo del servo P2 con --camara-frente (0 = centro; medir en la Pi)")
     p.add_argument("--panel-host", default="0.0.0.0")
     p.add_argument("--panel-puerto", type=int, default=8080)
     p.add_argument("--modelo-dir", type=Path, help="carpeta con model.tflite y labels.txt")
