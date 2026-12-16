@@ -331,7 +331,9 @@ class LineDrivePolicy:
             self._last_now_s = None
             return DriveCommand(0.0, self._check_steer, MotionState.HOLD, "LINE_STEP_CHECK")
         self._check_since_s = None
-        self._line.reset()  # la lectura de la parada no arrastra estado: se decide con la línea de ahora
+        # La lectura de la parada no arrastra estado, salvo el lado de la línea: si justo ahora no se ve,
+        # se mantiene el giro (curva) en vez de ir recto, salirse y acabar en marcha atrás.
+        self._line.resume_after_hold()
         return None
 
     def _stepped(self, command: DriveCommand, line, now_s: float) -> DriveCommand:

@@ -121,3 +121,15 @@ class CliPasosTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StepCheckKeepsCurveTests(unittest.TestCase):
+    def test_line_lost_right_after_check_keeps_turning_and_does_not_reverse_early(self):
+        policy = step_policy(move_s=0.3, check_s=0.15, max_lost_s=1.0, curve_lock_error=0.3)
+        t = started(policy)
+        commands = run(policy, [(150, RIGHT_LINE)] * 5 + [(150, LOST)] * 10, start=t)
+        reasons = [c.reason for c in commands]
+        after_check = len(reasons) - reasons[::-1].index("LINE_STEP_CHECK")
+        lost = commands[after_check:]
+        self.assertTrue(lost)
+        self.assertTrue(all(c.speed > 0 and not c.reverse and c.steer_deg > 0 for c in lost))

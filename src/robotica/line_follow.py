@@ -203,6 +203,13 @@ class LineFollowPolicy:
         self._last_time_s: float | None = None
         self._soft_reset()
 
+    def resume_after_hold(self) -> None:
+        """Como reset(), pero conserva el último giro y error: tras una parada breve (modo «a pasos»),
+        si la línea se sale del sensor se sigue girando hacia su lado en vez de ir recto y salirse de la curva."""
+        steer, error = self._last_steer, self._last_error
+        self.reset()
+        self._last_steer, self._last_error = steer, error
+
     def _soft_reset(self, keep_station: bool = False) -> None:
         self._prev_error: float | None = None
         self._deriv = 0.0
