@@ -86,6 +86,18 @@ class PolicyTests(unittest.TestCase):
         command, _ = drive_until_reverse(p, t)
         self.assertEqual(command.state, MotionState.BLOCKED)
 
+    def test_tras_recuperarla_y_seguirla_los_intentos_vuelven_a_empezar(self):
+        # Pista larga con muchas curvas: cada pérdida resuelta no gasta intentos de la siguiente.
+        p = policy()
+        t = 0.0
+        for attempt in range(MAX_REVERSES * 3):
+            command, t = drive_until_reverse(p, t)
+            self.assertTrue(command.reverse, attempt)
+            for _ in range(25):  # la encuentra y la sigue 2,5 s sin cortes
+                t += 0.1
+                p.step(FREE, t, readings(0, 1, 0))
+            t += 0.1
+
     def test_obstaculo_delante_para_aunque_este_buscando(self):
         p = policy()
         _, t = drive_until_reverse(p)

@@ -85,6 +85,9 @@ DEFAULT_REVERSE_SETTLE_S = 0.0  # constructor: compatible con test_linea_marcha_
 MAX_REVERSE_SETTLE_S = 0.5
 # Fracción de max_steer del avance de búsqueda del K-turn: a tope se pasaba de la línea (sobregiro).
 SEARCH_STEER_FRACTION = 0.85
+# Tras seguir la línea este tiempo sin cortes, la pérdida está resuelta: los topes de búsqueda
+# (MAX_REVERSES, MAX_MANEUVER_S) vuelven a cero. Son por pérdida, no por recorrido entero.
+LINE_REGAINED_RESET_S = 1.5
 MAX_MANEUVER_S = 30.0  # tiempo TOTAL acumulado de maniobra (K-turn) por recorrido; después, bloqueo
 # Búsqueda a pulsos (con --linea-marcha-atras): mueve SEARCH_PULSE_MOVE_S, para SEARCH_PULSE_PAUSE_S
 # leyendo los grises y vuelve a decidir. Más lenta pero no se pasa de la línea.
@@ -176,6 +179,7 @@ class LineDrivePolicy:
         # Tiempo total de maniobra por recorrido (M1).
         self._maneuver_total_s = 0.0
         self._maneuver_last_s: float | None = None
+        self._steady_since_s: float | None = None  # inicio del seguimiento sin cortes (reinicia los topes)
         # Modo «a pasos»: avanza step_move_s y para step_check_s mirando la línea.
         self._step_move_s = float(step_move_s)
         self._step_check_s = float(step_check_s)
@@ -306,7 +310,20 @@ class LineDrivePolicy:
                 self._line.reset()
                 return self._recovery_command()
             return self._block("LINE_NOT_SEEN_TIMEOUT" if unseen_too_long else None, line)
+        self._reset_search_budget_if_steady(line, now_s)
         return self._stepped(self._from_line(line), line, now_s)
+
+    def _reset_search_budget_if_steady(self, line, now_s: float) -> None:
+        """Línea seguida LINE_REGAINED_RESET_S sin cortes: la siguiente pérdida tiene todos los intentos."""
+        if line.state is not LineState.FOLLOWING:
+            self._steady_since_s = None
+            return
+        if self._steady_since_s is None:
+            self._steady_since_s = now_s
+        elif now_s - self._steady_since_s >= LINE_REGAINED_RESET_S and (self._reverses or self._maneuver_total_s):
+            self._reverses = 0
+            self._maneuver_total_s = 0.0
+            self._maneuver_last_s = None
 
     def _step_check_hold(self, now_s: float) -> DriveCommand | None:
         """Parada de comprobación del modo «a pasos»: mantiene la dirección y no cuenta como tiempo sin línea."""
