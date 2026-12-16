@@ -43,7 +43,7 @@ class RobotHatMotionBackendTests(unittest.TestCase):
 
         self.assertEqual(events, [
             ("speed", (("pwm:P12", "pin:D5"), 30.0)),
-            ("speed", (("pwm:P13", "pin:D4"), -30.0)),
+            ("speed", (("pwm:P13", "pin:D4"), 30.0)),
             ("speed", (("pwm:P12", "pin:D5"), 0)),
             ("speed", (("pwm:P13", "pin:D4"), 0)),
         ])
@@ -70,7 +70,7 @@ class RobotHatMotionBackendTests(unittest.TestCase):
 
         self.assertEqual(events, [
             ("speed", (("pwm:P12", "pin:D5"), -10.0)),
-            ("speed", (("pwm:P13", "pin:D4"), -10.0)),
+            ("speed", (("pwm:P13", "pin:D4"), 10.0)),
             ("speed", (("pwm:P12", "pin:D5"), 0)),
             ("speed", (("pwm:P13", "pin:D4"), 0)),
         ])
@@ -96,7 +96,7 @@ class RobotHatMotionBackendTests(unittest.TestCase):
 
         self.assertEqual(events, [
             ("speed", (("pwm:P12", "pin:D5"), 10.0)),
-            ("speed", (("pwm:P13", "pin:D4"), 10.0)),
+            ("speed", (("pwm:P13", "pin:D4"), -10.0)),
         ])
 
     def test_stop_attempts_both_channels_after_first_failure(self):
@@ -145,6 +145,16 @@ class RobotHatMotionBackendTests(unittest.TestCase):
             backend.drive_forward(0.30)
         self.assertEqual(events, [("left", 0)])
 
+    def test_wheel_signs_can_be_flipped_from_the_environment(self):
+        from unittest.mock import patch
+        from robotica.robot_hat_motion_backend import configuration_from_env
+        with patch.dict("os.environ", {"UAX_MOTOR_IZQ": "-1", "UAX_MOTOR_DER": "-1"}):
+            config = configuration_from_env()
+        self.assertEqual((config.left_forward_sign, config.right_forward_sign), (-1, -1))
+        with patch.dict("os.environ", {"UAX_MOTOR_IZQ": "basura", "UAX_MOTOR_DER": ""}):
+            config = configuration_from_env()
+        self.assertEqual((config.left_forward_sign, config.right_forward_sign), (1, 1))  # 16-dic: ambas iguales
+
     def test_backward_uses_opposite_polarities_and_validates(self):
         events: list[tuple[object, object]] = []
 
@@ -159,7 +169,7 @@ class RobotHatMotionBackendTests(unittest.TestCase):
         backend = RobotHatV4MotionBackend(sdk_loader=lambda: sdk)
 
         backend.drive_backward(0.30)
-        self.assertEqual(events, [("P12", -30.0), ("P13", 30.0)])
+        self.assertEqual(events, [("P12", -30.0), ("P13", -30.0)])
         for bad in (0, -0.1, 1.5, float("nan"), float("inf"), True, "0.3", None):
             with self.assertRaises(ValueError):
                 backend.drive_backward(bad)  # type: ignore[arg-type]
