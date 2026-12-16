@@ -668,7 +668,7 @@ function disarm() {
 }
 
 function confirmTap(b, question, action) {
-  if (armedEl === b) { disarm(); action(); return; }
+  if (armedEl === b) { disarm(); put("msg", ""); action(); return; }
   disarm();
   armedEl = b; armQ = question;
   b.setAttribute("data-armado", "1");
@@ -1113,6 +1113,7 @@ function renderContinua(s) {
   renderModo(modo); renderVel(vel);
   show("reiniciar", tieneReinicio);
   $("reiniciar").disabled = s.puede_reiniciar !== true || document.hidden;
+  setLabel($("reiniciar"), "REINICIAR", s.puede_reiniciar === true ? "empezar la misi\u00f3n de cero" : "disponible despu\u00e9s de pulsar INICIO");
   show("h4_caja", !!(modo || vel || tieneReinicio || motivo));
 }
 
