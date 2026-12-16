@@ -102,6 +102,11 @@ SWEEP_OTHER_SIDE_FROM = 0.45  # fracción de max_lost_s: primero el lado de la �
 SWEEP_BACK_FROM = 0.85  # y al final otra vez hacia ese lado
 
 
+GUIDE_NEAR_FRACTION = 0.25  # central y lateral en negro: corrección pequeña
+GUIDE_SIDE_START = 0.5  # solo lateral: empieza a medio giro...
+GUIDE_RAMP_S = 0.4  # ...y llega a tope si sigue fuera este tiempo (curva)
+
+
 @dataclass(frozen=True)
 class LineFollowConfig:
     """Parámetros del seguimiento (todos validados).
@@ -235,6 +240,7 @@ class LineFollowPolicy:
             self._last_steer = 0.0
             self._last_error = 0.0
         self._lost_since_s: float | None = None
+        self._guide_side_since_s: float | None = None
         self._blind_extra_s = 0.0
         if not keep_station:
             # Una lectura inválida suelta (keep_station) no reinicia el tope de 3×LÍNEA: si no,
@@ -338,7 +344,7 @@ class LineFollowPolicy:
         self._lost_since_s = None
         self._blind_extra_s = 0.0
         if self._config.guide_steer:
-            return self._guide_follow(classes)
+            return self._guide_follow(classes, now_s)
         positions = tuple(0.0 if k == SURFACE_MARK else c.position(v)
                           for c, v, k in zip(self._cal.channels, values, classes))
         return self._follow(positions, dt)
@@ -442,10 +448,22 @@ class LineFollowPolicy:
         return LineCommand(self._last_steer, config.lost_speed_factor, LineState.LINE_LOST,
                            "LINE_LOST_HOLDING_STEER")
 
-    def _guide_follow(self, classes: tuple[str, ...]) -> LineCommand:
-        """Como la guía: central -> 0°; izquierdo -> -GIRO; derecho -> +GIRO (positivo = derecha)."""
+    def _guide_follow(self, classes: tuple[str, ...], now_s: float) -> LineCommand:
+        """Como la guía (central -> recto; lateral -> gira hacia ese lado; positivo = derecha), pero sin
+        dar el golpe de volante a tope en recta: central+lateral -> giro suave; solo lateral -> empieza a
+        GUIDE_SIDE_START del giro y sube a tope si la línea sigue fuera GUIDE_RAMP_S (curva)."""
         left, center, right = (k == SURFACE_LINE for k in classes)
-        error = 0.0 if center else (-1.0 if left else 1.0)
+        side = -1.0 if left and not right else (1.0 if right and not left else 0.0)
+        if center:
+            self._guide_side_since_s = None
+            error = side * GUIDE_NEAR_FRACTION
+        elif side:
+            if self._guide_side_since_s is None:
+                self._guide_side_since_s = now_s
+            ramp = min(1.0, max(0.0, now_s - self._guide_side_since_s) / GUIDE_RAMP_S)
+            error = side * (GUIDE_SIDE_START + (1.0 - GUIDE_SIDE_START) * ramp)
+        else:
+            error = 0.0
         steer = error * self._config.max_steer_deg
         self._prev_error = None
         self._last_steer, self._last_error = steer, error

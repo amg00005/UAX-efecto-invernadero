@@ -176,8 +176,9 @@ class GuideModeTests(unittest.TestCase):
     def test_side_sensor_gives_full_steer_and_center_goes_straight(self):
         policy = self._policy()
         t = started(policy)
-        right = run(policy, [(150, RIGHT_LINE)] * 3, start=t)
-        self.assertTrue(all(c.steer_deg == 25 for c in right))
+        right = run(policy, [(150, RIGHT_LINE)] * 15, start=t)
+        self.assertTrue(0 < right[0].steer_deg < 25)  # empieza suave (recta)
+        self.assertEqual(right[-1].steer_deg, 25)  # sigue fuera: a tope (curva)
         center = run(policy, [(150, CENTERED)] * 3, start=t + 1)
         self.assertTrue(all(c.steer_deg == 0 and c.speed > 0 for c in center))
 

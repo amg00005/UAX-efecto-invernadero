@@ -69,7 +69,7 @@ from robotica.autonomy import (
 from robotica.grayscale_calibration import SURFACE_FLOOR, SURFACE_LINE, SURFACE_MARK
 from robotica.line_follow import (
     ALL_LINE_REASON, DEFAULT_MAX_MARK_S, EARLY_STATION_REASON, GATE_BLIND_REASON, GATE_STUCK_REASON,
-    LineFollowPolicy, LineState,
+    GUIDE_NEAR_FRACTION, LineFollowPolicy, LineState,
 )
 
 GrayReadings = tuple[float | None, float | None, float | None]
@@ -458,7 +458,8 @@ class LineDrivePolicy:
             return False
         if not self._reverse_until_moved or self._last_side == 0 or line.error is None:
             return True
-        return line.error == 0 or (line.error > 0) != (self._last_side > 0)
+        # El central ya ve la línea (error pequeño) o la línea pasó al otro lado: encontrada.
+        return abs(line.error) <= GUIDE_NEAR_FRACTION or (line.error > 0) != (self._last_side > 0)
 
     def _reverse_phase_step(self, line, now_s: float) -> DriveCommand:
         if self._reverse_found_line(line):
