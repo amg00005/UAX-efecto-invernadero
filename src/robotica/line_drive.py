@@ -91,8 +91,8 @@ LINE_REGAINED_RESET_S = 1.5
 MAX_MANEUVER_S = 30.0  # tiempo TOTAL acumulado de maniobra (K-turn) por recorrido; después, bloqueo
 # Búsqueda a pulsos (con --linea-marcha-atras): mueve SEARCH_PULSE_MOVE_S, para SEARCH_PULSE_PAUSE_S
 # leyendo los grises y vuelve a decidir. Más lenta pero no se pasa de la línea.
-SEARCH_PULSE_MOVE_S = 0.2
-SEARCH_PULSE_PAUSE_S = 0.25
+SEARCH_PULSE_MOVE_S = 0.35
+SEARCH_PULSE_PAUSE_S = 0.3
 SEARCH_REASONS = frozenset({"LINE_RECOVERING", "LINE_REVERSING"})
 MAX_STEP_S = 2.0  # tope de step_move_s / step_check_s (modo «a pasos»)
 # Bloqueos por línea perdida que, con la búsqueda marcha atrás activada, se cambian por esa búsqueda.
