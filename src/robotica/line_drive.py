@@ -80,12 +80,17 @@ MAX_RECOVERIES = 3  # recuperaciones por recorrido: evita un bucle perder/recupe
 RECOVERY_CONFIRM_S = 0.2  # seguimiento continuo exigido para dar por recuperada la línea
 MAX_BLIND_S = 4.0  # tope acumulado por recorrido de tiempo sin línea real (con recuperación activa)
 MAX_REVERSE_S = 3.0  # tope de cada búsqueda marcha atrás
-MAX_REVERSES = 3  # búsquedas marcha atrás por recorrido; después, bloqueo como siempre
+MAX_REVERSES = 5  # búsquedas marcha atrás por recorrido; después, bloqueo como siempre
 DEFAULT_REVERSE_SETTLE_S = 0.0  # constructor: compatible con test_linea_marcha_atras
 MAX_REVERSE_SETTLE_S = 0.5
 # Fracción de max_steer del avance de búsqueda del K-turn: a tope se pasaba de la línea (sobregiro).
 SEARCH_STEER_FRACTION = 0.85
-MAX_MANEUVER_S = 12.0  # tiempo TOTAL acumulado de maniobra (K-turn) por recorrido; después, bloqueo
+MAX_MANEUVER_S = 30.0  # tiempo TOTAL acumulado de maniobra (K-turn) por recorrido; después, bloqueo
+# Búsqueda a pulsos (con --linea-marcha-atras): mueve SEARCH_PULSE_MOVE_S, para SEARCH_PULSE_PAUSE_S
+# leyendo los grises y vuelve a decidir. Más lenta pero no se pasa de la línea.
+SEARCH_PULSE_MOVE_S = 0.2
+SEARCH_PULSE_PAUSE_S = 0.25
+SEARCH_REASONS = frozenset({"LINE_RECOVERING", "LINE_REVERSING"})
 MAX_STEP_S = 2.0  # tope de step_move_s / step_check_s (modo «a pasos»)
 # Bloqueos por línea perdida que, con la búsqueda marcha atrás activada, se cambian por esa búsqueda.
 # Paradas breves de la maniobra (o del modo a pasos) en las que el runner MANTIENE la dirección en vez de
@@ -178,6 +183,7 @@ class LineDrivePolicy:
         self._move_since_s: float | None = None
         self._check_since_s: float | None = None
         self._check_steer = 0.0
+        self._pulse_since_s: float | None = None  # inicio del pulso de búsqueda en curso
         self.speed_reason = "PARADO"  # motivo de la velocidad del último ciclo (solo informa)
 
     @property
@@ -228,7 +234,7 @@ class LineDrivePolicy:
             self._station_drive_s += now_s - self._drive_tick_s
         self._distance_cm = distance_cm
         self._moving_reason = "CRUCERO"
-        command = self._step(distance_cm, now_s, gray)
+        command = self._pulsed(self._step(distance_cm, now_s, gray), now_s)
         if command.speed <= 0:
             self.speed_reason = "PARADO"
         elif command.reason in ("LINE_RECOVERING", "LINE_REVERSING"):
@@ -240,6 +246,18 @@ class LineDrivePolicy:
         self._drive_tick_s = (now_s if (self._min_station_drive_s > 0 and command.speed > 0
                                         and not command.reverse and not settling) else None)
         return command
+
+    def _pulsed(self, command: DriveCommand, now_s: float) -> DriveCommand:
+        """Búsqueda a pulsos: mueve, para leyendo los grises (dirección mantenida) y repite."""
+        if self._reverse_s <= 0 or command.speed <= 0 or command.reason not in SEARCH_REASONS:
+            self._pulse_since_s = None
+            return command
+        if self._pulse_since_s is None:
+            self._pulse_since_s = now_s
+        phase = (now_s - self._pulse_since_s) % (SEARCH_PULSE_MOVE_S + SEARCH_PULSE_PAUSE_S)
+        if phase < SEARCH_PULSE_MOVE_S:
+            return command
+        return DriveCommand(0.0, command.steer_deg, MotionState.HOLD, "LINE_RECOVERY_SETTLE")
 
     def _step(self, distance_cm: float | None, now_s: float, gray: GrayReadings | None) -> DriveCommand:
         if self._blocked_reason is not None:
