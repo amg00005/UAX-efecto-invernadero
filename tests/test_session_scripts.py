@@ -34,7 +34,12 @@ def escribir_ejecutable(ruta: Path, texto: str) -> Path:
     return ruta
 
 
+API_FALSA = {"UAX_API_KEY": "k", "UAX_API_PROVIDER": "openai", "UAX_API_MODEL": "m", "UAX_API_URL": "https://x.test",
+             "API_PREFLIGHT": "0"}
+
+
 @unittest.skipUnless(POSIX, "requiere sh nativo de POSIX")
+
 class SintaxisTests(unittest.TestCase):
     def test_sh_n_y_help(self):
         for nombre in SCRIPTS:
@@ -372,12 +377,47 @@ class ScriptsConFalsosTests(unittest.TestCase):
             self.assertIn(esperado, orden)
         self.assertNotIn("--ultrasonido", orden)
 
+    def test_linea_lleva_siempre_la_api_aunque_se_escriba_tras_el_separador(self):
+        (self.repo / "calibracion_grises.json").write_text("{}", encoding="utf-8")
+        for extra in ((), ("--api",)):
+            with self.subTest(extra=extra):
+                res = self.ejecutar("ensayo_mision", "--ensayo", "16", "--linea", "--persona", "Ana",
+                                    "--", "--servo-verificado", *extra,
+                                    MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
+                                    ENTRADA_CONFIRMACION=self.si, **API_FALSA)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                orden = next(l for l in res.stdout.splitlines() if l.startswith("ARGS:"))
+                self.assertEqual(orden.split().count("--api-externa"), 1)
+                self.assertNotIn(" --api ", orden + " ")
+
+    def test_linea_sin_api_configurada_no_lanza(self):
+        (self.repo / "calibracion_grises.json").write_text("{}", encoding="utf-8")
+        res = self.ejecutar("ensayo_mision", "--ensayo", "17", "--linea", "--persona", "Ana",
+                            "--", "--servo-verificado", MISSION_SH=self.mision_falsa(),
+                            HOSTNAME_CMD="echo 10.0.0.9", ENTRADA_CONFIRMACION=self.si, UAX_API_KEY="")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("UAX_API_KEY", res.stderr)
+
+    def test_linea_relanza_la_mision_si_se_cae(self):
+        (self.repo / "calibracion_grises.json").write_text("{}", encoding="utf-8")
+        cuenta = self.fakes / "veces"
+        mision = escribir_ejecutable(self.fakes / "cae.sh", (
+            f"echo x >> {cuenta}\necho '{MISSION_JSON}'\n"
+            f"[ $(wc -l < {cuenta}) -ge 2 ] && exit 0\nexit 1\n"))
+        res = self.ejecutar("ensayo_mision", "--ensayo", "18", "--linea", "--persona", "Ana",
+                            "--", "--servo-verificado", MISSION_SH=mision, HOSTNAME_CMD="echo 10.0.0.9",
+                            ENTRADA_CONFIRMACION=self.si, **API_FALSA)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(cuenta.read_text().count("x"), 2)
+        self.assertIn("Relanzo", res.stdout)
+
     def test_ensayo_linea_duracion_y_modelo_se_pueden_sobrescribir(self):
         (self.repo / "calibracion_grises.json").write_text("{}", encoding="utf-8")
         res = self.ejecutar("ensayo_mision", "--ensayo", "15", "--linea", "--persona", "Ana",
                             "--", "--servo-verificado",
                             MISSION_SH=self.mision_falsa(), HOSTNAME_CMD="echo 10.0.0.9",
-                            ENTRADA_CONFIRMACION=self.si, DURACION_LINEA_S="50", MODELO_DIR="models/otro")
+                            ENTRADA_CONFIRMACION=self.si, DURACION_LINEA_S="50", MODELO_DIR="models/otro",
+                            **API_FALSA)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         log = next((self.repo / "datos" / "ensayos").glob("ensayo_15_*.log"))
         orden = next(l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("ARGS:"))

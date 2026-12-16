@@ -47,7 +47,9 @@ Uso: sh scripts/ensayo_mision.sh (--ensayo N | --intento N | --previo N) [--banc
   --intento N  intento del reto: el ensayo se llama intentoN (log ensayo_intentoN_*.log)
   --previo N   ensayo previo al reto: se llama previoN (log ensayo_previoN_*.log)
   --ensayo N   nombre libre (letras, cifras, - y _), sin prefijo
-  --api     añade --api-externa (necesita UAX_API_* en datos/sesion.env)
+  --api     añade --api-externa (necesita UAX_API_* en datos/sesion.env). Con --linea va SIEMPRE activa
+            (también si se escribe --api tras --); --sin-api la quita. Antes de lanzar se comprueba que responde.
+  Si la misión se cae (error interno, no TERMINAR ni Ctrl+C) se relanza sola: pulsa INICIO/REARMAR en el panel.
   --simulado  ensaya la guía en el portátil SIN robot: lanza la misión con --simulado (mundo
             simulado; no pasa --ultrasonido, SERVO_ARGS, BOTON_ARGS ni las confirmaciones
             físicas de hardware). Mantiene la lista de comprobación y la confirmación «s»;
@@ -57,7 +59,7 @@ Uso: sh scripts/ensayo_mision.sh (--ensayo N | --intento N | --previo N) [--banc
 EOF
 }
 
-ensayo=""; intervenciones=""; con_interv=0; tipo=banco; rondas=""; api=0; simulado=0; sin_supervisor=0; persona=${USER:-}; notas=""
+ensayo=""; intervenciones=""; con_interv=0; tipo=banco; rondas=""; api=""; simulado=0; sin_supervisor=0; persona=${USER:-}; notas=""
 while [ $# -gt 0 ]; do
     case $1 in
         --ensayo|--intento|--previo|--rondas|--persona|--notas|--intervenciones)
@@ -74,6 +76,7 @@ while [ $# -gt 0 ]; do
         --suelo) tipo=suelo; shift ;;
         --linea) tipo=linea; shift ;;
         --api) api=1; shift ;;
+        --sin-api) api=0; shift ;;
         --simulado) simulado=1; shift ;;
         --sin-supervisor-confirmado) sin_supervisor=1; shift ;;
         -h|--help) uso; exit 0 ;;
@@ -104,6 +107,19 @@ if [ "$anio" -lt "$ANIO_MINIMO" ]; then
     exit 1
 fi
 [ -n "$persona" ] || { echo "Error: indica --persona NOMBRE." >&2; exit 2; }
+# --api escrito tras -- (error de ayer): se recoge aquí en vez de pasarlo a la misión.
+for arg in "$@"; do
+    shift
+    case $arg in
+        --api) [ "$api" = 0 ] || api=1 ;;
+        --sin-api) api=0 ;;
+        *) set -- "$@" "$arg" ;;
+    esac
+done
+# En modo línea (H4) la API va siempre salvo --sin-api.
+if [ -z "$api" ]; then
+    if [ "$tipo" = linea ] && [ "$simulado" -ne 1 ]; then api=1; else api=0; fi
+fi
 fallo_local=0
 for extra in "$@"; do
     case "$extra" in --api-fallo-forzado|--api-fallo-forzado=*) fallo_local=1 ;; esac
@@ -232,7 +248,27 @@ if [ "$api" -eq 1 ] && [ "$fallo_local" -eq 0 ]; then
         exit 1
     fi
     if [ "${UAX_API_PROVIDER}" = openai ] && [ -z "${UAX_API_URL:-}" ]; then
-        echo "AVISO: UAX_API_URL vacío con UAX_API_PROVIDER=openai: se usará la URL de OpenAI. Para Gemini pon UAX_API_URL=https://generativelanguage.googleapis.com/v1beta/openai" >&2
+        case ${UAX_API_MODEL} in
+            gemini*|models/gemini*)
+                # Modelo Gemini sin URL: iría a OpenAI y fallaría. Se pone la de Gemini.
+                UAX_API_URL=https://generativelanguage.googleapis.com/v1beta/openai; export UAX_API_URL
+                echo "API: modelo Gemini sin UAX_API_URL; uso $UAX_API_URL" >&2 ;;
+            *) echo "AVISO: UAX_API_URL vacío con UAX_API_PROVIDER=openai: se usará la URL de OpenAI." >&2 ;;
+        esac
+    fi
+    # Comprobación real (lista los modelos; no imprime la clave). Si falla, aviso bien visible.
+    if [ "$simulado" -ne 1 ] && [ "${API_PREFLIGHT:-1}" != 0 ]; then
+        echo "Comprobando la API (hasta 20 s)..." >&2
+        if PYTHONPATH="$project_dir/src" timeout 20 "${UAX_PYTHON:-$PYTHON_BIN}" -m robotica.external_client \
+            --listar-modelos >/dev/null 2>&1; then
+            echo "API: OK (responde)." >&2
+        else
+            echo "######################################################################" >&2
+            echo "# LA API NO RESPONDE. Revisa la wifi/Internet y UAX_API_* en         #" >&2
+            echo "# datos/sesion.env; prueba: sh scripts/prueba_api.sh                  #" >&2
+            echo "# Si sigues, la misión arranca y reintenta la API en cada bahía.      #" >&2
+            echo "######################################################################" >&2
+        fi
     fi
 fi
 
@@ -330,6 +366,10 @@ if [ "$tipo" = linea ]; then
     esac
     [ -n "$bahia_args" ] && echo "Bahía:$bahia_args (de $SESION_ENV)" >&2
 fi
+# Relanzamientos automáticos si la misión se cae sola (no TERMINAR, no Ctrl+C).
+RELANZAR_MAX=${RELANZAR_MAX:-20}
+relanzados=0
+while :; do
 # SERVO_ARGS, BOTON_ARGS, $bahia_args, $duracion y $velocidad_arg se separan en palabras a propósito.
 # shellcheck disable=SC2086
 {
@@ -345,7 +385,7 @@ fi
             ${rondas:+--rondas "$rondas"} $api_arg $bahia_args "$@" --panel-puerto "$PUERTO_PANEL" \
             && echo 0 > "$estado" || echo $? > "$estado"
     fi
-} 2>&1 | tee -i "$log"
+} 2>&1 | tee -i -a "$log"
 # Sin fichero de estado el grupo murió por SIGINT (Ctrl+C): se trata como interrumpido.
 if [ -f "$estado" ]; then
     codigo=$(cat "$estado" 2>/dev/null || echo 1)
@@ -355,6 +395,19 @@ else
     codigo=130
     interrumpido=1
 fi
+# 0 = TERMINAR/parada limpia; 2 = argumentos mal (relanzar no sirve); 130 = Ctrl+C.
+if [ "$interrumpido" -eq 1 ] || [ "$codigo" -eq 0 ] || [ "$codigo" -eq 2 ] || [ "$codigo" -eq 130 ] \
+    || [ "$tipo" != linea ] || [ "$simulado" -eq 1 ] || [ "$relanzados" -ge "$RELANZAR_MAX" ]; then
+    break
+fi
+relanzados=$((relanzados + 1))
+echo "######################################################################"
+echo "# La misión se cayó (código $codigo). Relanzo en 3 s ($relanzados/$RELANZAR_MAX)."
+echo "# En el panel: REARMAR si lo pide y luego INICIO. Ctrl+C para salir."
+echo "# Si no sale REARMAR: sudo env UAX_RUN_GROUP=admin /usr/local/lib/uax-robot/uax-supervisor.sh --rearmar --confirmado-por $persona"
+echo "######################################################################"
+sleep 3 || break
+done
 trap - INT
 if [ "$interrumpido" -eq 1 ]; then
     echo "Misión detenida con Ctrl+C: el log y la fila del ensayo se han guardado."
