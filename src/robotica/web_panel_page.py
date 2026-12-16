@@ -182,73 +182,78 @@ button:focus-visible,input:focus-visible{outline:4px solid #141414;outline-offse
 .diag .valor{font-size:17px}
 #mapa_copiar{margin-top:8px;min-height:48px;border:0;border-radius:999px;padding:8px 16px;font-size:15px;font-weight:700;background:#ebe9e4;color:#141414}
 @media (max-width:360px){#hora_g{font-size:50px}#parada{font-size:40px}}
-/* Capa estetica (16-dic, referencia Awwwards): solo apariencia; ids, textos y comportamiento intactos. */
-body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;letter-spacing:-.005em}
-h1{font-size:76px;line-height:.82;letter-spacing:-.015em;margin:22px 2px 10px}
-h1 small{font-size:12px;letter-spacing:.22em;margin-top:12px;padding-top:10px;border-top:1px solid rgba(20,20,20,.18)}
-#hora_g,#vel_valor,#s_dist,#off_estado,.valor,#latido_fijo,#fases li{font-variant-numeric:tabular-nums}
-#hora_g{font-size:72px;letter-spacing:-.02em;line-height:.9}
-#fase_g{letter-spacing:.01em}
-.et,.sec_tit,.h4_tit,.caja h2,#c_offline h2,.off_fotos_tit{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-stretch:normal;text-transform:uppercase;font-size:12px;font-weight:800;letter-spacing:.16em;color:#55555c}
-.caja h2,#c_offline h2{display:flex;align-items:center;gap:8px;margin:0 0 10px}
-.caja h2::before,#c_offline h2::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
-.h4_tit{display:flex;align-items:center;gap:8px;color:#141414}
-#cab .et{font-size:12px;letter-spacing:.2em}
-.sec_tit{margin:34px 4px 6px;padding-top:14px;border-top:1px solid rgba(20,20,20,.18)}
-.caja{border-radius:26px;box-shadow:inset 0 0 0 1px rgba(20,20,20,.08)}
-.t_lila,.t_rosa,#c_sensores{box-shadow:none}
+/* Tema Von Doom (16-dic): estilo bento de la referencia UI/UX con la paleta de Dr. Doom
+   (verde capa, acero de armadura, latón). Solo apariencia: ids, textos y comportamiento intactos.
+   Los colores de estado (OK/aviso/fallo, PARADA, ENLACE) no cambian. */
+:root{--fondo:#f0f1ed;--tinta:#121814;--verde:#1f4d2b;--verde_os:#0e2415;--verde_cl:#a8cfb1;--acero:#c5cbd1;--acero_cl:#e2e5e7;--acero_os:#363c42;--laton:#d6b35a;--gris_txt:#5a6066}
+html,body{overflow-x:hidden}
+body{background:var(--fondo);color:var(--tinta);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+h1,#hora_g,#vel_valor,#fase_g,#pausa_motivo,#off_estado,#parada{font-family:Impact,"Bebas Neue","Oswald","Roboto Condensed","Arial Narrow",sans-serif-condensed,sans-serif;font-weight:400;font-stretch:condensed}
+h1{display:inline-block;white-space:nowrap;font-size:min(124px,25vw);line-height:.86;letter-spacing:-.01em;color:var(--verde_os);text-shadow:none;transform:scaleX(.62);transform-origin:left top;margin:20px 2px 0}
+h1 small{transform:scaleX(1.6129);transform-origin:left top;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-stretch:normal;text-transform:none;font-size:16px;font-weight:500;letter-spacing:0;color:var(--gris_txt);border-top:0;padding-top:0;margin:10px 0 6px}
+#hora_g,#vel_valor,#s_dist,#off_estado,.valor,#latido_fijo,#fases li,.sens3 div{font-variant-numeric:tabular-nums}
+#hora_g{display:inline-block;font-size:104px;line-height:.9;letter-spacing:0;transform:scaleX(.7);transform-origin:left top;margin:4px 0 -4px}
+#fase_g{font-size:40px;letter-spacing:.01em;line-height:1;margin-top:6px}
+.et,.sec_tit,.h4_tit,.caja h2,#c_offline h2,.off_fotos_tit{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-stretch:normal;text-transform:none;font-size:15px;font-weight:700;letter-spacing:.01em;color:var(--tinta)}
+.caja h2,#c_offline h2{display:block;margin:0 0 8px}
+.caja h2::before,#c_offline h2::before{content:none}
+.et{color:var(--gris_txt);font-weight:600}
+.h4_tit{display:flex;align-items:center;gap:8px;letter-spacing:.06em;margin:0 2px 10px}
+.sec_tit{font-size:18px;margin:30px 4px 8px;padding-top:0;border-top:0}
+.caja{background:#fff;border-radius:22px;box-shadow:none}
 .caja.ok,#c_offline.ok{box-shadow:inset 0 0 0 2px #2e9b57}
 .caja.aviso{box-shadow:inset 0 0 0 2px #e69a00}
 .caja.mal,#c_offline.mal{box-shadow:inset 0 0 0 4px #d9352b}
+.t_lila{background:var(--acero)}
+.t_rosa{background:var(--laton)}
+#c_sensores{background:var(--verde_cl)}
+#c_offline{background:var(--acero_cl);border-radius:22px}
 .valor{letter-spacing:-.01em;line-height:1.15}
-#cab{border-radius:32px;padding:22px 24px 24px}
+#cab{background:var(--acero);border-radius:26px;padding:20px 22px 22px;box-shadow:none}
+#sim{display:block;width:fit-content;margin:6px 0 10px;padding:8px 16px;border:0;border-radius:999px;background:var(--acero_os);color:#fff;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-stretch:normal;font-size:15px;font-weight:700;text-transform:none}
+#enlace,#fin_prueba,#oculta,#revisada_caja,#rampa_caja,#obst_caja{border-radius:22px}
+#botonera button,#reiniciar,#rearmar,#rampa,#revisada,#obst_botones button,.modo_btn,#vistas_caja button{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-stretch:normal;letter-spacing:.02em}
+#botonera button{font-size:22px;font-weight:700;border-radius:18px}
+button small{font-weight:500;opacity:.85}
+#inicio{min-height:86px;font-size:26px;border-radius:18px;background:var(--verde_os);color:#fff;box-shadow:0 10px 22px -12px rgba(14,36,21,.7)}
+#inicio:disabled{box-shadow:none}
+#pausa,#terminar{background:var(--acero_cl);color:var(--tinta)}
+#examinar{background:var(--acero_os);color:#fff}
+#botonera button:disabled,#reiniciar:disabled,#rearmar:disabled{background:#e6e8e6;color:#6f757b}
+#reiniciar{border-radius:18px;font-size:20px;background:var(--acero_cl);color:var(--tinta)}
+#rearmar,#rampa,#revisada,#obst_botones button{border-radius:18px}
+#seguir,.btn_informe,.car_cab button{background:var(--verde_os)}
+#sortear{background:var(--acero_os)}
+#modo_caja{background:transparent;padding:0}
+#modo_caja .h4_tit,#modo_caja .peq{color:var(--tinta)}
+#modo_caja .h4_fila{gap:10px}
+#modo_caja .modo_btn{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:124px;padding:14px 8px;border:0;border-radius:22px;font-size:18px;font-weight:700;box-shadow:none}
+#modo_caja .modo_btn .mi{font-size:40px;margin-bottom:6px}
+#modo_caja .modo_btn[data-modo="LINEA"]{background:var(--verde);color:#fff}
+#modo_caja .modo_btn[data-modo="RAMPA"]{background:var(--laton);color:var(--tinta)}
+#modo_caja .modo_btn[data-modo="RECTO"]{background:var(--acero);color:var(--tinta)}
+#modo_caja .modo_btn[data-modo="SORTEAR"]{background:var(--acero_os);color:#fff}
+#modo_caja .modo_btn.sel{background:var(--verde_os);color:#fff;box-shadow:0 0 0 3px var(--fondo),0 0 0 7px var(--laton)}
+#modo_caja .modo_btn:disabled{opacity:.5}
+#vel_caja{background:var(--acero_cl);border-radius:22px;padding:18px}
+#vel_caja .h4_fila button{border:0;border-radius:18px;background:#fff;color:var(--tinta);font-size:30px;min-height:72px}
+#vel_valor{font-size:72px;letter-spacing:0;transform:scaleX(.75)}
+#vel_rango{accent-color:var(--verde)}
+#pausa_motivo{font-size:36px;letter-spacing:.02em;border:0;border-radius:22px;background:var(--laton);color:var(--tinta)}
+#off_estado{font-size:40px;letter-spacing:.01em}
+.sens3 div{border-radius:14px}
+#fases li{border-radius:999px;font-weight:700;background:var(--acero_cl)}
+#fases li.actual{background:var(--verde);border-color:var(--verde)}
+.car_ref{background:var(--verde)}
+#parada_barra{background:linear-gradient(to top,var(--fondo) 80%,rgba(240,241,237,0));backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+#parada{font-size:58px;letter-spacing:.06em;border-radius:22px;box-shadow:0 12px 26px -10px rgba(217,53,43,.7),inset 0 -4px 0 rgba(0,0,0,.18)}
+#lista_examenes li,#patrulla_tabla td{border-top-color:rgba(18,24,20,.08)}
+#msg{border-left:3px solid var(--verde);padding-left:10px}
+#msg:empty{border-left-color:transparent}
 #botonera button,#reiniciar,#rearmar,#rampa,#revisada,#obst_botones button,.h4_fila button,#vistas_caja button,.car_cab button,.btn_informe,#mapa_copiar,#parada{transition:transform .12s ease,box-shadow .2s ease,background-color .2s ease,color .2s ease;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 #botonera button:active:not(:disabled),#reiniciar:active:not(:disabled),#rearmar:active:not(:disabled),#rampa:active,#revisada:active,#obst_botones button:active,.h4_fila button:active:not(:disabled),#vistas_caja button:active:not(:disabled),.car_cab button:active,#parada:active{transform:scale(.97)}
-#inicio{box-shadow:0 10px 24px -10px rgba(20,20,20,.55)}
-#inicio:disabled{box-shadow:none}
-#parada{letter-spacing:.12em;box-shadow:0 12px 28px -8px rgba(217,53,43,.6),inset 0 -4px 0 rgba(0,0,0,.18)}
-#parada_barra{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
-#modo_caja .modo_btn{box-shadow:inset 0 0 0 1px rgba(20,20,20,.1)}
-#modo_caja .modo_btn.sel{box-shadow:0 0 0 4px #fff,0 0 0 6px #141414}
-.h4_grupo{border-radius:28px;padding:18px}
-#vel_valor{font-size:48px;letter-spacing:-.02em}
-#pausa_motivo{border-width:2px;border-radius:28px}
-#lista_examenes li,#patrulla_tabla td{border-top-color:rgba(20,20,20,.1)}
-#lista_ev li,#lista_inc li,#lista_off li{padding:3px 0}
-.sens3 div{border-radius:18px;font-variant-numeric:tabular-nums}
-#fases li{border-radius:999px;font-weight:700}
-.wifi,.car_ref{letter-spacing:.1em}
-#msg{border-left:3px solid #141414;padding-left:10px}
-#msg:empty{border-left-color:transparent}
-/* Paleta Von Doom (verde capa, acero de armadura, latón): los colores de estado (OK/aviso/fallo, PARADA, ENLACE) no cambian. */
-body{background:#e4e7e3;color:#141a16}
-h1{color:#1f4d2b;text-shadow:0 1px 0 #fff;white-space:nowrap;font-size:min(72px,11.5vw)}
-h1 small{color:#3a4047}
-#cab{background:#b4bbc2;box-shadow:inset 0 0 0 1px rgba(20,26,22,.15)}
-#parada_barra{background:linear-gradient(to top,#e4e7e3 80%,rgba(228,231,227,0))}
-#inicio{background:#1f4d2b;color:#fff}
-#examinar{background:#3a4047;color:#fff}
-#pausa,#terminar,#reiniciar{background:#cfd4d8;color:#141a16}
-#botonera button:disabled,#reiniciar:disabled,#rearmar:disabled{background:#d6dadd;color:#4a5057}
-#modo_caja{background:#1f4d2b}
-#modo_caja .h4_tit,#modo_caja .peq{color:#e9f0ea}
-#modo_caja .modo_btn[data-modo="LINEA"]{background:#8fc29c}
-#modo_caja .modo_btn[data-modo="RAMPA"]{background:#d9b860}
-#modo_caja .modo_btn[data-modo="RECTO"]{background:#c9ced3}
-#modo_caja .modo_btn[data-modo="SORTEAR"]{background:#a3acb5}
-#modo_caja .modo_btn.sel{background:#0e2415;color:#fff;box-shadow:0 0 0 4px #d9b860,0 0 0 6px #0e2415}
-#vel_caja{background:#b4bbc2}
-#vel_rango{accent-color:#1f4d2b}
-.t_lila{background:#c9ced3}
-.t_rosa{background:#8fc29c}
-#c_sensores{background:#a9c9b0}
-#fases li.actual{background:#1f4d2b;border-color:#1f4d2b}
-.car_ref{background:#1f4d2b}
-#sortear{background:#3a4047}
-#seguir,.btn_informe,.car_cab button{background:#1f4d2b}
-#c_offline{background:#d5dad6}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
-@media (max-width:360px){h1{font-size:11.5vw}#hora_g{font-size:56px}}
+@media (max-width:360px){#hora_g{font-size:84px}#parada{font-size:46px}#vel_valor{font-size:60px}}
 </style>
 </head>
 <body>
