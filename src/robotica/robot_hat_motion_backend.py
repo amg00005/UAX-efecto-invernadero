@@ -20,7 +20,7 @@ from typing import Any
 class RobotHatV4MotionConfiguration:
     left_pwm: str = "P12"
     left_direction_pin: str = "D5"
-    left_forward_sign: int = -1  # 16-dic: la rueda de P12/D5 iba hacia atrás al avanzar (antes 1)
+    left_forward_sign: int = 1
     right_pwm: str = "P13"
     right_direction_pin: str = "D4"
     right_forward_sign: int = -1
