@@ -291,7 +291,7 @@ button small{font-weight:500;opacity:.85}
 <div aria-live="polite"><div class="valor" id="obst_estado">-</div></div>
 <img id="obst_foto" alt="Foto del obst&aacute;culo" hidden>
 <div class="peq" id="obst_local"></div><div class="peq" id="obst_api"></div>
-<div id="obst_botones"><button id="seguir" type="button">SEGUIR<br><small>ya lo hemos retirado</small></button><button id="sortear" type="button" hidden>SORTEAR<br><small>rodear el obst&aacute;culo</small></button></div>
+<div id="obst_botones"><button id="seguir" type="button">QUIETO<br><small>esperar; sigue solo al quitarlo</small></button><button id="sortear" type="button" hidden>ESQUIVAR<br><small>rodear el obst&aacute;culo</small></button></div>
 <div class="peq" id="obst_res" aria-live="polite"></div></div>
 <div class="caja" id="c_supervisor"><h2>Supervisor sin armar</h2><div class="peq" id="sup_txt"></div>
 <div id="rearm_form"><label for="rearm_nombre" class="peq">Su nombre (2-40 letras)</label><input id="rearm_nombre" type="text" maxlength="40" autocomplete="off">
@@ -766,8 +766,8 @@ function initLabels() {
   setLabel($("examinar"), "EXAMINAR", "foto + veredicto ahora");
   setLabel($("terminar"), "FIN DE PRUEBA", "parar todo, cerrar y guardar evidencias");
   setLabel($("reiniciar"), "REINICIAR", "empezar la misi\u00f3n de cero");
-  setLabel($("seguir"), "SEGUIR", "ya lo hemos retirado");
-  setLabel($("sortear"), "SORTEAR", "rodear el obst\u00e1culo");
+  setLabel($("seguir"), "QUIETO", "esperar; sigue solo al quitarlo");
+  setLabel($("sortear"), "ESQUIVAR", "rodear el obst\u00e1culo");
   setLabel($("rampa"), "ES UNA RAMPA: SUBIR", "el robot sube recto con m\u00e1s potencia");
   setLabel($("revisada"), "Incidencia revisada", "la bah\u00eda ya se revis\u00f3 (no mueve el robot)");
   var btns = document.querySelectorAll(".modo_btn");
