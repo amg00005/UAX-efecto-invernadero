@@ -140,6 +140,10 @@ def _load_api_log_for_mission(api_log_path: Path | None, mission_id: str) -> dic
     for entry in _read_jsonl(api_log_path):
         if entry.get("mission_id") != mission_id:
             continue
+        # Las llamadas de los exámenes (EXAMINAR, obstáculo, vistas) van con station_id «EXAMEN-…» y la misma
+        # ronda/foto 0: no son la foto de la bahía y no deben sustituir su respuesta, modelo ni huella.
+        if str(entry.get("station_id") or "").startswith("EXAMEN-"):
+            continue
         rnd = entry.get("round")
         idx = entry.get("photo_index")
         if not isinstance(rnd, int) or isinstance(rnd, bool):

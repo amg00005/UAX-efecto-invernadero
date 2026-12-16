@@ -101,6 +101,12 @@ MAX_INVALID_RETRIES = 2  # INVALID_RESPONSE se reintenta como mucho 2 veces más
 CANCELLED_AT_EXIT = "CANCELLED_AT_EXIT"  # reintento cancelado al cerrar la misión (no es un fallo final)
 STEER_REFRESH_S = 0.2  # la dirección se reenvía al menos cada tanto aunque no cambie
 NO_ECHO_CLEAR_CM = 400.0  # distancia que se supone sin eco con --sin-eco-es-libre (fuera de todo umbral)
+# --sin-eco-es-libre solo vale para «sin eco» de verdad (el SDK devuelve -1 → NON_POSITIVE_DISTANCE; NO_ECHO en
+# simulación). Un fallo del lector (UNKNOWN: excepción I2C/GPIO, sin configurar…) o un valor corrupto sigue parando.
+NO_ECHO_REASONS = frozenset({"NON_POSITIVE_DISTANCE", "NO_ECHO"})
+# Tras una lectura válida cercana (≤ clear_cm: hay algo delante), «sin eco» no cuenta como libre durante este
+# tiempo: un bloque muy cerca, inclinado o blando deja de dar eco y el robot no debe reanudar contra él.
+NO_ECHO_AFTER_NEAR_S = 5.0
 FINAL_CLEAN = "BAHIA_LIMPIA"
 FINAL_OPEN = "INCIDENCIA_ABIERTA"
 FINAL_REVIEWED = "INCIDENCIA_REVISADA"
@@ -1141,9 +1147,11 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, ContinuousMixin, C
         self._live.observation = observation
         if observation.quality is ObservationQuality.VALID and observation.value is not None:
             self._live.last_valid_observation = observation
+            if observation.value <= getattr(self._autonomy, "clear_cm", 0.0):
+                self._near_valid_at = self._monotonic()
         if observation.quality is not ObservationQuality.VALID or observation.value is None:
-            if self._config.no_echo_is_clear:
-                self._sensor_recovered()
+            if self._no_echo_counts_as_clear(observation):
+                self._sensor_warning = "ULTRASONIDO SIN ECO: cuenta como vía libre (--sin-eco-es-libre)"
                 return NO_ECHO_CLEAR_CM
             self._sensor_unavailable(f"calidad {observation.quality.value}")
             return None
@@ -1173,6 +1181,15 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, ContinuousMixin, C
         """Lectura colgada: parada enclavada inmediata (no se espera a nada más)."""
         self._hooks.log(f"{sensor}: la lectura no respondió a tiempo; parada enclavada SENSOR_TIMEOUT")
         self._arbiter.request(StopSource.MISSION, "SENSOR_TIMEOUT")
+
+    def _no_echo_counts_as_clear(self, observation: SensorObservation) -> bool:
+        """--sin-eco-es-libre: solo «sin eco» real y nunca justo después de ver algo cerca delante."""
+        if not self._config.no_echo_is_clear:
+            return False
+        if observation.quality is not ObservationQuality.INVALID or observation.reason not in NO_ECHO_REASONS:
+            return False
+        near_at = getattr(self, "_near_valid_at", None)
+        return near_at is None or self._monotonic() - near_at > NO_ECHO_AFTER_NEAR_S
 
     def _sensor_unavailable(self, reason: str) -> None:
         """Avisa de «sin lectura válida» al empezar y como mucho cada SENSOR_WARN_INTERVAL_S."""

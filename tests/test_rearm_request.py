@@ -80,7 +80,12 @@ class RearmRequestTests(unittest.TestCase):
         for text, allowed in (("BOOT x", True), ("PARADA_CONFIRMADA:PANEL x", True),
                               ("PARADA_CONFIRMADA:BOTON_USR x", False), ("PARADA_CONFIRMADA: x", False),
                               ("PANEL_SIN_LATIDO edad_ms=3000", False), ("CONTROL_SIN_LATIDO", False),
-                              ("ARMED_ANOMALO", False), ("CONTROL_EXIT", False), ("BOTON_USR", False)):
+                              ("ARMED_ANOMALO", False), ("CONTROL_EXIT", False), ("BOTON_USR", False),
+                              ("PARADA_CONFIRMADA:LINK_LOST x", True), ("PARADA_CONFIRMADA:KEYBOARD x", True),
+                              ("PARADA_CONFIRMADA:MISSION x", True), ("PARADA_CONFIRMADA:OPERATOR_SIGNAL x", True),
+                              ("PARADA_CONFIRMADA:HAT_BUTTON x", False),
+                              ("PARADA_CONFIRMADA:INTERNAL_ERROR x", False),
+                              ("PARADA_CONFIRMADA:SUPERVISOR x", False), ("PARADA_CONFIRMADA:OTRA x", False)):
             with self.subTest(text=text):
                 self.latch(text)
                 self.assertIs(supervisor_state(self.run_dir)["panel_rearm_allowed"], allowed)
@@ -202,7 +207,8 @@ class SupervisorAttendsRequestTests(unittest.TestCase):
 
     def test_anomalous_or_button_latches_need_cli(self):
         for reason in ("PANEL_SIN_LATIDO", "CONTROL_SIN_LATIDO", "ARMED_ANOMALO", "CONTROL_EXIT",
-                       "BOTON_USR", "PARADA_CONFIRMADA:BOTON_USR"):
+                       "BOTON_USR", "PARADA_CONFIRMADA:BOTON_USR", "PARADA_CONFIRMADA:HAT_BUTTON",
+                       "PARADA_CONFIRMADA:INTERNAL_ERROR", "PARADA_CONFIRMADA:SUPERVISOR"):
             with self.subTest(reason=reason):
                 (self.run_dir / "stop.latch").write_text(f"{reason} 2026\n")
                 self.put(f"Ana\n{NOW}\n")

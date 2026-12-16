@@ -66,7 +66,8 @@ class ArranqueTests(unittest.TestCase):
         self.argout = self.tmp / "args.txt"
         self.mission.write_text(
             '#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGOUT"\n'
-            'echo "token=${UAX_PANEL_TOKEN:-} key=${UAX_API_KEY:-}" > "$ARGOUT.env"\n')
+            'echo "token=${UAX_PANEL_TOKEN:-} key=${UAX_API_KEY:-}" > "$ARGOUT.env"\n'
+            'echo "${UAX_PYTHON:-}" > "$ARGOUT.python"\n')
 
     def run_h4(self, *args, extra_env=None):
         env = os.environ.copy()
@@ -78,6 +79,13 @@ class ArranqueTests(unittest.TestCase):
         env.update(extra_env or {})
         return subprocess.run(["sh", str(ARRANQUE), *args], env=env, capture_output=True,
                               text=True, timeout=30, cwd=self.tmp)
+
+    def test_uax_python_con_virgulilla_se_expande(self):
+        self.sesion.write_text(SESION.replace("UAX_PYTHON=/home/admin/uax-venv/bin/python",
+                                              "UAX_PYTHON=~/uax-venv/bin/python"))
+        result = self.run_h4("--confirmo", extra_env={"HOME": "/home/prueba"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.tmp / "args.txt.python").read_text().strip(), "/home/prueba/uax-venv/bin/python")
 
     def test_bahia_de_sesion_env_llega_al_comando(self):
         self.sesion.write_text(SESION + "BAHIA_MODO=cruce\nBAHIA_CONFIRMACION_S=0.1\n")

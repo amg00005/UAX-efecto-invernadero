@@ -206,8 +206,11 @@ class LineFollowPolicy:
     def _soft_reset(self, keep_station: bool = False) -> None:
         self._prev_error: float | None = None
         self._deriv = 0.0
-        self._last_steer = 0.0
-        self._last_error = 0.0
+        if not keep_station:
+            # Una lectura inválida suelta (keep_station) conserva el lado por el que se iba la línea: si no,
+            # la maniobra de curva (curve_lock_error) se desactiva con un solo fallo de los grises.
+            self._last_steer = 0.0
+            self._last_error = 0.0
         self._lost_since_s: float | None = None
         self._blind_extra_s = 0.0
         if not keep_station:

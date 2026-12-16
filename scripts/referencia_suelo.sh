@@ -17,6 +17,8 @@ cd "$project_dir"
 if [ -z "${UAX_PYTHON:-}" ] && [ -f datos/sesion.env ]; then
     UAX_PYTHON=$(sed -n 's/^UAX_PYTHON=//p' datos/sesion.env | tail -n 1 | tr -d '"'"'"'"')
 fi
+# «~/…» en sesion.env no lo expande nadie al leerlo con sed: se expande aquí (como haría el shell).
+case ${UAX_PYTHON:-} in '~/'*) UAX_PYTHON="$HOME/${UAX_PYTHON#??}" ;; '~') UAX_PYTHON=$HOME ;; esac
 python_bin=${UAX_PYTHON:-python3}
 command -v "$python_bin" >/dev/null 2>&1 || { printf 'Error: no se encontró %s (UAX_PYTHON o python3).\n' "$python_bin" >&2; exit 127; }
 if ! "$python_bin" -I -c 'import numpy, PIL' 2>/dev/null; then
