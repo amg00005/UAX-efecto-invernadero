@@ -14,139 +14,160 @@ PAGE_HTML = """<!DOCTYPE html>
 <title>Panel PiCar-X</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;padding:0 12px 160px;background:#f2f2f0;color:#1b1b1f;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:17px;line-height:1.35}
-h1{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;color:#4a4a52;margin:12px 4px 8px}
-.rejilla{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
-.caja{border-radius:18px;padding:14px 16px;margin:10px 0;background:#fff;box-shadow:0 1px 2px rgba(20,20,30,.05),0 6px 18px rgba(20,20,30,.06);min-width:0}
+[hidden]{display:none!important}
+body{margin:0;padding:0 14px 176px;background:#f5f3ee;color:#141414;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:17px;line-height:1.35}
+h1,h2,.h4_tit,.sec_tit,#hora_g,#fase_g,#off_estado,#vel_valor,#pausa_motivo,#inicio,#parada,#botonera button,#rampa_caja,#revisada_caja,#enlace,#oculta,#sim,.et{font-family:"Bebas Neue","Oswald","Roboto Condensed","Arial Narrow",sans-serif-condensed,Impact,sans-serif;font-stretch:condensed;text-transform:uppercase}
+h1{font-size:30px;letter-spacing:.03em;font-weight:700;color:#141414;margin:16px 4px 6px}
+.sec_tit{font-size:20px;letter-spacing:.06em;font-weight:700;color:#55555c;margin:22px 4px 2px}
+.rejilla{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+.caja{border-radius:24px;padding:16px 18px;margin:12px 0;background:#fff;min-width:0}
 .rejilla .caja{margin:0}
-.caja h2{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;margin:0 0 6px;color:#4a4a52}
-.valor{font-size:24px;font-weight:700;word-break:break-word}
-.peq{font-size:14px;color:#3d3d45;word-break:break-word}
-.ok{box-shadow:inset 0 4px 0 #2e9b57,0 6px 18px rgba(20,20,30,.06)}
-.aviso{box-shadow:inset 0 4px 0 #e69a00,0 6px 18px rgba(20,20,30,.06)}
-.mal{background:#fff1ee;box-shadow:inset 0 4px 0 #d9352b,0 6px 18px rgba(20,20,30,.06)}
-#enlace{display:none;background:#b00020;color:#fff;padding:14px;font-size:24px;font-weight:700;text-align:center;border-radius:18px;margin:10px 0}
+.t_ancho{grid-column:1 / 3}
+.t_lila{background:#b9a6ff}
+.t_rosa{background:#ff9ad5}
+.caja h2{font-size:22px;letter-spacing:.04em;font-weight:700;margin:0 0 8px;color:#141414}
+.valor{font-size:22px;font-weight:800;word-break:break-word}
+.peq{font-size:14px;color:#26262c;word-break:break-word}
+.ok{background:#cdeedb;box-shadow:inset 0 0 0 2px #2e9b57}
+.aviso{background:#fff0b3;box-shadow:inset 0 0 0 2px #e69a00}
+.mal{background:#ffd9d2;box-shadow:inset 0 0 0 4px #d9352b}
+#enlace{display:none;background:#b00020;color:#fff;padding:16px;font-size:26px;font-weight:700;text-align:center;border-radius:24px;margin:12px 0;text-transform:none}
 #enlace .peq{color:#fff}
-#cab{position:relative;overflow:hidden;margin:10px 0;padding:22px 20px 20px;border-radius:22px;text-align:left;color:#14141a;background:radial-gradient(120% 90% at 85% 0%,#d6d3ff 0,rgba(214,211,255,0) 60%),linear-gradient(160deg,#aeb9ff 0%,#cdbdf2 100%);box-shadow:0 8px 24px rgba(20,20,30,.10)}
-#cab::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.10;background-image:repeating-radial-gradient(circle at 0 0,#000 0,#000 1px,transparent 1px,transparent 3px)}
-#cab.f_ok{background:radial-gradient(120% 90% at 85% 0%,#d9f5c9 0,rgba(217,245,201,0) 60%),linear-gradient(160deg,#8fdcae 0%,#bfe8a8 100%)}
+#cab{position:relative;margin:12px 0;padding:20px 22px;border-radius:28px;text-align:left;color:#141414;background:#b9a6ff}
+#cab.f_ok{background:#8fd6a8}
+#cab.f_aviso{background:#ffd84d}
+#cab.f_mal{background:#ff6a3d}
 .peq.f_mal{color:#b3261e;font-weight:600}
-#cab.f_mal{background:radial-gradient(120% 90% at 85% 0%,#ffd0c2 0,rgba(255,208,194,0) 60%),linear-gradient(160deg,#ff8f7e 0%,#ffb8a3 100%)}
-#cab.f_aviso{background:radial-gradient(120% 90% at 85% 0%,#ffe9b0 0,rgba(255,233,176,0) 60%),linear-gradient(160deg,#ffb35c 0%,#ffd48a 100%)}
-.et{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;position:relative}
-#hora_g{font-size:52px;font-weight:300;line-height:1.05;letter-spacing:-.02em;position:relative}
-#fase_g{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:18px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;margin-top:10px;word-break:break-word;position:relative}
-#cab .valor{font-size:18px;font-weight:600;position:relative}
-#cab .peq{color:#14141a;position:relative;margin-top:4px}
-#parada_barra{position:fixed;left:0;right:0;bottom:0;z-index:50;padding:8px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(to top,#f2f2f0 78%,rgba(242,242,240,0))}
-#latido_fijo{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-weight:700;padding:5px 10px;margin-bottom:6px;border-radius:10px;text-align:center;background:#fff}
-#latido_fijo.ok{background:#e7f6ec;color:#0a6b2d;box-shadow:inset 0 0 0 2px #2e9b57}
-#latido_fijo.mal{background:#fff1ee;color:#b00020;box-shadow:inset 0 0 0 2px #d9352b}
-#parada{display:block;width:100%;min-height:96px;font-size:40px;font-weight:800;letter-spacing:.06em;background:#d00000;color:#fff;border:0;border-radius:20px;box-shadow:0 6px 20px rgba(208,0,0,.45)}
+.et{font-size:15px;letter-spacing:.12em;font-weight:700}
+#hora_g{font-size:62px;font-weight:700;line-height:1;letter-spacing:.01em}
+#fase_g{font-size:32px;letter-spacing:.04em;font-weight:700;margin-top:8px;word-break:break-word}
+#cab .valor{font-size:18px;font-weight:700}
+#cab .peq{color:#141414;margin-top:4px}
+#parada_barra{position:fixed;left:0;right:0;bottom:0;z-index:50;padding:8px 14px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(to top,#f5f3ee 80%,rgba(245,243,238,0))}
+#latido_fijo{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-weight:700;padding:5px 10px;margin-bottom:6px;border-radius:999px;text-align:center;background:#fff}
+#latido_fijo.ok{background:#cdeedb;color:#0a4d21;box-shadow:inset 0 0 0 2px #2e9b57}
+#latido_fijo.mal{background:#ffd9d2;color:#8a0018;box-shadow:inset 0 0 0 2px #d9352b}
+#parada{display:block;width:100%;min-height:96px;font-size:48px;font-weight:700;letter-spacing:.08em;background:#d9352b;color:#fff;border:0;border-radius:28px;box-shadow:0 6px 20px rgba(217,53,43,.45)}
 #parada:active{background:#8a0000}
-#inicio{background:#1f7a46;color:#fff}
-#inicio_motivo{min-height:1.4em;font-size:14px;color:#7a4b00;margin:6px 4px}
-#botonera{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
-#botonera button{min-height:72px;font-size:22px;font-weight:800;border:0;border-radius:16px;letter-spacing:.04em}
-#inicio{grid-column:1 / 3;min-height:84px}
-#pausa{background:#8a5a00;color:#fff}
-#examinar{background:#1b3a8a;color:#fff}
-#terminar{grid-column:1 / 3;background:#3d3d46;color:#fff}
-#terminar[hidden]{display:none}
+#inicio_motivo{min-height:1.4em;font-size:14px;color:#6a4400;margin:2px 4px;font-weight:600;text-transform:none}
+#botonera{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+#botonera button{min-height:72px;font-size:26px;font-weight:700;border:0;border-radius:28px;letter-spacing:.05em}
+#botonera button small{font-size:13px;letter-spacing:.02em;font-weight:600;text-transform:none}
+#inicio{grid-column:1 / 3;min-height:92px;font-size:34px;border-radius:999px;background:#141414;color:#fff}
+#pausa{background:#ebe9e4;color:#141414}
+#examinar{background:#2f6bff;color:#fff}
+#terminar{grid-column:1 / 3;background:#ebe9e4;color:#141414}
 #reloj_aviso,#api_previa{font-weight:700;color:#8a0018}
-#botonera button:disabled{background:#d9d9d6;color:#4a4a52}
+#botonera button:disabled{background:#e4e1da;color:#55555c}
 #botonera_motivo{grid-column:1 / 3}
-#h4_caja{margin:10px 0}
-#pausa_motivo{font-size:22px;font-weight:800;padding:12px;border-radius:14px;background:#fff3cd;color:#5c3b00;border:3px solid #8a5a00;margin-bottom:10px;text-align:center}
-.h4_grupo{background:#fff;border-radius:16px;padding:10px;margin-bottom:10px}
-.h4_tit{font-size:15px;font-weight:800;color:#3d3d46;margin-bottom:6px;letter-spacing:.08em}
+#inicio_motivo{grid-column:1 / 3}
+#h4_caja{margin:12px 0;display:grid;gap:12px}
+#pausa_motivo{font-size:28px;font-weight:700;letter-spacing:.04em;padding:12px;border-radius:24px;background:#ffd84d;color:#141414;border:3px solid #141414;text-align:center}
+.h4_grupo{border-radius:24px;padding:16px}
+#modo_caja{background:#b9a6ff}
+#vel_caja{background:#ffd84d}
+.h4_tit{font-size:22px;font-weight:700;color:#141414;margin-bottom:8px;letter-spacing:.05em}
 .h4_fila{display:flex;gap:8px;align-items:stretch}
-.h4_fila button{flex:1;min-height:64px;font-size:20px;font-weight:800;border:3px solid #1b3a8a;border-radius:14px;background:#fff;color:#1b3a8a}
-.h4_fila button.sel{background:#1b3a8a;color:#fff}
-.h4_fila button:disabled{border-color:#8d8d93;color:#4a4a52;background:#e6e6e3}
-#vel_valor{flex:2;display:flex;align-items:center;justify-content:center;font-size:30px;font-weight:800;min-height:64px}
-#vel_rango{width:100%;min-height:48px;margin-top:6px}
-#vel_auto{margin-top:6px;padding:8px;border-radius:10px;background:#fff3cd;color:#5c3b00;font-weight:800}
-#vel_auto[hidden]{display:none}
-#reiniciar{display:block;width:100%;min-height:64px;font-size:20px;font-weight:800;border:0;border-radius:14px;background:#6b2d8a;color:#fff;margin-bottom:6px}
-#reiniciar[hidden],#pausa_motivo[hidden],.h4_grupo[hidden]{display:none}
-#reiniciar:disabled{background:#d9d9d6;color:#4a4a52}
-button:focus-visible,input:focus-visible{outline:4px solid #ffbf00;outline-offset:2px}
-#obst_caja{display:none;background:#fff4d6;border-radius:18px;padding:14px;margin:10px 0;box-shadow:inset 0 6px 0 #e69a00,0 6px 18px rgba(20,20,30,.08)}
-#obst_caja h2{font-size:15px;color:#6a4400}
-#obst_foto,.miniatura{display:block;max-width:100%;height:auto;border-radius:12px;background:#e4e4e0}
+.h4_fila button{flex:1;min-height:64px;font-size:20px;font-weight:800;border:3px solid #141414;border-radius:20px;background:#fff;color:#141414}
+.h4_fila button.sel{background:#141414;color:#fff}
+.h4_fila button:disabled{border-color:#8d8d93;color:#4a4a52;background:#ebe9e4}
+#vel_valor{flex:2;display:flex;align-items:center;justify-content:center;font-size:42px;font-weight:700;min-height:64px}
+#vel_rango{width:100%;min-height:48px;margin-top:6px;accent-color:#141414}
+#vel_auto{margin-top:6px;padding:8px;border-radius:14px;background:#fff;color:#141414;font-weight:800}
+#reiniciar{display:block;width:100%;min-height:64px;font-size:20px;font-weight:800;border:0;border-radius:999px;background:#ebe9e4;color:#141414}
+#reiniciar small{font-weight:600}
+#reiniciar:disabled{background:#e4e1da;color:#55555c}
+button:focus-visible,input:focus-visible{outline:4px solid #141414;outline-offset:3px}
+#obst_caja{display:none;background:#ffd84d;border-radius:24px;padding:16px;margin:12px 0;box-shadow:inset 0 0 0 4px #141414}
+#obst_caja h2{font-size:24px;color:#141414}
+#obst_foto,.miniatura{display:block;max-width:100%;height:auto;border-radius:16px;background:#e4e1da}
 .miniatura{width:96px;min-height:48px;float:left;margin:0 10px 6px 0}
-#obst_botones{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
-#obst_botones button{min-height:72px;font-size:20px;font-weight:800;border:0;border-radius:14px;color:#fff}
-#seguir{background:#1f7a46}
-#sortear{background:#1b3a8a}
-#c_offline{border-radius:18px;padding:14px 16px;margin:10px 0;background:#fff;box-shadow:inset 0 8px 0 #e69a00,0 6px 18px rgba(20,20,30,.08)}
-#c_offline.ok{box-shadow:inset 0 8px 0 #2e9b57,0 6px 18px rgba(20,20,30,.08)}
-#c_offline.mal{background:#fff1ee;box-shadow:inset 0 8px 0 #d9352b,0 6px 18px rgba(20,20,30,.08)}
-#off_estado{font-size:28px;font-weight:800}
-#off_enlace_banner{display:none;background:#b00020;color:#fff;border-radius:12px;padding:10px;margin:8px 0;font-weight:700}
+#obst_botones{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px}
+#obst_botones button{min-height:72px;font-size:20px;font-weight:800;border:0;border-radius:999px;color:#fff}
+#seguir{background:#141414}
+#sortear{background:#2f6bff}
+#c_offline{border-radius:24px;padding:16px 18px;margin:12px 0;background:#ebe9e4}
+#c_offline.ok{background:#cdeedb;box-shadow:inset 0 0 0 2px #2e9b57}
+#c_offline.mal{background:#ffd9d2;box-shadow:inset 0 0 0 4px #d9352b}
+#c_offline h2{font-size:22px;font-weight:700;letter-spacing:.04em;margin:0 0 6px}
+#off_estado{font-size:36px;font-weight:700;letter-spacing:.03em}
+#off_enlace_banner{display:none;background:#b00020;color:#fff;border-radius:16px;padding:12px;margin:8px 0;font-weight:700}
 #off_enlace_banner.vuelto{background:#8a5a00}
-#off_foto{max-width:100%;height:auto;border-radius:12px;display:block;margin-top:6px}
+#off_foto{max-width:100%;height:auto;border-radius:16px;display:block;margin-top:6px}
 #lista_off,#lista_off_enlace,#lista_examenes{margin:4px 0 0;padding-left:20px}
 #lista_examenes{padding-left:0;list-style:none}
-#lista_examenes li{border-top:1px solid #e4e4e0;padding:8px 0;overflow:hidden}
+#lista_examenes li{border-top:1px solid #ebe9e4;padding:10px 0;overflow:hidden}
+.off_fotos_tit{margin-top:12px;font-weight:800;font-size:15px;color:#141414}
+#off_fotos{margin:4px 0}
+.wifi{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.04em;padding:2px 10px;border-radius:999px;margin-left:6px;vertical-align:middle;text-transform:uppercase;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+.wifi_ok{background:#8fd6a8;color:#0a3a1c}
+.wifi_no{background:#ff6a3d;color:#141414}
+.wifi_q{background:#ebe9e4;color:#3d3d45}
+#c_sensores{background:#8fd6a8}
+#c_sensores .peq{color:#141414}
+#s_dist{font-size:30px;font-weight:800}
 .sens3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:8px 0}
-.sens3 div{background:#f2f2f0;border-radius:12px;padding:8px;text-align:center;font-weight:700;border:3px solid transparent}
-.sens3 .LINE{border-color:#1b1b1f}.sens3 .MARK{border-color:#e69a00;background:#fff4d6}.sens3 .INVALID{border-color:#d9352b}
-#barra_obst{height:16px;border-radius:8px;background:#e4e4e0;overflow:hidden;margin:6px 0}
-#barra_obst_in{height:100%;width:0;background:#2e9b57}
+.sens3 div{background:#fff;border-radius:16px;padding:10px 4px;text-align:center;font-weight:700;border:3px solid transparent}
+.sens3 .LINE{border-color:#141414}.sens3 .MARK{border-color:#e69a00;background:#fff4d6}.sens3 .INVALID{border-color:#d9352b}
+#barra_obst{height:16px;border-radius:8px;background:#fff;overflow:hidden;margin:6px 0}
+#barra_obst_in{height:100%;width:0;background:#141414}
 #barra_obst.si #barra_obst_in{background:#d9352b}
 #obst_si_no{font-weight:800}
 #fases{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:6px 0;padding:0}
-#fases li{flex:1 1 30%;min-width:96px;border-radius:10px;padding:6px;background:#f2f2f0;font-size:13px;text-align:center;border:3px solid transparent}
-#fases li.actual{border-color:#1b3a8a;background:#dfe6ff;font-weight:800}
-#fases li.hecha{background:#e7f6ec}
+#fases li{flex:1 1 30%;min-width:96px;border-radius:14px;padding:8px 6px;background:#f5f3ee;font-size:13px;text-align:center;border:3px solid transparent}
+#fases li.actual{border-color:#2f6bff;background:#2f6bff;color:#fff;font-weight:800}
+#fases li.actual .peq{color:#fff}
+#fases li.hecha{background:#cdeedb}
 #c_supervisor{display:none}
-#c_supervisor input{width:100%;min-height:48px;font-size:18px;padding:6px 10px;border:2px solid #4a4a52;border-radius:10px;margin:6px 0}
-#rearmar{display:block;width:100%;min-height:64px;font-size:20px;font-weight:800;background:#b00020;color:#fff;border:0;border-radius:14px}
-#rearmar:disabled{background:#d9d9d6;color:#4a4a52}
-input:focus-visible{outline:3px solid #14141a;outline-offset:2px}
-button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
-#foto{display:block;max-width:100%;height:auto;border-radius:12px}
+#c_supervisor input[type=text]{width:100%;min-height:48px;font-size:18px;padding:6px 12px;border:2px solid #141414;border-radius:14px;margin:6px 0}
+#rearmar{display:block;width:100%;min-height:64px;font-size:20px;font-weight:800;background:#b00020;color:#fff;border:0;border-radius:999px}
+#rearmar:disabled{background:#e4e1da;color:#55555c}
+#foto{display:block;max-width:100%;height:auto;border-radius:16px}
 #lista_inc,#lista_ev,#lista_misiones{margin:0;padding-left:20px}
-.btn_informe{margin-left:8px;padding:4px 10px;font-size:13px;font-weight:600;background:#1b1b1f;color:#fff;border:0;border-radius:8px;cursor:pointer}
-#oculta{display:none;background:#8a4300;color:#fff;padding:14px;font-size:24px;font-weight:700;text-align:center;border-radius:18px;margin:10px 0}
-#revisada_caja{display:none;background:#b00020;color:#fff;border-radius:18px;padding:14px;margin:10px 0;font-size:22px;font-weight:700}
-#revisada_caja .peq{color:#fff}
-#rampa_caja{display:none;background:#8a5a00;color:#fff;border-radius:18px;padding:14px;margin:10px 0;font-size:20px;font-weight:700}
-#rampa_caja .peq{color:#fff}
-#rampa{display:block;width:100%;min-height:64px;margin-top:8px;font-size:20px;font-weight:700;background:#fff;color:#6a4400;border:0;border-radius:14px}
-#revisada{display:block;width:100%;min-height:64px;margin-top:8px;font-size:20px;font-weight:700;background:#fff;color:#8a0018;border:0;border-radius:14px}
-#frec.ok{color:#0a6b2d;box-shadow:none}#frec.mal{color:#b00020;box-shadow:none}
+.btn_informe{margin-left:8px;padding:10px 14px;min-height:48px;font-size:14px;font-weight:700;background:#141414;color:#fff;border:0;border-radius:999px;cursor:pointer}
+#oculta{display:none;background:#8a4300;color:#fff;padding:14px;font-size:26px;font-weight:700;text-align:center;border-radius:24px;margin:12px 0}
+#revisada_caja{display:none;background:#b00020;color:#fff;border-radius:24px;padding:16px;margin:12px 0;font-size:24px;font-weight:700}
+#revisada_caja .peq{color:#fff;text-transform:none}
+#revisada{text-transform:none}
+#rampa_caja{display:none;background:#ffd84d;color:#141414;border-radius:24px;padding:16px;margin:12px 0;font-size:24px;font-weight:700;box-shadow:inset 0 0 0 4px #141414}
+#rampa_caja .peq{color:#141414;text-transform:none}
+#rampa{display:block;width:100%;min-height:80px;margin-top:10px;font-size:30px;font-weight:700;letter-spacing:.05em;background:#141414;color:#fff;border:0;border-radius:999px}
+#revisada{display:block;width:100%;min-height:64px;margin-top:10px;font-size:22px;font-weight:700;background:#fff;color:#8a0018;border:0;border-radius:999px}
+#frec.ok{color:#0a5a28;box-shadow:none;background:transparent}#frec.mal{color:#b00020;box-shadow:none;background:transparent}
 #bateria_baja,#avisos{color:#8a3a00;font-weight:700}
 #api_error{color:#8a0018;font-weight:700;font-size:17px;margin-bottom:6px}
 #sello_aviso{color:#8a0018;font-weight:700;font-size:18px}
-#sim{background:#8a4300;color:#fff;padding:10px;font-size:20px;font-weight:700;text-align:center;border-radius:18px;margin:10px 0;border:3px dashed #fff}
+#sim{background:#8a4300;color:#fff;padding:10px;font-size:22px;font-weight:700;text-align:center;border-radius:24px;margin:12px 0;border:3px dashed #fff}
 #patrulla_tabla{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px}
-#patrulla_tabla th{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;text-align:left;color:#4a4a52;padding:4px 6px}
-#patrulla_tabla td{padding:6px;border-top:1px solid #e4e4e0;word-break:break-word}
-#patrulla_tabla tr.p_ok td:nth-child(3){color:#0a6b2d;font-weight:700}
+#patrulla_tabla th{font-size:11px;letter-spacing:.1em;text-transform:uppercase;text-align:left;color:#4a4a52;padding:4px 6px}
+#patrulla_tabla td{padding:6px;border-top:1px solid #ebe9e4;word-break:break-word}
+#patrulla_tabla tr.p_ok td:nth-child(3){color:#0a5a28;font-weight:700}
 #patrulla_tabla tr.p_inc td:nth-child(3){color:#b00020;font-weight:700}
 #vistas_caja{margin:4px 0 8px}
 #vistas_caja .conm{display:flex;gap:8px;margin:6px 0}
-#vistas_caja button{flex:1;min-height:48px;font-size:17px;font-weight:700;border:2px solid #1b3a8a;border-radius:12px;background:#fff;color:#1b3a8a}
-#vistas_caja button[aria-pressed="true"]{background:#1b3a8a;color:#fff}
-#vistas_caja button:disabled{border-color:#8a8a92;color:#4a4a52;background:#e4e4e0}
+#vistas_caja button{flex:1;min-height:48px;font-size:17px;font-weight:700;border:2px solid #141414;border-radius:999px;background:#fff;color:#141414}
+#vistas_caja button[aria-pressed="true"]{background:#141414;color:#fff}
+#vistas_caja button:disabled{border-color:#8a8a92;color:#4a4a52;background:#ebe9e4}
 #vistas_caja button[aria-pressed="true"]:disabled{background:#4a4a52;color:#fff}
-.car{clear:both;margin:8px 0 0;padding:8px;background:#f2f2f0;border-radius:12px}
+.car{clear:both;margin:8px 0 0;padding:10px;background:#f5f3ee;border-radius:20px}
 .car_cab{display:flex;align-items:center;gap:8px}
-.car_cab button{min-width:48px;min-height:48px;font-size:26px;font-weight:700;border:0;border-radius:12px;background:#1b1b1f;color:#fff}
+.car_cab button{min-width:52px;min-height:52px;font-size:28px;font-weight:700;border:0;border-radius:999px;background:#141414;color:#fff}
 .car_pose{flex:1;text-align:center;font-weight:700;word-break:break-word}
-.car_foto{margin:6px 0;min-height:120px;border-radius:12px;background:#e4e4e0;touch-action:pan-y}
-.car_foto img{display:block;max-width:100%;height:auto;margin:0 auto;border-radius:12px}
-.car_ref{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:8px;background:#dfe6ff;color:#1b3a8a}
-.car_ref[hidden],.car_foto img[hidden]{display:none}
+.car_foto{margin:6px 0;min-height:120px;border-radius:16px;background:#e4e1da;touch-action:pan-y}
+.car_foto img{display:block;max-width:100%;height:auto;margin:0 auto;border-radius:16px}
+.car_ref{display:inline-block;font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px;background:#2f6bff;color:#fff}
+.car_wifi{margin-left:0;margin-right:6px}
 .car_pts{display:flex;justify-content:center;gap:2px}
 .car_pts button{width:28px;height:28px;border:0;background:transparent;padding:0;position:relative}
 .car_pts button::after{content:"";position:absolute;left:8px;top:8px;width:12px;height:12px;border-radius:50%;background:#8a8a92}
-.car_pts button.actual::after{background:#1b3a8a;box-shadow:0 0 0 2px #fff,0 0 0 4px #1b3a8a}
-.car button:focus-visible{outline:3px solid #14141a;outline-offset:2px}
+.car_pts button.actual::after{background:#141414;box-shadow:0 0 0 2px #fff,0 0 0 4px #141414}
 #msg{min-height:1.4em;font-size:15px;color:#5c3d00;font-weight:600;margin:6px 4px}
+.diag .caja{padding:12px 16px;border-radius:20px}
+.diag .caja h2{font-size:17px;color:#55555c}
+.diag .peq{font-size:13px}
+.diag .valor{font-size:17px}
+#mapa_copiar{margin-top:8px;min-height:48px;border:0;border-radius:999px;padding:8px 16px;font-size:15px;font-weight:700;background:#ebe9e4;color:#141414}
+@media (max-width:360px){#hora_g{font-size:50px}#parada{font-size:40px}}
 </style>
 </head>
 <body>
@@ -175,6 +196,10 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <button type="button" id="reiniciar" hidden>REINICIAR<br><small>misi&oacute;n nueva desde cero</small></button>
 <div class="peq" id="h4_res" aria-live="polite"></div>
 </div>
+<div id="rampa_caja" role="alert"><span id="rampa_titulo">Parado ante algo: &iquest;es la rampa?</span><div class="peq" id="rampa_txt"></div><button id="rampa" type="button">ES UNA RAMPA: SUBIR</button><div class="peq" id="rampa_res" aria-live="polite"></div></div>
+<div id="revisada_caja" role="alert"><span id="revisada_titulo">INCIDENCIA ABIERTA: revisad la bah&iacute;a</span><div class="peq" id="revisada_hora"></div><button id="revisada" type="button">Incidencia revisada (no mueve el robot)</button><div class="peq" id="revisada_res" aria-live="polite"></div></div>
+<div class="caja" id="c_parada"><h2>Estado de parada</h2><div class="valor" id="parada_estado">-</div><div class="peq" id="parada_det"></div></div>
+<div class="caja" id="c_stopinfo" hidden><h2>Parada aplicada</h2><div class="valor" id="stop_ms"></div><div class="peq" id="stop_enlace"></div></div>
 <div id="obst_caja" role="group" aria-labelledby="obst_titulo"><h2 id="obst_titulo">Obst&aacute;culo delante</h2>
 <div aria-live="polite"><div class="valor" id="obst_estado">-</div></div>
 <img id="obst_foto" alt="Foto del obst&aacute;culo" hidden>
@@ -185,45 +210,45 @@ button:focus-visible{outline:3px solid #14141a;outline-offset:3px}
 <div id="rearm_form"><label for="rearm_nombre" class="peq">Su nombre (2-40 letras)</label><input id="rearm_nombre" type="text" maxlength="40" autocomplete="off">
 <label class="peq" for="rearm_confirmo"><input id="rearm_confirmo" type="checkbox"> Zona despejada, interruptor de la HAT accesible y persona supervisando</label>
 <button id="rearmar" type="button">REARMAR</button></div><div class="peq" id="rearm_res" aria-live="polite"></div></div>
+<div class="caja" id="c_sensores"><h2>Sensores en vivo</h2>
+<div class="valor" id="s_dist">-</div><div id="barra_obst"><div id="barra_obst_in"></div></div><div class="peq">Obst&aacute;culo: <span id="obst_si_no">-</span></div>
+<div class="sens3" id="s_grises"><div id="s_g0">-</div><div id="s_g1">-</div><div id="s_g2">-</div></div>
+<div class="peq" id="s_bat"></div><div class="peq" id="s_vel"></div></div>
+<div class="caja" id="c_examenes"><h2>Ex&aacute;menes</h2>
+<div id="vistas_caja" role="group" aria-labelledby="vistas_tit" hidden><div class="peq" id="vistas_tit">Fotos por examen</div>
+<div class="conm"><button type="button" id="vistas_frente" aria-pressed="false" aria-label="Fotos: solo frente">Fotos: Frente</button><button type="button" id="vistas_varias" aria-pressed="false" aria-label="Fotos: varias direcciones">Fotos: Varias</button></div>
+<div class="peq" id="vistas_txt" aria-live="polite"></div></div>
+<ol id="lista_examenes"></ol><div class="peq" id="ex_txt">Sin ex&aacute;menes</div></div>
 <section id="c_offline" aria-labelledby="off_titulo"><h2 id="off_titulo">SIN CONEXI&Oacute;N &middot; Internet</h2>
 <div id="off_estado" role="status" aria-live="polite">-</div><div class="peq" id="off_desde"></div>
 <div id="off_enlace_banner" role="alert"><span id="off_enlace_txt"></span><ul id="lista_off_enlace"></ul></div>
 <div class="peq" id="off_api"></div><div class="peq" id="off_local"></div>
 <div class="peq">&Uacute;ltima foto tomada antes de perder la conexi&oacute;n:</div>
 <img id="off_foto" alt="&Uacute;ltima foto antes de perder la conexi&oacute;n" hidden><div class="peq" id="off_foto_txt">Sin foto</div>
+<div class="off_fotos_tit" id="off_fotos_tit">FOTOS SIN WIFI</div><div id="off_fotos"></div><div class="peq" id="off_fotos_txt">Ninguna foto tomada sin wifi</div>
 <div class="peq">Eventos (el m&aacute;s reciente primero):</div><ol id="lista_off"></ol><div class="peq" id="off_ev_txt">Sin eventos</div></section>
-<div class="caja" id="c_sensores"><h2>Sensores en vivo</h2>
-<div class="valor" id="s_dist">-</div><div id="barra_obst"><div id="barra_obst_in"></div></div><div class="peq">Obst&aacute;culo: <span id="obst_si_no">-</span></div>
-<div class="sens3" id="s_grises"><div id="s_g0">-</div><div id="s_g1">-</div><div id="s_g2">-</div></div>
-<div class="peq" id="s_bat"></div><div class="peq" id="s_vel"></div></div>
-<div class="caja" id="c_progreso"><h2>Progreso en la pista</h2><ol id="fases"></ol><div class="peq" id="prog_txt"></div></div>
-<div class="caja" id="c_examenes"><h2>Ex&aacute;menes</h2>
-<div id="vistas_caja" role="group" aria-labelledby="vistas_tit" hidden><div class="peq" id="vistas_tit">Fotos por examen</div>
-<div class="conm"><button type="button" id="vistas_frente" aria-pressed="false" aria-label="Fotos: solo frente">Fotos: Frente</button><button type="button" id="vistas_varias" aria-pressed="false" aria-label="Fotos: varias direcciones">Fotos: Varias</button></div>
-<div class="peq" id="vistas_txt" aria-live="polite"></div></div>
-<ol id="lista_examenes"></ol><div class="peq" id="ex_txt">Sin ex&aacute;menes</div></div>
-<div class="caja" id="c_sello" hidden><h2>Sello de ejecuci&oacute;n</h2><div class="peq" id="sello_aviso" hidden></div><div class="peq" id="sello_txt"></div><div class="peq" id="sello_ensayo" hidden></div></div>
-<div id="revisada_caja" role="alert"><span id="revisada_titulo">INCIDENCIA ABIERTA: revisad la bah&iacute;a</span><div class="peq" id="revisada_hora"></div><button id="revisada" type="button">Incidencia revisada (no mueve el robot)</button><div class="peq" id="revisada_res" aria-live="polite"></div></div>
-<div id="rampa_caja" role="alert"><span id="rampa_titulo">Parado ante algo: &iquest;es la rampa?</span><div class="peq" id="rampa_txt"></div><button id="rampa" type="button">ES UNA RAMPA: SUBIR</button><div class="peq" id="rampa_res" aria-live="polite"></div></div>
-<div class="caja" id="c_stopinfo" hidden><h2>Parada aplicada</h2><div class="valor" id="stop_ms"></div><div class="peq" id="stop_enlace"></div></div>
 <div class="rejilla">
 <div class="caja" id="c_dist"><h2>Distancia</h2><div class="valor" id="dist">-</div><div class="peq" id="dist_det"></div></div>
-<div class="caja"><h2>Decisi&oacute;n local</h2><div class="valor" id="dec">-</div><div class="peq" id="dec_det"></div></div>
-<div class="caja" id="c_parada"><h2>Estado de parada</h2><div class="valor" id="parada_estado">-</div><div class="peq" id="parada_det"></div></div>
-<div class="caja"><h2>Misi&oacute;n</h2><div class="valor" id="fase">-</div><div class="peq" id="motivo"></div><div class="peq" id="mov"></div></div>
+<div class="caja t_lila"><h2>Decisi&oacute;n local</h2><div class="valor" id="dec">-</div><div class="peq" id="dec_det"></div></div>
+<div class="caja t_rosa t_ancho"><h2>Misi&oacute;n</h2><div class="valor" id="fase">-</div><div class="peq" id="motivo"></div><div class="peq" id="mov"></div></div>
 </div>
+<div class="caja" id="c_api"><h2>API externa</h2><div class="peq" id="api_previa" hidden role="alert"></div><div class="peq" id="api_error" hidden role="alert"></div><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
+<div class="caja" id="c_progreso"><h2>Progreso en la pista</h2><ol id="fases"></ol><div class="peq" id="prog_txt"></div></div>
+<div class="diag">
+<div class="sec_tit">Diagn&oacute;stico y registros</div>
 <div class="caja" id="c_patrulla" hidden><h2>Patrulla</h2><div class="valor" id="pat_res">-</div><div class="peq" id="pat_det"></div><table id="patrulla_tabla"><thead><tr><th>Bah&iacute;a</th><th>Trayecto</th><th>Decisi&oacute;n</th><th>Inspecci&oacute;n</th></tr></thead><tbody id="patrulla_cuerpo"></tbody></table></div>
 <div class="caja" id="c_vigilancia" hidden><h2>Vigilancia del suelo</h2><div class="valor" id="vig_res">-</div><div class="peq" id="vig_det"></div><div class="peq" id="vig_peligro"></div><div class="peq" id="vig_espera" hidden></div><div class="peq">Ojo: la cámara no protege ante bordes ni agua; solo los grises (precipicio) paran.</div><ol id="vig_lista"></ol></div>
 <div class="caja" id="c_odometria" hidden><h2>Odometr&iacute;a</h2><div class="valor" id="odo_dist">-</div><div class="peq" id="odo_pos"></div><div class="peq" id="odo_aviso">Posici&oacute;n ESTIMADA sin encoders: la deriva crece con el recorrido</div></div>
-<div class="caja" id="c_api"><h2>API externa</h2><div class="peq" id="api_previa" hidden role="alert"></div><div class="peq" id="api_error" hidden role="alert"></div><div class="valor" id="api">-</div><div class="peq" id="api_det"></div></div>
+<div class="caja" id="c_sello" hidden><h2>Sello de ejecuci&oacute;n</h2><div class="peq" id="sello_aviso" hidden></div><div class="peq" id="sello_txt"></div><div class="peq" id="sello_ensayo" hidden></div></div>
 <div class="caja"><h2>Conexi&oacute;n robot</h2><div class="valor" id="con">-</div><div class="peq" id="evento"></div><div class="peq" id="bateria"></div><div class="peq" id="bateria_baja"></div><div class="peq" id="avisos"></div><div class="peq" id="intervalo_med"></div><div class="peq" id="frec">Actualizaci&oacute;n del estado: esperando datos...</div></div>
 <div class="caja"><h2>Historial de eventos</h2><ol id="lista_ev"></ol><div class="peq" id="ev_txt">Sin eventos</div></div>
 <div class="caja"><h2>&Uacute;ltima inspecci&oacute;n</h2><img id="foto" alt="Foto de la &uacute;ltima inspecci&oacute;n" hidden><div class="peq" id="foto_txt">Sin foto</div><div class="peq" id="foto_hora"></div></div>
 <div class="caja"><h2>Incidencias</h2><ol id="lista_inc"></ol><div class="peq" id="inc_txt">Sin incidencias</div></div>
 <div class="caja" id="mapa_caja" hidden><h2>Mapa de residuos</h2><svg id="mapa_mini" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Plano de la pista con el robot y los residuos" style="width:100%;height:auto;max-height:260px;background:#fafaf7;border-radius:12px;display:block"></svg>
 <div class="peq" id="mapa_txt"></div><div class="peq">Para revisar y cerrar incidencias, abrid el mapa completo <b>en otro dispositivo</b> (aqu&iacute;, cambiar de pesta&ntilde;a para el robot).</div>
-<button type="button" id="mapa_copiar" style="margin-top:8px;min-height:44px;border:0;border-radius:12px;padding:8px 14px;font-size:15px">Copiar enlace del mapa</button><span class="peq" id="mapa_copiado"></span></div>
+<button type="button" id="mapa_copiar">Copiar enlace del mapa</button><span class="peq" id="mapa_copiado"></span></div>
 <div class="caja" id="c_misiones"><h2>Misiones anteriores</h2><ol id="lista_misiones"></ol><div class="peq" id="misiones_txt">Sin misiones anteriores</div></div>
+</div>
 <div id="parada_barra"><div id="latido_fijo" class="mal" role="status">Latido m&oacute;vil: esperando latidos...</div><button id="parada" type="button">PARADA</button></div>
 <script>
 "use strict";
@@ -699,6 +724,41 @@ function renderOffline(s) {
   put("off_ev_txt", events.length ? "" : "Sin eventos");
 }
 
+// Fotos de ex\u00e1menes tomadas SIN internet (examen o vista): carrusel en SIN CONEXI\u00d3N. El DOM solo se
+// reconstruye si cambian las fotos; los veredictos (local y API) se repintan en el sitio en cada sondeo.
+function offlineItems(s) {
+  var items = [], list = arr(s.exams);
+  for (var i = 0; i < list.length; i++) {
+    var x = obj(list[i]); if (!x) { continue; }
+    var net = x.internet_at_capture, views = arr(x.views), base = (ORIGIN_TXT[x.origin] || x.origin || "Examen") + " " + hhmmss(x.at);
+    if (!views.length) {
+      if (net === "SIN_INTERNET") { items.push({ pose: base, photo: x.photo, local: x.local, api: x.api, internet_at_capture: net }); }
+      continue;
+    }
+    for (var j = 0; j < views.length; j++) {
+      var v = obj(views[j]); if (!v) { continue; }
+      if (wifiOf(v, net) !== "SIN_INTERNET") { continue; }
+      items.push({ pose: base + " \u00b7 " + (typeof v.pose === "string" && v.pose ? v.pose : "Vista " + (j + 1)), photo: v.photo, local: v.local, api: v.api, floor_reference: v.floor_reference, internet_at_capture: "SIN_INTERNET" });
+    }
+  }
+  return items;
+}
+
+function renderOffPhotos(s) {
+  var items = offlineItems(s), holder = $("off_fotos"), names = [];
+  for (var i = 0; i < items.length; i++) { names.push([items[i].pose, items[i].photo || ""]); }
+  var key = JSON.stringify(names);
+  carData[OFF_CAR_ID] = items;
+  show("off_fotos_txt", items.length === 0);
+  if (key !== offPhotoKey || (items.length && !holder.firstChild)) {
+    offPhotoKey = key;
+    clear(holder);
+    if (items.length) { holder.appendChild(buildCar(OFF_CAR_ID, items)); }
+    return;
+  }
+  if (items.length && holder.firstChild) { paintCar(holder.firstChild, OFF_CAR_ID); }
+}
+
 function renderLinkBanner() {
   var b = $("off_enlace_banner"), now = Date.now();
   if (lost) { wasLost = true; lostSeenAt = 0; b.className = ""; b.style.display = "block"; put("off_enlace_txt", "Sin enlace con el robot: est\u00e1 en PAUSA. Cuando vuelva la wifi pulse CONTINUAR."); return; }
@@ -747,7 +807,25 @@ function renderProgress(s) {
   put("prog_txt", phase ? "Fase actual: " + (PHASE_TXT[phase] || phase) + (el_s !== null ? " \u00b7 tiempo total " + fx(el_s, 1) + " s" : "") : "Sin datos de progreso");
 }
 
-var carIdx = {}, carData = {}, swipeX = null, swipeId = "";
+var carIdx = {}, carData = {}, carNet = {}, swipeX = null, swipeId = "", OFF_CAR_ID = "__sin_wifi", offPhotoKey = null;
+
+// Marca CON WIFI / SIN WIFI de una foto: OK = con internet al capturarla, SIN_INTERNET = sin internet; el resto, "WIFI ?".
+function wifiKind(v) {
+  if (v === "OK") { return ["CON WIFI", "wifi_ok"]; }
+  if (v === "SIN_INTERNET") { return ["SIN WIFI", "wifi_no"]; }
+  if (typeof v === "string" && v) { return ["WIFI ?", "wifi_q"]; }
+  return null;
+}
+
+function setWifi(node, v, extra) {
+  var k = wifiKind(v);
+  if (!k) { node.hidden = true; node.textContent = ""; return; }
+  node.hidden = false; node.textContent = k[0];
+  node.className = "wifi " + k[1] + (extra ? " " + extra : "");
+  node.setAttribute("aria-label", k[0] === "CON WIFI" ? "Foto tomada con wifi" : (k[0] === "SIN WIFI" ? "Foto tomada sin wifi" : "Wifi al tomar la foto: sin dato"));
+}
+
+function wifiOf(v, fallback) { return (v && typeof v.internet_at_capture === "string" && v.internet_at_capture) ? v.internet_at_capture : fallback; }
 
 function carCount(id) { return arr(carData[id]).length; }
 
@@ -765,6 +843,7 @@ function paintCar(box, id) {
   box.querySelector(".car_local").textContent = localText(v.local);
   box.querySelector(".car_api").textContent = apiText(v.api);
   box.querySelector(".car_ref").hidden = v.floor_reference !== true;
+  setWifi(box.querySelector(".car_wifi"), wifiOf(v, carNet[id]), "car_wifi");
   var pts = box.querySelectorAll(".car_pts button");
   for (var k = 0; k < pts.length; k++) {
     pts[k].className = k === i ? "actual" : "";
@@ -794,6 +873,8 @@ function buildCar(id, views) {
     pts.appendChild(b);
   }
   box.appendChild(pts);
+  var wf = el("span", "wifi car_wifi"); wf.hidden = true;
+  box.appendChild(wf);
   box.appendChild(el("span", "car_ref", "ref. suelo"));
   box.appendChild(el("div", "peq car_local"));
   box.appendChild(el("div", "peq car_api"));
@@ -806,29 +887,33 @@ function stepCar(id, delta, absolute) {
   if (!n) { return; }
   var i = typeof carIdx[id] === "number" ? carIdx[id] : 0;
   carIdx[id] = absolute ? Math.max(0, Math.min(n - 1, delta)) : (i + delta + n) % n;
-  var boxes = $("lista_examenes").querySelectorAll(".car");
+  var boxes = document.querySelectorAll(".car");
   for (var k = 0; k < boxes.length; k++) { if (boxes[k].dataset.exam === id) { paintCar(boxes[k], id); } }
 }
 
 function carBoxOf(node) { return node && node.closest ? node.closest(".car") : null; }
 
-$("lista_examenes").addEventListener("click", function (ev) {
-  var b = ev.target && ev.target.closest ? ev.target.closest("button") : null, box = carBoxOf(b);
-  if (!b || !box) { return; }
-  if (b.dataset.dir) { stepCar(box.dataset.exam, parseInt(b.dataset.dir, 10), false); }
-  else if (b.dataset.i) { stepCar(box.dataset.exam, parseInt(b.dataset.i, 10), true); }
-});
-$("lista_examenes").addEventListener("touchstart", function (ev) {
-  var box = carBoxOf(ev.target), t = ev.touches && ev.touches[0];
-  swipeX = box && t ? t.clientX : null; swipeId = box ? box.dataset.exam : "";
-}, { passive: true });
-$("lista_examenes").addEventListener("touchend", function (ev) {
-  var t = ev.changedTouches && ev.changedTouches[0];
-  if (swipeX === null || !t) { return; }
-  var dx = t.clientX - swipeX, id = swipeId;
-  swipeX = null;
-  if (Math.abs(dx) >= 40) { stepCar(id, dx < 0 ? 1 : -1, false); }
-}, { passive: true });
+function bindCar(root) {
+  root.addEventListener("click", function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest("button") : null, box = carBoxOf(b);
+    if (!b || !box) { return; }
+    if (b.dataset.dir) { stepCar(box.dataset.exam, parseInt(b.dataset.dir, 10), false); }
+    else if (b.dataset.i) { stepCar(box.dataset.exam, parseInt(b.dataset.i, 10), true); }
+  });
+  root.addEventListener("touchstart", function (ev) {
+    var box = carBoxOf(ev.target), t = ev.touches && ev.touches[0];
+    swipeX = box && t ? t.clientX : null; swipeId = box ? box.dataset.exam : "";
+  }, { passive: true });
+  root.addEventListener("touchend", function (ev) {
+    var t = ev.changedTouches && ev.changedTouches[0];
+    if (swipeX === null || !t) { return; }
+    var dx = t.clientX - swipeX, id = swipeId;
+    swipeX = null;
+    if (Math.abs(dx) >= 40) { stepCar(id, dx < 0 ? 1 : -1, false); }
+  }, { passive: true });
+}
+bindCar($("lista_examenes"));
+bindCar($("off_fotos"));
 
 function viewsControl() {
   return !document.hidden && Date.now() - beatOkAt < LOST_MS;
@@ -854,7 +939,7 @@ function renderExams(s) {
   examKey = key;
   var ol = $("lista_examenes");
   clear(ol);
-  carData = {}; examRefs = [];
+  carData = {}; carNet = {}; examRefs = [];
   for (var i = 0; i < list.length; i++) {
     var x = obj(list[i]); if (!x) { examRefs.push(null); continue; }
     var views = arr(x.views), multi = views.length > 0, id = typeof x.id === "string" && x.id ? x.id : "anon" + (anonSeq++);
@@ -864,7 +949,10 @@ function renderExams(s) {
       img.alt = "Foto del examen " + (x.id || ""); img.hidden = true;
       li.appendChild(img); setThumb(img, x.photo);
     }
-    li.appendChild(el("div", "valor", (ORIGIN_TXT[x.origin] || x.origin || "-") + " \u00b7 " + hhmmss(x.at)));
+    carNet[id] = x.internet_at_capture;
+    var head = el("div", "valor", (ORIGIN_TXT[x.origin] || x.origin || "-") + " \u00b7 " + hhmmss(x.at)), wf = el("span", "wifi");
+    setWifi(wf, x.internet_at_capture); head.appendChild(wf);
+    li.appendChild(head);
     var locEl = el("div", "peq", (multi ? "Resultado global. " : "") + localText(x.local)), apiEl = el("div", "peq", apiText(x.api));
     li.appendChild(locEl); li.appendChild(apiEl);
     var box = null;
@@ -882,7 +970,7 @@ function examStructKey(list) {
   return JSON.stringify(list.map(function (e) {
     var x = obj(e);
     if (!x) { return null; }
-    return [x.id || "", x.origin || "", x.at || "", x.photo || "", arr(x.views).map(function (w) { var v = obj(w) || {}; return [v.pose || "", v.photo || ""]; })];
+    return [x.id || "", x.origin || "", x.at || "", x.photo || "", x.internet_at_capture || "", arr(x.views).map(function (w) { var v = obj(w) || {}; return [v.pose || "", v.photo || "", v.internet_at_capture || ""]; })];
   }));
 }
 
@@ -893,6 +981,7 @@ function updateExamsInPlace(list) {
     if (!x || !r) { continue; }
     r.loc.textContent = (r.multi ? "Resultado global. " : "") + localText(x.local);
     r.api.textContent = apiText(x.api);
+    carNet[r.id] = x.internet_at_capture;
     if (r.box) { carData[r.id] = arr(x.views); paintCar(r.box, r.id); }
   }
 }
@@ -927,7 +1016,7 @@ function renderSupervisor(s) {
 
 function renderH4(s) {
   renderButtons(s); renderObstacle(s); renderOffline(s); renderLinkBanner();
-  renderSensors(s); renderProgress(s); renderExams(s); renderSupervisor(s); renderContinua(s);
+  renderSensors(s); renderProgress(s); renderExams(s); renderOffPhotos(s); renderSupervisor(s); renderContinua(s);
 }
 
 // --- Misi\\u00f3n continua: CONTINUAR, modo, velocidad y reinicio (se ocultan si la misi\\u00f3n no env\\u00eda las claves) ---
