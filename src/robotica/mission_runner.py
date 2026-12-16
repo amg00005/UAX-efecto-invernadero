@@ -45,6 +45,7 @@ import time
 from typing import Any
 
 from robotica.autonomy import AutonomyConfig, AutonomyPolicy, DriveCommand, MotionState
+from robotica.line_drive import HOLD_STEER_REASONS
 from robotica.contracts import ObservationQuality, SensorObservation
 from robotica.control_bus import ControlBus
 from robotica.mission_commands import CommandsMixin
@@ -1009,8 +1010,7 @@ class MissionRunner(PatrolMixin, FloorMixin, LinkResumeMixin, CommandsMixin, Exa
         self._note_motion(command)
         reverse = bool(getattr(command, "reverse", False))
         reason = str(command.reason)
-        settle_hold_steer = (command.speed <= 0 and not reverse
-                             and (reason.startswith("LINE_RECOVERY") or reason == "LINE_FOUND_REVERSING"))
+        settle_hold_steer = command.speed <= 0 and not reverse and reason in HOLD_STEER_REASONS
         if command.speed <= 0 and not reverse:
             self._hooks.drive.stop()
             if settle_hold_steer:

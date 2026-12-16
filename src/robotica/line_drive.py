@@ -75,6 +75,9 @@ MAX_REVERSES = 3  # búsquedas marcha atrás por recorrido; después, bloqueo co
 DEFAULT_REVERSE_SETTLE_S = 0.0  # constructor: compatible con test_linea_marcha_atras
 MAX_REVERSE_SETTLE_S = 0.5
 # Bloqueos por línea perdida que, con la búsqueda marcha atrás activada, se cambian por esa búsqueda.
+# Paradas breves de la maniobra (o del modo a pasos) en las que el runner MANTIENE la dirección en vez de
+# centrarla. Contrato con MissionRunner._apply: solo estos motivos exactos.
+HOLD_STEER_REASONS = frozenset({"LINE_RECOVERY_SETTLE", "LINE_FOUND_REVERSING", "LINE_STEP_CHECK"})
 REVERSIBLE_REASONS = frozenset({"LINE_NOT_SEEN_TIMEOUT", "LINE_LOST_TIMEOUT", "LINE_LOST_CURVE_LOCK",
                                 "LINE_RECOVERY_EXHAUSTED", "LINE_LOST", "LINE_LOST_HOLDING_STEER"})
 SIDE_MIN_ERROR = 0.1  # |error| mínimo para recordar el lado en que se veía la línea
