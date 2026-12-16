@@ -99,9 +99,9 @@ def _parser() -> argparse.ArgumentParser:
                         "atrás); ver --sortear-lado, --sortear-giro-grados y --sortear-tiempos (calibrar en el previo)")
     p.add_argument("--exigir-estacion", action="store_true",
                    help="si se agota --duracion-s sin llegar a la bahía, para sin inspeccionar (STATION_NOT_REACHED)")
-    p.add_argument("--max-espera-obstaculo-s", type=_bounded(1, 600), default=None, metavar="S",
+    p.add_argument("--max-espera-obstaculo-s", type=_bounded(1, 3600), default=None, metavar="S",
                    help=f"con bahía exigida (--modo linea, --exigir-estacion, --patrulla) la espera ante el "
-                        f"obstáculo no consume --duracion-s; este es su tope acumulado por tramo (1-600; por "
+                        f"obstáculo no consume --duracion-s; este es su tope acumulado por tramo (1-3600; por "
                         f"defecto {DEFAULT_MAX_OBSTACLE_HOLD_S:g}); al agotarlo, parada OBSTACLE_HOLD_TIMEOUT")
     p.add_argument("--rondas", type=int, choices=range(1, 11), default=1, metavar="1-10",
                    help="rondas en el mismo proceso; cada una exige un INICIO nuevo del panel y solo se encadenan "
@@ -114,9 +114,9 @@ def _parser() -> argparse.ArgumentParser:
                    help="distancia de parada (cm); por defecto 25 a 0,30 y más a mayor velocidad")
     p.add_argument("--umbral-esquiva-cm", type=_bounded(15, 150), default=45.0)
     p.add_argument("--umbral-libre-cm", type=_bounded(15, 300), default=60.0)
-    p.add_argument("--via-libre-s", type=_bounded(0.3, 5), default=2.0, metavar="0.3-5",
+    p.add_argument("--via-libre-s", type=_bounded(0.3, 5), default=None, metavar="0.3-5",
                    help="segundos con la vía libre antes de reanudar tras una parada por obstáculo "
-                        "(clear_confirm_s; por defecto 2,0)")
+                        "(clear_confirm_s; por defecto 2,0; 0,5 en --modo linea)")
     p.add_argument("--lado-esquiva", choices=("izquierda", "derecha"), default="izquierda")
     p.add_argument("--angulo-esquiva", type=_bounded(5, 25), default=20.0)
     p.add_argument("--servo-direccion", default="P1",
@@ -283,7 +283,9 @@ DEFAULT_STATION_CONFIRM_S = 0.3
 # Curvas cerradas (15-12): al perder la línea por un lateral (|error| >= 0,5) gira a tope hacia ese
 # lado durante --linea-perdida-max-s. Simulación, arco de 75°: radio 20 cm pasa de 0/4 a 4/4 a 0,3-0,4.
 DEFAULT_CURVE_LOCK_ERROR = 0.5
-DEFAULT_MAX_OBSTACLE_HOLD_S = 120.0
+DEFAULT_MAX_OBSTACLE_HOLD_S = 3600.0  # 16 dic: sin límite práctico; espera lo que haga falta
+DEFAULT_CLEAR_CONFIRM_S = 2.0
+LINE_CLEAR_CONFIRM_S = 0.5  # modo línea: al quitar la mano/obstáculo sigue enseguida, sin preguntar
 
 
 def _avoid_times(text: str) -> tuple[float, float, float]:
@@ -1061,7 +1063,9 @@ def _autonomy(args: argparse.Namespace, cruise_override: float | None = None) ->
     return AutonomyConfig(
         mode={"sortear": DriveMode.SORTEAR, "linea": DriveMode.LINEA}.get(args.modo, DriveMode.ESPERAR),
         stop_cm=stop_cm, avoid_cm=avoid_cm, clear_cm=clear_cm,
-        cruise_speed=cruise, avoid_speed=args.velocidad, clear_confirm_s=args.via_libre_s,
+        cruise_speed=cruise, avoid_speed=args.velocidad, clear_confirm_s=(args.via_libre_s if args.via_libre_s is not None
+                                                                 else LINE_CLEAR_CONFIRM_S if args.modo == "linea"
+                                                                 else DEFAULT_CLEAR_CONFIRM_S),
         avoid_side="LEFT" if args.lado_esquiva == "izquierda" else "RIGHT",
         avoid_steer_deg=args.angulo_esquiva,
         # Misión: sensor inválido = parada en el mismo ciclo; en línea se toleran huecos breves (--max-ciego-s).

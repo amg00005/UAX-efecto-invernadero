@@ -88,10 +88,10 @@ class SimulatedTightCurveTests(unittest.TestCase):
         for speed in ("0.3", "0.4"):
             with self.subTest(speed=speed):
                 on = run_mission_track(SimConfig(box_cm=0.0, wall_cm=300.0), TIGHT,
-                                       args_for("--linea-velocidad", speed), distance_filter=FREE)[0][-1][1]
+                                       args_for("--linea-velocidad", speed, "--via-libre-s", "2"), distance_filter=FREE)[0][-1][1]
                 self.assertEqual(on.reason, "STATION_REACHED_MARK")
                 off = run_mission_track(SimConfig(box_cm=0.0, wall_cm=300.0), TIGHT,
-                                        args_for("--linea-velocidad", speed, "--linea-maniobra-curva", "0"),
+                                        args_for("--linea-velocidad", speed, "--via-libre-s", "2", "--linea-maniobra-curva", "0"),
                                         distance_filter=FREE)[0][-1][1]
                 self.assertNotEqual(off.reason, "STATION_REACHED_MARK")
 

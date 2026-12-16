@@ -73,7 +73,7 @@ MAX_DISTANCE_AGE = timedelta(milliseconds=500)
 # Con hueco ciego tolerado (modo línea, --max-ciego-s) la MISMA lectura repetida caduca antes:
 # así el tiempo total sin distancia nueva queda en 0,3 s + max_blind_s (≈0,8 s), no 0,5 + 0,5.
 MAX_DISTANCE_AGE_WITH_BLIND_S = 0.3
-MAX_OBSTACLE_HOLD_LIMIT_S = 600.0
+MAX_OBSTACLE_HOLD_LIMIT_S = 3600.0
 STALL_MEDIAN_N = 3
 STALL_GRACE_S = 1.0
 STALL_MAX_GAP_S = 0.6  # un -1 suelto del ultrasonido (tolerado 0,5 s en línea) no borra la ventana
@@ -191,8 +191,8 @@ class MissionConfig:
             raise ValueError("stall_min_change_cm debe estar en (0, 50]")
         if not _finite(self.stall_max_range_cm) or not 10 <= self.stall_max_range_cm <= 400:
             raise ValueError("stall_max_range_cm debe estar entre 10 y 400")
-        if not _finite(self.drive_s) or not 1 <= self.drive_s <= 60:
-            raise ValueError("drive_s debe estar entre 1 y 60 s")
+        if not _finite(self.drive_s) or not 1 <= self.drive_s <= 3600:
+            raise ValueError("drive_s debe estar entre 1 y 3600 s")
         if not _finite(self.tick_s) or not 0.02 <= self.tick_s <= 0.2:
             raise ValueError("tick_s debe estar entre 0,02 y 0,2 s")
         if not _finite(self.link_timeout_s) or not 0.3 <= self.link_timeout_s <= 1.0:

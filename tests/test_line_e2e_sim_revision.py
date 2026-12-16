@@ -99,7 +99,7 @@ class MissionDefaultsTests(unittest.TestCase):
 
     def test_line_mode_defaults(self):
         autonomy = mission_cli._autonomy(args_for())
-        self.assertEqual(autonomy.clear_confirm_s, 2.0)
+        self.assertEqual(autonomy.clear_confirm_s, 0.5)
         self.assertEqual(autonomy.max_blind_s, mission_cli.DEFAULT_LINE_MAX_BLIND_S)
         self.assertEqual(mission_cli._line_follow_config(args_for()).max_lost_s, mission_cli.DEFAULT_LINE_LOST_MAX_S)
 
@@ -113,13 +113,13 @@ class MissionDefaultsTests(unittest.TestCase):
         self.assertEqual((autonomy.clear_confirm_s, autonomy.max_blind_s), (3.0, 0.25))
         self.assertEqual(mission_cli._line_follow_config(args).max_lost_s, 0.6)
         self.assertEqual(mission_cli._max_obstacle_hold_s(args_for("--max-espera-obstaculo-s", "90")), 90.0)
-        self.assertEqual(mission_cli._max_obstacle_hold_s(args_for()), 120.0)
+        self.assertEqual(mission_cli._max_obstacle_hold_s(args_for()), 3600.0)
 
     def test_flag_ranges_are_validated(self):
         for extra in (["--max-ciego-s", "1.5"], ["--max-ciego-s", "-0.1"], ["--linea-perdida-max-s", "0"],
                       ["--linea-perdida-max-s", "1.5"], ["--via-libre-s", "0.1"],
                       ["--via-libre-s", "6"], ["--max-espera-obstaculo-s", "0"],
-                      ["--max-espera-obstaculo-s", "601"]):
+                      ["--max-espera-obstaculo-s", "3601"]):
             with self.subTest(extra=extra), mock.patch("sys.stderr"), self.assertRaises(SystemExit):
                 args_for(*extra)
 
@@ -161,10 +161,10 @@ class RealMissionConfigTrackTests(unittest.TestCase):
         self.assertTrue(BLOCK_TRACK.in_bay(*world.sensor_xy()))
         self.assertLess(commands[-1][0], LIMIT_S)
         self.assertIsNotNone(removed_at)
-        window = [c for t, c in commands if removed_at <= t < removed_at + 2.0]
+        window = [c for t, c in commands if removed_at <= t < removed_at + 0.5]
         self.assertTrue(window)
         self.assertTrue(all(c.speed == 0.0 for c in window), "avanzó antes de clear_confirm_s")
-        self.assertTrue(any(c.speed > 0 for t, c in commands if t >= removed_at + 2.0))
+        self.assertTrue(any(c.speed > 0 for t, c in commands if t >= removed_at + 0.5))
 
     def test_curved_track_without_block_reaches_the_bay(self):
         commands, _, _ = run_mission_track(SimConfig(box_cm=0.0, wall_cm=300.0), TRACK)

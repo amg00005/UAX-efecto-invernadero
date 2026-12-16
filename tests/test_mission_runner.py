@@ -582,7 +582,7 @@ class MissionRunnerTests(unittest.TestCase):
         self.assertEqual((snap["api_state"], snap["api_report"]), ("NOT_REQUESTED", None))
 
     def test_config_validation(self):
-        for kwargs in ({"drive_s": 0.5}, {"drive_s": 120}, {"drive_s": 5, "tick_s": 1.0},
+        for kwargs in ({"drive_s": 0.5}, {"drive_s": 3601}, {"drive_s": 5, "tick_s": 1.0},
                        {"drive_s": 5, "link_timeout_s": 3.0}, {"drive_s": 5, "link_timeout_s": 1.5}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 MissionConfig(**kwargs)

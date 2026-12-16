@@ -81,7 +81,7 @@ class DriveBudgetPausedWhileHoldingTests(unittest.TestCase):
 
     def test_default_max_hold_and_validation(self):
         self.assertEqual(MissionConfig(drive_s=5).max_obstacle_hold_s, 120.0)
-        for bad in (0, 0.5, 601, float("nan"), True):
+        for bad in (0, 0.5, 3601, float("nan"), True):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 MissionConfig(drive_s=5, max_obstacle_hold_s=bad)
 
