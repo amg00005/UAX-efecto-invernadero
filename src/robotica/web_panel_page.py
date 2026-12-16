@@ -1300,7 +1300,7 @@ $("seguir").addEventListener("click", function () {
   });
 });
 $("sortear").addEventListener("click", function () {
-  confirmTap($("sortear"), "\u00bfSortear el obst\u00e1culo? Compruebe que hay espacio alrededor", function () {
+  confirmTap($("sortear"), "\u00bfEsquivar el obst\u00e1culo? Compruebe que hay espacio alrededor", function () {
     if (!askExamId || !/^[A-Za-z0-9_-]{1,40}$/.test(askExamId)) { put("obst_res", "Espere a la pregunta del obst\u00e1culo."); return; }
     sendCmd("/api/sortear", "SORTEAR", "obst_res", ("sortear-" + askExamId + "-" + randomId()).slice(0, 64));
   });
