@@ -301,3 +301,35 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AddFloorsTests(unittest.TestCase):
+    """--anadir-suelos: se mantiene suelo y cinta calibrados y se miden 1-2 suelos más."""
+
+    def _reader(self, floors):
+        reader = FakeSurfaceReader()
+        for n, values in enumerate(floors, start=2):
+            SURFACES.setdefault(f"SUELO{n}", values)
+            reader.overrides[f"SUELO{n}"] = values
+        return reader
+
+    def test_keeps_line_and_uses_floor_closest_to_line(self):
+        base = run(FakeSurfaceReader())
+        darker = {"izquierdo": 900.0, "central": 1000.0, "derecho": 700.0}
+        lighter = {"izquierdo": 1500.0, "central": 1600.0, "derecho": 200.0}
+        reader = self._reader([darker, lighter])
+        cal, measured = gc.add_floors(base, reader, 2, interval_s=0.0, prompt=reader.prompt, sleep=lambda s: None)
+        self.assertEqual(len(measured), 2)
+        for name, old, new in zip(gc.CHANNEL_NAMES, base.channels, cal.channels):
+            self.assertEqual(new.line, old.line)  # la cinta no se toca
+            self.assertAlmostEqual(new.floor_value, darker[name], delta=10)  # el suelo más parecido a la cinta
+        # Un suelo más claro que el umbral sigue siendo SUELO.
+        self.assertEqual(cal.left.classify(lighter["izquierdo"], use_mark=False), gc.SURFACE_FLOOR)
+
+    def test_rejects_floor_that_looks_like_tape(self):
+        base = run(FakeSurfaceReader())
+        reader = self._reader([{"izquierdo": 410.0, "central": 460.0, "derecho": 1290.0}])
+        with self.assertRaises(gc.CalibrationError):
+            gc.add_floors(base, reader, 1, interval_s=0.0, prompt=reader.prompt, sleep=lambda s: None)
+        with self.assertRaises(gc.CalibrationError):
+            gc.add_floors(base, reader, 3, interval_s=0.0, prompt=reader.prompt, sleep=lambda s: None)

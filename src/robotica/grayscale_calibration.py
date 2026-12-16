@@ -58,6 +58,7 @@ ADC_MAX = 4095.0  # ADC de 12 bits de la Robot HAT
 MIN_STD = 1.0  # cuentas ADC: evita márgenes infinitos con lecturas cuantizadas
 MIN_MARGIN_SIGMA = 3.0
 MIN_SEPARATION = 50.0  # cuentas ADC entre suelo y línea
+MAX_EXTRA_FLOORS = 2  # suelos de otro color además del primero (--suelos-extra)
 MARK_MIN_FLOOR_SIGMA = 2.0  # una lectura es MARCA solo si se aleja del suelo >= k·s_suelo
 MIN_SAMPLES = 5
 MAX_SAMPLES = 200
@@ -406,13 +407,19 @@ def calibrate(read_triplet: TripletReader, adc_channels: Mapping[str, str], *, s
               prompt: Callable[[str], None] = lambda surface: None,
               sleep: Callable[[float], None] = time.sleep,
               min_margin: float = MIN_MARGIN_SIGMA,
-              line_sweep_s: float | None = None) -> GrayscaleCalibration:
+              line_sweep_s: float | None = None, extra_floors: int = 0) -> GrayscaleCalibration:
     """Ejecuta la secuencia suelo -> línea (-> marca) y devuelve una calibración válida o falla.
 
     ``line_sweep_s``: si se indica, la LÍNEA se calibra por barrido durante esos segundos
     (``round(line_sweep_s / interval_s)`` lecturas; ver ``collect_line_sweep``).
+    ``extra_floors``: suelos de otro color (0-``MAX_EXTRA_FLOORS``) tras el primero. Cada sensor usa como
+    suelo el MÁS PARECIDO a la línea (el umbral queda entre ese suelo y la cinta; los suelos más claros
+    siguen clasificándose como suelo); si alguno no se separa de la línea, se rechaza por margen.
     """
-    surfaces = [SURFACE_FLOOR, SURFACE_LINE] + ([SURFACE_MARK] if with_mark else [])
+    if not isinstance(extra_floors, int) or not 0 <= extra_floors <= MAX_EXTRA_FLOORS:
+        raise CalibrationError(f"extra_floors debe estar entre 0 y {MAX_EXTRA_FLOORS}")
+    floors = [SURFACE_FLOOR] + [f"{SURFACE_FLOOR}{n}" for n in range(2, extra_floors + 2)]
+    surfaces = floors + [SURFACE_LINE] + ([SURFACE_MARK] if with_mark else [])
     stats: dict[str, dict[str, SurfaceStats]] = {}
     for surface in surfaces:
         prompt(surface)
@@ -422,12 +429,45 @@ def calibrate(read_triplet: TripletReader, adc_channels: Mapping[str, str], *, s
             continue
         stats[surface] = collect_surface(read_triplet, samples=samples, interval_s=interval_s,
                                          sleep=sleep, surface=surface)
-    channels = [ChannelCalibration(adc_channels[name], stats[SURFACE_FLOOR][name], stats[SURFACE_LINE][name],
+    def floor_for(name: str) -> SurfaceStats:
+        line_mean = stats[SURFACE_LINE][name].mean
+        return min((stats[f][name] for f in floors), key=lambda s: abs(s.mean - line_mean))
+
+    channels = [ChannelCalibration(adc_channels[name], floor_for(name), stats[SURFACE_LINE][name],
                                    stats[SURFACE_MARK][name] if with_mark else None)
                 for name in CHANNEL_NAMES]
     calibration = GrayscaleCalibration(*channels)
     calibration.require_valid(min_margin)
     return calibration
+
+
+def add_floors(calibration: GrayscaleCalibration, read_triplet: TripletReader, count: int, *, samples: int = 20,
+               interval_s: float = 0.05, prompt: Callable[[str], None] = lambda surface: None,
+               sleep: Callable[[float], None] = time.sleep,
+               min_margin: float = MIN_MARGIN_SIGMA) -> tuple[GrayscaleCalibration, list[dict[str, SurfaceStats]]]:
+    """Mantiene la línea (y marca) ya calibradas y mide ``count`` suelos más. Cada canal se queda con el
+    suelo más parecido a la línea (el de antes o uno nuevo); falla si alguno no se distingue de la cinta.
+    Devuelve la calibración nueva (sin modificar la original) y las lecturas de cada suelo nuevo."""
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_EXTRA_FLOORS:
+        raise CalibrationError(f"hay que añadir entre 1 y {MAX_EXTRA_FLOORS} suelos")
+    measured = []
+    for n in range(2, count + 2):
+        surface = f"{SURFACE_FLOOR}{n}"
+        prompt(surface)
+        measured.append(collect_surface(read_triplet, samples=samples, interval_s=interval_s, sleep=sleep,
+                                        surface=surface))
+
+    def merged(name: str, ch: ChannelCalibration) -> ChannelCalibration:
+        floors = [ch.floor] + [m[name] for m in measured]
+        for floor in floors:  # cada suelo, por sí solo, debe separarse de la cinta
+            problems = replace(ch, floor=floor, mark=None).problems(min_margin)
+            if problems:
+                raise CalibrationError(f"un suelo se confunde con la cinta en el sensor {name}: {'; '.join(problems)}")
+        return replace(ch, floor=min(floors, key=lambda s: abs(s.mean - ch.line.mean)))
+
+    result = GrayscaleCalibration(*(merged(name, ch) for name, ch in zip(CHANNEL_NAMES, calibration.channels)))
+    result.require_valid(min_margin)
+    return result, measured
 
 
 def describe(calibration: GrayscaleCalibration) -> str:
@@ -461,6 +501,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--barrido-s", type=float, default=DEFAULT_SWEEP_S,
                         help=f"segundos del barrido de la línea ({MIN_SWEEP_S:g}-{MAX_SWEEP_S:g}; por defecto "
                              f"{DEFAULT_SWEEP_S:g}); solo con --linea-barrido")
+    parser.add_argument("--suelos-extra", type=int, default=0, choices=range(0, MAX_EXTRA_FLOORS + 1),
+                        metavar="N", help=f"suelos de otro color además del primero (0-{MAX_EXTRA_FLOORS}): "
+                                          "la cinta se distingue de todos")
+    parser.add_argument("--anadir-suelos", type=int, default=0, choices=range(0, MAX_EXTRA_FLOORS + 1),
+                        metavar="N", help="mantiene la calibración guardada (suelo y cinta) y solo mide N suelos "
+                                          "más (1-2); guarda copia en .bak")
     parser.add_argument("--muestras", type=int, default=20, help=f"Lecturas por superficie ({MIN_SAMPLES}-{MAX_SAMPLES})")
     parser.add_argument("--intervalo", type=float, default=0.05, help="Segundos entre lecturas (0.01-2)")
     parser.add_argument("--salida", default=DEFAULT_OUTPUT, help=f"JSON de salida (por defecto {DEFAULT_OUTPUT})")
@@ -494,7 +540,9 @@ def _prompt_text(surface: str, sweep_s: float | None, input_fn: Callable[[str], 
                  f"hasta el otro lado durante {sweep_s:g} s... ")
         return
     where = {SURFACE_FLOOR: "el SUELO (sin línea)", SURFACE_LINE: "la LÍNEA",
-             SURFACE_MARK: "la MARCA de la bahía"}[surface]
+             SURFACE_MARK: "la MARCA de la bahía"}.get(surface)
+    if where is None:  # suelo extra: suelo2, suelo3
+        where = f"el SUELO nº {surface[len(SURFACE_FLOOR):]} (el de otro color, sin línea)"
     input_fn(f"Robot DETENIDO. Coloca los tres sensores sobre {where} y pulsa Enter... ")
 
 
@@ -522,9 +570,12 @@ def main(argv: Sequence[str] | None = None, *, module_loader: Callable[[], objec
     if len(set(adc_channels.values())) != 3:
         parser.error("los tres sensores deben usar canales ADC distintos")
     target = Path(args.salida)
-    if target.exists() and not args.sobrescribir:
-        parser.error(f"{target} ya existe; usa --sobrescribir para reemplazarlo")
 
+    if args.anadir_suelos:
+        if not target.exists():
+            parser.error(f"{target} no existe: calibra primero suelo y cinta")
+    elif target.exists() and not args.sobrescribir:
+        parser.error(f"{target} ya existe; usa --sobrescribir para reemplazarlo")
     clock = clock or (lambda: datetime.now(timezone.utc))
     if backend is None:
         options: dict[str, object] = {"clock": clock}
@@ -539,9 +590,12 @@ def main(argv: Sequence[str] | None = None, *, module_loader: Callable[[], objec
         _prompt_text(surface, sweep_s, input_fn)
 
     print("Calibración de solo lectura: no crea Picarx(), PWM, servos ni motores.", file=out)
+    if args.anadir_suelos:
+        return _add_floors_main(args, target, read_triplet, prompt, sleep, out)
     try:
         calibration = calibrate(read_triplet, adc_channels, samples=args.muestras, interval_s=args.intervalo,
-                                with_mark=args.con_marca, prompt=prompt, sleep=sleep, line_sweep_s=sweep_s)
+                                with_mark=args.con_marca, prompt=prompt, sleep=sleep, line_sweep_s=sweep_s,
+                                extra_floors=args.suelos_extra)
     except CalibrationError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         print("No se guardó ningún fichero.", file=sys.stderr)
@@ -552,6 +606,30 @@ def main(argv: Sequence[str] | None = None, *, module_loader: Callable[[], objec
     print(describe(calibration), file=out)
     save_calibration(target, calibration)
     print(f"Calibración guardada en {target} (no subir a Git).", file=out)
+    return 0
+
+
+def _add_floors_main(args: argparse.Namespace, target: Path, read_triplet: TripletReader,
+                     prompt: Callable[[str], None], sleep: Callable[[float], None], out: TextIO) -> int:
+    try:
+        previous = load_calibration(target)
+        calibration, measured = add_floors(previous, read_triplet, args.anadir_suelos, samples=args.muestras,
+                                           interval_s=args.intervalo, prompt=prompt, sleep=sleep)
+    except CalibrationError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print("No se cambió la calibración.", file=sys.stderr)
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        print("Interrumpido: no se cambió la calibración.", file=sys.stderr)
+        return 130
+    for n, floor in enumerate(measured, start=2):
+        values = " ".join(f"{name}={floor[name].mean:.0f}±{floor[name].std:.1f}" for name in CHANNEL_NAMES)
+        print(f"suelo {n}: {values}", file=out)
+    backup = target.with_name(target.name + ".bak")
+    backup.write_bytes(target.read_bytes())
+    print(describe(calibration), file=out)
+    save_calibration(target, calibration)
+    print(f"Suelos añadidos en {target} (copia anterior en {backup.name}; no subir a Git).", file=out)
     return 0
 
 
