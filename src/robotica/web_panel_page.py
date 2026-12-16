@@ -1226,7 +1226,9 @@ function renderIncidents(list) {
 
 __MAP_DRAW_JS__
 var mapTrack = null, mapIncidents = [], mapTrail = [], mapReady = false, mapPose = null;
+var SHOW_MAP = false;  // H4: el mapa de residuos no se muestra en el panel (sigue en /mapa)
 function loadMap() {
+  if (!SHOW_MAP) { return; }
   fetch("/api/mapa", { headers: { "X-Panel-Token": token }, cache: "no-store" }).then(function (r) {
     if (r.status !== 200) { return null; }
     return r.json();
