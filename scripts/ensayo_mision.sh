@@ -349,6 +349,8 @@ if [ "$tipo" = linea ]; then
     # Modo RAMPA siempre en el panel (subida confirmada con «ES UNA RAMPA: SUBIR»); RAMPA_POTENCIA 0.40-0.70.
     if [ "$simulado" -ne 1 ]; then
         modo_args="$modo_args --rampa-probada-en-banco --rampa-potencia ${RAMPA_POTENCIA:-0.60}"
+        # Batería baja: el panel avisa pero no impide INICIO/CONTINUAR en la prueba (BATERIA_BLOQUEA=1 lo impide).
+        [ "${BATERIA_BLOQUEA:-0}" = 1 ] || modo_args="$modo_args --permitir-bateria-baja"
     fi
     # Fotos hechas sin wifi: la API las reintenta cada 15 s durante 30 min (veredicto al volver la wifi).
     [ "$api" -eq 1 ] && modo_args="$modo_args --api-reintentos-min ${API_REINTENTOS_MIN:-30}"

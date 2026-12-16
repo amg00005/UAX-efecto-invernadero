@@ -534,7 +534,8 @@ function renderHeader(s) {
   var hasRound = typeof s.ronda === "number" && typeof s.rondas === "number";
   put("fase_g", label);
   $("cab").className = PHASE_CLASS[label] || "";
-  put("ronda", hasRound ? "Ronda " + s.ronda + "/" + s.rondas : "");
+  // Misión continua: cada REINICIAR abre una ronda nueva y no hay total fijo (no «3/1»).
+  put("ronda", hasRound ? "Ronda " + s.ronda + (s.continua === true ? "" : "/" + s.rondas) : "");
   $("ronda").style.display = hasRound ? "block" : "none";
 }
 
