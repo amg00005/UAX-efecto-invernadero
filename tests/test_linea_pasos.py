@@ -182,6 +182,13 @@ class GuideModeTests(unittest.TestCase):
         center = run(policy, [(150, CENTERED)] * 3, start=t + 1)
         self.assertTrue(all(c.steer_deg == 0 and c.speed > 0 for c in center))
 
+    def test_guide_mode_stops_fast_when_lifted(self):
+        args = mission_cli._parser().parse_args(["--modo", "linea", "--simulado", "--linea-guia"])
+        self.assertEqual(mission_cli._line_follow_config(args).max_all_line_s, mission_cli.GUIDE_ALL_LINE_S)
+        args = mission_cli._parser().parse_args(["--modo", "linea", "--simulado", "--linea-guia",
+                                                 "--linea-tres-max-s", "2"])
+        self.assertEqual(mission_cli._line_follow_config(args).max_all_line_s, 2.0)
+
     def test_search_cycles_alternate_side_instead_of_stopping(self):
         autonomy = AutonomyConfig(mode=DriveMode.LINEA, stop_cm=20, avoid_cm=40, clear_cm=60, clear_confirm_s=0.3)
         line = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK, guide_steer=True,

@@ -1085,7 +1085,7 @@ function renderViewsMode(s) {
 
 function renderExams(s) {
   renderViewsMode(s);
-  var list = arr(s.exams), key = examStructKey(list);
+  var list = arr(s.exams).slice(0, PANEL_LIST_MAX), key = examStructKey(list);
   if (key === examKey) { updateExamsInPlace(list); return; }
   examKey = key;
   var ol = $("lista_examenes");
@@ -1469,7 +1469,10 @@ function openReport(missionId) {
   });
 }
 
+var PANEL_LIST_MAX = 5;  // informes y exámenes: solo los 5 más recientes (sin scroll infinito)
+
 function renderMissions(list) {
+  list = list.slice(0, PANEL_LIST_MAX);
   var ol = $("lista_misiones");
   while (ol.firstChild) { ol.removeChild(ol.firstChild); }
   for (var i = 0; i < list.length; i++) {

@@ -277,6 +277,7 @@ GUIDE_LOST_S = 0.1
 GUIDE_REVERSE_S = 1.5  # cada tramo (atrás / adelante) de un ciclo de búsqueda
 GUIDE_SEARCH_SETTLE_S = 0.15  # pausa entre tramos: activa los ciclos atrás-adelante (hasta MAX_REVERSES)
 GUIDE_REVERSE_SPEED = 0.4
+GUIDE_ALL_LINE_S = 0.5  # modo guía: tres grises en negro más de esto (robot levantado) -> parada
 DEFAULT_STATION_MODE = "marca"
 STATION_MODES = {"marca": "MARK", "cruce": "CROSS", "ninguna": "OFF"}  # ninguna: sin bahía; se para desde el panel
 DEFAULT_STATION_CONFIRM_S = 0.3
@@ -922,6 +923,8 @@ def _line_follow_config(args: argparse.Namespace):
         changes["guide_steer"] = True
         if lost is None:
             changes["max_lost_s"] = GUIDE_LOST_S
+        if all_line is None:
+            changes["max_all_line_s"] = GUIDE_ALL_LINE_S  # levantado: los tres ven "negro"; para enseguida
     elif getattr(args, "linea_barrido", False):
         changes["lost_sweep"] = True
     curve_factor = getattr(args, "linea_factor_curva", None)
