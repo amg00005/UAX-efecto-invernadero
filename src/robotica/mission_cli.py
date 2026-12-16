@@ -801,6 +801,13 @@ def _recto_policy_factory(args: argparse.Namespace):
     return lambda speed=None: AutonomyPolicy(replace(_autonomy_for_speed(args, speed), mode=DriveMode.ESPERAR))
 
 
+def _sortear_policy_factory(args: argparse.Namespace):
+    """Modo SORTEAR: recto; rodea lo que tiene delante con el ultrasonido y, si se encaja, retrocede y reintenta."""
+    from robotica.avoid_drive import SortearDrive, sortear_config
+
+    return lambda speed=None: SortearDrive(sortear_config(_autonomy_for_speed(args, speed)))
+
+
 def _ramp_policy_factory(args: argparse.Namespace, ramp: Any):
     from robotica.autonomy import AutonomyPolicy
     from robotica.ramp import RampAssist
@@ -811,7 +818,7 @@ def _ramp_policy_factory(args: argparse.Namespace, ramp: Any):
 
 def _mode_policy_factories(args: argparse.Namespace, ramp: Any) -> dict[str, Any]:
     """Fábricas de los modos de la misión continua; LINEA solo si hay calibración y dirección verificada."""
-    factories: dict[str, Any] = {"RECTO": _recto_policy_factory(args)}
+    factories: dict[str, Any] = {"RECTO": _recto_policy_factory(args), "SORTEAR": _sortear_policy_factory(args)}
     if ramp is not None:
         factories["RAMPA"] = _ramp_policy_factory(args, ramp)
     if args.modo == "linea":

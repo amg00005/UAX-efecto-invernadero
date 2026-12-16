@@ -25,7 +25,7 @@ _ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MAX_PENDING_STARTS = 4
 MAX_PENDING_COMMANDS = 8
 # Mandos con valor (misión continua): modo y velocidad; solo cuenta el último pendiente de cada clase.
-MODES = ("LINEA", "RAMPA", "RECTO")
+MODES = ("LINEA", "RAMPA", "RECTO", "SORTEAR")
 MIN_PANEL_SPEED = 0.20
 MAX_PANEL_SPEED = 1.0
 # Órdenes del panel que NO mueven nada: la misión decide si las acepta según su estado.

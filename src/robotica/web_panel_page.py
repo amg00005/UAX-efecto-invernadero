@@ -70,6 +70,7 @@ h1{font-size:30px;letter-spacing:.03em;font-weight:700;color:#141414;margin:16px
 .h4_fila{display:flex;gap:8px;align-items:stretch}
 .h4_fila button{flex:1;min-height:64px;font-size:20px;font-weight:800;border:3px solid #141414;border-radius:20px;background:#fff;color:#141414}
 .h4_fila button.sel{background:#141414;color:#fff}
+#modo_caja .h4_fila{display:grid;grid-template-columns:1fr 1fr}
 .h4_fila button:disabled{border-color:#8d8d93;color:#4a4a52;background:#ebe9e4}
 #vel_valor{flex:2;display:flex;align-items:center;justify-content:center;font-size:42px;font-weight:700;min-height:64px}
 #vel_rango{width:100%;min-height:48px;margin-top:6px;accent-color:#141414}
@@ -187,7 +188,7 @@ button:focus-visible,input:focus-visible{outline:4px solid #141414;outline-offse
 <div id="h4_caja" hidden>
 <div id="pausa_motivo" role="status" aria-live="polite" hidden></div>
 <div id="modo_caja" class="h4_grupo" role="group" aria-labelledby="modo_tit" hidden><div class="h4_tit" id="modo_tit">MODO</div>
-<div class="h4_fila"><button type="button" class="modo_btn" data-modo="LINEA" aria-pressed="false">L&Iacute;NEA</button><button type="button" class="modo_btn" data-modo="RAMPA" aria-pressed="false">RAMPA</button><button type="button" class="modo_btn" data-modo="RECTO" aria-pressed="false">RECTO</button></div>
+<div class="h4_fila"><button type="button" class="modo_btn" data-modo="LINEA" aria-pressed="false">L&Iacute;NEA</button><button type="button" class="modo_btn" data-modo="RAMPA" aria-pressed="false">RAMPA</button><button type="button" class="modo_btn" data-modo="RECTO" aria-pressed="false">RECTO</button><button type="button" class="modo_btn" data-modo="SORTEAR" aria-pressed="false">SORTEAR</button></div>
 <div class="peq" id="modo_txt" aria-live="polite"></div></div>
 <div id="vel_caja" class="h4_grupo" role="group" aria-labelledby="vel_tit" hidden><div class="h4_tit" id="vel_tit">VELOCIDAD</div>
 <div class="h4_fila"><button type="button" id="vel_menos" aria-label="Bajar velocidad 0,05">&minus;</button><div id="vel_valor" aria-live="polite">-</div><button type="button" id="vel_mas" aria-label="Subir velocidad 0,05">+</button></div>
