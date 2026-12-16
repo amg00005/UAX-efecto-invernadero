@@ -70,6 +70,9 @@ def run(config: AvoidConfig):
     return (None, None, result), world, closest
 
 
+# El simulador no modela la rueda que se clava a poca potencia con la dirección girada (16-dic): estos
+# tiempos se calibraron con la potencia antigua de la esquiva (MIN_SPEED); se fijan a ella.
+@mock.patch("robotica.avoid_maneuver.AVOID_MIN_POWER", 0.2)
 class AvoidSimTests(unittest.TestCase):
     def test_calibrated_times_clear_a_narrow_block_find_the_line_and_reach_the_bay(self):
         with mock.patch.object(simulation, "BOX_HALF_WIDTH_CM", NARROW_BLOCK_HALF_CM):

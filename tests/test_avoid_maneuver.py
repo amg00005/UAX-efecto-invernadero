@@ -6,7 +6,7 @@ import unittest
 
 from robotica.autonomy import MIN_SPEED, MotionState
 from robotica.avoid_maneuver import (
-    AVOID_BLOCKED, AVOID_LINE_NOT_FOUND, MAX_AVOID_SPEED, AvoidConfig, AvoidManeuverPolicy,
+    AVOID_BLOCKED, AVOID_LINE_NOT_FOUND, AVOID_MIN_POWER, MAX_AVOID_SPEED, AvoidConfig, AvoidManeuverPolicy,
 )
 from robotica.line_follow import ALL_LINE_REASON
 
@@ -77,7 +77,8 @@ class PhaseTests(unittest.TestCase):
             commands = drive(make(speed=configured), 3.0)
             for _, command in commands:
                 self.assertGreaterEqual(command.speed, MIN_SPEED)
-                self.assertLessEqual(command.speed, min(configured, MAX_AVOID_SPEED) + 1e-9)
+                expected = max(AVOID_MIN_POWER, min(configured, MAX_AVOID_SPEED))  # mínimo 0,4: si no, una rueda se clava
+                self.assertAlmostEqual(command.speed, expected)
                 self.assertEqual(command.state, MotionState.CRUISE)
 
     def test_never_negative_speed_even_when_blocked(self):

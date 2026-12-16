@@ -40,7 +40,9 @@ GrayReadings = tuple[float | None, float | None, float | None]
 SIDE_LEFT = "IZQUIERDA"
 SIDE_RIGHT = "DERECHA"
 SIDES = (SIDE_LEFT, SIDE_RIGHT)
-MAX_AVOID_SPEED = 0.25
+MAX_AVOID_SPEED = 0.45
+# 16-dic: a 0,25 con la dirección girada solo giraba una rueda (la otra se clavaba): mínimo 0,4.
+AVOID_MIN_POWER = 0.4
 DEFAULT_STEER_DEG = 25.0
 STEER_RANGE_DEG = (10.0, 35.0)  # el servo real recorta a MAX_STEER_DEG (25): ver steering_backend
 DEFAULT_TIMES_S = (1.0, 1.2, 3.0)  # SALIDA, PARALELO, VUELTA_MAX
@@ -109,7 +111,7 @@ class AvoidManeuverPolicy:
         self._config = config
         self._stop_cm = float(stop_cm)
         self._classify = classify_gray
-        self._speed = max(MIN_SPEED, min(float(avoid_speed), MAX_AVOID_SPEED))
+        self._speed = max(AVOID_MIN_POWER, min(float(avoid_speed), MAX_AVOID_SPEED))
         self._t0: float | None = None
         self._entry_readings: list[float] = []
         self._invalid_since_s: float | None = None
