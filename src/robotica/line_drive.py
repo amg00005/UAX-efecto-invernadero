@@ -116,7 +116,8 @@ class LineDrivePolicy:
                  blind_budget_s: float = MAX_BLIND_S, *, min_station_drive_s: float = 0.0,
                  reverse_search_s: float = 0.0,
                  reverse_settle_s: float = DEFAULT_REVERSE_SETTLE_S,
-                 step_move_s: float = 0.0, step_check_s: float = 0.0, pulse_search: bool = True) -> None:
+                 step_move_s: float = 0.0, step_check_s: float = 0.0, pulse_search: bool = True,
+                 reverse_until_moved: bool = False) -> None:
         if not isinstance(autonomy, AutonomyConfig):
             raise ValueError("autonomy debe ser AutonomyConfig")
         if not isinstance(line, LineFollowPolicy):
@@ -161,6 +162,7 @@ class LineDrivePolicy:
         self._blind_total_s = 0.0
         self._last_now_s: float | None = None
         # Búsqueda marcha atrás / K-turn (CLI --linea-marcha-atras).
+        self._reverse_until_moved = bool(reverse_until_moved)  # modo guía: ver _reverse_found_line
         self._pulse_search = bool(pulse_search)  # False (modo guía): marcha atrás continua leyendo cada tick
         self._reverse_s = float(reverse_search_s)
         self._reverse_settle_s = float(reverse_settle_s)
@@ -444,8 +446,17 @@ class LineDrivePolicy:
             return self._reverse_command()
         return self._settle_command(back=True)
 
+    def _reverse_found_line(self, line) -> bool:
+        """Línea encontrada marcha atrás. Modo guía: solo cuenta si ya no está en el lateral por el que se perdió
+        (central o el otro lado), como el outHandle de la guía: si no, retrocede apenas un par de cm."""
+        if line.state is not LineState.FOLLOWING:
+            return False
+        if not self._reverse_until_moved or self._last_side == 0 or line.error is None:
+            return True
+        return line.error == 0 or (line.error > 0) != (self._last_side > 0)
+
     def _reverse_phase_step(self, line, now_s: float) -> DriveCommand:
-        if line.state is LineState.FOLLOWING:
+        if self._reverse_found_line(line):
             if not self._kturn:
                 # Modo simple (settle=0): un ciclo parado y el seguimiento normal sigue.
                 self._clear_reverse()

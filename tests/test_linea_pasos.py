@@ -170,7 +170,8 @@ class GuideModeTests(unittest.TestCase):
         autonomy = AutonomyConfig(mode=DriveMode.LINEA, stop_cm=20, avoid_cm=40, clear_cm=60, clear_confirm_s=0.3)
         line = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK, guide_steer=True,
                                                                      max_lost_s=0.1))
-        return LineDrivePolicy(autonomy, line, reverse_search_s=3.0, reverse_settle_s=0.0, pulse_search=False)
+        return LineDrivePolicy(autonomy, line, reverse_search_s=3.0, reverse_settle_s=0.0, pulse_search=False,
+                               reverse_until_moved=True)
 
     def test_side_sensor_gives_full_steer_and_center_goes_straight(self):
         policy = self._policy()
@@ -189,5 +190,7 @@ class GuideModeTests(unittest.TestCase):
         self.assertTrue(reversing)
         self.assertTrue(all(c.speed > 0 and c.steer_deg < 0 for c in reversing))
         self.assertFalse(any(c.reason == "LINE_RECOVERY_SETTLE" for c in lost))
+        same_side = run(policy, [(150, RIGHT_LINE)] * 5, start=t + 1)
+        self.assertTrue(all(c.reverse for c in same_side))  # la ve en el mismo lateral: sigue retrocediendo
         back = run(policy, [(150, CENTERED)] * 5, start=t + 2)
         self.assertTrue(any(c.speed > 0 and not c.reverse for c in back))

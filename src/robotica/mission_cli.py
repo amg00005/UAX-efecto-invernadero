@@ -819,7 +819,7 @@ def _line_policy_factory(args: argparse.Namespace):
     settle_arg = getattr(args, "linea_settle_s", None)
     reverse_settle = (DEFAULT_REVERSE_SETTLE_S if settle_arg is None else float(settle_arg)) if marcha_atras else 0.0
     guide = bool(getattr(args, "linea_guia", False))
-    if guide:  # la guía: marcha atrás en cuanto la pierde, sin asentamientos ni pulsos, hasta verla
+    if guide:  # la guía: marcha atrás en cuanto la pierde (a pulsos, sin asentamientos) hasta verla en otro sensor
         reverse_s = getattr(args, "linea_marcha_atras_s", None) or GUIDE_REVERSE_S
         reverse_settle = 0.0
     step_move = float(getattr(args, "linea_pasos", None) or 0.0)
@@ -827,7 +827,7 @@ def _line_policy_factory(args: argparse.Namespace):
     return lambda speed=None: LineDrivePolicy(
         _autonomy_for_speed(args, speed), LineFollowPolicy(calibration, config), recover_s,
         min_station_drive_s=minimum, reverse_search_s=reverse_s, reverse_settle_s=reverse_settle,
-        step_move_s=step_move, step_check_s=step_check, pulse_search=not guide)
+        step_move_s=step_move, step_check_s=step_check, reverse_until_moved=guide)
 
 
 def _recto_policy_factory(args: argparse.Namespace):
