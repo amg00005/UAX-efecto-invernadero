@@ -361,6 +361,9 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                         "opuesta al último lado → asentamiento → avance) hasta verla de nuevo (como mucho "
                         "--linea-marcha-atras-s por fase y 3 ciclos por recorrido). Marcha atrás no hay ultrasonido: "
                         "mano en el interruptor de la HAT")
+    g.add_argument("--tick-s", type=_bounded(0.02, 0.2), default=None, metavar="S",
+                   help="cada cuánto lee los grises y decide el bucle de la misión (0,02-0,2; por defecto 0,1). "
+                        "Más bajo = comprueba más a menudo dónde está la línea (el ejemplo oficial lee sin pausa)")
     g.add_argument("--linea-pasos", type=_bounded(0.05, 2), default=None, metavar="MOVER_S",
                    help="modo a pasos: avanza MOVER_S, para a comprobar con los grises que sigue sobre la línea "
                         "(--linea-pasos-check-s, 0,3 por defecto) y sigue solo si la ve; si no, la busca")
@@ -2225,6 +2228,8 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
              f"es el límite de cada tramo y el total máximo es {patrol.max_total_s:g} s")
     # Hasta que MissionConfig tenga ``patrol`` solo se pasa cuando hay patrulla.
     extra_config = {"patrol": patrol} if patrol is not None else {}
+    if getattr(args, "tick_s", None) is not None:
+        extra_config["tick_s"] = float(args.tick_s)
     continuous = bool(getattr(args, "mision_continua", False))
     ramp = _mode_ramp_config(args)
     mode_args = ({"mode_policy_factories": _mode_policy_factories(args, ramp),
