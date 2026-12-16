@@ -24,6 +24,9 @@ class Cruiser:
         self.hot_speeds.append(speed)
         return speed
 
+    def leave_station(self, min_gap_s):
+        self.left_gap_s = min_gap_s
+
 
 class OneShot(Cruiser):
     """Avanza hasta ``at_s`` y entonces devuelve ``final`` (BLOCKED, STATION...)."""
@@ -113,6 +116,9 @@ class MisionContinuaTests(unittest.TestCase):
         self.assertEqual((seen["snap"]["motivo_pausa"], seen["snap"]["local_decision"]), ("BAHIA", "OK"))
         self.assertTrue(forwards_after(world, seen["mark"]))
         self.assertIsNone(world.bus.latest()["final_state"])
+        # El tramo tras la bahía sale de la marca antes de poder declarar otra (no repite la inspección).
+        self.assertEqual(getattr(made[1], "left_gap_s", None), 0.5)
+        self.assertFalse(hasattr(made[0], "left_gap_s"))
 
     def test_panel_stop_needs_supervisor_rearm_then_continuar(self):
         world = World()

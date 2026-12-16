@@ -292,18 +292,19 @@ function renderStop(s) {
   var on = s.stop_latched === true;
   linkPaused = s.link_paused === true;
   var manual = s.paused === true;
+  var stopNote = s.continua === true ? "PARADA exige rearmar antes de CONTINUAR." : "PARADA termina la misi\u00f3n.";
   resumeReady = linkPaused ? s.link_resume_ready === true : (manual && s.resume_ready !== false);
   $("inicio").textContent = (linkPaused || manual) ? "REANUDAR" : "INICIO";
   if (manual && !linkPaused) {
     put("parada_estado", "PAUSA MANUAL");
-    put("parada_det", "Robot parado en pausa. Pulse CONTINUAR para seguir. PARADA termina la misi\u00f3n.");
+    put("parada_det", "Robot parado en pausa. Pulse CONTINUAR para seguir. " + stopNote);
     mark("c_parada", "aviso");
     return;
   }
   if (linkPaused) {
     put("parada_estado", "PAUSA: SE PERDI\\u00d3 EL ENLACE");
     put("parada_det", resumeReady ? "Enlace recuperado. Robot parado y desarmado: pulse CONTINUAR para seguir la misma ronda."
-      : "Robot parado y desarmado. Cuando vuelva la wifi, espere 1 s y pulse CONTINUAR. PARADA termina la misi\\u00f3n.");
+      : "Robot parado y desarmado. Cuando vuelva la wifi, espere 1 s y pulse CONTINUAR. " + stopNote);
     mark("c_parada", "aviso");
     return;
   }

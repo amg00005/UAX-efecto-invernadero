@@ -56,6 +56,8 @@ _SOFT_MOTIVES = {"STALL_DETECTED": "ATASCO", "STATION_NOT_REACHED": "TOPE_TRAMO"
                  "OBSTACLE_HOLD_TIMEOUT": "ESPERA_OBSTACULO", "EXAM_TIMEOUT": "EXAMEN"}
 
 
+BAY_LEAVE_GAP_S = 0.5  # s de marcha fuera de la marca antes de aceptar otra bahía (misión continua)
+
 class LinkResumeMixin:
     """Requiere de MissionRunner: _config, _arbiter, _bus, _hooks, _live, _state, _monotonic,
     _wall_clock, _wait, _should_exit, _event, _reject, _publish, _drive_and_stop,
@@ -446,9 +448,11 @@ class ContinuousMixin:
         """Tramos y pausas hasta TERMINAR, REINICIAR, Ctrl+C o un fallo que no se puede reanudar."""
         self._carried_drive_s = 0.0
         avoid_policy = None  # política de maniobra del tramo en curso (None = tramo del modo actual)
+        self._leave_bay_gap_s = None
         while True:
             self._link_seen = len(self._arbiter.history())
-            outcome = self._drive_and_stop(policy=avoid_policy)
+            leave_gap_s, self._leave_bay_gap_s = self._leave_bay_gap_s, None
+            outcome = self._drive_and_stop(leave_gap_s=leave_gap_s, policy=avoid_policy)
             if avoid_policy is not None:
                 self._end_avoid_leg(outcome)
                 avoid_policy = None
@@ -504,6 +508,8 @@ class ContinuousMixin:
         self._reset_after_link_resume()
         if bay:
             self._live.final_state = None  # el resultado de la bahía ya está registrado; el panel vuelve a «en marcha»
+            # El robot sigue encima de la marca: el tramo siguiente debe salir de ella antes de declarar otra bahía.
+            self._leave_bay_gap_s = BAY_LEAVE_GAP_S
         if reason not in (MOTIVE_MANUAL, MODE_PAUSE_MOTIVE):
             self._carried_drive_s = 0.0  # tramo nuevo con presupuesto completo (PAUSA y cambio de modo lo arrastran)
 
