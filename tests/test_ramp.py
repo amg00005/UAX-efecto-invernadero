@@ -94,7 +94,7 @@ class RampAssistTests(unittest.TestCase):
         self.assertEqual(policy.request_climb(t + 0.1), (False, "RAMP_ALREADY_CLIMBING"))
 
     def test_config_limits(self):
-        for bad in ({"speed": 0.30}, {"speed": 0.60}, {"max_s": 6}, {"max_s": 0.1}, {"stop_cm": 5},
+        for bad in ({"speed": 0.30}, {"speed": 0.80}, {"max_s": 6}, {"max_s": 0.1}, {"stop_cm": 5},
                     {"stop_cm": 30}, {"max_blind_s": 2}):
             with self.assertRaises(ValueError):
                 RampConfig(**bad)

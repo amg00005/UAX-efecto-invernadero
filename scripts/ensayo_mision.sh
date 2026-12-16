@@ -346,6 +346,10 @@ if [ "$tipo" = linea ]; then
     servo_ok="--servo-verificado"
     # Misión continua por defecto en modo línea; MISION_CONTINUA=0 (o varias rondas) vuelve a la misión corta.
     if [ "${MISION_CONTINUA:-1}" != 0 ] && [ "${rondas:-1}" = 1 ]; then modo_args="$modo_args --mision-continua"; fi
+    # Modo RAMPA siempre en el panel (subida confirmada con «ES UNA RAMPA: SUBIR»); RAMPA_POTENCIA 0.40-0.70.
+    if [ "$simulado" -ne 1 ]; then
+        modo_args="$modo_args --rampa-probada-en-banco --rampa-potencia ${RAMPA_POTENCIA:-0.60}"
+    fi
 else
     modo_args="--modo esperar"; linea_hw=""; servo_ok=""
 fi

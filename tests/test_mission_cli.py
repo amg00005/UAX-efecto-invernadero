@@ -1041,7 +1041,7 @@ class RampOptionTests(unittest.TestCase):
         self.assertEqual((config.speed, config.max_s, config.stop_cm), (0.5, 2.0, 12.0))
         self.assertIsNone(mission_cli._ramp_config(mission_cli._parser().parse_args(["--simulado"])))
         with patch("sys.stderr"), self.assertRaises(SystemExit):
-            mission_cli._parser().parse_args(["--rampa-potencia", "0.6"])
+            mission_cli._parser().parse_args(["--rampa-potencia", "0.8"])
 
 
 class DurationLimitTests(unittest.TestCase):

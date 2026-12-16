@@ -144,7 +144,7 @@ def _parser() -> argparse.ArgumentParser:
     ramp.add_argument("--rampa", action="store_true",
                       help="parado ante algo, el panel ofrece «ES UNA RAMPA: SUBIR»; solo si una persona "
                            "lo confirma, sube recto con más potencia y tiempo acotado (no en --modo linea)")
-    ramp.add_argument("--rampa-potencia", type=float, choices=(0.40, 0.45, 0.50), default=0.40,
+    ramp.add_argument("--rampa-potencia", type=float, choices=(0.40, 0.45, 0.50, 0.60, 0.70), default=0.40,
                       help="potencia durante la subida (0,40 por defecto; la normal es 0,30)")
     ramp.add_argument("--rampa-max-s", type=_bounded(0.5, 5), default=3.0, metavar="0.5-5",
                       help="tiempo máximo con la potencia de rampa (3 s por defecto); después, potencia normal")

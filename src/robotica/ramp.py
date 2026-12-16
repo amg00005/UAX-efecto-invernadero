@@ -28,7 +28,7 @@ from typing import Any
 
 from robotica.autonomy import DriveCommand, MotionState
 
-RAMP_SPEEDS = (0.40, 0.45, 0.50)
+RAMP_SPEEDS = (0.40, 0.45, 0.50, 0.60, 0.70)
 MIN_RAMP_STOP_CM = 8.0
 MAX_RAMP_S = 5.0
 OFFER_REASON = "OBSTACLE_STOP_DISTANCE"
