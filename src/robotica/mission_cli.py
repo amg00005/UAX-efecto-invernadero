@@ -245,7 +245,7 @@ LINE_TUNING_OPTIONS = (("linea_kp", "--linea-kp"), ("linea_kd", "--linea-kd"),
                        ("linea_factor_curva", "--linea-factor-curva"),
                        ("linea_solo_negro", "--linea-solo-negro"),
                        ("linea_marcha_atras", "--linea-marcha-atras"),
-                       ("linea_barrido", "--linea-barrido"),
+                       ("linea_barrido", "--linea-barrido"), ("linea_guia", "--linea-guia"),
                        ("linea_marcha_atras_s", "--linea-marcha-atras-s"),
                        ("linea_settle_s", "--linea-settle-s"),
                        ("linea_pasos", "--linea-pasos"), ("linea_pasos_check_s", "--linea-pasos-check-s"),
@@ -270,6 +270,10 @@ DEFAULT_LINE_MAX_BLIND_S = 0.5
 DEFAULT_LINE_LOST_MAX_S = 1.0
 # 16-dic: con 0,5 s (dos latidos de 250 ms) un bache normal del wifi del móvil paraba el robot.
 LINK_TIMEOUT_S = 1.0
+# --linea-guia (guía de clase, robot.py): sleep(0.02) por vuelta, marcha atrás hasta ver la línea.
+GUIDE_TICK_S = 0.02
+GUIDE_LOST_S = 0.1
+GUIDE_REVERSE_S = 3.0
 DEFAULT_STATION_MODE = "marca"
 STATION_MODES = {"marca": "MARK", "cruce": "CROSS"}
 DEFAULT_STATION_CONFIRM_S = 0.3
@@ -335,6 +339,10 @@ def _add_line_tuning_options(p: argparse.ArgumentParser) -> None:
                         f"lado), gira a tope hacia ese lado mientras dura --linea-perdida-max-s en vez de "
                         f"mantener el último giro (0-1; por defecto {DEFAULT_CURVE_LOCK_ERROR:g}; 0 desactiva). "
                         f"Nunca marcha atrás; pasado el tiempo sin línea, para igual")
+    g.add_argument("--linea-guia", action="store_true",
+                   help="seguimiento como la guía de clase: central -> recto, lateral -> giro a tope hacia él, "
+                        "lectura cada 0,02 s; al perder la línea, marcha atrás continua con la dirección al lado "
+                        "contrario hasta volver a verla y sigue (sin barrido ni K-turn)")
     g.add_argument("--linea-barrido", action="store_true",
                    help="al dejar de ver el negro, mientras dura --linea-perdida-max-s y avanzando despacio, gira "
                         "primero hacia el lado en que lo vio por última vez y luego hacia el otro; en cuanto un "
@@ -810,12 +818,16 @@ def _line_policy_factory(args: argparse.Namespace):
     reverse_s = (getattr(args, "linea_marcha_atras_s", None) or DEFAULT_REVERSE_SEARCH_S) if marcha_atras else 0.0
     settle_arg = getattr(args, "linea_settle_s", None)
     reverse_settle = (DEFAULT_REVERSE_SETTLE_S if settle_arg is None else float(settle_arg)) if marcha_atras else 0.0
+    guide = bool(getattr(args, "linea_guia", False))
+    if guide:  # la guía: marcha atrás en cuanto la pierde, sin asentamientos ni pulsos, hasta verla
+        reverse_s = getattr(args, "linea_marcha_atras_s", None) or GUIDE_REVERSE_S
+        reverse_settle = 0.0
     step_move = float(getattr(args, "linea_pasos", None) or 0.0)
     step_check = float(getattr(args, "linea_pasos_check_s", None) or DEFAULT_STEP_CHECK_S) if step_move else 0.0
     return lambda speed=None: LineDrivePolicy(
         _autonomy_for_speed(args, speed), LineFollowPolicy(calibration, config), recover_s,
         min_station_drive_s=minimum, reverse_search_s=reverse_s, reverse_settle_s=reverse_settle,
-        step_move_s=step_move, step_check_s=step_check)
+        step_move_s=step_move, step_check_s=step_check, pulse_search=not guide)
 
 
 def _recto_policy_factory(args: argparse.Namespace):
@@ -896,7 +908,12 @@ def _line_follow_config(args: argparse.Namespace):
         changes["max_all_line_s"] = all_line
     lock = getattr(args, "linea_maniobra_curva", None)
     changes["curve_lock_error"] = DEFAULT_CURVE_LOCK_ERROR if lock is None else lock
-    if getattr(args, "linea_barrido", False):
+    guide = bool(getattr(args, "linea_guia", False))
+    if guide:
+        changes["guide_steer"] = True
+        if lost is None:
+            changes["max_lost_s"] = GUIDE_LOST_S
+    elif getattr(args, "linea_barrido", False):
         changes["lost_sweep"] = True
     curve_factor = getattr(args, "linea_factor_curva", None)
     if curve_factor is not None:
@@ -2237,6 +2254,8 @@ def _run_mission(args: argparse.Namespace, sim_dir: Path | None) -> int:
     extra_config = {"patrol": patrol} if patrol is not None else {}
     if getattr(args, "tick_s", None) is not None:
         extra_config["tick_s"] = float(args.tick_s)
+    elif getattr(args, "linea_guia", False):
+        extra_config["tick_s"] = GUIDE_TICK_S
     continuous = bool(getattr(args, "mision_continua", False))
     ramp = _mode_ramp_config(args)
     mode_args = ({"mode_policy_factories": _mode_policy_factories(args, ramp),

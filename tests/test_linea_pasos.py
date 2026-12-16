@@ -163,3 +163,31 @@ class LostSweepTests(unittest.TestCase):
     def test_cli_flag_enables_sweep(self):
         args = mission_cli._parser().parse_args(["--modo", "linea", "--linea-barrido"])
         self.assertTrue(mission_cli._line_follow_config(args).lost_sweep)
+
+
+class GuideModeTests(unittest.TestCase):
+    def _policy(self):
+        autonomy = AutonomyConfig(mode=DriveMode.LINEA, stop_cm=20, avoid_cm=40, clear_cm=60, clear_confirm_s=0.3)
+        line = LineFollowPolicy(make_calibration(), LineFollowConfig(station_mode=StationMode.MARK, guide_steer=True,
+                                                                     max_lost_s=0.1))
+        return LineDrivePolicy(autonomy, line, reverse_search_s=3.0, reverse_settle_s=0.0, pulse_search=False)
+
+    def test_side_sensor_gives_full_steer_and_center_goes_straight(self):
+        policy = self._policy()
+        t = started(policy)
+        right = run(policy, [(150, RIGHT_LINE)] * 3, start=t)
+        self.assertTrue(all(c.steer_deg == 25 for c in right))
+        center = run(policy, [(150, CENTERED)] * 3, start=t + 1)
+        self.assertTrue(all(c.steer_deg == 0 and c.speed > 0 for c in center))
+
+    def test_lost_line_reverses_continuously_with_opposite_steer_then_follows(self):
+        policy = self._policy()
+        t = started(policy)
+        t = run_until(policy, [(150, RIGHT_LINE)] * 3, t)
+        lost = run(policy, [(150, LOST)] * 20, start=t)
+        reversing = [c for c in lost if c.reverse]
+        self.assertTrue(reversing)
+        self.assertTrue(all(c.speed > 0 and c.steer_deg < 0 for c in reversing))
+        self.assertFalse(any(c.reason == "LINE_RECOVERY_SETTLE" for c in lost))
+        back = run(policy, [(150, CENTERED)] * 5, start=t + 2)
+        self.assertTrue(any(c.speed > 0 and not c.reverse for c in back))

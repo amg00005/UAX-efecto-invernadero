@@ -116,7 +116,7 @@ class LineDrivePolicy:
                  blind_budget_s: float = MAX_BLIND_S, *, min_station_drive_s: float = 0.0,
                  reverse_search_s: float = 0.0,
                  reverse_settle_s: float = DEFAULT_REVERSE_SETTLE_S,
-                 step_move_s: float = 0.0, step_check_s: float = 0.0) -> None:
+                 step_move_s: float = 0.0, step_check_s: float = 0.0, pulse_search: bool = True) -> None:
         if not isinstance(autonomy, AutonomyConfig):
             raise ValueError("autonomy debe ser AutonomyConfig")
         if not isinstance(line, LineFollowPolicy):
@@ -161,6 +161,7 @@ class LineDrivePolicy:
         self._blind_total_s = 0.0
         self._last_now_s: float | None = None
         # Búsqueda marcha atrás / K-turn (CLI --linea-marcha-atras).
+        self._pulse_search = bool(pulse_search)  # False (modo guía): marcha atrás continua leyendo cada tick
         self._reverse_s = float(reverse_search_s)
         self._reverse_settle_s = float(reverse_settle_s)
         self._kturn = self._reverse_s > 0 and self._reverse_settle_s > 0
@@ -254,7 +255,8 @@ class LineDrivePolicy:
 
     def _pulsed(self, command: DriveCommand, now_s: float) -> DriveCommand:
         """Búsqueda a pulsos: mueve, para leyendo los grises (dirección mantenida) y repite."""
-        if self._reverse_s <= 0 or command.speed <= 0 or command.reason not in SEARCH_REASONS:
+        if (not self._pulse_search or self._reverse_s <= 0 or command.speed <= 0
+                or command.reason not in SEARCH_REASONS):
             self._pulse_since_s = None
             return command
         if self._pulse_since_s is None:

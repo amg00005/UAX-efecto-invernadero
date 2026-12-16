@@ -136,6 +136,9 @@ class LineFollowConfig:
     # despacio gira primero hacia el lado en que se vio el negro por última vez y luego hacia el otro;
     # en cuanto un gris ve negro se vuelve al seguimiento normal. False = comportamiento anterior.
     lost_sweep: bool = False
+    # Guía de clase (robot.py, 16-dic): central en línea -> recto; si no, el lateral que la ve -> giro fijo
+    # a tope hacia él (GIRO = max_steer_deg) a velocidad constante. Sin PD.
+    guide_steer: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.station_mode, StationMode):
@@ -155,6 +158,8 @@ class LineFollowConfig:
             raise ValueError("max_lost_s debe estar en (0, 1]")
         if not _in_range(self.station_confirm_s, 0.0, 5.0, low_open=True):
             raise ValueError("station_confirm_s debe estar en (0, 5]")
+        if not isinstance(self.guide_steer, bool):
+            raise ValueError("guide_steer debe ser booleano")
         if not isinstance(self.lost_sweep, bool):
             raise ValueError("lost_sweep debe ser booleano")
         if not _in_range(self.curve_lock_error, 0.0, 1.0):
@@ -332,6 +337,8 @@ class LineFollowPolicy:
             return self._lost(now_s)
         self._lost_since_s = None
         self._blind_extra_s = 0.0
+        if self._config.guide_steer:
+            return self._guide_follow(classes)
         positions = tuple(0.0 if k == SURFACE_MARK else c.position(v)
                           for c, v, k in zip(self._cal.channels, values, classes))
         return self._follow(positions, dt)
@@ -434,6 +441,15 @@ class LineFollowPolicy:
             return self._sweep((now_s - self._lost_since_s) / (config.max_lost_s + self._blind_extra_s))
         return LineCommand(self._last_steer, config.lost_speed_factor, LineState.LINE_LOST,
                            "LINE_LOST_HOLDING_STEER")
+
+    def _guide_follow(self, classes: tuple[str, ...]) -> LineCommand:
+        """Como la guía: central -> 0°; izquierdo -> -GIRO; derecho -> +GIRO (positivo = derecha)."""
+        left, center, right = (k == SURFACE_LINE for k in classes)
+        error = 0.0 if center else (-1.0 if left else 1.0)
+        steer = error * self._config.max_steer_deg
+        self._prev_error = None
+        self._last_steer, self._last_error = steer, error
+        return LineCommand(steer, 1.0, LineState.FOLLOWING, "LINE_TRACKED", error)
 
     def _sweep(self, progress: float) -> LineCommand:
         """Barrido ordenado: lado de la última línea, luego el contrario y vuelta al primero."""
