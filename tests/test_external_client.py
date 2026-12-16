@@ -47,10 +47,14 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         type(self).seen.append({"path": self.path, "headers": dict(self.headers), "body": json.loads(body)})
         mode = type(self).mode
+        if mode == "busy_main":  # el principal saturado (503); el de reserva contesta bien
+            mode = "http503" if json.loads(body).get("model") == "modelo-x" else "openai"
         if mode == "slow":
             time.sleep(1.0)
         if mode == "http500":
             payload, status = {"error": f"fallo interno, clave {SECRET}"}, 500
+        elif mode == "http503":
+            payload, status = {"error": {"code": 503, "message": "high demand"}}, 503
         elif mode == "invalid":
             payload, status = {"choices": [{"message": {"content": "no es JSON"}}]}, 200
         elif mode == "length":
@@ -320,6 +324,19 @@ class ClientTests(unittest.TestCase):
 
         result = send_report(self.request, self.config(timeout_s=1.0), opener=failing_opener)
         self.assertEqual((result.state, result.reason), ("UNAVAILABLE", "NETWORK_ERROR"))
+
+    def test_busy_main_model_falls_back_to_reserve_model(self):
+        Handler.mode = "busy_main"
+        result = send_report(self.request, self.config(fallback_model="modelo-reserva"))
+        self.assertEqual((result.state, result.reason, result.model_used), ("AVAILABLE", "OK", "modelo-reserva"))
+        self.assertEqual([s["body"]["model"] for s in Handler.seen], ["modelo-x", "modelo-reserva"])
+        self.assertEqual(result.to_dict()["model_used"], "modelo-reserva")
+
+    def test_busy_main_model_without_reserve_keeps_503(self):
+        Handler.mode = "busy_main"
+        result = send_report(self.request, self.config())
+        self.assertEqual((result.state, result.reason, result.model_used), ("UNAVAILABLE", "HTTP_503", None))
+        self.assertEqual(len(Handler.seen), 1)
 
     def test_repr_hides_key(self):
         self.assertNotIn(SECRET, repr(self.config()))

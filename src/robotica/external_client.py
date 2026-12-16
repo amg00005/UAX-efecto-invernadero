@@ -71,7 +71,7 @@ DEFAULT_MAX_TOKENS = 2048
 REASONING_EFFORTS = ("none", "low", "medium", "high")
 TRUNCATED_MESSAGE = "respuesta cortada (max_tokens)"
 _ENV_NAMES = ("UAX_API_PROVIDER", "UAX_API_URL", "UAX_API_MODEL", "UAX_API_KEY", "UAX_API_TIMEOUT_S",
-              "UAX_API_MAX_TOKENS", "UAX_API_REASONING_EFFORT", "UAX_API_JSON_MODE")
+              "UAX_API_MAX_TOKENS", "UAX_API_REASONING_EFFORT", "UAX_API_JSON_MODE", "UAX_API_MODEL_RESERVA")
 
 
 @dataclass(frozen=True)
@@ -84,6 +84,9 @@ class ApiConfig:
     max_tokens: int = DEFAULT_MAX_TOKENS
     reasoning_effort: str | None = None  # solo openai; None = no se envía
     json_mode: bool = False  # solo openai: response_format json_object
+    # Modelo de reserva (UAX_API_MODEL_RESERVA): si el principal está saturado (HTTP 503/429) se reintenta
+    # en el acto con este, dentro del mismo tope de tiempo. None = sin reserva.
+    fallback_model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +100,7 @@ class ApiCallResult:
     # la clave oculta y acotado a MAX_RESPONSE_TEXT_CHARS; None sin respuesta (TIMEOUT, red).
     response_text: str | None = None
     text: str | None = None  # respuesta en bruto, solo con accept_any_text (sin clave, recortada)
+    model_used: str | None = None  # solo si contestó el modelo de reserva
 
     def to_dict(self) -> dict:
         """Datos registrables: sin clave ni imagen."""
@@ -117,6 +121,7 @@ class ApiCallResult:
             },
             "raw_excerpt": self.raw_excerpt,
             "response_text": self.response_text,
+            **({"model_used": self.model_used} if self.model_used else {}),
         }
 
 
@@ -187,7 +192,8 @@ def load_api_config(environ: Mapping[str, str] = os.environ) -> ApiConfig | None
     json_mode = _parse_json_mode(raw_json) if raw_json else False
     return ApiConfig(provider=provider, base_url=base_url, model=values["UAX_API_MODEL"],
                      api_key=values["UAX_API_KEY"], timeout_s=timeout_s, max_tokens=max_tokens,
-                     reasoning_effort=effort, json_mode=json_mode)
+                     reasoning_effort=effort, json_mode=json_mode,
+                     fallback_model=values["UAX_API_MODEL_RESERVA"] or None)
 
 
 def cap_mission_timeout(config: ApiConfig, log) -> ApiConfig:
@@ -330,9 +336,30 @@ def _fetch_with_deadline(open_url, http_request, timeout_s: float) -> bytes:
     return outcome["raw"]  # type: ignore[return-value]
 
 
+FALLBACK_REASONS = ("HTTP_503", "HTTP_429")  # modelo saturado / límite: probar el de reserva
+MIN_FALLBACK_TIMEOUT_S = 1.0
+
+
 def send_report(request: ExternalReportRequest, config: ApiConfig, *, opener=None,
                 clock: Callable[[], float] = time.monotonic,
                 accept_any_text: bool = False) -> ApiCallResult:
+    """Como ``_send_once``; si el modelo principal está saturado y hay reserva, la prueba en el acto
+    con el tiempo que quede del tope (la latencia registrada es la total)."""
+    first = _send_once(request, config, opener=opener, clock=clock, accept_any_text=accept_any_text)
+    fallback = config.fallback_model
+    if first.reason not in FALLBACK_REASONS or not fallback or fallback == config.model:
+        return first
+    remaining = config.timeout_s - first.latency_ms / 1000.0
+    if remaining < MIN_FALLBACK_TIMEOUT_S:
+        return first
+    second = _send_once(request, replace(config, model=fallback, timeout_s=remaining), opener=opener,
+                        clock=clock, accept_any_text=accept_any_text)
+    return replace(second, latency_ms=first.latency_ms + second.latency_ms, model_used=fallback)
+
+
+def _send_once(request: ExternalReportRequest, config: ApiConfig, *, opener=None,
+               clock: Callable[[], float] = time.monotonic,
+               accept_any_text: bool = False) -> ApiCallResult:
     """Envía la consulta y devuelve el resultado; nunca lanza excepciones.
 
     Con ``accept_any_text`` (prompt propio, p. ej. el juez de dudas) no se exige el
