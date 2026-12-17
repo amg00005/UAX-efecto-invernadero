@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
+from robotica import line_drive
 from robotica.autonomy import MIN_SPEED, AutonomyConfig, DriveMode
 from robotica.line_drive import LineDrivePolicy
 from robotica.line_follow import LineFollowConfig, LineFollowPolicy, StationMode
@@ -28,6 +30,22 @@ def speed_at(policy, distance, now=1.0):
     return policy.step(distance, now, CENTERED)
 
 
+class NoNearSlowdownByDefaultTests(unittest.TestCase):
+    """17-dic: algo lejos no frena (a 0,2 en pasos no se movía): crucero hasta la distancia de parada."""
+
+    def test_obstacle_between_avoid_and_twice_avoid_keeps_cruise(self):
+        for distance in (AVOID_CM + 1, 1.5 * AVOID_CM, 2 * AVOID_CM - 1):
+            policy = moving_policy()
+            command = speed_at(policy, distance)
+            self.assertEqual((command.speed, policy.speed_reason), (0.30, "CRUCERO"))
+
+    def test_still_stops_at_stop_distance(self):
+        policy = moving_policy()
+        command = speed_at(policy, 15)
+        self.assertEqual(command.speed, 0.0)
+
+
+@mock.patch.object(line_drive, "NEAR_OBSTACLE_SLOWDOWN", True)
 class AdaptiveSpeedTests(unittest.TestCase):
     def test_far_obstacle_keeps_cruise_speed_and_reason(self):
         policy = moving_policy()

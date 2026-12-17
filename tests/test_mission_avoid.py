@@ -146,9 +146,10 @@ class AvoidMissionTests(unittest.TestCase):
     def test_obstacle_during_the_maneuver_blocks_with_avoid_blocked(self):
         world, runner = self._runner()
         self._sortear_at(world)
-        world.script.append((3.0, lambda: self.state.update(near=True)))
+        # 17-dic: la maniobra empieza 1 s marcha atrás (sin mirar delante); el obstáculo aparece ya de frente.
+        world.script.append((4.0, lambda: self.state.update(near=True)))
         marks = {}
-        world.script.append((3.5, lambda: marks.update(count=forward_count(world))))
+        world.script.append((4.5, lambda: marks.update(count=forward_count(world))))
         world.exit_at = 12.0
         outcome = runner.run()
         log = events_of(runner)

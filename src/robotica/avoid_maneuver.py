@@ -3,6 +3,9 @@
 El PiCar-X tiene dirección Ackermann y NO tiene sensor trasero: no puede dar marcha atrás ni girar
 sobre sí mismo. La maniobra es un recorrido con tres fases temporizadas (reloj monótono del bucle):
 
+0. ``ATRAS`` (17-dic): si empieza demasiado pegado (más cerca que ``stop_cm`` - ``BACKUP_MARGIN_CM``), marcha atrás
+   RECTA hasta que el ultrasonido (delantero: ve el obstáculo alejarse) marque ``stop_cm``, como mucho ``backup_s``
+   (1 s). Si no está tan pegado, no retrocede y la maniobra es la de siempre. El robot levantado la para igual.
 1. ``SALIDA``: arco hacia el lado elegido (``steer = ±giro``) a velocidad lenta. Dura al menos ``exit_s`` y
    sigue mientras el ultrasonido vea el obstáculo delante (17-dic): termina con ``CLEAR_READINGS`` lecturas
    seguidas por encima de ``stop_cm + CLEAR_MARGIN_CM`` (sin eco cuenta como libre con --sin-eco-es-libre),
@@ -52,7 +55,10 @@ DEFAULT_TIMES_S = (1.0, 1.2, 3.0)  # SALIDA, PARALELO, VUELTA_MAX
 EXIT_RANGE_S = (0.3, 3.0)
 PARALLEL_RANGE_S = (0.0, 4.0)
 RETURN_RANGE_S = (0.5, 6.0)
-MAX_TOTAL_S = 8.0  # presupuesto total de la maniobra
+MAX_TOTAL_S = 8.0  # presupuesto total de la maniobra (sin contar la marcha atrás inicial)
+DEFAULT_BACKUP_S = 1.0  # 17-dic: tope de la marcha atrás antes de salir (0 = sin ella)
+BACKUP_MARGIN_CM = 5.0  # retrocede si empieza a menos de stop_cm - 5 (20 cm), hasta stop_cm (25 cm)
+BACKUP_RANGE_S = (0.0, 2.0)
 INVALID_MAX_S = 0.3
 # ENTRY_MARGIN_CM y MAX_AVOID_SPEED dependen de la velocidad REAL a 0,25: medirla en banco con
 # tools/medir_velocidad.py antes de fiarse (7 cm es una estimación, NO un valor medido).
@@ -71,6 +77,7 @@ AVOID_DONE_REASON = "AVOID_DONE"
 
 
 class AvoidPhase(str, Enum):
+    ATRAS = "ATRAS"
     SALIDA = "SALIDA"
     PARALELO = "PARALELO"
     VUELTA = "VUELTA"
@@ -83,6 +90,7 @@ class AvoidConfig:
     exit_s: float = DEFAULT_TIMES_S[0]
     parallel_s: float = DEFAULT_TIMES_S[1]
     return_max_s: float = DEFAULT_TIMES_S[2]
+    backup_s: float = DEFAULT_BACKUP_S
 
     def __post_init__(self) -> None:
         if self.side not in SIDES:
@@ -90,7 +98,8 @@ class AvoidConfig:
         for name, value, (low, high) in (("steer_deg", self.steer_deg, STEER_RANGE_DEG),
                                          ("exit_s", self.exit_s, EXIT_RANGE_S),
                                          ("parallel_s", self.parallel_s, PARALLEL_RANGE_S),
-                                         ("return_max_s", self.return_max_s, RETURN_RANGE_S)):
+                                         ("return_max_s", self.return_max_s, RETURN_RANGE_S),
+                                         ("backup_s", self.backup_s, BACKUP_RANGE_S)):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) \
                     or not low <= value <= high:
                 raise ValueError(f"{name} debe estar entre {low:g} y {high:g}")
@@ -128,6 +137,8 @@ class AvoidManeuverPolicy:
         self._clear_streak = 0
         self._clear_at_s: float | None = None
         self._exit_end_s: float | None = None
+        self._backup_end_s: float | None = None
+        self._backing: bool | None = None  # se decide con la primera lectura
         self.finished = False
         self.maneuver_phase = AvoidPhase.SALIDA.value
         self.speed_reason = "PARADO"
@@ -162,6 +173,15 @@ class AvoidManeuverPolicy:
         classes = self._classify(gray)
         if self._all_line(classes):
             return self._block(ALL_LINE_REASON)
+        if self._backup_end_s is None:
+            if self._backing is None:
+                self._backing = self._closer_than(distance_cm, self._stop_cm - BACKUP_MARGIN_CM)
+            if self._backing and elapsed < self._config.backup_s and self._closer_than(distance_cm, self._stop_cm):
+                self.maneuver_phase = AvoidPhase.ATRAS.value
+                return DriveCommand(self._speed, 0.0, MotionState.CRUISE, f"AVOID_{AvoidPhase.ATRAS.value}",
+                                    reverse=True)
+            self._backup_end_s = elapsed
+        elapsed -= self._backup_end_s  # el resto de la maniobra, igual que antes, cuenta desde aquí
         self._update_clear(distance_cm, elapsed)
         phase = self._phase(elapsed)
         if self._obstacle_too_close(distance_cm, elapsed, phase):
@@ -195,6 +215,13 @@ class AvoidManeuverPolicy:
         if since_exit < config.parallel_s + config.return_max_s:
             return AvoidPhase.VUELTA
         return None  # VUELTA agotada sin línea
+
+    @staticmethod
+    def _closer_than(distance_cm: float | None, limit_cm: float) -> bool:
+        """Lectura válida por debajo de ``limit_cm`` (sin eco o inválida = lejos)."""
+        valid = (isinstance(distance_cm, (int, float)) and not isinstance(distance_cm, bool)
+                 and isfinite(distance_cm) and distance_cm > 0)
+        return valid and float(distance_cm) < limit_cm
 
     def _update_clear(self, distance_cm: float | None, elapsed: float) -> None:
         """Cuenta lecturas seguidas sin el obstáculo delante (solo importa durante la SALIDA)."""

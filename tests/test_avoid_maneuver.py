@@ -23,8 +23,10 @@ def classify(gray):
     return tuple("INVALID" if value is None else "LINE" if value < 1000 else "FLOOR" for value in gray)
 
 
-def make(side="IZQUIERDA", *, steer=25.0, times=(1.0, 1.2, 3.0), stop_cm=25.0, speed=0.25):
-    config = AvoidConfig(side=side, steer_deg=steer, exit_s=times[0], parallel_s=times[1], return_max_s=times[2])
+def make(side="IZQUIERDA", *, steer=25.0, times=(1.0, 1.2, 3.0), stop_cm=25.0, speed=0.25, backup_s=0.0):
+    # backup_s=0: las pruebas de fases/guardas comprueban la maniobra hacia delante tal cual era.
+    config = AvoidConfig(side=side, steer_deg=steer, exit_s=times[0], parallel_s=times[1], return_max_s=times[2],
+                         backup_s=backup_s)
     return AvoidManeuverPolicy(config, stop_cm=stop_cm, avoid_speed=speed, classify_gray=classify)
 
 
@@ -224,6 +226,51 @@ class ClearAheadTests(unittest.TestCase):
         commands = drive(policy, 2.5, distance=lambda t: 30.0 if t < 1.8 - 1e-9 else 12.0)
         self.assertEqual(at(commands, 1.8).reason, AVOID_BLOCKED)
         self.assertEqual(at(commands, 1.8).speed, 0.0)
+
+
+class BackupFirstTests(unittest.TestCase):
+    """17-dic: si empieza pegado (< stop_cm - 5), primero marcha atrás recta hasta stop_cm (tope 1 s)."""
+
+    def policy(self, side="IZQUIERDA"):
+        return AvoidManeuverPolicy(AvoidConfig(side=side), stop_cm=25.0, avoid_speed=0.25, classify_gray=classify)
+
+    def test_too_close_reverses_straight_first(self):
+        commands = drive(self.policy(), 0.5, distance=12.0)
+        first = at(commands, 0.0)
+        self.assertEqual((first.reason, first.reverse, first.steer_deg), ("AVOID_ATRAS", True, 0.0))
+        self.assertEqual(first.speed, AVOID_MIN_POWER)
+
+    def test_reverse_ends_when_the_sensor_reads_enough_distance_then_turns_hard(self):
+        commands = drive(self.policy(), 3.0, distance=lambda t: 12.0 if t < 0.4 - 1e-9 else FREE_CM)
+        self.assertEqual(at(commands, 0.3).reason, "AVOID_ATRAS")
+        exit_cmd = at(commands, 0.5)
+        self.assertEqual((exit_cmd.reason, exit_cmd.reverse, exit_cmd.steer_deg), ("AVOID_SALIDA", False, -25.0))
+        self.assertEqual(at(commands, 1.5).reason, "AVOID_PARALELO")  # 0,4 s atrás + 1 s de salida
+
+    def test_reverse_is_capped_at_backup_s(self):
+        commands = drive(self.policy(), 1.5, distance=lambda t: 12.0 if t < 1.0 - 1e-9 else 40.0)
+        self.assertTrue(at(commands, 0.5).reverse)
+        self.assertEqual(at(commands, 0.9).reason, "AVOID_ATRAS")
+        self.assertFalse(at(commands, 1.1).reverse)
+
+    def test_far_enough_skips_the_reverse_and_keeps_the_old_maneuver(self):
+        old = drive(make(), 4.0)  # sin marcha atrás
+        new = drive(self.policy(), 4.0)  # 80 cm: no retrocede
+        self.assertEqual([(t, c.reason, c.steer_deg) for t, c in new], [(t, c.reason, c.steer_deg) for t, c in old])
+
+    def test_at_the_normal_stop_distance_it_does_not_reverse(self):
+        self.assertFalse(self.policy().step(24.0, 0.0, FLOOR).reverse)
+
+    def test_no_echo_counts_as_far(self):
+        self.assertFalse(self.policy().step(400.0, 0.0, FLOOR).reverse)
+
+    def test_lifted_robot_stops_even_while_reversing(self):
+        commands = drive(self.policy(), 0.5, distance=10.0, gray=ALL_LINE)
+        self.assertEqual((commands[-1][1].reason, commands[-1][1].speed), (ALL_LINE_REASON, 0.0))
+
+    def test_backup_time_is_validated(self):
+        with self.assertRaises(ValueError):
+            AvoidConfig(backup_s=5.0)
 
 
 class ConfigTests(unittest.TestCase):

@@ -62,7 +62,10 @@ def run(config: AvoidConfig):
             return (command.state, command.reason, result), world, closest
         if command.speed > 0:
             world.set_steering(command.steer_deg)
-            world.drive_forward(command.speed)
+            if command.reverse:  # 17-dic: la esquiva empieza marcha atrás
+                world.drive_backward(command.speed)
+            else:
+                world.drive_forward(command.speed)
         else:
             world.stop()
         now[0] += TICK_S

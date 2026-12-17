@@ -104,6 +104,9 @@ REVERSIBLE_REASONS = frozenset({"LINE_NOT_SEEN_TIMEOUT", "LINE_LOST_TIMEOUT", "L
                                 "LINE_LOST_SWEEP"})
 SIDE_MIN_ERROR = 0.1  # |error| mínimo para recordar el lado en que se veía la línea
 NEAR_OBSTACLE_SPAN = 2.0  # la reducción por obstáculo empieza a NEAR_OBSTACLE_SPAN * avoid_cm
+# 17-dic: desactivada. A MIN_SPEED y en pasos el robot no se movía con algo lejos delante («no para pero
+# no avanza»): ahora va a crucero hasta stop_cm, donde se para y el panel pregunta.
+NEAR_OBSTACLE_SLOWDOWN = False
 _PHASE_SETTLE_BACK = "SETTLE_BACK"
 _PHASE_REVERSE = "REVERSE"
 _PHASE_SETTLE_FWD = "SETTLE_FWD"
@@ -586,7 +589,7 @@ class LineDrivePolicy:
         # Por debajo de MIN_SPEED los motores no vencen la carga: no se baja de ahí.
         speed = min(max(MIN_SPEED, self._cruise * line.speed_factor), self._cruise)
         self._moving_reason = "CURVA" if speed < self._cruise - 1e-9 else "CRUCERO"
-        near = self._near_obstacle_speed()
+        near = self._near_obstacle_speed() if NEAR_OBSTACLE_SLOWDOWN else speed
         if near < speed - 1e-9:
             speed, self._moving_reason = near, "OBSTACULO_CERCA"
         return DriveCommand(speed, line.steer_deg, MotionState.CRUISE, line.reason)
