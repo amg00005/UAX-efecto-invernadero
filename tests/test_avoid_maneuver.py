@@ -186,6 +186,46 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(command.state, MotionState.BLOCKED)
 
 
+class ClearAheadTests(unittest.TestCase):
+    """17-dic: la SALIDA dura al menos exit_s y sigue girando mientras el ultrasonido vea el obstáculo."""
+
+    def test_keeps_turning_while_the_obstacle_is_still_ahead(self):
+        policy = make()  # stop_cm 25: libre por encima de 45 cm
+        commands = drive(policy, 4.0, distance=lambda t: 30.0 if t < 2.0 - 1e-9 else FREE_CM)
+        self.assertEqual(at(commands, 1.5).reason, "AVOID_SALIDA")  # antes cambiaba a PARALELO en 1,0 s
+        self.assertEqual(at(commands, 2.0).reason, "AVOID_SALIDA")  # 1.ª lectura libre: aún no basta
+        self.assertEqual(at(commands, 2.1).reason, "AVOID_PARALELO")  # 2.ª lectura libre
+        self.assertEqual(at(commands, 3.2).reason, "AVOID_PARALELO")  # PARALELO dura 1,2 s desde ahí
+        self.assertEqual(at(commands, 3.4).reason, "AVOID_VUELTA")
+
+    def test_no_echo_counts_as_clear(self):
+        commands = drive(make(), 2.0, distance=lambda t: 30.0 if t < 1.5 - 1e-9 else 400.0)
+        self.assertEqual(at(commands, 1.5).reason, "AVOID_SALIDA")
+        self.assertEqual(at(commands, 1.6).reason, "AVOID_PARALELO")
+
+    def test_a_single_clear_reading_between_obstacle_readings_does_not_end_the_exit(self):
+        commands = drive(make(), 2.0, distance=lambda t: FREE_CM if abs(t - 1.2) < 1e-6 else 30.0)
+        self.assertEqual(at(commands, 1.3).reason, "AVOID_SALIDA")
+        self.assertEqual(at(commands, 2.0).reason, "AVOID_SALIDA")
+
+    def test_exit_is_capped_and_then_goes_on_as_before(self):
+        commands = drive(make(), 3.5, distance=30.0)  # siempre lo ve, pero no se acerca
+        self.assertEqual(at(commands, 2.9).reason, "AVOID_SALIDA")
+        self.assertEqual(at(commands, 3.1).reason, "AVOID_PARALELO")
+
+    def test_clear_before_exit_s_keeps_the_old_timing(self):
+        always_free = drive(make(), 4.0)  # comportamiento de antes
+        free_later = drive(make(), 4.0, distance=lambda t: 30.0 if t < 0.5 - 1e-9 else FREE_CM)
+        self.assertEqual([(t, c.reason, c.steer_deg, c.speed) for t, c in free_later],
+                         [(t, c.reason, c.steer_deg, c.speed) for t, c in always_free])
+
+    def test_still_blocks_if_it_gets_too_close_while_turning_longer(self):
+        policy = make()
+        commands = drive(policy, 2.5, distance=lambda t: 30.0 if t < 1.8 - 1e-9 else 12.0)
+        self.assertEqual(at(commands, 1.8).reason, AVOID_BLOCKED)
+        self.assertEqual(at(commands, 1.8).speed, 0.0)
+
+
 class ConfigTests(unittest.TestCase):
     def test_defaults_match_the_contract(self):
         config = AvoidConfig()

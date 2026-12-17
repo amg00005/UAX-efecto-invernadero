@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from robotica.autonomy import AutonomyPolicy
-from robotica.avoid_maneuver import AvoidConfig, AvoidManeuverPolicy
+from robotica.avoid_maneuver import MAX_AVOID_SPEED, AvoidConfig, AvoidManeuverPolicy
 from robotica.mission_voice import voice_event_for
 from robotica.voice import HIGH_PRIORITY, PHRASES
 from test_mission_h4plus import command_at, events_of, forward_count
@@ -90,8 +90,8 @@ class AvoidMissionTests(unittest.TestCase):
         self.assertIn(25.0, steers)
         self.assertEqual(world.armed_calls.count(True), 3)  # línea, maniobra, línea nueva
         self.assertEqual(runner.prompt_snapshot()["state"], "NONE")
-        self.assertTrue(all(event[1] <= 0.25 + 1e-9 for event in world.events if event[0] == "forward"
-                            and event[1] != 0.30))  # la maniobra va despacio
+        self.assertTrue(all(event[1] <= MAX_AVOID_SPEED + 1e-9 for event in world.events if event[0] == "forward"
+                            and event[1] != 0.30))  # la maniobra va despacio (16-dic: mínimo 0,4, tope 0,45)
 
     def test_stop_during_the_maneuver_stops_at_once_and_ends_the_mission(self):
         world, runner = self._runner()

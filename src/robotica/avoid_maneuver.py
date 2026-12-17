@@ -3,7 +3,10 @@
 El PiCar-X tiene dirección Ackermann y NO tiene sensor trasero: no puede dar marcha atrás ni girar
 sobre sí mismo. La maniobra es un recorrido con tres fases temporizadas (reloj monótono del bucle):
 
-1. ``SALIDA``: arco hacia el lado elegido (``steer = ±giro``) a velocidad lenta.
+1. ``SALIDA``: arco hacia el lado elegido (``steer = ±giro``) a velocidad lenta. Dura al menos ``exit_s`` y
+   sigue mientras el ultrasonido vea el obstáculo delante (17-dic): termina con ``CLEAR_READINGS`` lecturas
+   seguidas por encima de ``stop_cm + CLEAR_MARGIN_CM`` (sin eco cuenta como libre con --sin-eco-es-libre),
+   o al llegar a ``EXIT_MAX_S``. Si ya está libre en ``exit_s``, los tiempos son los de siempre.
 2. ``PARALELO``: recto, pasando junto al obstáculo.
 3. ``VUELTA``: arco contrario (hacia la línea) buscando la LÍNEA con los grises: el canal central, o
    cualquiera, en ``LINE`` durante >= ``LINE_CONFIRM_READINGS`` lecturas seguidas. Al verla, éxito.
@@ -57,6 +60,10 @@ ENTRY_MARGIN_CM = 7.0  # cuánto puede acercarse al obstáculo SOLO durante la S
 ENTRY_READINGS = 3  # mediana de las primeras lecturas válidas
 MIN_ABSOLUTE_CM = 10.0  # suelo absoluto de la guarda relajada de la SALIDA
 LINE_CONFIRM_READINGS = 2
+# 17-dic: la SALIDA no acaba mientras el ultrasonido vea el obstáculo (como mucho EXIT_MAX_S).
+CLEAR_MARGIN_CM = 20.0  # libre = distancia > stop_cm + 20 (45 cm con stop_cm 25)
+CLEAR_READINGS = 2  # lecturas libres seguidas para darlo por rebasado
+EXIT_MAX_S = EXIT_RANGE_S[1]  # tope de la SALIDA alargada (3 s): después sigue como antes
 ALL_LINE_READINGS = 2
 AVOID_BLOCKED = "AVOID_BLOCKED"
 AVOID_LINE_NOT_FOUND = "AVOID_LINE_NOT_FOUND"
@@ -118,6 +125,9 @@ class AvoidManeuverPolicy:
         self._line_streak = 0
         self._all_line_streak = 0
         self._blocked: str | None = None
+        self._clear_streak = 0
+        self._clear_at_s: float | None = None
+        self._exit_end_s: float | None = None
         self.finished = False
         self.maneuver_phase = AvoidPhase.SALIDA.value
         self.speed_reason = "PARADO"
@@ -152,6 +162,7 @@ class AvoidManeuverPolicy:
         classes = self._classify(gray)
         if self._all_line(classes):
             return self._block(ALL_LINE_REASON)
+        self._update_clear(distance_cm, elapsed)
         phase = self._phase(elapsed)
         if self._obstacle_too_close(distance_cm, elapsed, phase):
             return self._block(AVOID_BLOCKED)
@@ -168,13 +179,35 @@ class AvoidManeuverPolicy:
 
     def _phase(self, elapsed: float) -> AvoidPhase | None:
         config = self._config
-        if elapsed < config.exit_s:
-            return AvoidPhase.SALIDA
-        if elapsed < config.exit_s + config.parallel_s:
+        if self._exit_end_s is None:
+            if elapsed < config.exit_s:
+                return AvoidPhase.SALIDA
+            cap = max(config.exit_s, EXIT_MAX_S)
+            if self._clear_at_s is not None:  # ya no lo ve: la SALIDA acaba al cumplirse exit_s o al verlo libre
+                self._exit_end_s = max(config.exit_s, self._clear_at_s)
+            elif elapsed < cap:
+                return AvoidPhase.SALIDA  # aún lo tiene delante: sigue girando
+            else:
+                self._exit_end_s = cap  # tope: sigue como antes (las guardas de distancia siguen activas)
+        since_exit = elapsed - self._exit_end_s
+        if since_exit < config.parallel_s:
             return AvoidPhase.PARALELO
-        if elapsed < config.exit_s + config.parallel_s + config.return_max_s:
+        if since_exit < config.parallel_s + config.return_max_s:
             return AvoidPhase.VUELTA
         return None  # VUELTA agotada sin línea
+
+    def _update_clear(self, distance_cm: float | None, elapsed: float) -> None:
+        """Cuenta lecturas seguidas sin el obstáculo delante (solo importa durante la SALIDA)."""
+        if self._exit_end_s is not None:
+            return
+        clear = (isinstance(distance_cm, (int, float)) and not isinstance(distance_cm, bool)
+                 and isfinite(distance_cm) and distance_cm > self._stop_cm + CLEAR_MARGIN_CM)
+        if not clear:
+            self._clear_streak = 0  # una vez visto libre, se mantiene: como mucho, la maniobra de siempre
+            return
+        self._clear_streak += 1
+        if self._clear_streak >= CLEAR_READINGS and self._clear_at_s is None:
+            self._clear_at_s = elapsed
 
     # --- guardas -------------------------------------------------------------
     def _obstacle_too_close(self, distance_cm: float | None, elapsed: float, phase: AvoidPhase | None) -> bool:
